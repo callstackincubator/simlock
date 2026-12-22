@@ -1,19 +1,21 @@
+import type { Logger } from "../../ports/logging/index.js";
 import { join } from "node:path";
+import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
+import { type ProcessResult, type ProcessRunner } from "../../ports/process/index.js";
 import {
-  MemoryFilesystem,
   ScriptedProcessRunner,
-  type ProcessResult,
-  type ProcessRunner,
   type ScriptedProcessExpectation,
-  FakeClock,
-  FakeProcessSupervisor,
-  type ProcessTable,
+} from "../../ports/process/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor, type ProcessTable } from "../../ports/supervision/index.js";
+import {
   FakeTcpListenerFactory,
   FakeTcpProbe,
   FakeTcpStreamConnector,
-  type Filesystem,
-} from "../../ports/index.js";
+} from "../../ports/tcp/index.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
+import { androidDriverConfig } from "./definition.js";
+import type { RedroidSettings } from "./redroid/definition.js";
 import {
   AndroidDriver,
   type AndroidDriverDiagnostic,
@@ -63,6 +65,12 @@ export const PHYSICAL_DEVICE = {
   physical: true,
 } as const;
 
+/** why: X10: the shared helpers launch with the emulator's own GPU choice unless a test names a mode, since `host-if-usable` would make every scripted seed start with a trial boot. */
+export const autoGpuLaunch: AndroidEmulatorLaunchOptions = {
+  ...androidDriverConfig.defaults.emulator,
+  gpu: "auto",
+};
+
 /** why: the arguments of every emulator start, in order. */
 export function emulatorLaunchArgs(runner: ScriptedProcessRunner): (readonly string[])[] {
   return runner.calls
@@ -81,6 +89,8 @@ export async function provisionedHarness(
   options: {
     readonly bootCompleted?: string;
     readonly config?: string;
+    /** why: the worker's `android.dnsServers`, unset unless a test says otherwise. */
+    readonly dnsServers?: string;
     readonly emulator?: AndroidEmulatorLaunchOptions;
     readonly filesystem?: MemoryFilesystem;
     readonly emulatorFlags?: readonly string[];
@@ -112,6 +122,7 @@ export async function provisionedHarness(
   const runner = new EmulatorExitingRunner(expectations);
   const driver = await createDriver(filesystem, runner, {
     clock,
+    ...(options.dnsServers === undefined ? {} : { dnsServers: options.dnsServers }),
     ...(options.emulator === undefined ? {} : { emulator: options.emulator }),
     ids,
     ...(options.tcpListener === undefined ? {} : { tcpListener: options.tcpListener }),
@@ -142,16 +153,19 @@ export async function createDriver(
     readonly defaultImageTag?: string;
     readonly deviceProfileSources?: readonly DeviceProfileSource[];
     readonly driverConfig?: Readonly<Record<string, string | number | boolean>>;
+    readonly dnsServers?: string;
     readonly emulator?: AndroidEmulatorLaunchOptions;
     readonly extraEnv?: Readonly<Record<string, string>>;
     /** why: the ABI this host runs natively; `arm64-v8a` unless a test says otherwise. */
     readonly hostAbi?: string;
     readonly ids?: readonly string[];
+    readonly logger?: Logger;
     readonly onDiagnostic?: (diagnostic: AndroidDriverDiagnostic) => void;
     readonly bootTimeoutMs?: number;
     /** why: a settle judges its copy idle from it; with none the driver offers no `settleSeed`. */
     readonly platform?: NodeJS.Platform;
     readonly processTable?: ProcessTable;
+    readonly redroid?: RedroidSettings;
     readonly scrcpyServerPath?: string;
     readonly tcpListener?: FakeTcpListenerFactory;
     readonly tcpProbe?: FakeTcpProbe;
@@ -197,11 +211,14 @@ function onlyProvided(options: {
   readonly acceptAndroidLicenses?: boolean;
   readonly defaultImageTag?: string;
   readonly deviceProfileSources?: readonly DeviceProfileSource[];
+  readonly dnsServers?: string;
   readonly emulator?: AndroidEmulatorLaunchOptions;
+  readonly logger?: Logger;
   readonly onDiagnostic?: (diagnostic: AndroidDriverDiagnostic) => void;
   readonly bootTimeoutMs?: number;
   readonly platform?: NodeJS.Platform;
   readonly processTable?: ProcessTable;
+  readonly redroid?: RedroidSettings;
   readonly scrcpyServerPath?: string;
   readonly tcpListener?: FakeTcpListenerFactory;
   readonly tcpStreamConnector?: FakeTcpStreamConnector;
@@ -214,11 +231,17 @@ function onlyProvided(options: {
       tcpStreamConnector: options.tcpStreamConnector,
       acceptAndroidLicenses: options.acceptAndroidLicenses,
       deviceProfileSources: options.deviceProfileSources,
+      logger: options.logger,
       onDiagnostic: options.onDiagnostic,
       platform: options.platform,
       processTable: options.processTable,
+      redroid: options.redroid,
     }),
-    config: omitUndefined({ emulator: options.emulator, bootTimeoutMs: options.bootTimeoutMs }),
+    config: omitUndefined({
+      emulator: options.emulator ?? autoGpuLaunch,
+      bootTimeoutMs: options.bootTimeoutMs,
+      dnsServers: options.dnsServers,
+    }),
   };
 }
 

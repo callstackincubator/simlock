@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
@@ -12,30 +12,9 @@ export default defineConfig({
       { name: "physical-manual" },
     ],
     projects: [
-      {
-        test: {
-          name: "unit",
-          // why: `ui/` holds the console's own unit tests: plain functions and static markup, no DOM.
-          // Pages in a DOM are the `ui-dom` project's; the browser lane is Playwright's.
-          include: ["src/**/*.test.ts", "packages/*/src/**/*.test.ts", "ui/**/*.test.{ts,tsx}"],
-          // why: the timing files measure throughput and latency of GiB transfers: they run one
-          // at a time (`pnpm test:timing`) so another file's load cannot move a number.
-          exclude: [
-            "**/node_modules/**",
-            "src/**/*.timing.test.ts",
-            "packages/*/src/**/*.timing.test.ts",
-            "ui/**/*.dom.test.tsx",
-          ],
-          // why: the script tests under src/ spawn node, git and a fake gh per case; under a full
-          // parallel run the default five seconds times three of them out (lint-rules, claim,
-          // mutate) while each passes alone in under a second. A hang still fails within 20 s.
-          testTimeout: 20_000,
-          // why: a cleanup hook stops daemons and removes their folders, and `removeDirectory`
-          // retries a busy folder for up to 10 s; the default 10 s would cut it short.
-          hookTimeout: 20_000,
-          setupFiles: ["src/test-support/git-bash-env.ts"],
-        },
-      },
+      // why: the `unit` project is its own config: two groups, one that shares workers between
+      // files and one that isolates the files that mock a module (#2157).
+      "vitest.unit.config.ts",
       {
         test: {
           name: "ui-dom",
@@ -46,7 +25,11 @@ export default defineConfig({
           // why: the console's default desktop viewport (Playwright's 1280 px), the width the
           // sidebar opens wide from.
           environmentOptions: { happyDOM: { height: 720, width: 1280 } },
-          setupFiles: ["ui/src/test/setup.ts"],
+          setupFiles: [
+            "ui/src/test/setup.ts",
+            "src/test-support/real-processes.ts",
+            "src/test-support/quick-waits.ts",
+          ],
           // why: the console's own sheets apply, so what a rule hides (the Fleet list a wide window
           // does not show, a toast past the limit) is hidden here too.
           css: true,
@@ -66,6 +49,8 @@ export default defineConfig({
         test: {
           name: "e2e",
           include: ["e2e/**/*.test.ts"],
+          // why: the fleet-window lane builds a second release and has its own project and CI job.
+          exclude: [...configDefaults.exclude, "e2e/fleet-window/**"],
           setupFiles: ["e2e/helpers/setup.ts"],
           // why: Each flow gets its own temp SIMLOCK_HOME, so its config, state, socket and log
           // are its own and files can run side by side. Four workers keep a CI runner's
@@ -79,6 +64,16 @@ export default defineConfig({
           // why: Teardown is a hook: stopping the daemon and waiting its process out can take ~35s,
           // and a real-SDK flow's teardown then empties its iOS device set (up to 45s more).
           hookTimeout: 120_000,
+        },
+      },
+      {
+        test: {
+          name: "fleet-window",
+          include: ["e2e/fleet-window/**/*.test.ts"],
+          setupFiles: ["e2e/helpers/setup.ts"],
+          // why: the open path installs and builds another release first, minutes before the scenario starts.
+          testTimeout: 900_000,
+          hookTimeout: 900_000,
         },
       },
     ],

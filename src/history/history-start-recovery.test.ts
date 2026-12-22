@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SqliteUnavailableError, type SqliteOpener } from "../ports/index.js";
+import { SqliteUnavailableError, type SqliteOpener } from "../ports/storage/index.js";
 import { ProbeSqliteOpener } from "./testing.js";
 import {
   NOW,
@@ -201,33 +201,29 @@ describe("createEventHistory", () => {
     expect(await damagedNames(rigged.directory)).toEqual([]);
   });
 
-  it(
-    "a lock another connection holds past 5 s at open never sets the file aside, and leaves opened false",
-    { timeout: 30_000 },
-    async () => {
-      const rigged = await rig();
-      const earlier = rigged.history();
-      await earlier.start();
-      const kept = stopping(rigged.bus, "kept");
-      await earlier.stop();
-      const holder = await rigged.sqlite.open(rigged.dbPath, { readOnly: false });
-      holder.exec("PRAGMA locking_mode=EXCLUSIVE");
-      holder.exec("BEGIN EXCLUSIVE");
-      const next = await rig({ directory: rigged.directory });
-      const history = next.history();
+  it("a lock another connection holds past the busy timeout at open never sets the file aside, and leaves opened false", async () => {
+    const rigged = await rig();
+    const earlier = rigged.history();
+    await earlier.start();
+    const kept = stopping(rigged.bus, "kept");
+    await earlier.stop();
+    const holder = await rigged.sqlite.open(rigged.dbPath, { readOnly: false });
+    holder.exec("PRAGMA locking_mode=EXCLUSIVE");
+    holder.exec("BEGIN EXCLUSIVE");
+    const next = await rig({ directory: rigged.directory });
+    const history = next.history({ busyTimeoutMs: 50 });
 
-      await history.start();
-      holder.exec("COMMIT");
-      holder.close();
+    await history.start();
+    holder.exec("COMMIT");
+    holder.close();
 
-      expect(history.status().opened).toBe(false);
-      expect(next.filesystem.renames).toEqual([]);
-      expect(await damagedNames(rigged.directory)).toEqual([]);
-      expect(await readHistoryOf(rigged.directory)).toEqual([kept]);
-    },
-  );
+    expect(history.status().opened).toBe(false);
+    expect(next.filesystem.renames).toEqual([]);
+    expect(await damagedNames(rigged.directory)).toEqual([]);
+    expect(await readHistoryOf(rigged.directory)).toEqual([kept]);
+  });
 
-  it("a lock another connection holds past 5 s at the check never sets the file aside, and leaves opened false", async () => {
+  it("a lock another connection holds past the busy timeout at the check never sets the file aside, and leaves opened false", async () => {
     const rigged = await rig();
     const earlier = rigged.history();
     await earlier.start();
@@ -251,54 +247,46 @@ describe("createEventHistory", () => {
     expect(await readHistoryOf(rigged.directory)).toEqual([kept]);
   });
 
-  it(
-    "a lock another connection holds past 5 s at a write never sets the file aside; writing goes false",
-    { timeout: 30_000 },
-    async () => {
-      const rigged = await rig();
-      const history = rigged.history();
-      await history.start();
-      const kept = stopping(rigged.bus, "kept");
-      const holder = await rigged.sqlite.open(rigged.dbPath, { readOnly: false });
-      holder.exec("BEGIN IMMEDIATE");
+  it("a lock another connection holds past the busy timeout at a write never sets the file aside; writing goes false", async () => {
+    const rigged = await rig();
+    const history = rigged.history({ busyTimeoutMs: 50 });
+    await history.start();
+    const kept = stopping(rigged.bus, "kept");
+    const holder = await rigged.sqlite.open(rigged.dbPath, { readOnly: false });
+    holder.exec("BEGIN IMMEDIATE");
 
-      stopping(rigged.bus, "blocked");
-      holder.exec("ROLLBACK");
-      holder.close();
+    stopping(rigged.bus, "blocked");
+    holder.exec("ROLLBACK");
+    holder.close();
 
-      expect(history.status().writing).toBe(false);
-      expect(levelRecords(rigged, "error")).toBe(1);
-      expect(rigged.filesystem.renames).toEqual([]);
-      await history.stop();
-      expect(await damagedNames(rigged.directory)).toEqual([]);
-      expect(await readHistoryOf(rigged.directory)).toEqual([kept]);
-    },
-  );
+    expect(history.status().writing).toBe(false);
+    expect(levelRecords(rigged, "error")).toBe(1);
+    expect(rigged.filesystem.renames).toEqual([]);
+    await history.stop();
+    expect(await damagedNames(rigged.directory)).toEqual([]);
+    expect(await readHistoryOf(rigged.directory)).toEqual([kept]);
+  });
 
-  it(
-    "a lock another connection holds past 5 s at a prune never sets the file aside; it logs one warning and writing goes on",
-    { timeout: 30_000 },
-    async () => {
-      const rigged = await rig();
-      const history = rigged.history({ retention: HOUR / 2 });
-      await history.start();
-      stopping(rigged.bus, "old");
-      const holder = await rigged.sqlite.open(rigged.dbPath, { readOnly: false });
-      holder.exec("BEGIN IMMEDIATE");
+  it("a lock another connection holds past the busy timeout at a prune never sets the file aside; it logs one warning and writing goes on", async () => {
+    const rigged = await rig();
+    const history = rigged.history({ busyTimeoutMs: 50, retention: HOUR / 2 });
+    await history.start();
+    stopping(rigged.bus, "old");
+    const holder = await rigged.sqlite.open(rigged.dbPath, { readOnly: false });
+    holder.exec("BEGIN IMMEDIATE");
 
-      rigged.clock.advance(HOUR);
-      await settle();
-      holder.exec("ROLLBACK");
-      holder.close();
-      const later = stopping(rigged.bus, "later");
+    rigged.clock.advance(HOUR);
+    await settle();
+    holder.exec("ROLLBACK");
+    holder.close();
+    const later = stopping(rigged.bus, "later");
 
-      expect(levelRecords(rigged, "warn")).toBe(1);
-      expect(history.status().writing).toBe(true);
-      expect(rigged.filesystem.renames).toEqual([]);
-      expect((await history.replay({ sinceTs: NOW })).at(-1)).toEqual(later);
-      await history.stop();
-    },
-  );
+    expect(levelRecords(rigged, "warn")).toBe(1);
+    expect(history.status().writing).toBe(true);
+    expect(rigged.filesystem.renames).toEqual([]);
+    expect((await history.replay({ sinceTs: NOW })).at(-1)).toEqual(later);
+    await history.stop();
+  });
 
   it("a failed load of node:sqlite leaves a healthy history.db byte-identical and in place, and opened false", async () => {
     const rigged = await rig();

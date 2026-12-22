@@ -83,6 +83,8 @@ describe("the Events on this worker list", () => {
       confirm: () => Promise.resolve(),
       fetch: () => Promise.reject(new Error("unused")),
       notify: () => undefined,
+      enrol: () => Promise.resolve(),
+      setting: () => Promise.resolve(),
       preferences: {} as never,
       session: {} as never,
     };

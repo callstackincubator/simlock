@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { leaseRows, type LeaseRecord } from "./leases";
 import { buildResults, groupStatuses, searchGroups } from "./search";
 import { type WaitingRequest, waitingTable } from "./waiting";
-import type { WorkerView } from "./workers";
+import type { WorkerDevice, WorkerView } from "./workers";
 
 const NOW = Date.parse("2026-10-02T12:00:00Z");
 
@@ -124,6 +124,31 @@ describe("a labelled lease in the search", () => {
         .flatMap((group) => group.results.map((result) => result.label));
     expect(found("feature")).toEqual(["feature-x · agent-1 · iPhone 17 Pro"]);
     expect(found("feature-x")).toEqual(["feature-x · agent-1 · iPhone 17 Pro"]);
+  });
+});
+
+describe("the phone actions in the search", () => {
+  const IDLE_PHONE: WorkerDevice = {
+    driverDeviceId: "00008110-001A",
+    id: "dev_phone",
+    physical: true,
+    servesDefaultMode: true,
+    spec: { model: "iPhone 15", osVersion: "18.5", physical: true, platform: "ios" },
+    state: "ready",
+  } as unknown as WorkerDevice;
+
+  it("offers Enrol phone… and an idle phone's Remove phone on a worker, and neither on a gateway or before the mode is known", () => {
+    const workers = [worker("wrk_1", "mac-studio-01", { devices: [IDLE_PHONE, PHONE] })];
+    const found = (mode: "gateway" | "worker" | undefined) =>
+      buildResults({ leases: [], mode, pages: PAGES, requests: [], workers })
+        .filter((result) => result.group === "Actions")
+        .map((result) => result.label);
+    expect(found("worker")).toEqual([
+      "Enrol phone… — mac-studio-01",
+      "Remove phone — iPhone 15 · mac-studio-01",
+    ]);
+    expect(found("gateway")).toEqual(["Drain — mac-studio-01"]);
+    expect(found(undefined)).toEqual([]);
   });
 });
 

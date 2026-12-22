@@ -106,7 +106,9 @@ describe("GatewayService", () => {
       expect(Object.keys(view ?? {})).not.toContain(field);
     }
     expect(
-      worker.calls.filter((call) => !["status.get", "events.subscribe"].includes(call)),
+      worker.calls.filter(
+        (call) => !["status.get", "events.subscribe", "worker.undrain"].includes(call),
+      ),
     ).toEqual([]);
 
     worker.status = statusFixture({ leases: [leaseFixture("lease_1", "dev_1")] });

@@ -1,31 +1,32 @@
 import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   FakeDaemonLauncher,
   FakeServiceManager,
-  IpcError,
   launcherFor,
   LaunchdServiceManager,
-  ScriptedProcessRunner,
-  MemoryFilesystem,
-  MemoryIpcTransport,
   resolveDaemonSocketPath,
   serviceDefinition,
-  type ProcessResult,
   type ServiceManager,
   type ServiceState,
   TaskSchedulerServiceManager,
-  FakeSystemStats,
-} from "../ports/index.js";
-import { SimlockError } from "../contract/index.js";
+} from "../ports/service/index.js";
+import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
+import { type ProcessResult } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { SimlockError } from "../contract/errors/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { runCli, type CliEnvironment, type CliEnvironmentPorts } from "./index.js";
 import {
   fakeClient,
   gibibyte,
   outputCapture,
+  realCliEnvironmentPorts,
   runningDaemons,
   settle,
   startInMemoryDaemon,
@@ -700,7 +701,15 @@ describe("CLI: a start through a service that fails (#830)", () => {
           await settle();
           await settle();
         }
-        expect(settled, `${testCase.label}: not settled at ${String(clock.now())}ms`).toBe(true);
+        // why: the clock is past the deadline now; what is left is the command's real read of
+        // daemon.log, which on a busy machine outlasts the two ticks each step gave it (#2141).
+        await vi.waitFor(
+          () =>
+            expect(settled, `${testCase.label}: not settled at ${String(clock.now())}ms`).toBe(
+              true,
+            ),
+          { timeout: 10_000 },
+        );
         expect(await exitCode, testCase.label).toBe(1);
         const error = (
           JSON.parse(output.stderr.trim().split("\n").at(-1) ?? "") as {
@@ -1384,5 +1393,282 @@ describe("CLI: daemon service on Windows (#1698)", () => {
       status: "stopped",
       service: { state: "not-loaded", manager: "task-scheduler", name, path: `\\${name}` },
     });
+  });
+});
+
+describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
+  const run = async (
+    argv: readonly string[],
+    restartDaemon?: () => Promise<{ restarting: true }>,
+  ) => {
+    const output = outputCapture();
+    let asked = 0;
+    const exitCode = await runCli(
+      ["daemon", "restart", ...argv],
+      output.environmentWith({
+        connectExistingAdmin: async () =>
+          fakeClient({
+            restartDaemon: async () => {
+              asked += 1;
+              return restartDaemon === undefined ? { restarting: true } : restartDaemon();
+            },
+          }),
+      }),
+    );
+    // why: a command with no admin token also prints the agent-session notice on stderr, so only an error line counts as a failure.
+    return {
+      asked,
+      exitCode,
+      failed: output.stderr.includes('"error"'),
+      stderr: output.stderr,
+      stdout: output.stdout,
+    };
+  };
+
+  it("asks the running daemon to restart and prints Daemon restarting, or {status: restarting} with --json", async () => {
+    const text = await run([]);
+    const json = await run(["--json"]);
+
+    const outcome = ({ asked, exitCode, failed, stdout }: typeof text) => ({
+      asked,
+      exitCode,
+      failed,
+      stdout,
+    });
+    expect({ text: outcome(text), json: outcome(json) }).toEqual({
+      text: { asked: 1, exitCode: 0, failed: false, stdout: "Daemon restarting\n" },
+      json: { asked: 1, exitCode: 0, failed: false, stdout: '{"status":"restarting"}\n' },
+    });
+  });
+
+  it("with no daemon running prints Daemon not running, or {status: not-running} with --json, and exits 0", async () => {
+    const absent = async (argv: readonly string[]) => {
+      const output = outputCapture();
+      let launched = false;
+      const exitCode = await runCli(
+        ["daemon", "restart", ...argv],
+        output.environmentWith({
+          connectAdmin: async () => {
+            launched = true;
+            return fakeClient();
+          },
+          connectExistingAdmin: async () => {
+            throw new IpcError("endpoint-not-found", "no daemon", undefined);
+          },
+        }),
+      );
+      return { exitCode, launched, stdout: output.stdout };
+    };
+
+    expect({ text: await absent([]), json: await absent(["--json"]) }).toEqual({
+      text: { exitCode: 0, launched: false, stdout: "Daemon not running\n" },
+      json: { exitCode: 0, launched: false, stdout: '{"status":"not-running"}\n' },
+    });
+  });
+
+  it("prints a refusal and exits by its code, and ends 30 s after the connect began when the daemon never answers, closing the connection", async () => {
+    const refusals = [];
+    for (const code of ["DAEMON_UPDATING", "BAD_REQUEST"] as const) {
+      const refused = await run([], async () => {
+        throw new SimlockError(code, "protocol", "refused", {});
+      });
+      refusals.push({
+        code,
+        exitCode: refused.exitCode,
+        error: JSON.parse(refused.stderr.trim().split("\n").at(-1) ?? "").error,
+      });
+    }
+    expect(refusals).toEqual([
+      {
+        code: "DAEMON_UPDATING",
+        exitCode: 1,
+        error: { code: "DAEMON_UPDATING", message: "refused" },
+      },
+      { code: "BAD_REQUEST", exitCode: 2, error: { code: "BAD_REQUEST", message: "refused" } },
+    ]);
+
+    const message = "The daemon did not answer in 30 s. It may still restart.";
+    const stalled = async (stall: "connecting" | "calling") => {
+      const output = outputCapture();
+      const clock = new FakeClock(0);
+      let closed = false;
+      const running = runCli(
+        ["daemon", "restart"],
+        output.environmentWith({
+          clock,
+          connectExistingAdmin: async () =>
+            stall === "connecting"
+              ? new Promise(() => {})
+              : fakeClient({
+                  close: async () => {
+                    closed = true;
+                  },
+                  restartDaemon: () => new Promise(() => {}),
+                }),
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      clock.advance(29_999);
+      const before = await Promise.race([
+        running,
+        new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 10)),
+      ]);
+      clock.advance(1);
+      const exitCode = await Promise.race([
+        running,
+        new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 100)),
+      ]);
+      return {
+        stall,
+        before,
+        exitCode,
+        closed,
+        error: JSON.parse(output.stderr.trim().split("\n").at(-1) ?? "{}").error,
+      };
+    };
+    const lost = { code: "DAEMON_CONNECTION_LOST", message };
+    expect([await stalled("connecting"), await stalled("calling")]).toEqual([
+      { stall: "connecting", before: "still waiting", exitCode: 1, closed: false, error: lost },
+      { stall: "calling", before: "still waiting", exitCode: 1, closed: true, error: lost },
+    ]);
+  });
+
+  it("with --gateway and no gateway on this machine stops with GATEWAY_NOT_PRESENT before it connects", async () => {
+    const output = outputCapture();
+    let connected = false;
+    const exitCode = await runCli(
+      ["--gateway", "daemon", "restart"],
+      output.environmentWith({
+        connectExistingAdmin: async () => {
+          connected = true;
+          return fakeClient();
+        },
+      }),
+    );
+    expect({ exitCode, connected, code: JSON.parse(output.stderr).error.code }).toEqual({
+      exitCode: 2,
+      connected: false,
+      code: "GATEWAY_NOT_PRESENT",
+    });
+  });
+});
+
+describe("CLI: a command that asks the running daemon, when the daemon drops the connection (#2579)", () => {
+  /** why: the real CLI environment, so the connect, the `hello` and the call go over the real wire; only the socket's far end is staged, and the clock never moves. */
+  const dropping = async (argv: readonly string[], dropAt: "hello" | "call") => {
+    const ipc = new MemoryIpcTransport();
+    const frames: string[] = [];
+    await ipc.listen(resolveDaemonSocketPath("/simlock", "linux"), (connection) => {
+      connection.onData((chunk) => {
+        for (const line of chunk.split("\n").filter((text) => text.trim() !== "")) {
+          const frame = JSON.parse(line) as { id: number; type: string };
+          frames.push(frame.type);
+          if (frame.type !== "hello" || dropAt === "hello") {
+            void connection.close();
+            return;
+          }
+          const reply = {
+            id: frame.id,
+            ok: true,
+            payload: {
+              protocolVersion: PROTOCOL_VERSION_RANGE.max,
+              daemonProtocolRange: PROTOCOL_VERSION_RANGE,
+              version: "0.0.0-test",
+              role: "admin",
+              principal: "test-requester",
+            },
+          };
+          void connection.write(`${JSON.stringify(reply)}\n`);
+        }
+      });
+    });
+    const clock = new FakeClock(0);
+    const written: unknown[] = [];
+    // why: a token in the environment, so no read of the token file waits on the fake clock.
+    const output = outputCapture(
+      { ...realCliEnvironmentPorts(), clock, ipc },
+      { SIMLOCK_ADMIN_TOKEN: "probe" },
+    );
+    const exitCode = await runCli(
+      argv,
+      output.environmentWith({
+        writeConfigFile: async (contents) => {
+          written.push(contents);
+        },
+      }),
+    );
+    return {
+      frames,
+      exitCode,
+      stdout: output.stdout,
+      error: JSON.parse(output.stderr.trim().split("\n").at(-1) ?? "{}").error,
+      written,
+    };
+  };
+
+  it("daemon restart and config set report a connection the daemon dropped at hello or during the call as closed, not as 30 s without an answer, and keep what may still have happened only when the call was sent", async () => {
+    const closed = "Daemon connection closed";
+    const restart = ["daemon", "restart"];
+    const set = ["config", "set", "log.level", "debug"];
+    const rows = [
+      { argv: restart, dropAt: "hello" },
+      { argv: [...restart, "--json"], dropAt: "hello" },
+      { argv: restart, dropAt: "call" },
+      { argv: [...restart, "--json"], dropAt: "call" },
+      { argv: set, dropAt: "hello" },
+      { argv: set, dropAt: "call" },
+    ] as const;
+    const seen = [];
+    for (const { argv, dropAt } of rows) {
+      seen.push({ command: argv.join(" "), dropAt, ...(await dropping(argv, dropAt)) });
+    }
+    const lost = (message: string) => ({ code: "DAEMON_CONNECTION_LOST", message });
+    const failed = { exitCode: 1, stdout: "", written: [] };
+    expect(seen).toEqual([
+      {
+        command: "daemon restart",
+        dropAt: "hello",
+        frames: ["hello"],
+        error: lost(closed),
+        ...failed,
+      },
+      {
+        command: "daemon restart --json",
+        dropAt: "hello",
+        frames: ["hello"],
+        error: lost(closed),
+        ...failed,
+      },
+      {
+        command: "daemon restart",
+        dropAt: "call",
+        frames: ["hello", "daemon.restart"],
+        error: lost("The daemon closed the connection. It may still restart."),
+        ...failed,
+      },
+      {
+        command: "daemon restart --json",
+        dropAt: "call",
+        frames: ["hello", "daemon.restart"],
+        error: lost("The daemon closed the connection. It may still restart."),
+        ...failed,
+      },
+      {
+        command: "config set log.level debug",
+        dropAt: "hello",
+        frames: ["hello"],
+        error: lost(closed),
+        ...failed,
+      },
+      {
+        command: "config set log.level debug",
+        dropAt: "call",
+        frames: ["hello", "settings.set"],
+        error: lost(
+          "The daemon closed the connection. The change may still be made: read it with simlock config get, or run the command again.",
+        ),
+        ...failed,
+      },
+    ]);
   });
 });

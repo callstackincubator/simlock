@@ -11,16 +11,16 @@ import {
   stripComments,
 } from "../test-support/imports.js";
 
-const daemonDir = join(srcDir, "daemon");
+const dispatchDir = join(srcDir, "dispatch");
 
 /**
  * why: What the gateway, the daemon, core, drivers and the contract may import is enforced by
  * `pnpm lint` (`.oxlintrc.json`, ADR 0018 §4), one file's imports at a time. What stays here
  * follows imports further than lint can.
  */
-describe("the one daemon module the gateway imports", () => {
+describe("the dispatch kernel the gateway imports", () => {
   it("is itself free of core", () => {
-    for (const { normalized } of importsOf([join(daemonDir, "dispatch.ts")])) {
+    for (const { normalized } of importsOf([join(dispatchDir, "dispatch.ts")])) {
       expect(isUnder(normalized, "core")).toBe(false);
       expect(isUnder(normalized, "drivers")).toBe(false);
       expect(isUnder(normalized, "http")).toBe(false);

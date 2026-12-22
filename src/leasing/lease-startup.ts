@@ -3,8 +3,8 @@ import type {
   LeaseRequestFailure,
   LeaseRequestRecord,
   SerializedDecision,
-  StartupRead,
-} from "../core/index.js";
+} from "../core/domain/index.js";
+import type { StartupRead } from "../core/index.js";
 import { emitLeaseRefusal } from "./lease-refusal.js";
 
 export interface LeaseStartupRegistry {

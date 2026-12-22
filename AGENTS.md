@@ -1,62 +1,40 @@
-# Agent guide
+# Simlock
 
-Simlock leases iOS simulators and Android emulators to parallel coding
-agents.
+Simlock leases iOS simulators and Android emulators to parallel coding agents.
 
-## Who reads what
+## Start here
 
-One hop: a role's files are listed here and in its agent file, and nothing
-a role must obey on every run sits a link further away. The rules under
-[docs/internal/agent-rules/](docs/internal/agent-rules/) bind every change;
-a brief names the rules its mode opens before acting, and the rest are the
-reference a finding cites.
+- Start with the requested skill or assignment. For work without a
+  named skill or ready issue, use `route-work` before editing or filing.
+- Skills own procedures. [General workers](.agents/skills/deliver/references/launch.md)
+  follow their assignment, not the parent skill that launches them. If a required
+  reference is missing, report the gap. Don't guess or use a different
+  checkout's instructions. Use the selected [routing profile](docs/internal/T3-MODEL-ROUTING.md#2-policy-and-provider-availability)
+  for all assignments, including helpers and reviews.
+- For unfamiliar code use `explore-before-change`: `rg` for names,
+  `pnpm exec ast-grep` for shapes. Outline files before reading in full
+  and check exports before adding a helper. Read each module `AGENTS.md`
+  on the path under `src/` or `ui/` before working there.
 
-| Role                            | Reads on every run                                                                                                                                                  |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Orchestrator (`deliver`)        | its skill; [delivery.md](docs/internal/agent-rules/delivery.md) rules 1, 2, 3, 9, 14, 15, 16, 17, 18                                                                |
-| Implementer (build, audit, fix) | `implementer.md` (its checklist is inline); the mode brief, added to its prompt by a hook; the rules the brief names; the manual of every module on its path        |
-| Reviewer (coordinator)          | `reviewer.md`; [REVIEW.md](docs/internal/REVIEW.md), added to its prompt by a hook                                                                                  |
-| Spec, code and claims lenses    | the brief, added to the prompt from the pinned inputs                                                                                                               |
-| Spec writer (`spec-session`)    | its skill and the stage file it names; [templates/](docs/internal/templates/)                                                                                       |
-| Everyone touching `src/`        | the `AGENTS.md` of every module directory on the path (a hook sends each one the first time a call names a file there); a change that makes a manual false fixes it |
+## Every change
 
-Commands come from [toolchain.md](docs/internal/agent-rules/toolchain.md).
-Accepted ADRs under [docs/internal/adr/](docs/internal/adr/) bind; one
-marked _Accepted — not yet implemented_ is the target: build toward it, and
-never "fix" docs that describe it (ADRs 0004, 0005) back to today's code.
+- The first edit hook sends [shared scope](docs/internal/agent-rules/always-in-scope.md).
+  Read it if missing. Open other binding rules by topic as needed.
+  [Accepted ADRs](docs/internal/adr/) bind; unimplemented decisions are
+  targets. Correct affected manuals and claims in the same change.
+- Run only the tests in [write-tests](.agents/skills/write-tests/SKILL.md#tests-agents-run):
+  usually `pnpm exec vitest run --project unit <files>` and `pnpm typecheck`.
+  For behaviour imported by other modules run `pnpm test:changed` once
+  when complete and wait for it. Leave lint, formatting, Fallow, dependency
+  rules, direct `tsc` and the whole suite to hooks and CI. If you cannot
+  commit, report those checks as unrun.
+- Use `run-slow-lane` for devices. Respect host eligibility and reservations.
 
-## Code search
+## Find the source
 
-Search for a code shape (a call form, a construct, a helper's body written
-again) with `ast-grep`, not grep; grep finds names and text. Before writing
-a helper, list what the modules already export. Outline a file before
-reading it in full. Commands and traps: [toolchain.md, Code
-search](docs/internal/agent-rules/toolchain.md#code-search).
+[Architecture](docs/internal/ARCHITECTURE.md) · [Flows](docs/internal/flows/) ·
+[Events](docs/internal/EVENTS.md) · [Delivery](docs/internal/DELIVERY.md) ·
+[Templates](docs/internal/templates/) · [Notes](.agents/memory/)
 
-## Where to look
-
-| Need                              | Read                                                                             |
-| --------------------------------- | -------------------------------------------------------------------------------- |
-| Architecture, modules, boundaries | [ARCHITECTURE.md](docs/internal/ARCHITECTURE.md)                                 |
-| Paths across modules              | [flows/](docs/internal/flows/)                                                   |
-| Exploring before a change         | [EXPLORATION.md](docs/internal/EXPLORATION.md)                                   |
-| Issues, specs, delivery           | [DELIVERY.md](docs/internal/DELIVERY.md), [templates/](docs/internal/templates/) |
-| Review protocol                   | [REVIEW.md](docs/internal/REVIEW.md)                                             |
-| Business events                   | [EVENTS.md](docs/internal/EVENTS.md) (with rationale)                            |
-| Console design                    | [DESIGN.md](docs/internal/DESIGN.md)                                             |
-| Website and brand visuals         | [BRAND.md](docs/internal/BRAND.md)                                               |
-| Third-party code                  | [VENDORED-CODE.md](docs/internal/VENDORED-CODE.md)                               |
-| Post-v1 ideas (not unless asked)  | [IDEAS.md](docs/internal/IDEAS.md)                                               |
-| Skills and agents                 | `.claude/skills/`, `.claude/agents/`, briefs in `.agents/briefs/`                |
-
-## Docs
-
-Which doc goes where: [documentation.md](docs/internal/agent-rules/documentation.md).
-
-End-user docs live only on the website, in
-[website/src/content/docs/](website/src/content/docs/) (sidebar in
-`website/astro.config.mjs`). A change to the public surface (CLI, config,
-HTTP API, MCP tools, client exports, events, console) updates the pages
-that describe it in the same change (documentation rule 9).
-
-Maintainer/agent docs live under [docs/internal/](docs/internal/) (table above).
+[User docs](website/src/content/docs/) live on the website (sidebar in
+`website/astro.config.mjs`); [maintainer docs](docs/internal/) stay internal.

@@ -21,7 +21,11 @@ export interface CliError {
 export interface CliResult {
   readonly code: number | null;
   readonly stdout: string;
+  /** why: `stdout` is decoded as UTF-8, which loses a byte that is not valid there; a binary output is read from this. */
+  readonly stdoutBytes: Buffer;
   readonly stderr: string;
+  /** why: `stderr` is decoded as UTF-8, which loses a byte that is not valid there; a binary stderr is read from this. */
+  readonly stderrBytes: Buffer;
   readonly json: unknown;
   readonly error: CliError | undefined;
 }
@@ -37,20 +41,28 @@ export function cli(
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     });
     let stdout = "";
+    const stdoutChunks: Buffer[] = [];
     let stderr = "";
+    const stderrChunks: Buffer[] = [];
     const timer =
       options.timeout === undefined
         ? undefined
         : setTimeout(() => {
             child.kill("SIGKILL");
-            reject(new Error(`simlock ${args.join(" ")} timed out after ${options.timeout}ms`));
+            reject(
+              new Error(
+                `simlock ${args.join(" ")} timed out after ${options.timeout}ms; stdout: ${stdout.trim() || "(empty)"}; stderr: ${stderr.trim() || "(empty)"}`,
+              ),
+            );
           }, options.timeout);
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
+      stdoutChunks.push(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
+      stderrChunks.push(chunk);
     });
     if (options.input !== undefined) {
       child.stdin.write(options.input);
@@ -62,7 +74,14 @@ export function cli(
     });
     child.once("close", (code) => {
       if (timer !== undefined) clearTimeout(timer);
-      resolve({ code, stdout, stderr, ...parseOutputs(stdout, stderr) });
+      resolve({
+        code,
+        stdout,
+        stdoutBytes: Buffer.concat(stdoutChunks),
+        stderr,
+        stderrBytes: Buffer.concat(stderrChunks),
+        ...parseOutputs(stdout, stderr),
+      });
     });
   });
 }
@@ -86,7 +105,9 @@ export function cliBackground(
     env: { ...env, ...options.env },
   });
   let stdout = "";
+  const stdoutChunks: Buffer[] = [];
   let stderr = "";
+  const stderrChunks: Buffer[] = [];
   const progress: unknown[] = [];
   const stdoutWaiters: { resolve(line: string): void; reject(error: Error): void }[] = [];
   let firstLineSeen: string | undefined;
@@ -94,6 +115,7 @@ export function cliBackground(
 
   child.stdout.on("data", (chunk: Buffer) => {
     stdout += chunk.toString("utf8");
+    stdoutChunks.push(chunk);
     if (firstLineSeen === undefined && stdout.includes("\n")) {
       firstLineSeen = stdout.slice(0, stdout.indexOf("\n"));
       for (const waiter of stdoutWaiters.splice(0)) waiter.resolve(firstLineSeen);
@@ -101,6 +123,7 @@ export function cliBackground(
   });
   child.stderr.on("data", (chunk: Buffer) => {
     stderr += chunk.toString("utf8");
+    stderrChunks.push(chunk);
     for (const line of chunk.toString("utf8").split("\n")) {
       if (line.trim() === "") continue;
       try {
@@ -126,10 +149,21 @@ export function cliBackground(
         `simlock ${args.join(" ")} exited with code ${code}, signal ${signal} before printing a stdout line; stderr: ${stderr.trim() || "(empty)"}`,
       );
       for (const waiter of stdoutWaiters.splice(0)) waiter.reject(exitedWithoutLine);
-      resolve({ code, stdout, stderr, ...parseOutputs(stdout, stderr) });
+      resolve({
+        code,
+        stdout,
+        stdoutBytes: Buffer.concat(stdoutChunks),
+        stderr,
+        stderrBytes: Buffer.concat(stderrChunks),
+        ...parseOutputs(stdout, stderr),
+      });
     });
   });
   const exit = (): Promise<CliResult> => exited;
+  const timedOut = (timeout: number, awaited: string): Error =>
+    new Error(
+      `simlock ${args.join(" ")} timed out after ${timeout}ms waiting for ${awaited}; stdout: ${stdout.trim() || "(empty)"}; stderr: ${stderr.trim() || "(empty)"}`,
+    );
 
   return {
     pid: child.pid,
@@ -140,7 +174,7 @@ export function cliBackground(
       if (exitedWithoutLine !== undefined) throw exitedWithoutLine;
       return new Promise<string>((resolve, reject) => {
         const timer = setTimeout(() => {
-          reject(new Error(`Timed out after ${timeout}ms waiting for first stdout line`));
+          reject(timedOut(timeout, "first stdout line"));
         }, timeout);
         stdoutWaiters.push({
           resolve(line) {
@@ -159,10 +193,7 @@ export function cliBackground(
       return Promise.race([
         exit(),
         new Promise<CliResult>((_resolve, reject) => {
-          setTimeout(
-            () => reject(new Error(`Timed out after ${timeout}ms waiting for exit`)),
-            timeout,
-          );
+          setTimeout(() => reject(timedOut(timeout, "exit")), timeout);
         }),
       ]);
     },

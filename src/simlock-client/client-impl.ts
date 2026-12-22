@@ -4,11 +4,10 @@ import {
   type AnySimlockError,
   describeSchemaIssues,
   isSimlockError,
-  type OperationName,
-  OPERATIONS,
-  type Role,
   SimlockError,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
+import { type Role } from "../contract/index.js";
+import { type OperationName, OPERATIONS } from "../contract/operations/index.js";
 import type { LinkChannel, LinkConnection } from "../link/index.js";
 import type { CallHooks, LeaseScopedPush, SimlockWire } from "./wire.js";
 import type {
@@ -37,14 +36,18 @@ import type {
   ComponentRemoveInput,
   ComponentRemoveOutput,
   ConfigGetInput,
+  DaemonRestartOutput,
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
   DeviceAddInput,
   DeviceAddOutput,
+  DeviceAttachedOutput,
   DeviceRecoveredPush,
   DeviceRemoveInput,
   DeviceRemoveOutput,
+  DeviceTagInput,
+  DeviceTagOutput,
   DeviceUnhealthyPush,
   DoctorReport,
   DoctorRunInput,
@@ -72,6 +75,8 @@ import type {
   LeaseReleaseOutput,
   LeaseReleaseRunInput,
   LeaseReleaseRunOutput,
+  LeaseHandoverInput,
+  LeaseHandoverOutput,
   LeaseRenewInput,
   LeaseRequestInput,
   ListGetInput,
@@ -83,6 +88,9 @@ import type {
   RotateInput,
   RotateOutput,
   SimlockConfig,
+  SimlockSettings,
+  SettingsSetInput,
+  SettingsSetOutput,
   StatusGetOutput,
   TokenCreateInput,
   TokenCreateOutput,
@@ -111,9 +119,10 @@ export function createSimlockClient(
   role: Role,
   principal: string,
   daemonVersion: string,
+  protocolVersion: number,
   link?: LinkConnection,
 ): SimlockClient & { asAdmin(): SimlockAdminClient } {
-  return new SimlockClientImpl(wire, role, principal, daemonVersion, link);
+  return new SimlockClientImpl(wire, role, principal, daemonVersion, protocolVersion, link);
 }
 
 class SimlockClientImpl {
@@ -130,6 +139,7 @@ class SimlockClientImpl {
     readonly role: Role,
     readonly principal: string,
     readonly daemonVersion: string,
+    readonly protocolVersion: number,
     link?: LinkConnection,
   ) {
     this.#wire = wire;
@@ -189,6 +199,10 @@ class SimlockClientImpl {
     return this.#call("lease.release-run", this.#parseInput("lease.release-run", input));
   }
 
+  handoverLease(input: LeaseHandoverInput): Promise<LeaseHandoverOutput> {
+    return this.#call("lease.handover", input);
+  }
+
   renewLease(input: LeaseRenewInput): Promise<LeaseRecord> {
     return this.#call("lease.renew", input);
   }
@@ -212,9 +226,28 @@ class SimlockClientImpl {
     return this.#call("driver.passthrough", input);
   }
 
-  async exec(input: ExecInput, options: ExecOptions = {}): Promise<ExecOutput> {
+  exec(
+    input: ExecInput & { readonly output: "bytes" },
+    options?: ExecOptions<Uint8Array>,
+  ): Promise<ExecOutput>;
+  exec(input: ExecInput & { readonly output?: "text" }, options?: ExecOptions): Promise<ExecOutput>;
+  exec(input: ExecInput, options?: ExecOptions<string | Uint8Array>): Promise<ExecOutput>;
+  async exec(
+    input: ExecInput,
+    options: ExecOptions<string | Uint8Array> = {},
+  ): Promise<ExecOutput> {
+    const onChunk = options.onOutput;
     const payload = await this.#callRaw("device.exec", this.#parseInput("device.exec", input), {
-      onOutput: options.onOutput,
+      // why: a bytes call is handed bytes even by a peer that sent text (a gateway's older relay path): the text's UTF-8 bytes.
+      onOutput:
+        onChunk === undefined
+          ? undefined
+          : (chunk) =>
+              onChunk(
+                input.output === "bytes" && typeof chunk.chunk === "string"
+                  ? { chunk: new TextEncoder().encode(chunk.chunk), stream: chunk.stream }
+                  : chunk,
+              ),
       onStarted: options.onStarted,
     });
     return this.#parseOutput("device.exec", payload);
@@ -294,8 +327,20 @@ class SimlockClientImpl {
     return this.#call("config.get", input);
   }
 
+  getSettings(): Promise<SimlockSettings> {
+    return this.#call("settings.get", {});
+  }
+
+  setSettings(input: SettingsSetInput): Promise<SettingsSetOutput> {
+    return this.#call("settings.set", input);
+  }
+
   stopDaemon(): Promise<DaemonStopOutput> {
     return this.#call("daemon.stop", {});
+  }
+
+  restartDaemon(): Promise<DaemonRestartOutput> {
+    return this.#call("daemon.restart", {});
   }
 
   updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {
@@ -419,8 +464,16 @@ class SimlockClientImpl {
     return this.#call("device.add", input);
   }
 
+  listAttachedPhones(): Promise<DeviceAttachedOutput> {
+    return this.#call("device.attached", {});
+  }
+
   removeDevice(input: DeviceRemoveInput): Promise<DeviceRemoveOutput> {
     return this.#call("device.remove", input);
+  }
+
+  tagDevice(input: DeviceTagInput): Promise<DeviceTagOutput> {
+    return this.#call("device.tag", input);
   }
 
   #requestLeaseWithAbort(

@@ -6,7 +6,7 @@
  * pane that asked for it. That is also why nothing here polls or holds a stream open across a
  * navigation; the one retry is a started stream the server ended with no reason (see `capture`).
  */
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../data/api";
 import { readStream, type StreamMeta, type StreamStats } from "../data/stream";
@@ -56,6 +56,13 @@ export interface Screen {
   readonly conflict: string | undefined;
 }
 
+// why: a caller whose picture comes and goes (a hidden tab, a lost connection) keeps the reason a
+// stream ended above the picture, so the next one still has it.
+export interface KeptReason {
+  readonly reason: string | undefined;
+  readonly set: (reason: string | undefined) => void;
+}
+
 export type DeviceScreenView =
   | { readonly kind: "picture"; readonly screen: Screen }
   | { readonly kind: "sentence"; readonly text: string };
@@ -68,9 +75,16 @@ export function useDeviceScreen(
   state: string,
   offer: StreamOffer,
   acquire?: AcquireCapture,
+  kept?: KeptReason,
 ): DeviceScreenView {
-  const screen = useScreen(workerId, deviceId, streamsDevice(state, offer), acquire);
-  const shown = deviceScreen({ conflict: screen.conflict, offer, state, queued: screen.queued });
+  const screen = useScreen(workerId, deviceId, streamsDevice(state, offer), acquire, kept);
+  const shown = deviceScreen({
+    conflict: screen.conflict,
+    ended: screen.note,
+    offer,
+    queued: screen.queued,
+    state,
+  });
   return shown.kind === "picture" ? { kind: "picture", screen } : shown;
 }
 
@@ -79,6 +93,7 @@ function useScreen(
   deviceId: string,
   enabled: boolean,
   acquire?: AcquireCapture,
+  kept?: KeptReason,
 ): Screen & { readonly queued: boolean } {
   const api = useApi();
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -94,7 +109,14 @@ function useScreen(
   const [queued, setQueued] = useState(acquire !== undefined);
   const [meta, setMeta] = useState<StreamMeta | undefined>(undefined);
   const [stats, setStats] = useState<StreamStats>(EMPTY);
-  const [note, setNote] = useState<string | undefined>(undefined);
+  const [own, setOwn] = useState<string | undefined>(undefined);
+  const keep = useRef(kept?.set);
+  keep.current = kept?.set;
+  const setNote = useCallback((reason: string | undefined) => {
+    setOwn(reason);
+    keep.current?.(reason);
+  }, []);
+  const note = kept === undefined ? own : kept.reason;
   const [conflict, setConflict] = useState<string | undefined>(undefined);
 
   useEffect(() => {
@@ -131,7 +153,7 @@ function useScreen(
       if (admitted !== undefined && !admitted.started) admitted.release?.();
       setPhase("stopped");
     };
-  }, [enabled, api, workerId, deviceId, acquire]);
+  }, [enabled, api, workerId, deviceId, acquire, setNote]);
 
   // why: admission first mounts the canvas; its effect then starts the capture, so even a first
   // frame supplied immediately has somewhere to paint. A slot outlives abort until cleanup settles.
@@ -154,7 +176,7 @@ function useScreen(
       setStats,
     }).finally(() => owner.release?.());
     return () => owner.abort.abort();
-  }, [owner, api, workerId, deviceId]);
+  }, [owner, api, workerId, deviceId, setNote]);
 
   return { canvas, conflict, queued, ...screenView({ meta, note, phase, stats }) };
 }

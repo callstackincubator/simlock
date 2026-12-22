@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { StatusGetOutput } from "../simlock-client/client.js";
 import { runCli } from "./index.js";
 import { EMPTY_STATUS, PACKAGE_VERSION, fakeClient, outputCapture } from "./test-index.js";
@@ -93,6 +93,53 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
 
     expect(output.stdout).toContain("Host: macOS 15.5 arm64; xcode 16.4 (16F6)\n");
   });
+
+  it.each([["status"], ["daemon", "status"]])(
+    "simlock %s prints a worker's tags and optional modules, each with its state and an unavailable one with its reason, and nothing when it has none",
+    async (...command) => {
+      const print = async (capabilities?: StatusGetOutput["capabilities"]) => {
+        const output = outputCapture();
+        const client = () =>
+          fakeClient({
+            getStatus: () =>
+              Promise.resolve({
+                ...EMPTY_STATUS,
+                ...(capabilities === undefined ? {} : { capabilities }),
+              }),
+          });
+        await runCli(
+          command.flat(),
+          output.environmentWith({
+            connectAdmin: async () => client(),
+            connectExistingAdmin: async () => client(),
+          }),
+        );
+        return output.stdout;
+      };
+
+      const none = await print();
+      const listed = await print([
+        { name: "stream", state: "off" },
+        { name: "bank-network", state: "available" },
+        { name: "relay", reason: "no relay\u001b[31m binary", state: "unavailable" },
+      ]);
+
+      expect(none).not.toContain("Capability");
+      expect(
+        listed
+          .split("\n")
+          .filter((line) => line.startsWith("Capability"))
+          .join("\n"),
+      ).toBe(
+        [
+          "Capability stream: off",
+          "Capability bank-network: available",
+          "Capability relay: unavailable (no relay\\u001b[31m binary)",
+        ].join("\n"),
+      );
+      expect(listed.indexOf("Capability stream")).toBeLessThan(listed.indexOf("Queue depth"));
+    },
+  );
 
   describe("the Load line", () => {
     const GIB = 2 ** 30;
@@ -494,6 +541,66 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(output.stdout).toContain("Lease lse_plain: ci-job-42 since 100, last renewed 200\n");
   });
 
+  it("prints when a lease was last used, that it is in use, and when it ends idle, each only when the lease has it, in status, status --json and list --leases", async () => {
+    const output = outputCapture();
+    const lease = {
+      deviceId: "dev_1",
+      grantedAt: 100,
+      idChosenByRequester: false,
+      lastRenewedAt: 200,
+      ownerId: "tok_1",
+      requesterId: "ci-job-42",
+      ttlDeadline: 900_000,
+      ttlMs: 900_000,
+    };
+    const status: StatusGetOutput = {
+      ...EMPTY_STATUS,
+      leases: [
+        { ...lease, id: "lse_used", lastUsedAt: 300, idleDeadline: 1_800_300 },
+        { ...lease, id: "lse_never", idleDeadline: 1_800_100 },
+        { ...lease, id: "lse_busy", lastUsedAt: 300, inUse: true },
+        { ...lease, id: "lse_off" },
+      ],
+    };
+
+    await runCli(
+      ["status"],
+      output.environmentWith({
+        connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+      }),
+    );
+
+    expect(output.stdout).toContain(
+      "Lease lse_used: ci-job-42 since 100, last renewed 200, last used 300, idle end 1800300\n",
+    );
+    expect(output.stdout).toContain(
+      "Lease lse_never: ci-job-42 since 100, last renewed 200, idle end 1800100\n",
+    );
+    expect(output.stdout).toContain(
+      "Lease lse_busy: ci-job-42 since 100, last renewed 200, last used 300, in use\n",
+    );
+    expect(output.stdout).toContain("Lease lse_off: ci-job-42 since 100, last renewed 200\n");
+
+    const asJson = outputCapture();
+    await runCli(
+      ["status", "--json"],
+      asJson.environmentWith({
+        connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+      }),
+    );
+    expect(JSON.parse(asJson.stdout).leases).toEqual(status.leases);
+
+    const listed = outputCapture();
+    await runCli(
+      ["list", "--leases"],
+      listed.environmentWith({
+        connectAdmin: async () =>
+          fakeClient({ list: () => Promise.resolve(status.leases as never) }),
+      }),
+    );
+    expect(JSON.parse(listed.stdout)).toEqual(status.leases);
+  });
+
   it("prints each device's mode and whether it serves a request naming no mode", async () => {
     const output = outputCapture();
     const spec = {
@@ -544,6 +651,54 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(output.stdout).toContain(
       "Device dev_copy: leased, mode full, serves default mode: yes, baseline checkout v2\n",
     );
+  });
+
+  it("ends a device line with its CPU figures beside the marks it has today", async () => {
+    const spec = {
+      physical: false,
+      model: "iPhone 17",
+      osVersion: "26.0",
+      platform: "ios",
+    } as const;
+    const device = {
+      physical: false,
+      id: "dev_1",
+      mode: "full",
+      servesDefaultMode: true,
+      spec,
+      state: "leased",
+    } as const;
+    const cases = [
+      [
+        { cpu: { cores: 1.3, firstMinuteSeconds: 95.2 } },
+        "(CPU 1.3 cores, first minute 95 CPU-seconds)",
+      ],
+      [{ cpu: { cores: 1.3 } }, "(CPU 1.3 cores)"],
+      [{ cpu: { firstMinuteSeconds: 95.2 } }, "(first minute 95 CPU-seconds)"],
+      [{ cpu: { cores: 0.04 } }, "(CPU 0.0 cores)"],
+      [
+        { cpu: { cores: 1.3, firstMinuteSeconds: 95.2 }, foreignStateDetectedAt: 5 },
+        "(foreign state change, CPU 1.3 cores, first minute 95 CPU-seconds)",
+      ],
+      [
+        { workerId: "mac-1", cpu: { cores: 1.3 } },
+        "on mac-1: leased, mode full, serves default mode: yes (CPU 1.3 cores)",
+      ],
+      [{ cpu: { cores: 1.3 }, stalled: true }, "(stalled, CPU 1.3 cores)"],
+      [{}, "serves default mode: yes\n"],
+    ] as const;
+    for (const [extra, expected] of cases) {
+      const output = outputCapture();
+      const status: StatusGetOutput = { ...EMPTY_STATUS, devices: [{ ...device, ...extra }] };
+      await runCli(
+        ["status"],
+        output.environmentWith({
+          connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+        }),
+      );
+      expect(output.stdout, expected).toContain(expected);
+      if (Object.keys(extra).length === 0) expect(output.stdout).not.toContain("CPU");
+    }
   });
 
   it("prints the RAM budget, marked over limit when over, and no RAM line when the daemon reports none", async () => {
@@ -767,6 +922,54 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(lines).toContain("Device dev_stray: ready, physical phone");
   });
 
+  it("status appends ', tags a, b' to a physical device's line in the order held, escaped, and nothing for a phone with none or an emulator", async () => {
+    const physical = (id: string, tags?: string[], stalled?: true) => ({
+      class: "phone",
+      id,
+      physical: true,
+      servesDefaultMode: false,
+      spec: { model: "Pixel 8", osVersion: "15", physical: true, platform: "android" },
+      state: "ready",
+      ...(tags === undefined ? {} : { tags }),
+      ...(stalled === undefined ? {} : { stalled }),
+    });
+    const emulator = {
+      id: "dev_emu",
+      mode: "slim",
+      physical: false,
+      servesDefaultMode: true,
+      spec: { model: "Pixel 8", osVersion: "35", physical: false, platform: "android" },
+      state: "ready",
+    };
+    const status = {
+      ...EMPTY_STATUS,
+      devices: [
+        physical("dev_two", ["public-net", "eu-west"]),
+        physical("dev_none"),
+        physical("dev_ctl", ["a\u001b[31mb"]),
+        physical("dev_empty", []),
+        physical("dev_stalled", ["public-net"], true),
+        emulator,
+      ],
+    } as unknown as StatusGetOutput;
+    const output = outputCapture();
+
+    await runCli(
+      ["status"],
+      output.environmentWith({
+        connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+      }),
+    );
+
+    const lines = output.stdout.split("\n");
+    expect(lines).toContain("Device dev_two: ready, physical phone, tags public-net, eu-west");
+    expect(lines).toContain("Device dev_none: ready, physical phone");
+    expect(lines).toContain("Device dev_empty: ready, physical phone");
+    expect(lines).toContain("Device dev_stalled: ready, physical phone, tags public-net (stalled)");
+    expect(lines).toContain("Device dev_emu: ready, mode slim, serves default mode: yes");
+    expect(output.stdout).not.toContain("\u001b");
+  });
+
   it("simlock status marks a stalled device", async () => {
     const device = (id: string, extra: object) => ({
       physical: false,
@@ -798,5 +1001,125 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(output.stdout).toContain(
       "Device dev_fresh: provisioning, mode full, serves default mode: yes (mid-transition 2000ms)\n",
     );
+  });
+});
+
+describe("CLI: status lists each waiting request, its place and why it waits, as queue-and-capacity.mdx says (#2523)", () => {
+  const RUNNING = EMPTY_STATUS.daemon;
+  const onWorker: StatusGetOutput = {
+    ...EMPTY_STATUS,
+    queueDepth: 2,
+    waiting: [
+      {
+        createdAt: 8_000,
+        id: "req_ios",
+        queuePosition: 1,
+        reason: "memory-pressure",
+        requesterId: "local-agent",
+        spec: { model: "iPhone 16", osVersion: "18.4", platform: "ios" },
+        stage: "queued",
+      },
+      {
+        createdAt: 45_000,
+        id: "req_android",
+        queuePosition: 2,
+        reason: "platform-running-limit",
+        requesterId: "agent-b",
+        spec: { model: "Pixel 8", platform: "android" },
+        stage: "queued",
+      },
+    ],
+  };
+  const onGateway: StatusGetOutput = {
+    ...EMPTY_STATUS,
+    daemon: { ...RUNNING, mode: "gateway" },
+    queueDepth: 1,
+    waiting: [
+      {
+        createdAt: 43_000,
+        id: "req_fleet",
+        queuePosition: 1,
+        requesterId: "ci",
+        spec: { model: "iPhone 16", platform: "ios" },
+        stage: "queued",
+        workers: [
+          { capacityReason: "memory-pressure", reason: "full", workerId: "wrk_a" },
+          { reason: "drained", workerId: "wrk_b" },
+        ],
+      },
+    ],
+    workers: [
+      {
+        catalog: [],
+        connection: "connected",
+        devices: [],
+        drained: false,
+        id: "wrk_a",
+        label: "mac-mini-1",
+        lastSeenAt: 1,
+        leases: [],
+      },
+    ],
+  };
+
+  async function printed(argv: readonly string[], status: StatusGetOutput): Promise<string> {
+    const output = outputCapture();
+    const client = async () => fakeClient({ getStatus: () => Promise.resolve(status) });
+    await expect(
+      runCli(
+        [...argv],
+        output.environmentWith({
+          clock: new FakeClock(50_000),
+          connectAdmin: client,
+          connectExistingAdmin: client,
+          daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
+        }),
+      ),
+    ).resolves.toBe(0);
+    return output.stdout;
+  }
+
+  it.each([
+    {
+      command: "status on a worker",
+      argv: ["status"],
+      status: onWorker,
+      tail:
+        "Queue depth: 2\n" +
+        "Request req_ios: local-agent, ios iPhone 16 18.4, queued at 1, waiting 42s — full: host memory pressure\n" +
+        "Request req_android: agent-b, android Pixel 8, queued at 2, waiting 5s — full: running limit for Android\n",
+    },
+    {
+      command: "daemon status on a worker",
+      argv: ["daemon", "status"],
+      status: onWorker,
+      tail:
+        "Queue depth: 2\n" +
+        "Request req_ios: local-agent, ios iPhone 16 18.4, queued at 1, waiting 42s — full: host memory pressure\n" +
+        "Request req_android: agent-b, android Pixel 8, queued at 2, waiting 5s — full: running limit for Android\n",
+    },
+    {
+      command: "status on a gateway",
+      argv: ["status"],
+      status: onGateway,
+      tail:
+        "Queue depth: 1\n" +
+        "Request req_fleet: ci, ios iPhone 16, queued at 1, waiting 7s\n" +
+        "  mac-mini-1: full: host memory pressure\n" +
+        "  wrk_b: drained\n",
+    },
+  ])(
+    "simlock $command ends with one line per waiting request after Queue depth",
+    async ({ argv, status, tail }) => {
+      const stdout = await printed(argv, status);
+
+      expect(stdout.slice(stdout.indexOf("Queue depth: "))).toBe(tail);
+    },
+  );
+
+  it("simlock status prints no request line when nothing waits", async () => {
+    const stdout = await printed(["status"], { ...EMPTY_STATUS, waiting: [] });
+
+    expect(stdout.slice(stdout.indexOf("Queue depth: "))).toBe("Queue depth: 0\n");
   });
 });

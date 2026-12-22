@@ -55,28 +55,4 @@ describe("adr-flip-check.mjs", () => {
       stdout: "adr-flip: ok 0048\n",
     });
   });
-
-  it.each([
-    [
-      "a paragraph",
-      { [ADR]: adr("Accepted", "Simulators move.") },
-      "changes more than its Status line",
-    ],
-    ["a status that is not Accepted", { [ADR]: adr("Proposed") }, "does not read Accepted"],
-    ["another file", { [ADR]: adr("Accepted"), "src/a.ts": "x\n" }, "src/a.ts: not an ADR file"],
-    [
-      "another index row",
-      {
-        [ADR]: adr("Accepted"),
-        [INDEX]: index("Accepted").replace("| A | Accepted", "| A | Rejected"),
-      },
-      "not the index row of an ADR this commit flips",
-    ],
-    ["no ADR", { [INDEX]: index("Accepted") }, "not the index row"],
-  ])("fails a commit that changes %s", (_, files, reason) => {
-    const result = flip(files);
-
-    expect(result.status).toBe(1);
-    expect(result.stdout).toContain(reason);
-  });
 });

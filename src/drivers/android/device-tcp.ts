@@ -3,20 +3,19 @@ import {
   DeviceTcpError,
   type DeviceReverse,
   type DeviceTcp,
-  type PhysicalDriverDevice,
   type SweptDevice,
   unsupportedEmulatorPortMessage,
-  type VirtualDriverDevice,
-} from "../../core/index.js";
+} from "../../driver-api/io/tcp/index.js";
+import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../driver-api/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
 import type {
-  Clock,
-  ProcessResult,
   TcpListener,
   TcpListenerFactory,
   TcpStream,
   TcpStreamConnector,
-} from "../../ports/index.js";
-import { errorMessage } from "../../shared/index.js";
+} from "../../ports/tcp/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: the worker keeps these loopback ports for tunnels, so a rule into them is Simlock's own and a sweep may remove it.
 const TUNNEL_PORT_FIRST = 47_000;
@@ -196,6 +195,21 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
     mine.add(entry);
     held.set(deviceId, mine);
   };
+  // why: a leased emulator or a phone whose rules the sweep could not list; its rules may be live, so `reverse` lists them again before it picks a port (#2360).
+  const unlisted = new Map<string, VirtualDriverDevice | PhysicalDriverDevice>();
+  // why: an emulator's release while its listing is in flight must outlast the listing: the device is gone, so what the listing read is not held and a failed one is not remembered.
+  const releases = new Map<string, number>();
+  const holdRules = async (device: VirtualDriverDevice | PhysicalDriverDevice): Promise<void> => {
+    const before = releases.get(device.deviceId) ?? 0;
+    const rules = await tunnelRules(options.runAdb, options.warn, device);
+    if ((releases.get(device.deviceId) ?? 0) !== before) return;
+    if (rules === undefined) unlisted.set(device.deviceId, device);
+    else unlisted.delete(device.deviceId);
+    for (const { port } of rules ?? []) keep(device.deviceId, { port });
+  };
+  const listAgain = async (): Promise<void> => {
+    await Promise.all([...unlisted.values()].map(holdRules));
+  };
   const heldPorts = (): Set<number> =>
     new Set([...held.values()].flatMap((mine) => [...mine].map((entry) => entry.port)));
   return {
@@ -261,6 +275,10 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
       }
     },
     async release(device): Promise<void> {
+      if (!device.physical) {
+        unlisted.delete(device.deviceId);
+        releases.set(device.deviceId, (releases.get(device.deviceId) ?? 0) + 1);
+      }
       const mine = held.get(device.deviceId);
       if (mine === undefined) return;
       // why: Simlock removes no rule it did not set on a phone, so a port a rule there still points to stays reserved; a phone whose rules cannot be read keeps all its ports.
@@ -275,29 +293,22 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
       await Promise.all(
         devices.map(async ({ device, leased }) => {
           // why: a phone is a person's device whose other rules Simlock cannot tell from its own, so the sweep only reads its rules and keeps the ports they point to from the next `reverse`.
-          if (device.physical) {
-            for (const { port } of (await tunnelRules(options.runAdb, options.warn, device)) ??
-              []) {
-              keep(device.deviceId, { port });
-            }
-            return;
-          }
+          if (device.physical) return await holdRules(device);
           if (!(await options.isOwn(device))) return;
-          const rules = (await tunnelRules(options.runAdb, options.warn, device)) ?? [];
-          for (const { deviceSide, port } of rules) {
-            if (leased) keep(device.deviceId, { port });
-            else {
-              await attempt(options.runAdb, options.warn, device, [
-                "reverse",
-                "--remove",
-                deviceSide,
-              ]);
-            }
+          if (leased) return await holdRules(device);
+          for (const { deviceSide } of (await tunnelRules(options.runAdb, options.warn, device)) ??
+            []) {
+            await attempt(options.runAdb, options.warn, device, [
+              "reverse",
+              "--remove",
+              deviceSide,
+            ]);
           }
         }),
       );
     },
     async reverse(device, devicePort): Promise<DeviceReverse> {
+      await listAgain();
       const listener = await listenInRange(options.listeners, heldPorts());
       const refuse = async (error: DeviceTcpError): Promise<never> => {
         await listener.close();

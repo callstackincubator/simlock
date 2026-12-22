@@ -7,7 +7,11 @@
 // about (`-` for a draft with no number yet). Then `spec-lint: <b> blocking, <k> notes`; exit 1
 // when anything blocks, 2 on a usage error.
 //
-// A task (task template, delivery rule 7, toolchain "Slow lane"):
+// ## Journey selects the worked-example format (spec-session/journey.md). Check outcomes,
+// parent, dependency bullets and graph, hardware and command restrictions. Require the
+// example before subheadings.
+// The task Journey itself says "bumps the protocol by one" for ordering against either format.
+// A full-design task (legacy task template, delivery rule 7, toolchain "Slow lane"):
 //   - `Part of #N.` first, equal to the GitHub parent; then `## Scope`, `## Technical spec` with
 //     `### Rows`, `### Facts`, `### Modules touched`, `### Rules in play`, (`### Retired words`),
 //     `### Tests`, then `## Done when`, `## Out of scope`, `## Depends on`, in that order; the
@@ -15,7 +19,9 @@
 //   - no template leftovers: `#NNN`, a row of `...` cells, a `- ...` bullet, a template comment;
 //   - the Technical spec holds `Commit <sha>.`; Facts has unique F numbers (a note when out of
 //     order) and a Source in every row that is not docs, memory, "to re-check" or empty (docs
-//     alone is a note when the Fact names code); every `path:line[-line]` in Facts, Modules
+//     alone is a note when the Fact names code), nor names a path under `/tmp/`,
+//     `/private/tmp/`, `/var/folders/` or `~/`, which nobody else can open; every
+//     `path:line[-line]` in Facts, Modules
 //     touched and Rules in play (a backticked `:line` takes the path before it) is a file at
 //     that commit with that many lines. A path may be a unique suffix (`state/inbox.ts`).
 //     `node_modules/...` and `v<version>:<path>` are another tool's source and are skipped; any
@@ -29,7 +35,7 @@
 //     Behaviours rows (`B3: ...`), each once and no other;
 //   - a Done when line about the slow lane, a real device or "on a Mac with" names an
 //     `e2e/slow-*.test.ts` that exists, or that Modules touched adds.
-// A feature (feature template, spec-session): `Request: #N` or `Request: none`, then its
+// A full-design feature (legacy feature template, spec-session): `Request: #N` or `Request: none`, then its
 // sections in template order and the footer, no leftovers; How it works holds a mermaid block;
 // Words used is not empty; Open questions is empty or `none` once `feature:planned` (or
 // closed). Its design tables, Behaviours (B), Stored state (S), Interfaces (I) and Existing code
@@ -42,11 +48,29 @@
 // row's Used by reaches the row's task through Depends on; over the open sub-issues, each
 // Depends on number exists, a closed one is a note, an open issue of another feature is a
 // `depends-outside` note, a cycle blocks, and `chain <k> of <t> tasks` is printed.
-//
-// A task with `## In short` or a feature with `## Shared values` was written before the design
-// tables: it is checked as it was then (In short with a mermaid block, Contract and event
-// changes, Other code on the same state, Failure modes as a `Call | Outcome | What happens |
-// Limit, counted from` table, Tests bullets counted against the parent's Behaviours rows).
+// The evidence a feature body shows (spec-lint-evidence.mjs):
+//   - every Behaviours row's Seam cell holds `reached: <n>/<n>`, both numbers the same, and its
+//     Cases cell a `today: <result>`;
+//   - every Completion conditions line names a design row id (`B3`, `S1`, `I2`, `X4`) that is a
+//     row;
+//   - every search of Existing code, on the `Searches:` line (several split by `;`) or in a
+//     bullet under it, is `<pattern> → <n> hits: <k> rows, <m> unaffected` with k + m = n, or
+//     `<pattern> → 0 hits`;
+//   - a Stored state table has the columns `Written by the old version, or under the old
+//     default` and `Absent or pruned`, with no empty cell (`—` says nothing applies);
+//   - when the Interfaces header has a `Shown on` column, every row's cell is `—`, or names a
+//     Behaviours row (`B7`) or holds `not shown:`, and every `B<n>` it names is a Behaviours row;
+//   - a Behaviours, Interfaces or Existing code row cites no path under `/tmp/`,
+//     `/private/tmp/`, `/var/folders/` or `~/` as evidence: inside a `ran:` clause, or right
+//     after "see", "log" or "exit <n>," (or "from", for all but `~/`); a path the row says the
+//     product uses is not evidence, and outside a `ran:` clause neither is one under `~/.simlock`;
+//   - a note: a Behaviours or Interfaces row that names `simctl`, `adb`, `avdmanager`,
+//     `sdkmanager`, `docker`, `colima`, `devicectl`, `xcrun`, or `emulator` in a code span, and
+//     holds no `ran:`.
+// These run only on a body whose Behaviours header has the `Seam (reached: n/n)` cell or whose
+// Stored state header has one of the two columns; a body from the older template gets one note
+// instead, and one whose Interfaces header lacks `Shown on` one note for that column. A task is
+// never checked for them.
 //
 // A refactor (refactor template, delivery rule 18): `## Why`, `## Target shape`, `## Out of
 // bounds`, `## Done when`, in that order, each with text; no leftovers; the footer. Nothing else
@@ -65,29 +89,31 @@ import { join } from "node:path";
 import {
   bullets,
   cells,
+  dependsLines,
   dependsOn,
+  designRows,
   graph,
   IS_FOOTER,
   issues,
+  openTasks,
   printFinding,
   prose,
   readWorld,
   section,
   splitBody,
-  stripComments,
   tables,
+  taskNumbers,
 } from "./spec-body.mjs";
+import { evidenceFindings, PRIVATE_FIX, privateEvidence } from "./spec-lint-evidence.mjs";
 import {
+  BECAUSE,
+  BUMP,
   CANNOT_SPLIT,
   CODE_PATH,
   DESIGN,
   DOC_PATH,
-  FAILURE_HEADER,
   FEATURE_H2,
   HARDWARE,
-  OLD_FEATURE_H2,
-  OLD_TASK_H2,
-  OLD_TASK_H3,
   OPTIONAL,
   REFACTOR_H2,
   ROOT,
@@ -98,15 +124,16 @@ import {
 } from "./spec-lint-patterns.mjs";
 import {
   bare,
+  commandFault,
   isNone,
   lacksMermaid,
   namedPaths,
-  overlap,
+  overlaps,
   pathRefs,
   squash,
-  taskNumbers,
   text,
-  words,
+  toolchainCommands,
+  touched,
 } from "./spec-lint-text.mjs";
 
 const trees = new Map();
@@ -207,7 +234,13 @@ function checkOrder(found, expected, where, prefix) {
 
 function templateComments() {
   const out = [];
-  for (const name of ["task.md", "feature.md", "refactor.md"]) {
+  for (const name of [
+    "task.md",
+    "feature.md",
+    "legacy-task.md",
+    "legacy-feature.md",
+    "refactor.md",
+  ]) {
     const raw = readFileSync(join(ROOT, "docs", "internal", "templates", name), "utf8");
     for (const m of raw.matchAll(/<!--([\s\S]*?)-->/g)) out.push(squash(m[1]).slice(0, 40));
   }
@@ -254,36 +287,33 @@ function lintRefactor() {
   }
 }
 
-function oldTask(p) {
-  return section(p, "In short", 2) !== undefined;
-}
-
 function lintTask() {
-  const old = oldTask(parsed);
-  const tech = h3Within("Technical spec");
+  if (section(parsed, "Journey", 2)) {
+    checkJourney(["Scope", "Journey", "Depends on", "Done when"], "Done when");
+    checkPartOf();
+    checkJourneyDependencies();
+    checkCommands();
+    checkHardware(null);
+    return;
+  }
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
-    old ? OLD_TASK_H2 : TASK_H2,
+    TASK_H2,
     "body",
     "##",
   );
-  checkOrder(tech, old ? OLD_TASK_H3 : TASK_H3, "Technical spec", "###");
+  checkOrder(h3Within("Technical spec"), TASK_H3, "Technical spec", "###");
   checkPartOf();
-  if (lacksMermaid(section(parsed, "In short", 2))) {
-    add("B", "In short", "no ```mermaid block; add the small diagram the template asks for");
-  }
   const sha = checkCommit("Technical spec", "Facts");
   checkFacts();
   for (const name of ["Facts", "Modules touched", "Rules in play"]) {
     checkPaths(section(parsed, name, 3), name, sha);
   }
   checkSearches(section(parsed, "Modules touched", 3), "Modules touched");
-  checkSearches(section(parsed, "Other code on the same state", 3), "Other code on the same state");
   checkModuleCount();
-  checkContract();
-  checkFailureModes();
   checkTests(sha);
   checkHardware(sha);
+  checkCommands();
   checkOwnBehaviours();
 }
 
@@ -333,6 +363,8 @@ function checkSource(id, fact, source) {
     add("B", "Facts", `${id} has no Source; cite the line or command it was read from`);
   } else if (/^(docs?|memory|to re-?check|tbd|todo)\.?$/i.test(source)) {
     add("B", "Facts", `${id}'s Source is "${source}", which is no source; cite the line read`);
+  } else if (privateEvidence(source, true) !== null) {
+    add("B", "Facts", `${id} cites \`${privateEvidence(source, true)}\`: ${PRIVATE_FIX}`);
   } else if (DOC_PATH.test(source) && !CODE_PATH.test(source) && /`/.test(fact)) {
     add("N", "Facts", `${id} names code but cites only docs; cite the code line`);
   }
@@ -429,45 +461,6 @@ function eventNames() {
   return new Set([...map.matchAll(/^ {2}"([a-z-]+\.[a-z-]+)":/gm)].map((m) => m[1]));
 }
 
-function checkContract() {
-  const s = section(parsed, "Contract and event changes", 3);
-  if (s === undefined) return;
-  const t = text(s);
-  if (/\bprotocol (version )?\d+|PROTOCOL_VERSION(_RANGE)?\b[^\n]*\d/i.test(t)) {
-    add(
-      "B",
-      "Contract and event changes",
-      "names a protocol version; say `this PR bumps the protocol by one`",
-    );
-  }
-  if (/^(none|no contract|no shape)\b/i.test(t)) return;
-  if (!/bumps the protocol by one/i.test(t)) {
-    add(
-      "B",
-      "Contract and event changes",
-      "a shape change without `this PR bumps the protocol by one`; add it, or start with `None`",
-    );
-  }
-  const events = eventNames();
-  const named = [...t.matchAll(/`([a-z-]+\.[a-z-]+)`/g)].some((m) => events.has(m[1]));
-  if (named && !/EVENTS\.md/.test(t)) {
-    add("B", "Contract and event changes", "names an event but not its `EVENTS.md` entry; add it");
-  }
-}
-
-function checkFailureModes() {
-  const s = section(parsed, "Failure modes", 3);
-  if (s === undefined) return;
-  const ok = tables(s.lines).some((t) => FAILURE_HEADER.every((h, i) => t.header[i] === h));
-  if (!ok && !/^none\b/i.test(text(s))) {
-    add(
-      "B",
-      "Failure modes",
-      `no \`${FAILURE_HEADER.join(" | ")}\` table and not \`none\`; add the table`,
-    );
-  }
-}
-
 function existsAt(sha, path) {
   return resolvePath(sha ?? "HEAD", path).length > 0;
 }
@@ -524,6 +517,26 @@ function checkHardware(sha) {
   }
 }
 
+function checkCommands() {
+  const done = section(parsed, "Done when", 2);
+  if (done === undefined) return;
+  const known = toolchainCommands(
+    readFileSync(join(ROOT, "docs", "internal", "agent-rules", "toolchain.md"), "utf8"),
+    readFileSync(join(ROOT, ".agents", "skills", "write-tests", "SKILL.md"), "utf8"),
+  );
+  const named = text(done).matchAll(/`(pnpm [^`]+)`/g);
+  for (const command of [...named].flatMap((m) => m[1].split("&&")).map((c) => c.trim())) {
+    const fault = commandFault(command, known);
+    if (fault !== null) {
+      add(
+        "B",
+        "Done when",
+        `\`${command}\` ${fault}; name a command from the write-tests skill's "Tests agents run"`,
+      );
+    }
+  }
+}
+
 function checkOwnBehaviours() {
   if (number === null) return;
   const parentBody =
@@ -538,30 +551,6 @@ function checkOwnBehaviours() {
   const rows = behaviourRows(parent);
   if (rows === null) return;
   checkTaskRows({ number, body }, rows);
-}
-
-function designRows(p) {
-  const out = [];
-  for (const [name, prefix] of DESIGN) {
-    const s = section(p, name, 2);
-    for (const table of s === undefined ? [] : tables(s.lines)) {
-      if (table.header[0] !== "Id") continue;
-      const at = (start) => table.header.findIndex((h) => h.startsWith(start));
-      for (const row of table.rows) {
-        out.push({
-          id: row[0],
-          name,
-          prefix,
-          taskCell: row[at("Task")] ?? "",
-          tasks: taskNumbers(row[at("Task")]),
-          users: taskNumbers(row[at("Used by")]),
-          usedCell: row[at("Used by")] ?? "",
-          step: row[at("Schema step")] ?? null,
-        });
-      }
-    }
-  }
-  return out;
 }
 
 function checkRows(design) {
@@ -579,19 +568,62 @@ function checkRows(design) {
   }
 }
 
+function withoutFooter(s) {
+  return text(s)
+    .split("\n")
+    .filter((line) => !IS_FOOTER.test(line.trim()))
+    .join("\n")
+    .trim();
+}
+
+// why: delivery schedules only parsed edges. Prose like "after #12" would start both tasks.
+function checkJourneyDependencies() {
+  const value = withoutFooter(section(parsed, "Depends on", 2));
+  if (!value || /^none\.?$/i.test(value)) return;
+  const edges = dependsLines(body);
+  const lines = value.split("\n").filter((line) => /^\S/.test(line));
+  if (!edges.length || edges.length !== lines.length || edges.some((e) => !BECAUSE.test(e.line)))
+    add("B", "Depends on", "give one `- #<n> because: <reason>` per predecessor or `none`");
+}
+
+// why: a worked example replaces the design tables, but still needs runnable evidence and dependencies.
+function checkJourney(names, outcome) {
+  for (const name of names) {
+    const parts = parsed.sections.filter((s) => s.level === 2 && s.title === name);
+    const value = withoutFooter(parts[0]);
+    const content = name === "Journey" ? value.split(/^### /m, 1)[0].trim() : value;
+    if (parts.length !== 1 || !content) add("B", name, `give one nonempty ## ${name}`);
+  }
+  const lines = section(parsed, outcome, 2)?.lines ?? [];
+  if (!bullets(lines).length) add("B", outcome, "give a bullet with an observable result");
+}
+
 function lintFeature() {
   const first = parsed.preamble.map((l) => l.trim()).find((l) => l !== "") ?? "";
   if (!/^Request: (#\d+|none)\b/.test(first)) {
     add("B", "body", "the first line is not `Request: #<n>` or `Request: none`");
   }
-  const old = section(parsed, "Shared values", 2) !== undefined;
+  if (section(parsed, "Journey", 2)) {
+    checkJourney(
+      ["Journey", "Out of scope", "Completion conditions", "Decisions", "Open questions"],
+      "Completion conditions",
+    );
+    checkOpenQuestions();
+    if (self) {
+      const tasks = [...issues(self.subIssues, world).values()];
+      checkGraph(tasks);
+      checkProtocolPairs(tasks);
+    }
+    return;
+  }
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
-    old ? OLD_FEATURE_H2 : FEATURE_H2,
+    FEATURE_H2,
     "body",
     "##",
   );
-  if (!old) checkDesign();
+  checkDesign();
+  for (const f of evidenceFindings(parsed)) add(f.level, f.section, f.text);
   if (lacksMermaid(section(parsed, "How it works for the user", 2))) {
     add("B", "How it works for the user", "no ```mermaid block; add the user's flow");
   }
@@ -603,8 +635,10 @@ function lintFeature() {
   if (self === null) return;
   const subs = [...issues(self.subIssues, world).values()];
   checkBehaviours(subs);
-  if (!old) checkHandOffs(subs);
-  checkGraph(subs);
+  checkHandOffs(subs);
+  const known = checkGraph(subs);
+  checkEdgeReasons(subs, known);
+  checkProtocolPairs(subs);
 }
 
 function checkIds(s, name, prefix) {
@@ -707,12 +741,6 @@ function checkDesign() {
 function checkHandOffs(subs) {
   if (subs.length === 0) return;
   const byNumber = new Map(subs.map((t) => [t.number, t]));
-  const reaches = (from, to, seen = new Set()) => {
-    if (seen.has(from)) return false;
-    seen.add(from);
-    const deps = dependsOn(byNumber.get(from)?.body ?? "");
-    return deps.includes(to) || deps.some((d) => reaches(d, to, seen));
-  };
   for (const row of designRows(parsed).filter((r) => r.prefix === "S" || r.prefix === "I")) {
     if (row.tasks.length !== 1 || !byNumber.has(row.tasks[0])) {
       add(
@@ -725,7 +753,7 @@ function checkHandOffs(subs) {
     const [provider] = row.tasks;
     if (byNumber.get(provider).state !== "open") continue;
     for (const user of row.users.filter((u) => u !== provider && byNumber.has(u))) {
-      if (!reaches(user, provider)) {
+      if (!reaches(user, provider, byNumber)) {
         add(
           "B",
           "Depends on",
@@ -742,7 +770,7 @@ function planned() {
 }
 
 function checkOpenQuestions() {
-  const t = stripComments(text(section(parsed, "Open questions", 2)));
+  const t = withoutFooter(section(parsed, "Open questions", 2));
   if (planned() && t.trim() !== "" && !/^none\.?$/i.test(t.trim())) {
     add(
       "B",
@@ -755,20 +783,13 @@ function checkOpenQuestions() {
 function behaviourRows(p) {
   const s = section(p, "Behaviours", 2);
   if (s === undefined) return null;
-  const table = tables(s.lines).find((t) => t.header.some((h) => h.startsWith("Task")));
+  const at = (t) => t.header.findIndex((h) => h.startsWith("Task"));
+  const table = tables(s.lines).find((t) => t.header[0] === "Id" && at(t) !== -1);
   if (table === undefined) return null;
-  const at = table.header.findIndex((h) => h.startsWith("Task"));
-  const idAt = table.header.indexOf("Id");
-  const behaviourAt = Math.max(
-    0,
-    table.header.findIndex((h) => h.startsWith("Behaviour")),
-  );
   return table.rows.map((r) => ({
-    id: idAt === -1 ? null : r[idAt],
-    tasks: taskNumbers(r[at]),
-    behaviour: words(r[behaviourAt] ?? ""),
-    words: words(r.filter((_, i) => i !== at && i !== idAt).join(" ")),
-    cell: r[at] ?? "",
+    id: r[0],
+    tasks: taskNumbers(r[at(table)]),
+    cell: r[at(table)] ?? "",
   }));
 }
 
@@ -800,34 +821,10 @@ function checkTestIds(task, own, lines) {
 }
 
 function checkTaskRows(task, rows) {
-  const p = splitBody(task.body);
-  const tests = section(p, "Tests", 3);
+  const tests = section(splitBody(task.body), "Tests", 3);
   if (tests === undefined) return;
   const own = rows.filter((r) => r.tasks.includes(task.number));
-  const lines = bullets(tests.lines);
-  if (!oldTask(p) && rows.every((r) => r.id !== null)) {
-    checkTestIds(task, own, lines);
-    return;
-  }
-  if (own.length !== lines.length) {
-    add(
-      "B",
-      "Behaviours",
-      `#${task.number} has ${lines.length} Tests lines and ${own.length} Behaviours rows; one line per row`,
-      task.number,
-    );
-  }
-  lines.forEach((line, i) => {
-    const best = Math.max(0, ...own.map((r) => overlap(words(line), r)));
-    if (best < 0.6) {
-      add(
-        "N",
-        "Tests",
-        `line ${i + 1} shares ${Math.round(best * 100)}% of its words with its best Behaviours row; copy the row's words`,
-        task.number,
-      );
-    }
-  });
+  checkTestIds(task, own, bullets(tests.lines));
 }
 
 // why: before the tasks are posted the Task cells hold `T1`, `T2`.
@@ -839,7 +836,7 @@ function namesSubIssues(row, numbers) {
 function checkBehaviours(subs) {
   const rows = behaviourRows(parsed);
   if (rows === null) {
-    if (subs.length > 0) add("B", "Behaviours", "no Behaviours table with a Task column");
+    if (subs.length > 0) add("B", "Behaviours", "no Behaviours table with `Id` and `Task` columns");
     return;
   }
   const numbers = new Set(subs.map((t) => t.number));
@@ -856,9 +853,81 @@ function checkBehaviours(subs) {
 
 function checkGraph(tasks) {
   const deps = tasks.filter((t) => t.state === "open").flatMap((t) => dependsOn(t.body));
-  const result = graph(tasks, issues(deps, world));
+  const known = issues(deps, world);
+  const result = graph(tasks, known);
   findings.push(...result.findings);
   if (result.chain !== null && tasks.length > 0) {
     add("N", "Depends on", `chain ${result.chain} of ${tasks.length} tasks`);
+  }
+  return known;
+}
+
+// why: delivery builds a task only after everything under its Depends on, so a line that no
+// row and no shared file explains holds a task back for a reason nobody can check.
+function checkEdgeReasons(subs, known) {
+  const byNumber = new Map([...known, ...subs.map((t) => [t.number, t])]);
+  const rows = designRows(parsed).filter((r) => r.prefix === "S" || r.prefix === "I");
+  const files = (n) => touched(byNumber.get(n).body);
+  const explained = (task, dep) =>
+    BECAUSE.test(dep.line) ||
+    rows.some((r) => r.tasks.includes(dep.number) && r.users.includes(task.number)) ||
+    (bumps(task, parsed) && bumps(byNumber.get(dep.number), parsed)) ||
+    files(task.number).length === 0 ||
+    files(dep.number).length === 0 ||
+    overlaps(files(task.number), files(dep.number));
+  for (const task of subs.filter((t) => t.state === "open")) {
+    const open = dependsLines(task.body).filter((d) => byNumber.get(d.number)?.state === "open");
+    for (const dep of open.filter((d) => !explained(task, d))) {
+      add(
+        "B",
+        "Depends on",
+        `#${dep.number} provides no row #${task.number} uses and shares no file under Modules touched; add \`because: <symbol or file>\` to the line, or drop it`,
+        task.number,
+      );
+    }
+  }
+}
+
+function reaches(from, to, byNumber, seen = new Set()) {
+  if (seen.has(from)) return false;
+  seen.add(from);
+  const deps = dependsOn(byNumber.get(from)?.body ?? "");
+  return deps.includes(to) || deps.some((d) => reaches(d, to, byNumber, seen));
+}
+
+// why: every contract shape change moves the one protocol version (toolchain.md, Contract
+// shapes), so of two tasks built side by side the second to merge fails the bump check.
+function bumps(task, parent) {
+  const journey = section(splitBody(task.body), "Journey", 2);
+  if (journey) return BUMP.test(text(journey));
+  return designRows(parent).some((r) => r.tasks.includes(task.number) && BUMP.test(r.text));
+}
+
+function checkProtocolPairs(subs) {
+  const own = new Set(subs.map((t) => t.number));
+  const mine = subs.filter((t) => t.state === "open" && bumps(t, parsed));
+  if (mine.length === 0) return;
+  const others = openTasks(world).filter((t) => !own.has(t.number) && t.parent !== null);
+  const parents = issues(
+    others.map((t) => t.parent),
+    world,
+  );
+  const outside = others.filter(
+    (t) =>
+      !t.labels.includes("task:draft") && bumps(t, splitBody(parents.get(t.parent)?.body ?? "")),
+  );
+  const byNumber = new Map([...others, ...subs].map((t) => [t.number, t]));
+  for (const task of mine) {
+    const rivals = [...mine.filter((t) => t.number > task.number), ...outside];
+    for (const rival of rivals) {
+      if (reaches(task.number, rival.number, byNumber)) continue;
+      if (reaches(rival.number, task.number, byNumber)) continue;
+      add(
+        "B",
+        "Depends on",
+        `#${task.number} and #${rival.number} both bump the protocol and neither depends on the other; put one under the other's Depends on`,
+        task.number,
+      );
+    }
   }
 }

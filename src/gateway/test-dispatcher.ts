@@ -1,24 +1,28 @@
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { createAlerts } from "../alerts/index.js";
 import { EventBus } from "../bus/index.js";
-import type { AlertDestination } from "../core/index.js";
+import type { AlertDestination, GatewayDownloads } from "../core/config/index.js";
 import { testConfig } from "../core/testing.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { ringEventHistory } from "../history/testing.js";
-import { DispatchError, type DispatchSession } from "../daemon/dispatch.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink, type WebhookPoster } from "../ports/index.js";
-import { FakeWebhookPoster } from "../ports/testing.js";
-import type { TokenOperations } from "../auth/index.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import type { WebhookPoster } from "../ports/http/index.js";
+import { FakeWebhookPoster } from "../ports/http/testing.js";
+import type { HandoverOperations, HandoverRecord, TokenOperations } from "../auth/index.js";
+import { isGatewayOwnEventName } from "./worker-link.js";
 import { GatewayDispatcher, type GatewayDispatcherOptions } from "./dispatcher.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import type { AdmissionOptions } from "./admission.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
+import { indexLiveLeases } from "../daemon/live-leases.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { createRoutingPolicy } from "./routing.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 import { WorkerRegistry } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export const gatewayConfig = testConfig(
   {
@@ -34,7 +38,7 @@ class FakeTokens implements TokenOperations {
   readonly created: string[] = [];
   readonly revoked: string[] = [];
 
-  async create(role: "agent" | "operator" | "worker", label?: string) {
+  async create(role: "agent" | "operator" | "worker", label?: string, expiresInMs?: number) {
     this.created.push(role);
     return {
       record: {
@@ -43,6 +47,7 @@ class FakeTokens implements TokenOperations {
         id: "tok_1",
         role,
         ...(label === undefined ? {} : { label }),
+        ...(expiresInMs === undefined ? {} : { expiresAt: 1 + expiresInMs }),
       },
       secret: "slk_secret",
     };
@@ -70,6 +75,35 @@ class FakeTokens implements TokenOperations {
   }
 }
 
+class FakeHandovers implements HandoverOperations {
+  readonly records: HandoverRecord[] = [];
+
+  async create(lease: { leaseId: string; grantedAt: number; ownerId: string }) {
+    const record: HandoverRecord = {
+      id: `hov_${String(this.records.length + 1)}`,
+      hash: "unused",
+      leaseId: lease.leaseId,
+      leaseGrantedAt: lease.grantedAt,
+      ownerId: lease.ownerId,
+      createdAt: 1_000,
+    };
+    this.records.push(record);
+    return { record, secret: `slk_handover_${String(this.records.length)}` };
+  }
+
+  async verify(): Promise<undefined> {
+    return undefined;
+  }
+
+  async list(): Promise<HandoverRecord[]> {
+    return this.records;
+  }
+
+  async remove(): Promise<void> {}
+
+  async removeForOwner(): Promise<void> {}
+}
+
 export const GATEWAY_REQUESTER_PREFIX = "gw:instance-1:";
 
 export const GATEWAY_HOST = { arch: "x64", os: "Linux", osVersion: "6.8.0", tools: [] };
@@ -82,6 +116,11 @@ class FakeDirectory implements WorkerDirectory {
   /** why: what a worker reports when the gateway reads its view again; none leaves the view as it is; it may take a tick, as a real read does. */
   readonly onRefresh = new Map<string, () => void | Promise<void>>();
 
+  /** why: the workers the gateway told their drain answer, in order. */
+  readonly drainTold: string[] = [];
+  /** why: how a worker's `tellDrained` ends; none ends it at once, one the test holds or never ends shows what the command waits for. */
+  readonly onTellDrained = new Map<string, () => Promise<void>>();
+
   add(workerId: string, client: ScriptedWorkerClient): void {
     this.clients.set(workerId, client);
   }
@@ -92,6 +131,10 @@ class FakeDirectory implements WorkerDirectory {
     return {
       client: () => client.asClient(),
       reachable: true,
+      tellDrained: async () => {
+        this.drainTold.push(workerId);
+        await this.onTellDrained.get(workerId)?.();
+      },
       refresh: async (options) => {
         this.refreshCalls.push(workerId);
         if (options?.includeCatalog === true) this.catalogRefreshCalls.push(workerId);
@@ -119,11 +162,14 @@ class ScriptedUpdate {
   state() {
     return this.progress;
   }
+
+  async restart() {}
 }
 
 export function harness(
   options: {
     readonly admission?: AdmissionOptions;
+    readonly downloads?: GatewayDownloads;
     readonly eventHistory?: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
     readonly historyPath?: string;
     readonly tokenRecords?: readonly { id: string; label?: string }[];
@@ -148,11 +194,13 @@ export function harness(
     retentionMs: 24 * 60 * 60_000,
   });
   const tokens = new FakeTokens(options.tokenRecords);
+  const handovers = new FakeHandovers();
   const closedUplinkTokens: string[] = [];
   const directory = new FakeDirectory();
   const leaseIndex = new FleetLeaseIndex(GATEWAY_REQUESTER_PREFIX);
   const coordinator = new FleetLeaseCoordinator({
     ...(options.admission === undefined ? {} : { admission: options.admission }),
+    ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
     clock,
     endedLeaseIds: new MemoryEndedLeaseIds({ clock: clock, retentionMs: 86_400_000 }),
     directory,
@@ -186,6 +234,7 @@ export function harness(
           idGenerator: { generate: () => "sample-id" },
           logger: new JsonLinesLogger({ clock, module: "alerts", sink: logSink }),
           poster: options.webhookPoster ?? poster,
+          isRelayedName: (name) => !isGatewayOwnEventName(name),
           version: "9.9.9",
           workerLabel: () => undefined,
         });
@@ -211,7 +260,8 @@ export function harness(
     errorCode: (error) => (error instanceof DispatchError ? error.code : undefined),
     logger: new JsonLinesLogger({ clock, module: "gateway", sink: logSink }),
     ...(alerts === undefined ? {} : { testDestination: (name) => alerts.test(name) }),
-    ...(options.withoutTokens === true ? {} : { tokens }),
+    ...(options.withoutTokens === true ? {} : { handovers, tokens }),
+    liveLeases: indexLiveLeases(leaseIndex, clock, clock.now(), 60_000),
     workers,
   });
   return {
@@ -224,6 +274,7 @@ export function harness(
     directory,
     dispatcher,
     eventBus,
+    handovers,
     leaseIndex,
     tokens,
     update,

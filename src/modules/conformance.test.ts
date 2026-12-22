@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { loadConfig } from "../core/index.js";
-import { optionalModules } from "../module-registry/index.js";
-import { FakeSystemStats, MemoryFilesystem, NoopLogger } from "../ports/index.js";
+import { loadConfig } from "../core/config/index.js";
+import { optionalModuleDescriptors } from "../module-registry/index.js";
+import { optionalModules } from "../module-registry/loaders/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import {
   createModuleHost,
   type ModuleEndedLease,
@@ -190,5 +193,14 @@ describe("a gateway module's serving()", () => {
 describe("the registry", () => {
   it("registers agent-device, so the conformance suite above runs over it", () => {
     expect(subjects.map(([name]) => name)).toContain("agent-device");
+  });
+
+  it("lists the same modules, in the same order and with the same config, in its light list and in its loaders", () => {
+    expect(optionalModules.map(({ name }) => name)).toEqual(
+      optionalModuleDescriptors.map(({ name }) => name),
+    );
+    optionalModules.forEach((definition, index) =>
+      expect(definition.config).toBe(optionalModuleDescriptors[index]!.config),
+    );
   });
 });

@@ -6,6 +6,7 @@
 #   .agents/scripts/review-replay.sh --lens <spec|code|claims> <pr> <round> [<rules commit>]
 #   REPLAY_LABEL=<label>   names the findings file, so repeated replays of one snapshot keep apart
 #   REPLAY_LENS_SCOPE=<behaviour|tests|both>   the code lens's scope (default both)
+#   REPLAY_CAPS=<file> with SIMLOCK_MODEL_PROFILE selects a journaled T3 replay.
 #
 # --lens replays one lens alone, the way the 2026-10-19 experiment did: it prints the prompt the
 # coordinator would send that lens (a code lens also gets a prepared detached worktree at the
@@ -13,7 +14,7 @@
 # own variance. The lens writes its report; score it by hand or from its report block.
 #
 # Fetches the pinned refs, builds the blind inputs for that exact head and base through
-# review-inputs.sh, and prints the prompt to start the `reviewer` agent with. The ledger tag
+# review-inputs.sh, and prints the general worker's assignment as JSON. The ledger tag
 # says stage=replay, so review-metrics.mjs leaves the run out of the PR's real numbers (and
 # reports it with --replay). The reviewer writes its findings file where `findings:` says and
 # posts nothing; score it with review-score.mjs --since <the started: line>, which keeps this
@@ -44,31 +45,37 @@ previous=$(read_sha previous)
 issue=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).issue??"-"))' "$snapshot")
 
 git -C "$root" fetch -q origin "+refs/replay/$pr/$round/*:refs/replay/$pr/$round/*"
-dir=$(cd "$root" && REVIEW_HEAD="$head" REVIEW_BASE="$base" REVIEW_RULES="$rules" .agents/scripts/review-inputs.sh "$pr" $previous | tail -n 1)
+inputs=$(cd "$root" && REVIEW_HEAD="$head" REVIEW_BASE="$base" REVIEW_RULES="$rules" .agents/scripts/review-inputs.sh "$pr" $previous)
+dir=$(printf '%s\n' "$inputs" | tail -n 1)
+[ -f "$dir/merge-base" ] && [ -f "$dir/review-protocol.md" ] || { echo "incomplete replay inputs: $dir" >&2; exit 65; }
 findings="$dir/replay-findings${REPLAY_LABEL:+-$REPLAY_LABEL}.json"
+set --
+if [ -n "${REPLAY_CAPS:-}" ]; then set -- --caps "$REPLAY_CAPS"; fi
 if [ -n "$lens" ]; then
   wt="${TMPDIR:-/tmp}/replay-$pr-$round-$lens${REPLAY_LABEL:+-$REPLAY_LABEL}"
   rm -rf "$wt"
   git -C "$root" worktree add -q --detach "$wt" "$head"
+  scope=-
   if [ "$lens" = code ]; then
     "$here/worktree.sh" --prepare "$wt" >/dev/null
     scope=${REPLAY_LENS_SCOPE:-both}
-    echo "ledger: pr=$pr issue=$issue stage=replay round=$round role=code lens=$scope"
-    echo "Inputs dir: $dir"
-    echo "Worktree (prepared, commit $head): $wt"
-    echo "Round: $round. Lens: $scope."
-  else
-    echo "ledger: pr=$pr issue=$issue stage=replay round=$round role=$lens lens=-"
-    echo "Inputs dir: $dir"
-    echo "Read-only worktree (commit $head): $wt"
-    echo "Round: $round. Lens: $lens."
   fi
-  echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  node "$here/assignment.mjs" "$lens-reviewer" "$@" <<PROMPT
+pr: $pr
+issue: $issue
+inputs: $dir
+worktree: $wt
+round: $round
+lens: $scope
+replay: true
+commit: $head
+started: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+PROMPT
   exit 0
 fi
-cat <<PROMPT
-ledger: pr=$pr issue=$issue stage=replay round=$round role=reviewer lens=-
+node "$here/assignment.mjs" reviewer "$@" <<PROMPT
 pr: $pr
+branch: $(cat "$dir/head-ref")
 issue: $issue
 round: $round
 replay: true

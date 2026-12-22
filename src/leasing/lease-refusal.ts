@@ -5,6 +5,7 @@ export interface LeaseRefusal {
   readonly requester: string;
   readonly requestSpec: unknown;
   readonly reason: EventMap["lease.rejected"]["reason"];
+  readonly message?: string;
   readonly fleetRequestId?: string | undefined;
 }
 

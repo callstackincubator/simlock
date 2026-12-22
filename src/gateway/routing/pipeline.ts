@@ -1,6 +1,7 @@
 import type { Platform } from "../../contract/index.js";
-import type { DeviceClass } from "../../core/index.js";
+import type { DeviceClass } from "../../driver-api/index.js";
 import type { WorkerView } from "../worker-registry.js";
+import type { RoutingView } from "./view-state.js";
 
 export interface RoutableRequest {
   readonly platform: Platform;
@@ -25,6 +26,7 @@ export type CapacityReason =
 export type WorkerReasonCode =
   | "disconnected"
   | "incompatible"
+  | "worker-too-old"
   | "not-ready"
   | "unhealthy"
   | "drained"
@@ -58,7 +60,7 @@ export interface RankStage {
   readonly name: string;
   readonly appliesToPhysical: boolean;
   readonly settles: boolean;
-  score(worker: WorkerView, request: RoutableRequest): number;
+  score(worker: RoutingView, request: RoutableRequest): number;
   zeroReason?(worker: WorkerView, request: RoutableRequest): WorkerReason | undefined;
 }
 
@@ -72,7 +74,7 @@ export interface StagePick {
 export function runStages(
   stages: readonly RoutingStage[],
   request: RoutableRequest,
-  workers: readonly WorkerView[],
+  workers: readonly RoutingView[],
 ): StagePick | undefined {
   let remaining = [...workers].sort((left, right) => left.id.localeCompare(right.id));
   let lastDecided: string | undefined;

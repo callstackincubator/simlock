@@ -1,44 +1,49 @@
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats, type Logger, MemoryFilesystem } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { AcquisitionPlanner } from "./acquisition-planner.js";
+import { CapacityCoordinator } from "../core/capacity/index.js";
 import {
-  CapacityCoordinator,
-  type Config,
   DeviceOperationClaims,
   DeviceProvisioner,
   ComponentInstaller,
   DriverCatalog,
   type ModelPreferences,
+  type BaselineService,
+  type CatalogReader,
+  ManagedDeviceLifecycle,
+  type Registry,
+} from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { specMode, SerializedDecision } from "../core/domain/index.js";
+import {
   DiskSpaceGuard,
   type Driver,
   type DeviceMode,
   type VirtualSpec,
   type Platform,
-  specMode,
-  type BaselineService,
-  type CatalogReader,
-  ManagedDeviceLifecycle,
-  type Registry,
-  SerializedDecision,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 import {
   createCapacityStrategy,
   loadTestRegistry,
   openTestState,
   readyTransitionUpdate,
+  QuarantineCoordinator,
 } from "../core/testing.js";
-import { FakeDriver } from "../core/testing.js";
-import { QuarantineCoordinator } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   LeaseAcquisitionCoordinator,
   type LeaseAcquisitionCoordinatorOptions,
-  NoCapacityError,
 } from "./lease-acquisition-coordinator.js";
+import { NoCapacityError } from "./errors/index.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseRequestBook } from "./lease-request-book.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";
 import { WaitQueue } from "./wait-queue.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { businessEvent, eventPayload } from "../test-support/events.js";
 
 export const gibibyte = 1024 ** 3;
 export const request = {
@@ -86,6 +91,7 @@ export async function createHarness(
     readonly defaultImageTags?: Readonly<Partial<Record<Platform, string>>>;
     readonly defaultModes?: Readonly<Partial<Record<Platform, DeviceMode>>>;
     readonly drivers?: readonly Driver[];
+    readonly servedModes?: LeaseAcquisitionCoordinatorOptions["servedModes"];
     readonly freeDiskBytes?: number;
     readonly lifecycle?: (
       lifecycle: ManagedDeviceLifecycle,
@@ -145,7 +151,11 @@ export async function createHarness(
       registry,
     });
   const provisioner = new DeviceProvisioner({
-    baselines: () => ({ current: () => undefined, hold: () => () => undefined }),
+    baselines: () => ({
+      current: () => undefined,
+      doom: () => undefined,
+      hold: () => () => undefined,
+    }),
     catalog,
     claims,
     clock,
@@ -178,12 +188,12 @@ export async function createHarness(
     onTimeout: (waiter) => {
       bus.emit(
         "lease.rejected",
-        {
+        eventPayload("lease.rejected", {
           requestId: waiter.id,
           requester: waiter.options.requesterId,
           requestSpec: waiter.request,
           reason: "timeout",
-        },
+        }),
         "wait-queue",
       );
       coordinator?.kick();
@@ -202,12 +212,24 @@ export async function createHarness(
       timeoutMs: 1_200_000,
     });
   coordinator = new LeaseAcquisitionCoordinator({
-    baselines: options.baselines ?? { current: () => undefined },
+    warmPoolEnabled: true,
+    baselines: {
+      current: (name) => options.baselines?.current(name),
+      isSuperseded: (device) =>
+        device.spec.baseline !== undefined &&
+        options.baselines?.current(device.spec.baseline.name)?.version !==
+          device.spec.baseline.version,
+    },
     catalog:
       options.catalogReader === undefined
         ? catalog
         : {
-            listCatalog: (platform) => options.catalogReader!.listCatalog(platform),
+            listCatalog: (platform, listing) =>
+              options.catalogReader!.listCatalog(platform, listing),
+            backends: (platform) => catalog.backends(platform),
+            hasBackends: (platform) => catalog.hasBackends(platform),
+            backendTakesImageTags: (platform, backend) =>
+              catalog.backendTakesImageTags(platform, backend),
             virtualDevices: (platform) => catalog.virtualDevices(platform),
           },
     claims,
@@ -215,7 +237,7 @@ export async function createHarness(
     decisions,
     defaultImageTags: options.defaultImageTags ?? {},
     defaultModes: options.defaultModes ?? {},
-    servedModes: {},
+    servedModes: options.servedModes ?? {},
     drivers: catalog,
     endLease: async () => undefined,
     eventBus: bus,
@@ -224,7 +246,7 @@ export async function createHarness(
     lifecycle: options.lifecycle?.(lifecycle, { capacity, claims, registry }) ?? lifecycle,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     modelPreferences: options.preferences ?? {},
-    planner: new AcquisitionPlanner(capacity, claims),
+    planner: new AcquisitionPlanner(capacity, claims, () => undefined),
     provisioner,
     queue,
     quarantine,
@@ -272,7 +294,7 @@ export async function seedReady(
   return harness.registry.transitionDevice(
     provisioned.id,
     "ready",
-    { event: "device.ready", payload: { bootDuration: 0, deviceId: provisioned.id } },
+    businessEvent("device.ready", { bootDuration: 0, deviceId: provisioned.id }),
     readyTransitionUpdate(ready),
   );
 }
@@ -295,10 +317,11 @@ export async function seedShutdown(
     deviceId: ready.driverDeviceId,
     driverData: ready.driverData,
   });
-  return harness.registry.transitionDevice(ready.id, "shutdown", {
-    event: "device.shutdown",
-    payload: { deviceId: ready.id, initiator: "test" },
-  });
+  return harness.registry.transitionDevice(
+    ready.id,
+    "shutdown",
+    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "lease-engine" }),
+  );
 }
 
 export function installs(driver: FakeDriver): readonly unknown[] {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 
 import { LIBRARY_PROFILES } from "./profiles/index.js";
 import { AndroidImageTagMissingError } from "./system-images.js";
@@ -9,16 +10,22 @@ import {
   ANDROID_HOME_DIRECTORY as home,
   ANDROID_SDK_ROOT as sdk,
   customDeviceXml,
+  deviceDefinitionsJar,
   pixelDevices,
   processResult,
   twoPixelDevices,
   writeDevicesXml,
+  writeFileBytes,
 } from "./testing.js";
 
 const libraryModels = LIBRARY_PROFILES.map((profile) => profile.name);
 
 function libraryAliases(extra: Record<string, string[]>): Record<string, string[]> {
   return { ...Object.fromEntries(LIBRARY_PROFILES.map((p) => [p.name, [p.id]])), ...extra };
+}
+
+function libraryDetails(extra: Record<string, { id: string; legacy?: boolean }>) {
+  return { ...Object.fromEntries(LIBRARY_PROFILES.map((p) => [p.name, { id: p.id }])), ...extra };
 }
 
 function libraryClasses(extra: Record<string, string>): Record<string, string> {
@@ -52,7 +59,7 @@ class ReversedReaddirFilesystem extends MemoryFilesystem {
 // why: a part of a decomposed module (ADR 0063) is tested through its own surface: these build
 // `Catalog` directly over a memory filesystem and a scripted `avdmanager`.
 describe("Catalog", () => {
-  it("resolves the newest installed matching image", async () => {
+  it("resolves the newest installed matching image to a spec of the avd backend, with or without an image tag", async () => {
     const filesystem = await androidFilesystem({
       images: [
         ["34", "google_apis", "x86_64"],
@@ -66,6 +73,7 @@ describe("Catalog", () => {
     const part = createPart(filesystem, runner);
 
     await expect(part.resolveSpec({ model: "Pixel 5", platform: "android" })).resolves.toEqual({
+      backend: "avd",
       physical: false,
       model: "Pixel 5",
       osVersion: "35",
@@ -114,6 +122,7 @@ describe("Catalog", () => {
       ],
       modelAliases: libraryAliases({ "Pixel 5": ["pixel_5"] }),
       modelClasses: libraryClasses({ "Pixel 5": "phone" }),
+      modelDetails: libraryDetails({ "Pixel 5": { id: "pixel_5" } }),
       modelRuntimes: libraryRuntimes(["34", "35"], {
         ...withoutNonPhoneImages,
         "Pixel 5": ["34", "35"],
@@ -123,6 +132,31 @@ describe("Catalog", () => {
       models: [...libraryModels, "Pixel 5"],
       runtimes: ["34", "35"],
     });
+  });
+
+  it("lists per model the levels where every fitting image is an automated test device image, and still pairs the model with them", async () => {
+    const listed = async (images: [string, string, string][]) => {
+      const filesystem = await androidFilesystem({ images });
+      const runner = new ScriptedProcessRunner([
+        processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
+      ]);
+      return createPart(filesystem, runner).listCatalog();
+    };
+
+    const atdBesideGoogleApis = await listed([
+      ["35", "google_apis", "arm64-v8a"],
+      ["36", "aosp_atd", "arm64-v8a"],
+    ]);
+    expect(atdBesideGoogleApis.tagOnlyRuntimes?.["Pixel 9"]).toEqual(["36"]);
+    expect(atdBesideGoogleApis.modelRuntimes["Pixel 9"]).toEqual(["35", "36"]);
+    expect(atdBesideGoogleApis.defaultRuntime).toBe("36");
+
+    const atdBesidePlay = await listed([
+      ["36", "google_apis_playstore", "arm64-v8a"],
+      ["36", "aosp_atd", "arm64-v8a"],
+    ]);
+    expect(atdBesidePlay.tagOnlyRuntimes?.["Pixel 6"]).toEqual(["36"]);
+    expect(atdBesidePlay.tagOnlyRuntimes?.["Pixel 9"]).toBeUndefined();
   });
 
   it("pairs a model with an installed API level whose only image has a foreign ABI, when the image fits", async () => {
@@ -163,6 +197,7 @@ describe("Catalog", () => {
       images: [],
       modelAliases: libraryAliases({ "Pixel 5": ["pixel_5"] }),
       modelClasses: libraryClasses({ "Pixel 5": "phone" }),
+      modelDetails: libraryDetails({ "Pixel 5": { id: "pixel_5" } }),
       modelRuntimes: libraryRuntimes([], { "Pixel 5": [] }),
       models: [...libraryModels, "Pixel 5"],
       runtimes: [],
@@ -228,6 +263,7 @@ describe("Catalog", () => {
     for (const { model, name } of names) {
       for (const spelling of [name.toUpperCase(), name.toLowerCase()]) {
         await expect(part.resolveSpec({ model: spelling, platform: "android" })).resolves.toEqual({
+          backend: "avd",
           physical: false,
           model,
           osVersion: "36",
@@ -271,6 +307,76 @@ describe("Catalog", () => {
 
     expect(catalog.models).toEqual([...libraryModels, "Pixel 5", "My Tablet"]);
     expect(catalog.customModels).toEqual(["My Tablet"]);
+  });
+
+  describe("model details", () => {
+    const definitions = `${sdk}/cmdline-tools/latest/lib/sdklib`;
+    const device = (id: string, deprecated?: boolean) =>
+      `<d:device${deprecated === undefined ? "" : ` deprecated="${deprecated}"`}>` +
+      `<d:name>${id} name</d:name><d:id>${id}</d:id></d:device>`;
+    const userDevices =
+      twoPixelDevices + `---------\nid: 2 or "my_phone"\n    Name: My Phone\n    OEM : User\n`;
+
+    async function listedDetails(jars: Readonly<Record<string, Buffer>>) {
+      const filesystem = await androidFilesystem();
+      await writeDevicesXml(filesystem, customDeviceXml("My Tablet", 4096));
+      for (const [jar, bytes] of Object.entries(jars)) {
+        await writeFileBytes(filesystem, `${definitions}/${jar}`, bytes);
+      }
+      const runner = new ScriptedProcessRunner([
+        processResult(binaries.avdmanager, ["list", "device"], userDevices),
+      ]);
+      return (await createPart(filesystem, runner).listCatalog()).modelDetails;
+    }
+
+    it.each([
+      {
+        case: "deflated sdklib.core.jar",
+        jars: {
+          "sdklib.core.jar": deviceDefinitionsJar({
+            "devices.xml": device("pixel_9", false),
+            "nexus.xml": device("pixel_5", true),
+          }),
+        },
+      },
+      {
+        case: "stored tools.sdklib.jar when sdklib.core.jar is absent",
+        jars: {
+          "tools.sdklib.jar": deviceDefinitionsJar(
+            { "devices.xml": device("pixel_9"), "nexus.xml": device("pixel_5", true) },
+            ["devices.xml", "nexus.xml"],
+          ),
+        },
+      },
+    ])(
+      "takes legacy from the SDK definitions' deprecated attribute ($case), keeps a custom built-in's id with no legacy, and lists no devices.xml-only model",
+      async ({ jars }) => {
+        await expect(listedDetails(jars)).resolves.toStrictEqual(
+          libraryDetails({
+            "My Phone": { id: "my_phone" },
+            "Pixel 5": { id: "pixel_5", legacy: true },
+            "Pixel 9": { id: "pixel_9", legacy: false },
+          }),
+        );
+      },
+    );
+
+    it.each([
+      { case: "no jar", jars: {} },
+      { case: "a corrupt jar", jars: { "sdklib.core.jar": Buffer.from("not a zip archive") } },
+      {
+        case: "a jar with no device definitions",
+        jars: { "sdklib.core.jar": deviceDefinitionsJar({}) },
+      },
+    ])("keeps every id and omits legacy with $case", async ({ jars }) => {
+      await expect(listedDetails(jars)).resolves.toStrictEqual(
+        libraryDetails({
+          "My Phone": { id: "my_phone" },
+          "Pixel 5": { id: "pixel_5" },
+          "Pixel 9": { id: "pixel_9" },
+        }),
+      );
+    });
   });
 
   it("lists the built-in models and no customModels field when devices.xml cannot be parsed", async () => {
@@ -359,6 +465,13 @@ describe("Catalog", () => {
     const filesystem = await androidFilesystem({ images: [["34", "google_apis", "arm64-v8a"]] });
     await filesystem.writeFileAtomic(`${sdk}/system-images/android-34/.DS_Store`, "");
     await filesystem.writeFileAtomic(`${sdk}/system-images/android-34/google_apis/.DS_Store`, "");
+    // why: a dot folder that holds `source.properties` passes the image check, so only the
+    // dot-entry filter keeps it out.
+    await filesystem.mkdirp(`${sdk}/system-images/android-34/google_apis/.hidden`);
+    await filesystem.writeFileAtomic(
+      `${sdk}/system-images/android-34/google_apis/.hidden/source.properties`,
+      "Pkg.Revision=1\n",
+    );
     const runner = new ScriptedProcessRunner([
       processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
     ]);
@@ -441,7 +554,11 @@ describe("Catalog", () => {
           model: "Pixel 5",
           platform: "android",
         }),
-      ).resolves.toMatchObject({ imageTag: "google_apis_playstore", osVersion: "34" });
+      ).resolves.toMatchObject({
+        backend: "avd",
+        imageTag: "google_apis_playstore",
+        osVersion: "34",
+      });
     });
 
     it("with the worker's default tag counts only images of that tag built for the host CPU, and an explicit tag still takes another CPU's", async () => {

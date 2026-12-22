@@ -4,25 +4,23 @@ import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  type Logger,
-  MemoryFilesystem,
-  MemoryLogSink,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { sourceFilesRecursive, srcDir, stripComments } from "../test-support/imports.js";
 import { type CapacityReservation } from "./capacity/index.js";
-import { UnknownBaselineError, type CurrentBaseline } from "./index.js";
-import { ComponentBeingRemovedError, ComponentInstaller } from "./component-installer.js";
+import { UnknownBaselineError } from "./errors/index.js";
+import { type CurrentBaseline } from "./index.js";
+import { ComponentInstaller } from "./component-installer.js";
+import { ComponentBeingRemovedError } from "./errors/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DeviceProvisioner, type DeviceProvisionerOptions } from "./device-provisioner.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { DriverCrashError, BootTimeoutError, DiskSpaceGuard } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { DriverCrashError, BootTimeoutError, DiskSpaceGuard } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { loadTestRegistry } from "./testing.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 
 const spec = { physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
 
@@ -73,7 +71,9 @@ async function createHarness(
     timeoutMs: 1_200_000,
   });
   const provisioner = new DeviceProvisioner({
-    baselines: baselines ?? (() => ({ current: () => undefined, hold: () => () => undefined })),
+    baselines:
+      baselines ??
+      (() => ({ current: () => undefined, doom: () => undefined, hold: () => () => undefined })),
     catalog: new DriverCatalog([driver]),
     claims,
     clock,
@@ -158,12 +158,12 @@ describe("DeviceProvisioner", () => {
     const handoff = await harness.provisioner.provision(spec, { reservation: reservation() });
 
     await expect(
-      harness.lifecycle.shutdown(handoff.device, "test", "cleanup"),
+      harness.lifecycle.shutdown(handoff.device, "lease-engine", "cleanup"),
     ).resolves.toBeUndefined();
 
     handoff.claim.release();
     await expect(
-      harness.lifecycle.shutdown(handoff.device, "test", "cleanup"),
+      harness.lifecycle.shutdown(handoff.device, "lease-engine", "cleanup"),
     ).resolves.toMatchObject({ state: "shutdown" });
   });
 
@@ -333,7 +333,11 @@ describe("DeviceProvisioner", () => {
     const reserved = reservation();
     const registrationError = new Error("state persistence failed");
     const provisioner = new DeviceProvisioner({
-      baselines: () => ({ current: () => undefined, hold: () => () => undefined }),
+      baselines: () => ({
+        current: () => undefined,
+        doom: () => undefined,
+        hold: () => () => undefined,
+      }),
       catalog: new DriverCatalog([harness.driver]),
       claims: harness.claims,
       clock: harness.clock,
@@ -453,6 +457,8 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       [join("leasing", "test-create-leasing.ts")]: 1,
       // why: the dispatcher tests' seeded warm device, shared by the files that start from one.
       [join("daemon", "test-dispatcher.ts")]: 1,
+      // why: the seed settler's rig boots a fixture device so its quiet rule sees a boot.
+      [join("core", "seed-settle", "test-rig.ts")]: 1,
     });
     expect(callSites(/\.provision\(/g)).toEqual({
       // The driver call itself.
@@ -464,6 +470,8 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       // why: not a second creator: each driver's own `provision` hands the call to its seeds part,
       // and the Android test helpers (never loaded in production) drive the driver to build fixtures.
       [join("drivers", "android", "index.ts")]: 1,
+      // why: the Android platform driver hands the call to the backend its spec names; it creates nothing itself.
+      [join("drivers", "android", "platform-driver.ts")]: 1,
       [join("drivers", "ios", "index.ts")]: 1,
       [join("drivers", "android", "test-driver-harness.ts")]: 1,
       [join("drivers", "android", "test-seed-harness.ts")]: 1,
@@ -474,6 +482,8 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       [join("leasing", "test-create-leasing.ts")]: 1,
       [join("core", "test-quarantine-coordinator.ts")]: 1,
       [join("daemon", "test-dispatcher.ts")]: 1,
+      // why: the driver contract makes the one device its lifecycle cases share, on a driver no registry holds.
+      [join("driver-api", "test-driver-contract.ts")]: 1,
     });
   });
 
@@ -519,8 +529,10 @@ describe("DeviceProvisioner copying a baseline", () => {
   async function withBaseline(latencyMs?: { readonly provision?: number }) {
     let current: CurrentBaseline | undefined;
     const held = { count: 0 };
+    const doomed: string[] = [];
     const harness = await createHarness(latencyMs, undefined, () => ({
       current: () => current,
+      doom: (deviceId) => void doomed.push(deviceId),
       hold: () => {
         held.count += 1;
         let released = false;
@@ -551,6 +563,7 @@ describe("DeviceProvisioner copying a baseline", () => {
     };
     return {
       ...harness,
+      doomed,
       held,
       saved,
       setCurrent: (next: CurrentBaseline | undefined) => void (current = next),
@@ -561,7 +574,7 @@ describe("DeviceProvisioner copying a baseline", () => {
   const provisionCalls = (harness: { readonly driver: FakeDriver }) =>
     harness.driver.calls.filter((call) => call.operation === "provision");
 
-  it("copies the version current at its claim, keeps its source until the device has a record however many copies are made at once, and ends its claim and hold on every failure", async () => {
+  it("copies the version current at its claim, keeps its source until the device has a record however many copies are made at once, ends its claim and hold on every failure, and dooms a copy whose source is no longer the name's current one", async () => {
     const harness = await withBaseline({ provision: 50 });
     const newest = await harness.saved(2);
     harness.setCurrent(newest);
@@ -611,5 +624,14 @@ describe("DeviceProvisioner copying a baseline", () => {
     expect(provisionCalls(harness)).toHaveLength(callsBefore + 3);
     const listed = await harness.components.list("ios");
     expect(listed.find((component) => component.version === "26.5")).toMatchObject({ devices: 2 });
+    expect(harness.doomed).toEqual([]);
+
+    harness.setCurrent(newest);
+    const outlived = harness.provisioner.provision(requested, { reservation: reservation() });
+    await vi.waitFor(() => expect(provisionCalls(harness)).toHaveLength(callsBefore + 4));
+    harness.setCurrent({ ...newest, sourceId: "saved-again" });
+    harness.clock.advance(50);
+    const handoff = await outlived;
+    expect(harness.doomed).toEqual([handoff.device.id]);
   });
 });

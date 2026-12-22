@@ -48,7 +48,7 @@ These fail at once and never wait. Run `simlock catalog` to see what you can ask
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
 | `UNKNOWN_MODEL` | 12 | The machine does not know the model, or has no model for the class. Also when `ios.virtualDevices` or `android.virtualDevices` is `false` and you did not pass `--physical`, or with `--physical` no enrolled device could ever match. | Check the spelling against `simlock catalog`. On a phones-only worker the message names the key: ask again with `--physical`. With `--physical`, `--os` is exact. An operator can name a model for a class in `ios.defaultModels` or `android.defaultModels`. |
-| `RUNTIME_MISSING` | 12 | The OS version or Android image is not installed. An OS range or `--image-tag` never downloads. | Pick an installed version from `simlock catalog`, pass `--allow-download` for an exact version, or ask an operator to install it. |
+| `RUNTIME_MISSING` | 12 | The OS version or Android image is not installed. An OS range, `--image-tag` or a lease without `--device` never downloads. | Pick an installed version from `simlock catalog`, pass `--device` and `--allow-download` for an exact version, or ask an operator to install it. |
 | `MODE_UNAVAILABLE` | 12 | The worker serves only some iOS modes (`ios.modes`) and the lease needs another: you asked for it, a baseline is that mode, or iOS below 18.5 cannot be slim and the worker has no full mode. | Ask for the mode the message names (`--mode slim` or `--mode full`). For an older iOS, ask for 18.5 or newer. |
 | `NO_DRIVER` | 12 | The platform is not available: its tools are missing, or no worker in the fleet has it. | Ask for the other platform, or ask an operator to run `simlock doctor`. |
 | `CAPABILITY_MISSING` | 12 | No worker that could serve the request has a feature it needs on, such as agent-device. | Ask an operator to turn the feature on for a worker. |
@@ -64,6 +64,7 @@ These fail at once and never wait. Run `simlock catalog` to see what you can ask
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
 | `ADMISSION_DENIED` | 16 | The gateway's admission policy refused the request. The message ends with the policy's reason. | Read the reason; it is the operator's policy. Do not retry unchanged. |
+| `LOCAL_LEASES_DENIED` | 16 | This worker takes leases only through its gateway (`gateway.localLeases` is `deny`), and you asked it directly. The message names the address to use. | Set `SIMLOCK_URL` to that address and `SIMLOCK_TOKEN` to an agent token the gateway's operator made. The lease may land on another worker, so a path to a build on this machine may not exist there. Behind a gateway under a path, use its HTTP API. |
 | `ADMISSION_FAILED` | 16 | The admission policy could not decide, so the gateway refused the request. The message says why. | Tell the gateway's operator. The same request can pass once the policy is fixed. |
 
 A gateway also fails a request at once when no connected worker could serve it, with the code one worker would give, such as `NO_CAPACITY` or `RUNTIME_MISSING`. See [Workers and gateways](/simlock/docs/concepts/workers-and-gateways).
@@ -80,7 +81,7 @@ How a lease ends: [Leases and requesters](/simlock/docs/concepts/leases).
 
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `lease-lost` line | 14 | A held `simlock lease` lost its lease: it expired, an operator ended it, or the device was lost. | Stop using the device and request a new lease. |
+| `lease-lost` line | 14 | A held `simlock lease` lost its lease: it expired, sat unused for `lease.idleAfterMs`, an operator ended it, or the device was lost. | Stop using the device and request a new lease. |
 | `UNKNOWN_LEASE` | 1 | The lease id does not exist, or the lease has ended. Over HTTP: `404`. | Request a new lease. Check your ids with `simlock status`. |
 | `FORBIDDEN` | 1 | The lease or request belongs to someone else, or the command needs the admin role. Over HTTP: `403`. | Use your own lease. Run admin commands on the daemon's machine as the user that runs it, or pass an operator token with `--token`. |
 | `WORKER_UNREACHABLE` | 1 | Through a gateway, the worker that holds your device is not connected. | Retry. The lease is yours until it expires. |
@@ -113,7 +114,7 @@ If the CLI cannot read the admin credential, it says so on stderr and connects a
 
 | Status | Code | Cause | Fix |
 | --- | --- | --- | --- |
-| `401` | `UNAUTHENTICATED` | No token, or a token the daemon does not know. | Check the `Authorization` header. |
+| `401` | `UNAUTHENTICATED` | No token, a token the daemon does not know, or an expired one. | Check the `Authorization` header; an expired token needs a new one. |
 | `404` | `UNKNOWN_LEASE_REQUEST` | No such lease request, or it finished more than 10 minutes ago. | Send a new request. |
 | `409` | `REQUEST_NOT_CANCELLABLE` | The request can no longer be cancelled: device work has started, or it was granted. | Release the lease instead. |
 

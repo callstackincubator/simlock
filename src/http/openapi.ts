@@ -1,7 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 
-import type { OptionalModuleDefinition } from "../modules/index.js";
-import { readPackageVersion } from "../ports/index.js";
+import type { OptionalModuleDescriptor } from "../modules/index.js";
+import { readPackageVersion } from "../ports/host/index.js";
 import { moduleRoutes } from "./module-routes.js";
 import { DECLARED_ROUTES } from "./route-declarations.js";
 import { BEARER_SCHEME } from "./routes.js";
@@ -9,7 +9,7 @@ import { BEARER_SCHEME } from "./routes.js";
 export type OpenApiDocument = ReturnType<OpenAPIHono["getOpenAPI31Document"]>;
 
 export function buildOpenApiDocument(
-  modules: readonly OptionalModuleDefinition<unknown>[],
+  modules: readonly OptionalModuleDescriptor<unknown>[],
 ): OpenApiDocument {
   const tags = modules
     .filter((definition) => definition.http !== undefined)

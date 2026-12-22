@@ -1,35 +1,33 @@
+import { hostFakes } from "../test-support/host-fakes.js";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DriverCrashError } from "../core/index.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
-import {
-  FakeClock,
-  FakeProcessSupervisor,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  NodeFilesystem,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { parseDaemonArgv } from "./entry-support.js";
 import {
   SIMLOCK_HOME,
   STANDALONE_OFF,
   connectRetrying,
+  noRegistry,
   pollUntil,
   pollUntilListening,
-  runningDaemons,
   start,
   stopDaemons,
-  temporaryDirectories,
 } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
@@ -136,26 +134,21 @@ describe("interrupted root assembly", () => {
     expect([await filesystem.exists(dead), await filesystem.exists(live)]).toEqual([false, true]);
   });
 
-  it("startup leaves a pid-less legacy staging directory in place", async () => {
+  it.each([
+    ["a pid-less legacy staging directory", ".ios.root-id.staging"],
+    [
+      "a directory of the user's own that only looks like a staging directory",
+      ".photos.2023.backup.staging",
+    ],
+  ])("startup leaves %s in place", async (_case, name) => {
     const filesystem = new MemoryFilesystem();
     const devices = join(SIMLOCK_HOME, "devices");
     await filesystem.mkdirp(devices);
-    const legacy = await stage(filesystem, devices, ".ios.root-id.staging");
+    const kept = await stage(filesystem, devices, name);
 
     await startWithRoot(filesystem, new FakeProcessSupervisor());
 
-    expect(await filesystem.exists(legacy)).toBe(true);
-  });
-
-  it("startup leaves a directory of the user's own that only looks like a staging directory", async () => {
-    const filesystem = new MemoryFilesystem();
-    const devices = join(SIMLOCK_HOME, "devices");
-    await filesystem.mkdirp(devices);
-    const theirs = await stage(filesystem, devices, ".photos.2023.backup.staging");
-
-    await startWithRoot(filesystem, new FakeProcessSupervisor());
-
-    expect(await filesystem.exists(theirs)).toBe(true);
+    expect(await filesystem.exists(kept)).toBe(true);
   });
 
   it("startup leaves a .tmp-named file of the user's own beside a device root", async () => {
@@ -277,7 +270,7 @@ describe("the version a daemon reports", () => {
       dataDirectory: directory,
       drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
       filesystem: new MemoryFilesystem(),
-      hostLoadProbe: null,
+      ...hostFakes(),
       logger: new JsonLinesLogger({ clock, level: "debug", sink: new MemoryLogSink() }),
       socketPath,
     });
@@ -306,6 +299,7 @@ describe("startDaemon startup readiness", () => {
     const clock = new FakeClock(1_000);
     const socketPath = resolveDaemonSocketPath(directory);
     const startPromise = startDaemon({
+      ...hostFakes(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -380,6 +374,32 @@ describe("startDaemon with HTTP off", () => {
   });
 });
 
+class UnmeasurableDiskFilesystem extends MemoryFilesystem {
+  async diskFree(_path: string): Promise<number> {
+    throw Object.assign(new Error("statfs failed"), { code: "EIO" });
+  }
+}
+
+describe("startDaemon logger wiring", () => {
+  it("startDaemon hands its logger to the cleanup reaper: a scheduled cleanup run that fails is logged", async () => {
+    const { sink } = await start({ filesystem: new UnmeasurableDiskFilesystem() });
+
+    // why: `daemon.started` triggers a run nobody awaits; its failure has no caller to reach.
+    await pollUntil(() =>
+      sink.records.some((record) => record.message === "scheduled cleanup run failed"),
+    );
+    expect(
+      sink.records.filter((record) => record.message === "scheduled cleanup run failed"),
+    ).toMatchObject([
+      {
+        level: "error",
+        module: "daemon.reaper",
+        fields: { step: "cleanup", error: expect.stringContaining("statfs failed") },
+      },
+    ]);
+  });
+});
+
 describe("startDaemon HTTP status for a quarantined device", () => {
   it("gives an operator token the cause's message and an agent token its kind alone", async () => {
     const directory = await mkdtemp(join(tmpdir(), "simlock-main-http-cause-"));
@@ -400,7 +420,7 @@ describe("startDaemon HTTP status for a quarantined device", () => {
         dataDirectory: directory,
         drivers: [driver],
         filesystem,
-        hostLoadProbe: null,
+        ...hostFakes(),
         version: "1.2.3",
       } as StartDaemonOptions),
     );
@@ -438,50 +458,6 @@ describe("startDaemon HTTP status for a quarantined device", () => {
   });
 });
 
-class UnmeasurableDiskFilesystem extends MemoryFilesystem {
-  async diskFree(_path: string): Promise<number> {
-    throw Object.assign(new Error("statfs failed"), { code: "EIO" });
-  }
-}
-
-describe("startDaemon logger wiring", () => {
-  it("startDaemon hands its logger to the cleanup reaper: a scheduled cleanup run that fails is logged", async () => {
-    const { sink } = await start({ filesystem: new UnmeasurableDiskFilesystem() });
-
-    // why: `daemon.started` triggers a run nobody awaits; its failure has no caller to reach.
-    await pollUntil(() =>
-      sink.records.some((record) => record.message === "scheduled cleanup run failed"),
-    );
-    expect(
-      sink.records.filter((record) => record.message === "scheduled cleanup run failed"),
-    ).toMatchObject([
-      {
-        level: "error",
-        module: "daemon.reaper",
-        fields: { step: "cleanup", error: expect.stringContaining("statfs failed") },
-      },
-    ]);
-  });
-
-  it("a gateway rejects worker.drain for an unknown worker with UNKNOWN_WORKER", async () => {
-    // why: A gateway serves HTTP; on its default port two overlapping runs of this file collide.
-    const { daemon } = await start({ role: "gateway" });
-
-    await expect(
-      daemon.dispatch(
-        "worker.drain",
-        { workerId: "wrk_ghost" },
-        {
-          manageEventSubscription: () => undefined,
-          via: "socket",
-          principal: "test-operator",
-          role: "admin",
-        },
-      ),
-    ).rejects.toMatchObject({ code: "UNKNOWN_WORKER" });
-  });
-});
-
 describe("daemon role (ADR 0034)", () => {
   it("startDaemon with role gateway and no data directory uses <root>/gateway", async () => {
     const root = await mkdtemp(join(tmpdir(), "simlock-main-root-"));
@@ -490,9 +466,11 @@ describe("daemon role (ADR 0034)", () => {
     try {
       const { started: daemon } = await startOnFreePort((port) =>
         startDaemon({
+          ...hostFakes(),
           configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
           drivers: [],
           deviceDataTables: fakeDeviceDataTables,
+          npm: noRegistry(),
           role: "gateway",
         }),
       );

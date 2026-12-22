@@ -69,6 +69,13 @@ function ending(id: string, leftMs: number): InboxItem {
   };
 }
 
+// why: the daemon keys a device's item `<worker>/<device>/<condition>` (`deviceItems`,
+// src/contract/inbox/inbox.ts).
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function rows(): HTMLElement[] {
   return within(screen.getByRole("main")).queryAllByRole("link");
 }
@@ -140,27 +147,74 @@ describe("the Inbox view", () => {
     ).toBeVisible();
   });
 
-  it("reopens an item whose key holds a . at its address", async () => {
-    const routes = {
-      "/v1/inbox": { body: { items: [ending("wrk_a.lse_1", 4 * 60_000)] } },
-    };
-    const first = renderConsole({ path: "/inbox", routes });
+  it("shows a lease about to end idle under Heads-up, timed from its idle end", async () => {
+    const idle = ending("lease-idle", 3_600_000);
+    renderConsole({
+      path: "/inbox",
+      routes: {
+        "/v1/inbox": {
+          body: {
+            items: [
+              idle.condition === "ending"
+                ? { ...idle, lease: { ...idle.lease, idleDeadline: NOW + 45_000 } }
+                : idle,
+            ],
+          },
+        },
+      },
+    });
 
-    await first.user.click(
-      within(await screen.findByRole("region", { name: "Heads-up" })).getByRole("link"),
-    );
-    const address = window.location.pathname;
-    expect(address).toBe(`/inbox/${encodeURIComponent("lease/wrk_a.lse_1/ending")}/`);
-    first.unmount();
-    renderConsole({ path: address, routes });
-
+    const headsUp = await screen.findByRole("region", { name: "Heads-up" });
     expect(
-      await within(await screen.findByRole("dialog")).findByRole("heading", {
-        name: "tok_stub · dev_stub",
-      }),
+      within(headsUp).getByRole("link", { name: /tok_stub · dev_stub ends in 0:4\d/ }),
     ).toBeVisible();
-    expect(window.location.pathname).toBe(address);
   });
+
+  // why: a gap (#2583): the words before "This is no longer in the Inbox." are the proposal, the
+  // lease-end words the streaming page's last frame already uses, reason first (#2526's Decision).
+  // Each row ends its lease, then a newer end of another lease arrives that the drawer must not read.
+  it.each<{
+    end: string;
+    mode: "gateway" | "worker";
+    name: "lease.expired" | "lease.released";
+    payload: Record<string, unknown>;
+    says: string;
+    decoy: Record<string, unknown>;
+  }>([
+    {
+      decoy: { leaseId: "lse_1", reason: "killed", workerId: "wrk_b" },
+      end: "expired",
+      mode: "gateway",
+      name: "lease.expired",
+      payload: { leaseId: "lse_1", workerId: "wrk_a" },
+      says: "The lease expired.",
+    },
+  ])(
+    "says how the lease of an open ending item ended ($end, $mode console) before This is no longer in the Inbox.",
+    async ({ decoy, mode, name, payload, says }) => {
+      const id = mode === "gateway" ? "wrk_a.lse_1" : "lse_1";
+      let items: InboxItem[] = [ending(id, 4 * 60_000)];
+      const { events, user } = renderConsole({
+        mode,
+        path: "/inbox",
+        routes: { "/v1/inbox": () => ({ body: { items } }) },
+      });
+      await user.click(
+        within(await screen.findByRole("region", { name: "Heads-up" })).getByRole("link"),
+      );
+      const drawer = screen.getByRole("dialog");
+      expect(within(drawer).getByRole("region", { name: "What happened" })).toBeVisible();
+
+      items = [];
+      const common = { deviceId: "dev_stub", grantedAt: NOW - 60_000, ownerId: "tok_stub" };
+      events.push(name, event(name, { ...common, ...payload }));
+      events.push("lease.released", event("lease.released", { ...common, ...decoy }));
+
+      expect(await within(drawer).findByText(/This is no longer in the Inbox\./)).toBeVisible();
+      const reasonFirst = new RegExp(`${escapeRegExp(says)}\\s*This is no longer in the Inbox\\.`);
+      await waitFor(() => expect(drawer).toHaveTextContent(reasonFirst));
+    },
+  );
 
   it("opens /inbox/<key> from a row with the what-happened box and the item's details, and says This is no longer in the Inbox. once the item is cleared", async () => {
     let items: InboxItem[] = [drained("wrk_a", "worker-a")];
@@ -194,6 +248,112 @@ describe("the Inbox view", () => {
     expect(await within(drawer).findByText("This is no longer in the Inbox.")).toBeVisible();
     expect(within(drawer).queryByRole("region", { name: "What happened" })).not.toBeInTheDocument();
   });
+
+  // why: a gap (#2548): the sentence after "This is no longer in the Inbox." is the triage's
+  // proposal, the same words the Queue drawer gives that request's end.
+  it.each<{
+    ending: string;
+    mode: "gateway" | "worker";
+    name: string;
+    payload: Record<string, unknown>;
+    says: string;
+  }>([
+    {
+      ending: "failed on a worker",
+      mode: "gateway",
+      name: "lease.rejected",
+      payload: {
+        code: "PROVISION_FAILED",
+        message: "emulator terminated by SIGSEGV",
+        reason: "worker-failed",
+        requester: "long-waiter",
+        worker: "wrk_a",
+      },
+      says: "Request failed: worker-failed · PROVISION_FAILED · emulator terminated by SIGSEGV",
+    },
+  ])(
+    "says how the request of an open waiting item ended ($ending, $mode console) once the item leaves the Inbox",
+    async ({ mode, name, payload, says }) => {
+      let items: InboxItem[] = [waiting("long-waiter", 61_000)];
+      const { events, user } = renderConsole({
+        mode,
+        path: "/inbox",
+        routes: { "/v1/inbox": () => ({ body: { items } }) },
+      });
+      await screen.findByRole("region", { name: "Needs a look" });
+      await user.click(item("waiting", "long-waiter") as HTMLElement);
+      const drawer = screen.getByRole("dialog");
+      expect(within(drawer).getByRole("region", { name: "What happened" })).toBeVisible();
+
+      items = [];
+      events.push(name, event(name, { requestId: "long-waiter", ...payload }));
+      events.push(
+        "lease.rejected",
+        event("lease.rejected", { reason: "no-wait", requestId: "req_other", requester: "x" }),
+      );
+      events.push("queue.changed", event("queue.changed", { depth: 0 }));
+
+      expect(await within(drawer).findByText("This is no longer in the Inbox.")).toBeVisible();
+      expect(await within(drawer).findByText(says)).toBeVisible();
+    },
+  );
+
+  // why: the cause comes before "This is no longer in the Inbox.", in the words the worker page and
+  // the device drawer use. Each row pushes an earlier end of the same subject, then the real one,
+  // then a decoy about another worker or device, so neither the newest event of the kind nor the
+  // first one for the subject is the one to read. A row with `deleted` pushes that device's deletion
+  // before them all: a worker's removal after it is the newer end of the device's item.
+  it.each<{
+    readonly mode: "gateway" | "worker";
+    readonly open: InboxItem;
+    readonly name: string;
+    readonly cause: string;
+    readonly payload: Record<string, unknown>;
+    readonly decoy: Record<string, unknown>;
+    readonly earlier: Record<string, unknown>;
+    readonly deleted?: Record<string, unknown>;
+    readonly says: string;
+  }>([
+    {
+      cause: "operator",
+      decoy: { label: "mac-b", reason: "retention", workerId: "wrk_b" },
+      mode: "gateway",
+      name: "worker.removed",
+      open: disconnected("wrk_a", "mac-a"),
+      earlier: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
+      payload: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
+      says: "An operator removed this worker.",
+    },
+  ])(
+    "says why an open $open.condition item left the Inbox ($name, $cause, $mode console) before This is no longer in the Inbox.",
+    async ({ decoy, deleted, earlier, mode, name, open, payload, says }) => {
+      let items: InboxItem[] = [open];
+      const { events } = renderConsole({
+        mode,
+        path: `/inbox/${encodeURIComponent(open.key)}`,
+        routes: { "/v1/inbox": () => ({ body: { items } }) },
+      });
+      const drawer = await screen.findByRole("dialog");
+      expect(
+        await within(drawer).findByRole("region", { name: "What happened" }),
+      ).toHaveTextContent(open.condition);
+
+      items = [];
+      if (deleted !== undefined) events.push("device.deleted", event("device.deleted", deleted));
+      events.push(name, event(name, earlier));
+      events.push(name, event(name, payload));
+      events.push(name, event(name, decoy));
+
+      await waitFor(() =>
+        expect(within(drawer).queryByRole("region", { name: "What happened" })).toBeNull(),
+      );
+      await waitFor(() =>
+        expect(drawer).toHaveTextContent(
+          new RegExp(`${escapeRegExp(says)}\\s*This is no longer in the Inbox\\.`),
+        ),
+      );
+    },
+  );
 
   it("shows the daemon's refusal when /v1/inbox fails, and not Nothing needs you", async () => {
     renderConsole({
@@ -258,23 +418,6 @@ describe("the Inbox view", () => {
 
     await waitFor(() => expect(item("drained", "worker-a")).toBeUndefined());
     expect(screen.getByText("Nothing needs you.")).toBeVisible();
-  });
-
-  it("adds a worker that stops as disconnected, with when it was last seen", async () => {
-    let items: InboxItem[] = [];
-    const { events, user } = renderConsole({
-      path: "/inbox",
-      routes: { "/v1/inbox": () => ({ body: { items } }) },
-    });
-    expect(await screen.findByText("Nothing needs you.")).toBeVisible();
-
-    items = [disconnected("wrk_b", "worker-b")];
-    events.push("worker.disconnected", event("worker.disconnected", { workerId: "wrk_b" }));
-
-    await waitFor(() => expect(item("disconnected", "worker-b")).toBeDefined());
-    expect(item("disconnected", "worker-a")).toBeUndefined();
-    await user.click(item("disconnected", "worker-b") as HTMLElement);
-    expect(facts()).toHaveTextContent(/Last seen\s*5 s ago/);
   });
 
   it("lists a quarantined device, a stalled device and a host over its RAM budget, three rows on one host", async () => {

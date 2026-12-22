@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NodeSqliteOpener } from "../../../ports/index.js";
+import { NodeSqliteOpener } from "../../../ports/storage/index.js";
 import { type HistoryProjectionDefinition } from "../../index.js";
 import {
   MIN,
@@ -21,7 +21,9 @@ import {
   requested,
   granted,
   capacity,
+  figure,
 } from "./test-usage.js";
+import { eventPayload } from "../../../test-support/events.js";
 
 afterEach(async () => {
   await Promise.all(
@@ -53,7 +55,7 @@ describe("usage projection: versions", () => {
 
   it("a stored version below the code's is migrated and keeps its rows", async () => {
     const first = await rig({ projections: [versioned(1, [CREATE])] });
-    first.emit("daemon.stopping", { reason: "a" });
+    first.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "a" }));
     await first.history.stop();
 
     const second = await rig({
@@ -73,7 +75,7 @@ describe("usage projection: versions", () => {
 
   it("a migration that throws, or a stored version above the code's, makes start() reject naming the projection and versions, with every row kept", async () => {
     const first = await rig({ projections: [versioned(1, [CREATE])] });
-    first.emit("daemon.stopping", { reason: "a" });
+    first.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "a" }));
     await first.history.stop();
 
     const broken = await rig({
@@ -87,7 +89,7 @@ describe("usage projection: versions", () => {
       directory: first.directory,
       projections: [versioned(3, [CREATE, ADD, ADD.replace("extra", "more")])],
     });
-    accepted.emit("daemon.stopping", { reason: "b" });
+    accepted.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "b" }));
     await accepted.history.stop();
 
     const newer = await rig({
@@ -109,18 +111,65 @@ describe("usage projection: rebuild", () => {
       r.emit("lease.requested", requested(`R${index}`));
       if (index % 7 === 0) r.emit("lease.granted", granted(`L${index}`, `R${index}`));
     }
-    r.emit("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" });
+    r.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" }),
+    );
     r.emit("capacity.changed", capacity({ ios: [2, 0, 4] }));
   }
   const breakMinuteTable = (path: string) =>
     execOn(path, "ALTER TABLE minute_rows DROP COLUMN knownMs");
+
+  it("a rebuild given rebuildBatch 10 replays 25 events in three batches of 10, 10 and 5, each in its own turn of the event loop", async () => {
+    // why: each of the three tests below needs two or more batches, so each seeds about 26 events and `rebuildBatch: 10` splits the rebuild into several batches (#1911).
+    let turn = 0;
+    const turns: number[] = [];
+    const recorded = (check: boolean): HistoryProjectionDefinition => ({
+      check: () => check,
+      create: () => ({
+        apply: () => {
+          if (!check) turns.push(turn);
+        },
+        prune: () => undefined,
+        rebuild: () => undefined,
+      }),
+      migrations: [],
+      name: "recorded",
+      version: 1,
+    });
+    const first = await rig({ projections: [recorded(true)] });
+    for (let index = 0; index < 25; index += 1)
+      first.emit("lease.requested", requested(`R${index}`));
+    await first.history.stop();
+
+    const second = await rig({
+      at: T0 + MIN,
+      directory: first.directory,
+      projections: [recorded(false)],
+      rebuildBatch: 10,
+      start: false,
+    });
+    let ticking = true;
+    const tick = (): void => {
+      turn += 1;
+      if (ticking) setImmediate(tick);
+    };
+    setImmediate(tick);
+    await second.history.start();
+    ticking = false;
+
+    const batches = [...new Set(turns)].map((at) => turns.filter((other) => other === at).length);
+    expect(second.history.status().rebuiltAt).toBe(T0 + MIN);
+    expect(batches).toEqual([10, 10, 5]);
+    await second.history.stop();
+  });
 
   it("a failed check rebuilds in batches with other work running between them: rows older than the oldest event are kept, the rest equal the live rows, an event emitted mid-rebuild is projected once, and status() gives rebuiltAt after; a start with nothing to fix gives neither field", async () => {
     const first = await rig({ eventRetention: DAY });
     first.at(T0 - 2 * DAY);
     first.emit("lease.requested", requested("OLD"));
     first.at(T0);
-    await seed(first, 2_100);
+    await seed(first, 21);
     const live = {
       facts: await factsOf(first),
       minutes: await buckets(first, { from: T0, platform: "ios", to: T0 + 5 * MIN }),
@@ -133,6 +182,7 @@ describe("usage projection: rebuild", () => {
       at: T0 + MIN,
       directory: first.directory,
       eventRetention: DAY,
+      rebuildBatch: 10,
       start: false,
     });
     let between = 0;
@@ -180,25 +230,123 @@ describe("usage projection: rebuild", () => {
     await third.history.stop();
   });
 
+  it("a caught-up lease end keeps its own time for the held time and steps the charts at its worker's latest worker.connected time, and a rebuild gives the same rows", async () => {
+    const play = async (restart: boolean) => {
+      const r = await rig({ eventRetention: DAY, fleet: true });
+      r.emit("lease.requested", requested("X1"));
+      r.relay("w1", "capacity.changed", capacity({ global: [1, 0, 4], ios: [1, 0, 2] }), T0);
+      r.relay("w1", "lease.granted", granted("WL1", "X1"), T0);
+      r.emit(
+        "request.granted",
+        eventPayload("request.granted", {
+          leaseId: "G-X1",
+          requestId: "X1",
+          worker: "w1",
+          workerLeaseId: "WL1",
+        }),
+      );
+      r.at(T0 + MIN);
+      r.emit(
+        "worker.disconnected",
+        eventPayload("worker.disconnected", { leaseCount: 1, workerId: "w1" }),
+      );
+      if (restart) {
+        r.at(T0 + 2 * MIN);
+        r.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "signal" }));
+        r.at(T0 + 3 * MIN);
+        r.emit(
+          "daemon.started",
+          eventPayload("daemon.started", { configSnapshot: {}, version: "1" }),
+        );
+      }
+      r.relay("w1", "worker.connected", {}, T0 + 5 * MIN);
+      r.relay(
+        "w1",
+        "lease.expired",
+        { deviceId: "dev-WL1", leaseId: "WL1", ownerId: "alice" },
+        T0 + 2 * MIN,
+      );
+      r.relay(
+        "w1",
+        "capacity.changed",
+        capacity({ global: [0, 0, 4], ios: [0, 0, 2] }),
+        T0 + 6 * MIN,
+      );
+      return r;
+    };
+    const read = async (r: Rig) => ({
+      held: await count(r, "SELECT count(*) AS n FROM held_leases"),
+      heldMs: row(await rowsOf(r), "X1").heldMs,
+      star: await buckets(r, { from: T0, platform: "ios", to: T0 + 7 * MIN, workerId: "*" }),
+      worker: await buckets(r, { from: T0, platform: "ios", to: T0 + 7 * MIN, workerId: "w1" }),
+    });
+    const minute = (buckets: readonly { start: number }[]) =>
+      buckets.map((bucket) => (bucket.start - T0) / MIN);
+
+    for (const restart of [false, true]) {
+      const live = await play(restart);
+      const seen = await read(live);
+      expect(seen.held).toBe(0);
+      expect(seen.heldMs).toBe(2 * MIN);
+      expect(minute(seen.worker)).toEqual([0, 5, 6]);
+      expect(
+        figure(
+          seen.worker.find((b) => b.start === T0 + 5 * MIN),
+          "leasesHeld",
+        )?.peak,
+      ).toBe(0);
+      expect(
+        figure(
+          seen.star.find((b) => b.start === T0 + 5 * MIN),
+          "leasesHeld",
+        )?.peak,
+      ).toBe(0);
+      expect(minute(seen.star).filter((m) => m > 1 && m < 5)).toEqual(restart ? [] : [2, 3, 4]);
+      await live.history.stop();
+      await breakMinuteTable(live.path);
+
+      const rebuilt = await rig({
+        at: T0 + 8 * MIN,
+        directory: live.directory,
+        eventRetention: DAY,
+        fleet: true,
+      });
+      expect(await read(rebuilt)).toEqual(seen);
+      await rebuilt.history.stop();
+    }
+  });
+
   it("a stop mid-rebuild leaves the mark and the next start rebuilds", async () => {
     const first = await rig();
-    await seed(first, 2_100);
+    await seed(first, 21);
     const live = await rowsOf(first);
     await first.history.stop();
     await breakMinuteTable(first.path);
 
-    const second = await rig({ at: T0 + MIN, directory: first.directory, start: false });
+    const second = await rig({
+      at: T0 + MIN,
+      directory: first.directory,
+      rebuildBatch: 10,
+      start: false,
+    });
     const starting = second.history.start();
+    let stoppedAtTurn = 0;
     const stopping = new Promise<void>((resolve) => {
+      let turn = 0;
       const wait = (): void => {
+        turn += 1;
         const status = second.history.status();
-        if (status.opened && status.rebuiltAt === undefined)
-          void second.history.stop().then(resolve);
-        else setImmediate(wait);
+        // why: the second turn after the file opens is after batch one commits and before the last batch (each batch is one turn).
+        if (status.opened && status.rebuiltAt === undefined) stoppedAtTurn += 1;
+        if (stoppedAtTurn === 2) void second.history.stop().then(resolve);
+        else if (turn < 1000) setImmediate(wait);
+        else resolve();
       };
       setImmediate(wait);
     });
     await Promise.all([starting, stopping]);
+    expect(stoppedAtTurn).toBe(2);
+    expect(second.history.status()).not.toHaveProperty("rebuiltAt");
 
     const third = await rig({ at: T0 + 2 * MIN, directory: first.directory });
     expect(third.history.status().rebuiltAt).toBe(T0 + 2 * MIN);
@@ -208,15 +356,15 @@ describe("usage projection: rebuild", () => {
 
   it("a rebuild that throws leaves no rows for the events' window, rebuildFailed true, writing true, no rebuiltAt, one error, and later events are still written", async () => {
     const first = await rig();
-    await seed(first, 2_100);
+    await seed(first, 21);
     await first.history.stop();
     await breakMinuteTable(first.path);
     await execOn(
       first.path,
-      "CREATE TRIGGER refuse BEFORE INSERT ON request_rows WHEN NEW.requestId = 'R1500' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      "CREATE TRIGGER refuse BEFORE INSERT ON request_rows WHEN NEW.requestId = 'R15' BEGIN SELECT RAISE(ABORT, 'refused'); END",
     );
 
-    const second = await rig({ at: T0 + MIN, directory: first.directory });
+    const second = await rig({ at: T0 + MIN, directory: first.directory, rebuildBatch: 10 });
     second.emit("lease.requested", requested("LATER"));
     const status = second.history.status();
     const stored = await second.history.replay({ sinceTs: 0 });
@@ -248,9 +396,12 @@ describe("usage projection: prune", () => {
     const mark = (at: number, name: string): void => {
       first.at(at);
       first.emit("lease.requested", requested(`R-${name}`));
-      first.emit("device.ready", { bootDuration: 5, deviceId: `d-${name}`, platform: "ios" });
+      first.emit(
+        "device.ready",
+        eventPayload("device.ready", { bootDuration: 5, deviceId: `d-${name}`, platform: "ios" }),
+      );
       first.relay("w1", "lease.granted", granted(`L-${name}`, `X-${name}`));
-      first.emit("daemon.stopping", { reason: name });
+      first.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: name }));
       first.emit("capacity.changed", capacity({ ios: [1, 0, 4] }));
     };
     mark(cutoff - 1_000, "old");
@@ -267,12 +418,15 @@ describe("usage projection: prune", () => {
     });
     const heldSource = async (name: string, workerLeaseId: string) => {
       second.emit("lease.requested", requested(`Q-${name}`));
-      second.emit("request.granted", {
-        leaseId: `G-${name}`,
-        requestId: `Q-${name}`,
-        worker: "w1",
-        workerLeaseId,
-      });
+      second.emit(
+        "request.granted",
+        eventPayload("request.granted", {
+          leaseId: `G-${name}`,
+          requestId: `Q-${name}`,
+          worker: "w1",
+          workerLeaseId,
+        }),
+      );
       return row(await rowsOf(second), `Q-${name}`).source;
     };
     const minutesOf = async () =>

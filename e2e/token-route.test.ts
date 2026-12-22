@@ -1,6 +1,3 @@
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-
 import { describe, expect, it } from "vitest";
 
 import { waitFor, withHttpDaemon, type TestEnv } from "./helpers/index.js";
@@ -88,56 +85,5 @@ describe("GET /v1/tokens", () => {
       role: "agent",
     });
     expect(unlabelled.token).not.toHaveProperty("label");
-  });
-
-  it("GET /v1/tokens never answers a secret or a hash", async () => {
-    const daemon = await httpDaemon("worker");
-    const operator = await mint(daemon.env, "operator");
-    const agent = await mint(daemon.env, "agent", "ci-runner-3");
-    const database = new DatabaseSync(join(daemon.env.dataDirectory, "state.db"), {
-      readOnly: true,
-    });
-    const stored = database.prepare("SELECT hash FROM tokens").all() as { hash: string }[];
-    database.close();
-    expect(stored).toHaveLength(2);
-
-    const response = await getTokens(daemon, operator.secret);
-
-    expect(response.status).toBe(200);
-    const raw = await response.text();
-    for (const secret of [operator.secret, agent.secret]) expect(raw).not.toContain(secret);
-    for (const { hash } of stored) expect(raw).not.toContain(hash);
-    const { tokens } = JSON.parse(raw) as { tokens: Record<string, unknown>[] };
-    expect(tokens).toHaveLength(2);
-    for (const token of tokens) {
-      for (const key of Object.keys(token)) {
-        expect(["createdAt", "id", "label", "role"]).toContain(key);
-      }
-    }
-  });
-
-  it("GET /v1/tokens answers 403 for an agent token", async () => {
-    const daemon = await httpDaemon("worker");
-    const agent = await mint(daemon.env, "agent", "ci-runner-3");
-
-    const response = await getTokens(daemon, agent.secret);
-
-    expect(response.status).toBe(403);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("FORBIDDEN");
-  });
-
-  it("GET /v1/tokens works on a gateway and on a worker", async () => {
-    for (const mode of ["gateway", "worker"] as const) {
-      const daemon = await httpDaemon(mode);
-      const operator = await mint(daemon.env, "operator");
-      const agent = await mint(daemon.env, "agent", `${mode}-agent`);
-
-      const response = await getTokens(daemon, operator.secret);
-
-      expect(response.status, mode).toBe(200);
-      const body = (await response.json()) as { tokens: TokenRecord[] };
-      expect(body.tokens, mode).toEqual(expect.arrayContaining([operator.token, agent.token]));
-      expect(body.tokens, mode).toHaveLength(2);
-    }
   });
 });

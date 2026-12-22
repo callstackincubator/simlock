@@ -1,31 +1,29 @@
 import type { EventBus } from "../bus/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import {
-  type Clock,
-  type Filesystem,
-  type Logger,
-  NoopLogger,
-  type TimerHandle,
-} from "../ports/index.js";
-import type { DeviceSpec, Platform } from "./domain.js";
-import {
-  ComponentBusyError,
+  type DeviceSpec,
+  type Platform,
   ComponentInUseError,
   type ComponentInstallProgress,
   type ComponentInstallResult,
-  ComponentInstallTimeoutError,
   ComponentNotOwnedError,
   type ComponentReceipt,
   type ComponentRemoval,
+  type ComponentServes,
   type DiskSpaceGuard,
   type Driver,
   type DriverComponent,
   RuntimeMissingError,
   sameReceipt,
-} from "./driver.js";
+} from "../driver-api/index.js";
+import { ComponentBusyError, ComponentInstallTimeoutError } from "./errors/index.js";
 import type { DriverCatalog } from "./driver-catalog.js";
 import type { Registry } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
-import { stableError } from "./stable-error.js";
+import type { SerializedDecision } from "./domain/index.js";
+import { stableError } from "../shared/stable-error/index.js";
+import { ComponentBeingRemovedError, ComponentInstallerClosedError } from "./errors/index.js";
 
 export type ComponentInstallerProgress =
   | ComponentInstallProgress
@@ -36,6 +34,8 @@ export interface ComponentInstallRequest {
   readonly platform: Platform;
   readonly component: string;
   readonly requesterId?: string;
+  /** why: ADR 0115 §1: the model a lease asked for; set, the call first checks that the model can run `component`, and downloads only when a download would fix that. */
+  readonly model?: string;
   readonly stillNeeded?: () => Promise<boolean>;
   readonly onProgress?: (progress: ComponentInstallerProgress) => void;
   /**
@@ -106,28 +106,15 @@ export interface ComponentRemoveOutcome {
   readonly residue?: string;
 }
 
-export class ComponentBeingRemovedError extends RuntimeMissingError {
-  constructor(platform: Platform, version: string) {
-    super(platform, version);
-    this.message = `${platform} ${version} is being removed; no new device is created on it`;
-    this.name = "ComponentBeingRemovedError";
-  }
-}
-
 interface Removal {
   readonly abort: AbortController;
   readonly version: string;
+  /** why: the backend and API level of the devices the component makes possible, which a claim and the device count match by. */
+  readonly serves: ComponentServes;
   marked: boolean;
 }
 
 const MAX_LISTED_INSTALLS = 16;
-
-export class ComponentInstallerClosedError extends Error {
-  constructor(operation: "install" | "removal" = "install") {
-    super(`The daemon is stopping; the component ${operation} was ended`);
-    this.name = "ComponentInstallerClosedError";
-  }
-}
 
 /**
  * why: Where one install is. `waiting`: behind another install on its platform. `front`: at the head
@@ -180,7 +167,8 @@ export class ComponentInstaller {
    * why: The one record of each running removal (architecture rule 12), by the platform whose turn it
    * holds: while a platform is here no install on it starts (`#pump`). `marked` is set inside the
    * decision gate; from then until the removal leaves this map, on every exit, `claimProvision`
-   * refuses every device of `version`. `abort` ends the removal on `close()`.
+   * refuses every device on the backend and API level the removal's `serves` names. `abort`
+   * ends the removal on `close()`.
    */
   readonly #removals = new Map<Platform, Removal>();
   readonly #provisioning = new Map<string, number>();
@@ -193,11 +181,46 @@ export class ComponentInstaller {
 
   install(request: ComponentInstallRequest): Promise<ComponentInstallOutcome> {
     if (this.#closed) return Promise.reject(new ComponentInstallerClosedError());
+    let driver: Driver;
     try {
-      this.options.drivers.get(request.platform);
+      driver = this.options.drivers.get(request.platform);
     } catch (error: unknown) {
       return Promise.reject(error);
     }
+    if (request.model === undefined) return this.#admit(request);
+    return this.#modelCanRun(driver, request, request.model).then((outcome) => {
+      // why: the check awaited a driver call, and `close()` may have run meanwhile: nothing starts after it.
+      if (this.#closed) throw new ComponentInstallerClosedError();
+      return outcome ?? this.#admit(request);
+    });
+  }
+
+  /**
+   * why: ADR 0115 §1: a lease's install names its model, and only the worker's driver knows each model's range. This runs before the call queues, outside the lock, and writes nothing: a model that already runs the version needs no download, and a refusal downloads nothing and raises no event.
+   */
+  async #modelCanRun(
+    driver: Driver,
+    request: ComponentInstallRequest,
+    model: string,
+  ): Promise<ComponentInstallOutcome | undefined> {
+    try {
+      const serves = driver.componentServes?.(request.component);
+      const spec = await driver.resolveSpec({
+        ...(serves ?? { osVersion: request.component }),
+        model,
+        platform: request.platform,
+      });
+      return {
+        outcome: "already-installed",
+        version: serves === undefined ? spec.osVersion : request.component,
+      };
+    } catch (error: unknown) {
+      if (error instanceof RuntimeMissingError && error.component !== undefined) return undefined;
+      throw error;
+    }
+  }
+
+  #admit(request: ComponentInstallRequest): Promise<ComponentInstallOutcome> {
     return new Promise<ComponentInstallOutcome>((resolve, reject) => {
       const queue = this.#queue(request.platform);
       const install = this.#joinable(queue, request.component) ?? this.#enqueue(queue, request);
@@ -225,7 +248,6 @@ export class ComponentInstaller {
     });
   }
 
-  // fallow-ignore-next-line unused-class-member -- called through core's ports, and by its tests through the test-* harness.
   inProgress(): readonly ComponentInstallInProgress[] {
     const listed: ComponentInstallInProgress[] = [];
     for (const queue of this.#queues.values()) {
@@ -250,7 +272,7 @@ export class ComponentInstaller {
     const listed = await Promise.all(
       this.options.drivers.select(platform).map(async (driver) => {
         try {
-          return await this.#listDriver(driver);
+          return await this.#listDriver(driver, { partial: true });
         } catch (error: unknown) {
           this.#logger.warn("A driver could not list its installed components", {
             error: stableError(error),
@@ -284,7 +306,7 @@ export class ComponentInstaller {
     if (this.#closed) throw new ComponentInstallerClosedError("removal");
     const { platform, version } = request;
     const driver = this.options.drivers.get(platform);
-    const { receipt, sizeBytes } = await this.#removable(driver, version);
+    const { receipt, serves, sizeBytes } = await this.#removable(driver, version);
     if (this.#closed) throw new ComponentInstallerClosedError("removal");
     // why: Checked and taken with no `await` between them, so nothing can start on the platform in
     // between. `#removals` is the one record of the turn (architecture rule 12).
@@ -295,7 +317,7 @@ export class ComponentInstaller {
       return { outcome: "would-remove", ...(sizeBytes === undefined ? {} : { sizeBytes }) };
     }
 
-    const removal: Removal = { abort: new AbortController(), marked: false, version };
+    const removal: Removal = { abort: new AbortController(), marked: false, serves, version };
     this.#removals.set(platform, removal);
     const run = this.#removeHoldingTurn(driver, request, receipt, removal);
     const settled = run.then(
@@ -315,7 +337,11 @@ export class ComponentInstaller {
   async #removable(
     driver: Driver,
     version: string,
-  ): Promise<{ readonly receipt: ComponentReceipt; readonly sizeBytes?: number }> {
+  ): Promise<{
+    readonly receipt: ComponentReceipt;
+    readonly serves: ComponentServes;
+    readonly sizeBytes?: number;
+  }> {
     const { platform } = driver;
     const record = this.options.registry.snapshot.components.find(
       (candidate) => candidate.platform === platform && candidate.version === version,
@@ -326,7 +352,7 @@ export class ComponentInstaller {
         `Simlock has no record of installing ${platform} ${version}, so it will not remove it`,
       );
     }
-    const components = await this.#listDriver(driver);
+    const components = await this.#listDriver(driver, { component: version });
     const listed = components.find((entry) => sameReceipt(entry.receipt, record.receipt));
     if (listed === undefined) {
       // why: A record outlives a removal that failed after the driver deleted the component (ADR 0010
@@ -347,7 +373,11 @@ export class ComponentInstaller {
     if (devices > 0 || foreignDevices > 0) {
       throw new ComponentInUseError(platform, version, { devices, foreignDevices });
     }
-    return { receipt: record.receipt, ...(sizeBytes === undefined ? {} : { sizeBytes }) };
+    return {
+      receipt: record.receipt,
+      serves: listed.serves,
+      ...(sizeBytes === undefined ? {} : { sizeBytes }),
+    };
   }
 
   async #removeHoldingTurn(
@@ -359,7 +389,7 @@ export class ComponentInstaller {
     const { signal } = removal.abort;
     const { platform, version } = request;
     await this.options.decisions.run(() => {
-      const devices = this.#simlockDevices(platform, version);
+      const devices = this.#simlockDevices(platform, removal.serves);
       if (devices > 0) {
         throw new ComponentInUseError(platform, version, { devices, foreignDevices: 0 });
       }
@@ -404,11 +434,10 @@ export class ComponentInstaller {
    * Simlock device in `list` and in a removal's checks, so a removal cannot start under a
    * device the registry does not hold yet (ADR 0010 §8).
    */
-  // fallow-ignore-next-line unused-class-member -- called through core's ports, and by its tests through the test-* harness.
-  claimProvision(spec: Pick<DeviceSpec, "osVersion" | "platform">): () => void {
-    const key = componentKey(spec.platform, spec.osVersion);
+  claimProvision(spec: Pick<DeviceSpec, "backend" | "osVersion" | "platform">): () => void {
+    const key = componentKey(spec.platform, spec);
     const removal = this.#removals.get(spec.platform);
-    if (removal?.marked === true && removal.version === spec.osVersion) {
+    if (removal?.marked === true && componentKey(spec.platform, removal.serves) === key) {
       throw new ComponentBeingRemovedError(spec.platform, spec.osVersion);
     }
     this.#provisioning.set(key, (this.#provisioning.get(key) ?? 0) + 1);
@@ -424,10 +453,15 @@ export class ComponentInstaller {
 
   async #listDriver(
     driver: Driver,
+    options: Parameters<Driver["listComponents"]>[0] = {},
   ): Promise<
-    { readonly listing: InstalledComponentListing; readonly receipt: ComponentReceipt }[]
+    {
+      readonly listing: InstalledComponentListing;
+      readonly receipt: ComponentReceipt;
+      readonly serves: ComponentServes;
+    }[]
   > {
-    const components = await driver.listComponents();
+    const components = await driver.listComponents(options);
     const records = this.options.registry.snapshot.components;
     return components.map((component) => {
       const record = records.find(
@@ -437,7 +471,7 @@ export class ComponentInstaller {
       );
       return {
         listing: {
-          devices: this.#simlockDevices(driver.platform, component.version),
+          devices: this.#simlockDevices(driver.platform, component.serves),
           foreignDevices: component.foreignDevices,
           installedBySimlock: record !== undefined,
           platform: driver.platform,
@@ -446,18 +480,20 @@ export class ComponentInstaller {
           ...optionalFields(component),
         },
         receipt: component.receipt,
+        serves: component.serves,
       };
     });
   }
 
-  #simlockDevices(platform: Platform, version: string): number {
+  #simlockDevices(platform: Platform, serves: ComponentServes): number {
     const registered = this.options.registry.snapshot.virtualDevices.filter(
       (device) =>
         device.state !== "deleted" &&
         device.spec.platform === platform &&
-        device.spec.osVersion === version,
+        device.spec.backend === serves.backend &&
+        device.spec.osVersion === serves.osVersion,
     ).length;
-    return registered + (this.#provisioning.get(componentKey(platform, version)) ?? 0);
+    return registered + (this.#provisioning.get(componentKey(platform, serves)) ?? 0);
   }
 
   async close(): Promise<void> {
@@ -524,18 +560,21 @@ export class ComponentInstaller {
         return;
       }
       if (install.calls.length === 0) return;
-      const { bytes, path } = driver.componentFootprint;
-      const release = await this.options.diskSpace.reserve(
-        this.options.filesystem,
-        install.platform,
-        bytes,
-        path,
-      );
+      const footprint = driver.componentFootprint(install.component);
+      const release =
+        footprint === undefined
+          ? undefined
+          : await this.options.diskSpace.reserve(
+              this.options.filesystem,
+              install.platform,
+              footprint.bytes,
+              footprint.path,
+            );
       try {
         if (install.calls.length === 0) return;
         await this.#runDriver(install, driver);
       } finally {
-        release();
+        release?.();
       }
     } catch (error: unknown) {
       this.#settleAll(install, { error });
@@ -696,8 +735,11 @@ function notify(call: InstallCall, progress: ComponentInstallerProgress): void {
   } catch {}
 }
 
-function componentKey(platform: Platform, version: string): string {
-  return JSON.stringify([platform, version]);
+function componentKey(
+  platform: Platform,
+  { backend, osVersion }: { readonly backend?: string | undefined; readonly osVersion: string },
+): string {
+  return JSON.stringify([platform, backend ?? null, osVersion]);
 }
 
 function optionalFields(

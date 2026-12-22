@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
+import type { RelayClientMethods } from "../simlock-client/client.js";
+import { connectSimlockClient } from "../simlock-client/client.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import {
   createClient,
@@ -30,8 +34,6 @@ describe("DaemonServer", () => {
     });
     expect(grant.ok).toBe(true);
     const leaseId = leaseIdOf(grant);
-    expect(harness.registry.snapshot.leases).toHaveLength(1);
-
     await holder.close();
 
     const observer = await createClient(harness.socketPath);
@@ -41,12 +43,10 @@ describe("DaemonServer", () => {
     });
 
     harness.clock.advance(40);
-    await expect.poll(() => harness.registry.snapshot.leases).toHaveLength(0);
     // why: a virtual device that ended a lease is deleted, never granted again (ADR 0061).
-    await expect.poll(() => harness.registry.snapshot.devices[0]?.state).toBe("deleted");
-    await expect(observer.request("status.get", {})).resolves.toMatchObject({
-      payload: { devices: [{ state: "deleted" }] },
-    });
+    await expect
+      .poll(async () => (await observer.request("status.get", {})).payload)
+      .toMatchObject({ leases: [], devices: [{ state: "deleted" }] });
     await observer.close();
   });
 
@@ -65,8 +65,9 @@ describe("DaemonServer", () => {
       holder.request("lease.release", { leaseId: leaseIdOf(grant) }),
     ).resolves.toMatchObject({ ok: true });
 
-    await expect.poll(() => harness.registry.snapshot.leases).toHaveLength(0);
-    await expect.poll(() => harness.registry.snapshot.devices[0]?.state).toBe("deleted");
+    await expect
+      .poll(async () => (await holder.request("status.get", {})).payload)
+      .toMatchObject({ leases: [], devices: [{ state: "deleted" }] });
     await holder.close();
   });
 
@@ -96,6 +97,28 @@ describe("DaemonServer", () => {
       },
       ok: false,
     });
+  });
+
+  it("a worker at the offered range connects and its session keeps the negotiated version, while a worker outside it answers PROTOCOL_VERSION_UNSUPPORTED", async () => {
+    const worker = { min: PROTOCOL_VERSION_RANGE.max - 1, max: PROTOCOL_VERSION_RANGE.max - 1 };
+    const harness = await createHarness({ protocolVersion: worker });
+    const connect = (protocolRange: { min: number; max: number }) =>
+      connectSimlockClient(
+        { connector: new NodeIpcTransport(), endpoint: harness.socketPath, protocolRange },
+        true,
+      ) as Promise<Awaited<ReturnType<typeof connectSimlockClient>> & RelayClientMethods>;
+
+    const inside = await connect({ min: worker.min, max: PROTOCOL_VERSION_RANGE.max });
+    await expect(inside.getStatus()).resolves.toMatchObject({ leases: [] });
+    expect(inside.protocolVersion).toBe(worker.max);
+    await inside.close();
+
+    const outside = await connect(PROTOCOL_VERSION_RANGE);
+    await expect(outside.getStatus()).rejects.toMatchObject({
+      code: "PROTOCOL_VERSION_UNSUPPORTED",
+    });
+    expect(outside.protocolVersion).toBeUndefined();
+    await outside.close();
   });
 
   it.each([
@@ -177,13 +200,20 @@ describe("DaemonServer", () => {
     await expect
       .poll(() => sink.records.some((record) => record.message === "Connection closed"))
       .toBe(true);
-    expect(harness.registry.snapshot.leases.map((lease) => lease.requesterId)).toEqual(["holder"]);
+    const observer = await createClient(harness.socketPath);
+    await hello(observer);
+    const holders = async () =>
+      (
+        (await observer.request("status.get", {})).payload as {
+          readonly leases: readonly { readonly requesterId: string }[];
+        }
+      ).leases.map((lease) => lease.requesterId);
+    expect(await holders()).toEqual(["holder"]);
 
     harness.clock.advance(40);
     await expect(queuedGrant).resolves.toMatchObject({ ok: true });
-    await expect
-      .poll(() => harness.registry.snapshot.leases.map((lease) => lease.requesterId))
-      .toEqual(["waiter"]);
+    await expect.poll(holders).toEqual(["waiter"]);
+    await observer.close();
   });
 
   it("keeps lease progress on its requesting connection", async () => {

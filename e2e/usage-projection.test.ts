@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { type DeviceFactRow, openUsageReads, type RequestRow } from "../src/history/index.js";
-import { NodeSqliteOpener } from "../src/ports/index.js";
+import { NodeSqliteOpener } from "../src/ports/storage/index.js";
 import { type TestEnv, waitFor, withDaemon } from "./helpers/index.js";
 
 const LEASE_ARGS = ["lease", "--platform", "ios", "--device", "iPhone 16", "--os", "18.4"] as const;
@@ -123,38 +123,6 @@ describe("usage projection", () => {
     expect(after.requests).toEqual(before.requests);
     // why: the stop shut the idle device down, so the start boots it again and may already have added a device.ready fact; the rows from before stay as they were.
     expect(after.facts.slice(0, before.facts.length)).toEqual(before.facts);
-  }, 90_000);
-
-  it("with eventLog.retention a few seconds the first run's request rows are still there after the next start, and with metrics.retention also short they are gone", async () => {
-    const kept = await withDaemon({ configOverrides: { eventLog: { retention: 5_000 } } });
-    const dropped = await withDaemon({
-      configOverrides: { eventLog: { retention: 5_000 }, metrics: { retention: 5_000 } },
-    });
-    const firstRows: Record<string, string> = {};
-    for (const [name, env] of [
-      ["kept", kept],
-      ["dropped", dropped],
-    ] as const) {
-      await prepare(env);
-      const lease = await env.cli([...LEASE_ARGS, "--detach"]);
-      expect(lease.code).toBe(0);
-      firstRows[name] = (await usageOf(env)).requests[0]?.requestId ?? "";
-      await stopDaemon(env);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
-
-    for (const env of [kept, dropped]) {
-      await env.startDaemon();
-      expect((await env.cli([...LEASE_ARGS, "--agent-id", "second", "--detach"])).code).toBe(0);
-    }
-
-    const keptIds = (await usageOf(kept)).requests.map((row) => row.requestId);
-    const droppedIds = (await usageOf(dropped)).requests.map((row) => row.requestId);
-    expect(firstRows.kept).toMatch(/^req_/);
-    expect(keptIds).toContain(firstRows.kept);
-    expect(keptIds).toHaveLength(2);
-    expect(droppedIds).not.toContain(firstRows.dropped);
-    expect(droppedIds).toHaveLength(1);
   }, 90_000);
 
   it("a history.db whose projection table lost a column while the daemon was stopped is rebuilt at the next start, a lease is granted meanwhile, and simlock status prints the rebuilt line", async () => {

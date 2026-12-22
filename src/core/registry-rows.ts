@@ -1,35 +1,32 @@
-import type { SqliteDatabase, SqliteValue } from "../ports/index.js";
+import type { SqliteDatabase, SqliteValue } from "../ports/storage/index.js";
 import {
   type AbsentReason,
   DEVICE_CLASSES,
   type DeviceClass,
   type DeviceMode,
   type DeviceRecord,
-  type LeaseGrant,
   type LeaseIdentity,
-  type LeaseRecord,
-  type LeaseRequestRecord,
-  type LeaseRequestState,
-  type LeaseTiming,
   type PhysicalClass,
   type PhysicalState,
   type Platform,
   type QuarantineCause,
   type VirtualDevice,
   type VirtualState,
-} from "./domain.js";
-import type { DeviceDataTable, DeviceRequest } from "./driver.js";
+  type DeviceDataTable,
+  type DeviceRequest,
+} from "../driver-api/index.js";
+import {
+  type LeaseGrant,
+  type LeaseRecord,
+  type LeaseRequestRecord,
+  type LeaseRequestState,
+  type LeaseTiming,
+} from "./domain/index.js";
 import type { ComponentRecord } from "./registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { RegistryLoadError } from "./errors/index.js";
 
 type Row = Record<string, unknown>;
-
-export class RegistryLoadError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "RegistryLoadError";
-  }
-}
 
 const PLATFORMS: readonly Platform[] = ["ios", "android"];
 const VIRTUAL_STATES: readonly VirtualState[] = [
@@ -174,6 +171,9 @@ const DEVICE_COLUMNS = [
   "baseline_version",
   "except_categories",
   "hardware_serial",
+  "tags",
+  "needs",
+  "backend",
 ] as const;
 
 const LEASE_COLUMNS = [
@@ -207,6 +207,7 @@ const REQUEST_COLUMNS = [
   "image_tag",
   "baseline",
   "except_categories",
+  "needs",
   "class",
   "physical",
   "created_at",
@@ -290,9 +291,18 @@ function deviceValues(device: DeviceRecord): SqliteValue[] {
     device.address ?? null,
     ...physicalColumns(device),
     ...baselineColumns(device),
-    device.except === undefined ? null : device.except.join(","),
-    device.physical ? (device.hardwareSerial ?? null) : null,
+    commaList(device.except),
+    ...kindColumns(device),
   ];
+}
+
+function kindColumns(device: DeviceRecord): SqliteValue[] {
+  if (device.physical) return [device.hardwareSerial ?? null, tagsText(device.tags), null, null];
+  return [null, null, commaList(device.needs), device.spec.backend ?? null];
+}
+
+function commaList(names: readonly string[] | undefined): string | null {
+  return names === undefined ? null : names.join(",");
 }
 
 const UPSERT_DEVICE = upsertSql("devices", DEVICE_COLUMNS, "id");
@@ -394,7 +404,8 @@ export function writeLeaseRequest(database: SqliteDatabase, record: LeaseRequest
       request.mode ?? null,
       request.imageTag ?? null,
       request.baseline ?? null,
-      request.except === undefined ? null : request.except.join(","),
+      commaList(request.except),
+      commaList(request.needs),
       request.class ?? null,
       flagValue(request.physical),
       record.createdAt,
@@ -535,6 +546,7 @@ function deviceFromRow(
       enrolledApps: appsByDevice.get(id) ?? [],
       physical: true,
       ...present("hardwareSerial", reader.optText("hardware_serial")),
+      ...present("tags", tagsFromRow(reader)),
       ...present("reclaimingSince", reader.optInt("reclaiming_since")),
       ...present("absentReason", reader.optOneOf("absent_reason", ABSENT_REASONS)),
       spec: {
@@ -552,10 +564,12 @@ function deviceFromRow(
     driverData: readDeviceData(database, deviceData, platform, id),
     ...present("leaseIdentity", reader.optOneOf("lease_identity", LEASE_IDENTITIES)),
     ...present("except", exceptOf(reader)),
+    ...present("needs", reader.optText("needs")?.split(",")),
     mode: reader.oneOf("mode", DEVICE_MODES),
     physical: false,
     spec: {
       ...baselineOf(reader),
+      ...present("backend", reader.optText("backend")),
       ...present("imageTag", reader.optText("image_tag")),
       ...present("mode", reader.optOneOf("spec_mode", ["slim"] as const)),
       model,
@@ -570,6 +584,20 @@ function deviceFromRow(
 
 function exceptOf(reader: RowReader): readonly string[] | undefined {
   return reader.optText("except_categories")?.split(",");
+}
+
+function tagsText(tags: readonly string[] | undefined): string | null {
+  return tags === undefined || tags.length === 0 ? null : JSON.stringify(tags);
+}
+
+function tagsFromRow(reader: RowReader): readonly string[] | undefined {
+  const text = reader.optText("tags");
+  if (text === undefined) return undefined;
+  const names: unknown = JSON.parse(text);
+  if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) {
+    throw new RegistryLoadError("Invalid devices row: bad value in tags");
+  }
+  return names as string[];
 }
 
 function requiresText(requires: readonly string[] | undefined): string | null {
@@ -700,6 +728,7 @@ function requestFromRow(reader: RowReader): DeviceRequest {
     ...present("imageTag", reader.optText("image_tag")),
     ...present("baseline", reader.optText("baseline")),
     ...present("except", exceptOf(reader)),
+    ...present("needs", reader.optText("needs")?.split(",")),
     ...present("class", reader.optOneOf<DeviceClass>("class", DEVICE_CLASSES)),
     ...present("physical", reader.optFlag("physical")),
   };

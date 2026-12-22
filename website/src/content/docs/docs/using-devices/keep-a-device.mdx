@@ -14,7 +14,7 @@ What a lease is, its TTL, and when Simlock ends one: [Leases](/simlock/docs/conc
 
 ## Before you start
 
-- Only renewing keeps a lease alive. Closing a connection or killing a process releases nothing, except a held `simlock lease` command (below).
+- Renewing keeps a lease alive. On a worker whose operator set `lease.idleAfterMs`, a lease whose device goes unused for that long ends with reason `idle`, even while it renews ([the idle limit](/simlock/docs/concepts/leases#the-idle-limit)). Closing a connection or killing a process releases nothing, except a held `simlock lease` command (below).
 - The default TTL is 15 minutes, and the longest you can ask for is 4 hours. An operator changes them with `lease.defaultTtlMs` and `lease.maxTtlMs`.
 
 ## Pick how to hold the lease
@@ -115,7 +115,7 @@ On the worker's own machine the CLI connects as admin, so these show everyone's 
 
 | What you see | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `{"push":"lease-lost",…}` on stderr | 14 | Simlock ended the lease: `expired` (nobody renewed), `killed` (an operator ran `release --all` or `nuke`) or `device-lost` (the device stopped and could not be brought back). | Stop using the device and lease a new one. Your work on it is gone. |
+| `{"push":"lease-lost",…}` on stderr | 14 | Simlock ended the lease: `expired` (nobody renewed), `killed` (an operator ran `release --all` or `nuke`), `idle` (the device went unused for the idle limit) or `device-lost` (the device stopped and could not be brought back). | Stop using the device and lease a new one. Your work on it is gone. |
 | `DAEMON_CONNECTION_LOST` | 1 | The worker's daemon stopped or crashed. The lease is not released; the message gives its deadline. | After the daemon is back, run `simlock lease renew <lease-id>`. |
 | `device-unhealthy`, then `device-recovered` | — | The device crashed and Simlock started it again under your lease. | Keep the lease. Start your app again. |
 | `BAD_REQUEST` | 2 | `--ttl` above `lease.maxTtlMs`. It is not cut down for you. | Ask for less. |

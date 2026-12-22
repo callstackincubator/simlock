@@ -1,8 +1,10 @@
 import type { z } from "zod";
 
+import type { Platform } from "../driver-api/index.js";
+import { unmetNames } from "../core/domain/index.js";
 import { capabilityReason, type capabilitySchema } from "../contract/index.js";
-import type { TimerHandle } from "../ports/index.js";
-import { DispatchError } from "./dispatch.js";
+import type { TimerHandle } from "../ports/clock/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { CapabilitySource, DispatcherOptions } from "./dispatcher-options.js";
 
 const CAPABILITY_READ_BUDGET_MS = 1_000;
@@ -50,12 +52,13 @@ async function readCapability(
   }
 }
 
-// why: a request that waits in the worker's queue is not checked again; the check runs once, before leasing.
-export async function requireCapabilities(
+/** why: the names of `requires` that neither an available capability of the worker nor `deviceTags` meets, in `requires` order. */
+export async function unservedNames(
   options: DispatcherOptions,
   requires: readonly string[] | undefined,
-): Promise<void> {
-  if (requires === undefined || requires.length === 0) return;
+  deviceTags: readonly string[],
+): Promise<string[]> {
+  if (requires === undefined || requires.length === 0) return [];
   const sources = options.capabilitySources ?? [];
   const states = await Promise.all(
     requires.map(async (name) => {
@@ -63,9 +66,31 @@ export async function requireCapabilities(
       return source === undefined ? undefined : readCapability(options, source);
     }),
   );
-  const missing = requires.filter((_name, index) => states[index]?.state !== "available");
+  return unmetNames(requires, {
+    deviceTags,
+    workerCapabilities: requires.filter((_name, index) => states[index]?.state === "available"),
+  });
+}
+
+// why: a request that waits in the worker's queue is not checked again; the check runs once, before leasing.
+export async function requireCapabilities(
+  options: DispatcherOptions,
+  requires: readonly string[] | undefined,
+  deviceTags: readonly string[],
+): Promise<void> {
+  const missing = await unservedNames(options, requires, deviceTags);
   if (missing.length === 0) return;
   throw new DispatchError("CAPABILITY_MISSING", `This worker cannot serve ${missing.join(", ")}`, {
     capabilities: missing,
   });
+}
+
+/** why: ADR 0102 §5: the tags a virtual device of this platform carries: the configured ones, then the id of each running backend; a configured tag equal to a backend id the registry defines is that backend's own, so it is listed only while that backend runs. */
+export function virtualTagsOf(options: DispatcherOptions, platform: Platform): readonly string[] {
+  const running = options.catalog.backends(platform);
+  const known = options.backendIds ?? [];
+  const configured = options.config[platform].virtualTags.filter(
+    (tag) => !known.includes(tag) || running.includes(tag),
+  );
+  return [...configured, ...running.filter((id) => !configured.includes(id))];
 }

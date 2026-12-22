@@ -5,6 +5,7 @@ import {
   DriverCrashError,
   LicenseNotAcceptedError,
   RuntimeMissingError,
+  AVD_BACKEND,
   sameReceipt,
   type ComponentInstallProgress,
   type ComponentInstallResult,
@@ -12,21 +13,17 @@ import {
   type DriverComponent,
   type DriverToolVersion,
   type InstalledComponent,
-} from "../../core/index.js";
-import {
-  isMissingPathError,
-  type Clock,
-  type Filesystem,
-  type ProcessResult,
-  type ProcessRunner,
-} from "../../ports/index.js";
+} from "../../driver-api/index.js";
+import { isMissingPathError, type Filesystem } from "../../ports/filesystem/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { runBoundedProcess, runInstallerProcess } from "../installer-process.js";
 import { iniValues } from "./avd-config.js";
 import type { SystemImage } from "./data.js";
 import { type DeviceProfile } from "./device-profile-source.js";
-import { fits, misfitReason } from "./image-fit.js";
+import { apiRangeMisfit, fits, isAtdImage, misfitReason } from "./image-fit.js";
 import type { AndroidSdkPaths } from "./sdk-paths.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: `sdkmanager --licenses` prompts once per outstanding license with a bare `y/N`. Answering
 // more times than there are real licenses is harmless -- the extra `y`s land after the prompt
@@ -46,6 +43,15 @@ export class AndroidLicenseNotAcceptedError extends LicenseNotAcceptedError {
       `Set "downloads.acceptAndroidLicenses": true in config to accept automatically, or run ` +
       `\`sdkmanager --licenses\` manually.`;
     this.name = "AndroidLicenseNotAcceptedError";
+  }
+}
+
+/** why: `sdkmanager` has no package for the level: an input the SDK does not offer, not a crash. */
+class AndroidPackageNotOfferedError extends RuntimeMissingError {
+  constructor(level: string, packageName: string) {
+    super("android", level, { downloadable: false });
+    this.message = `Android ${level} has no system image to install: the Android SDK offers no package ${packageName}`;
+    this.name = "AndroidPackageNotOfferedError";
   }
 }
 
@@ -92,10 +98,11 @@ export class SystemImages {
     const considered = level === undefined ? images : images.filter((i) => i.apiLevel === level);
     const where = level === undefined ? "" : ` at Android ${level}`;
     const tagged = imageTag === undefined ? [] : considered.filter((i) => i.tag === imageTag);
+    const fittingAtd = considered.filter((i) => isAtdImage(i) && fits(profile, i));
     const downloadable =
       level !== undefined &&
       imageTag === undefined &&
-      considered.length === 0 &&
+      considered.every(isAtdImage) &&
       fits(profile, { apiLevel: level, tag: "google_apis", tags: ["google_apis"] });
     const error = downloadable
       ? new RuntimeMissingError("android", level, { component: level })
@@ -104,10 +111,13 @@ export class SystemImages {
     if (imageTag !== undefined) {
       const why = misfitReason(profile, tagged);
       reason = `the ${imageTag} image does not fit it${why === undefined ? "" : `: ${why}`}`;
+    } else if (fittingAtd.length > 0) {
+      const tags = [...new Set(fittingAtd.map((i) => i.tag))].sort().join(", ");
+      reason = `only automated test device images (${tags}) do; name one with --image-tag`;
     } else if (images.length === 0) {
       reason = "no system image is installed";
     } else if (considered.length === 0) {
-      reason = `Android ${level} is not installed`;
+      reason = apiRangeMisfit(profile, level as string) ?? `Android ${level} is not installed`;
     } else {
       reason = misfitReason(profile, considered) ?? "none of the installed images fit it";
     }
@@ -149,7 +159,7 @@ export class SystemImages {
     const before = await Promise.all(
       (await this.installedImages()).map(async (image) => this.#imageReceipt(image)),
     );
-    await this.#installSystemImageOrThrow(packageName, options);
+    await this.#installSystemImageOrThrow(component, packageName, options);
 
     const image = (await this.installedImages()).find(
       (candidate) =>
@@ -259,7 +269,11 @@ export class SystemImages {
   }
 
   async #installedComponent(image: SystemImage): Promise<InstalledComponent> {
-    return { receipt: await this.#imageReceipt(image), version: image.apiLevel };
+    return {
+      receipt: await this.#imageReceipt(image),
+      serves: { backend: AVD_BACKEND, osVersion: image.apiLevel },
+      version: image.apiLevel,
+    };
   }
 
   /**
@@ -286,6 +300,7 @@ export class SystemImages {
    * consent is independent of, and never implied by, download permission.
    */
   async #installSystemImageOrThrow(
+    level: string,
     packageName: string,
     options: {
       readonly onProgress: (progress: ComponentInstallProgress) => void;
@@ -297,9 +312,7 @@ export class SystemImages {
       return;
     }
     if (!hasUnacceptedLicense(result)) {
-      throw new DriverCrashError(
-        `${this.#sdk.sdkmanager} --install ${packageName} failed: ${result.stderr || result.stdout}`,
-      );
+      throw this.#installFailure(level, packageName, result);
     }
     if (!this.#acceptAndroidLicenses) {
       throw new AndroidLicenseNotAcceptedError(packageName);
@@ -309,11 +322,37 @@ export class SystemImages {
 
     const retry = await this.#sdkmanager(["--install", packageName], options);
     if (retry.code !== 0 || hasUnacceptedLicense(retry)) {
-      throw new DriverCrashError(
-        `${this.#sdk.sdkmanager} --install ${packageName} still failed after accepting licenses: ` +
-          `${retry.stderr || retry.stdout}`,
+      throw this.#installFailure(
+        level,
+        packageName,
+        retry,
+        "still failed after accepting licenses",
       );
     }
+  }
+
+  #installFailure(
+    level: string,
+    packageName: string,
+    result: ProcessResult,
+    failed = "failed",
+  ): Error {
+    if (`${result.stdout}\n${result.stderr}`.includes(`Failed to find package '${packageName}'`)) {
+      return new AndroidPackageNotOfferedError(level, packageName);
+    }
+    if (
+      /An error occurred while preparing SDK package.*Error on ZipFile unknown archive/.test(
+        result.stderr,
+      )
+    ) {
+      return new DriverCrashError(
+        `Downloading ${packageName} failed: ${result.stderr.trim().replace(/\.$/, "")}. Run the command again.`,
+        { downloadFailed: true },
+      );
+    }
+    return new DriverCrashError(
+      `${this.#sdk.sdkmanager} --install ${packageName} ${failed}: ${result.stderr || result.stdout}`,
+    );
   }
 
   async #acceptLicenses(options: {
@@ -380,18 +419,8 @@ export class SystemImages {
       for (const tag of (await this.#filesystem.readdir(apiPath)).filter(isVisibleEntry)) {
         const tagPath = `${apiPath}/${tag}`;
         for (const abi of (await this.#filesystem.readdir(tagPath)).filter(isVisibleEntry)) {
-          const path = `${tagPath}/${abi}`;
-          const properties = await readSourceProperties(this.#filesystem, path);
-          const sourceApiLevel = sourcePropertyValue(properties, "AndroidVersion.ApiLevel");
-          images.push({
-            abi,
-            apiLevel: apiMatch[1],
-            path,
-            ...(sourceApiLevel === undefined ? {} : { sourceApiLevel }),
-            tag,
-            tags: systemImageTags(properties, tag),
-            version: await systemImageVersion(this.#filesystem, path),
-          });
+          const image = await installedImageAt(this.#filesystem, apiMatch[1], tag, abi, tagPath);
+          if (image !== undefined) images.push(image);
         }
       }
     }
@@ -413,11 +442,12 @@ export class SystemImages {
       const tagged = matching.filter((image) => image.tag === imageTag);
       return this.builtForHost(tagged)[0] ?? tagged[0];
     }
+    const untagged = matching.filter((image) => !isAtdImage(image));
     return (
-      matching.find((image) => image.tag === "google_apis" && image.abi === this.#hostAbi) ??
-      matching.find((image) => image.abi === this.#hostAbi) ??
-      matching.find((image) => image.tag === "google_apis") ??
-      matching[0]
+      untagged.find((image) => image.tag === "google_apis" && image.abi === this.#hostAbi) ??
+      untagged.find((image) => image.abi === this.#hostAbi) ??
+      untagged.find((image) => image.tag === "google_apis") ??
+      untagged[0]
     );
   }
 
@@ -478,6 +508,36 @@ export function installedApiLevels(images: readonly SystemImage[]): string[] {
   );
 }
 
+async function installedImageAt(
+  filesystem: Filesystem,
+  apiLevel: string,
+  tag: string,
+  abi: string,
+  tagPath: string,
+): Promise<SystemImage | undefined> {
+  const path = `${tagPath}/${abi}`;
+  // why: the SDK's package loader knows a folder by its `package.xml`, or by a legacy
+  // `source.properties`; an interrupted download leaves only `.installer/`, which avdmanager
+  // refuses and the next `--install` takes over, so that folder is no image.
+  if (
+    !(await hasPackageFile(filesystem, `${path}/source.properties`)) &&
+    !(await hasPackageFile(filesystem, `${path}/package.xml`))
+  ) {
+    return undefined;
+  }
+  const properties = await readSourceProperties(filesystem, path);
+  const sourceApiLevel = sourcePropertyValue(properties, "AndroidVersion.ApiLevel");
+  return {
+    abi,
+    apiLevel,
+    path,
+    ...(sourceApiLevel === undefined ? {} : { sourceApiLevel }),
+    tag,
+    tags: systemImageTags(properties, tag),
+    version: await systemImageVersion(filesystem, path),
+  };
+}
+
 function isVisibleEntry(name: string): boolean {
   return !name.startsWith(".");
 }
@@ -526,6 +586,20 @@ async function readSourceProperties(
     return await filesystem.readFile(`${imagePath}/source.properties`);
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * why: absent means not there (`ENOENT`) or a stray file beside the ABI folders (`ENOTDIR`). Any
+ * other failure counts the folder as an image: dropping it would send `component install` to
+ * download it again, and rejecting would let one unreadable folder hide every Android image.
+ */
+async function hasPackageFile(filesystem: Filesystem, path: string): Promise<boolean> {
+  try {
+    await filesystem.stat(path);
+    return true;
+  } catch (error: unknown) {
+    return !(isMissingPathError(error) || (error as NodeJS.ErrnoException).code === "ENOTDIR");
   }
 }
 

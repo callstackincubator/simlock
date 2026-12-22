@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/clock.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { disposeAgentDeviceEdge, type AgentDeviceFrontParts } from "./front/edge-parts.js";
+import { AttachedMap } from "./front/attached-map.js";
 import { FrontMap } from "./front/front-map.js";
 import { Renewals } from "./front/renewals.js";
 import type { HostLink } from "./front/host-link.js";
@@ -19,7 +20,12 @@ describe("disposeAgentDeviceEdge", () => {
       readsLeaseHeader: false,
       status: () => Promise.resolve({ reason: "unused", retriable: false, state: "unavailable" }),
     };
-    const parts: AgentDeviceFrontParts = { link, map: new FrontMap(clock), renewals };
+    const parts: AgentDeviceFrontParts = {
+      attached: new AttachedMap(),
+      link,
+      map: new FrontMap(clock),
+      renewals,
+    };
 
     disposeAgentDeviceEdge(parts);
 

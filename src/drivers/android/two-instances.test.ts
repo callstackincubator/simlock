@@ -2,19 +2,20 @@ import { basename } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { OWNED_ROOT_MARKER_FILE } from "../../core/index.js";
-import {
-  FakeClock,
-  FakeProcessSupervisor,
-  MemoryFilesystem,
-  type ProcessHandle,
-  type ProcessResult,
-  type ProcessRunner,
-  type ProcessRunOptions,
-  type TcpProbe,
-} from "../../ports/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../device-root/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import type {
+  ProcessHandle,
+  ProcessResult,
+  ProcessRunner,
+  ProcessRunOptions,
+} from "../../ports/process/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
 import { AndroidDriver } from "./index.js";
-import { binaries, memoryAndroidSourceDatabase } from "./testing.js";
+import { autoGpuLaunch } from "./test-driver-harness.js";
+import { binaries, installedImage, memoryAndroidSourceDatabase } from "./testing.js";
 
 const sdk = "/android-sdk";
 const home = "/home/simlock";
@@ -78,9 +79,10 @@ describe("AndroidDriver with two Simlock instances on one machine (#257)", () =>
  * `ANDROID_ADB_SERVER_PORT` names, and `host:emulator:<adbPort>` announces one to whichever
  * server receives it -- because every Simlock server runs with its scanner off (`ADB_EMU=0`).
  * `adb devices` and `adb -s` see only that server's transports. An emulator told to take a
- * console port another one holds exits at once (`emulator -help`, 36.1.9: "if any of these
- * ports is already used, the emulator will fail to start"). A console port and the adb port
- * above it are TCP ports on the machine, so a probe sees them whichever instance owns them.
+ * console port another one holds never boots there: this fake exits it, so a device booted on a
+ * held port fails the test, where emulator 37.2.13 was measured to keep running, unreachable on
+ * that port or bound elsewhere. A console port and the adb port above it are TCP ports on the
+ * machine, so a probe sees them whichever instance owns them.
  */
 class Machine {
   readonly #listening = new Map<number, string>();
@@ -101,7 +103,7 @@ class Machine {
       await filesystem.mkdirp(binary.slice(0, binary.lastIndexOf("/")));
       await filesystem.writeFileAtomic(binary, "binary");
     }
-    await filesystem.mkdirp(`${sdk}/system-images/android-34/google_apis/arm64-v8a`);
+    await installedImage(filesystem, `${sdk}/system-images/android-34/google_apis/arm64-v8a`);
     for (const instance of instances) {
       const root = deviceRootOf(instance);
       await filesystem.mkdirp(root);
@@ -127,6 +129,7 @@ class Machine {
     let nextId = 0;
     return AndroidDriver.create({
       clock: new FakeClock(),
+      config: { emulator: autoGpuLaunch },
       database: await memoryAndroidSourceDatabase(),
       driverConfig: { adbServerPort: instance.adbServerPort },
       env: { ANDROID_HOME: sdk },

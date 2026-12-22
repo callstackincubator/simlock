@@ -30,7 +30,9 @@ agent-device close
 
 agent-device 0.21.40 moved its daemon to RPC protocol 3, and a client refuses a farm on another protocol. Update the workers and every agent's machine together. In a gateway fleet, update the gateway and every worker (Simlock and agent-device) together too: a client may read `/health` from one worker and get its lease on another.
 
-For agents on other machines, the worker or gateway must be reachable over HTTPS. Simlock does not serve HTTPS itself; see [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http).
+With agent-device 0.22 or later, `.ad` replay and `agent-device test` need the replay plugin on the worker. Run `agent-device plugins add @agent-device/replay` there as the account that runs the worker, then restart the worker. The worker gives agent-device none of the `AGENT_DEVICE_*` variables of its own environment, so `AGENT_DEVICE_HOME` set in the shell that starts it has no effect. To keep agent-device's plugins in another folder, add the plugin with `AGENT_DEVICE_HOME` set to that folder and set `capabilities.agent-device.home` to the same absolute path.
+
+For agents on other machines, the worker or gateway must be reachable over HTTPS. Simlock does not serve HTTPS itself; see [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http). From 0.22, agent-device refuses to send a token to a plain `http://` address that is not loopback, such as `http://192.168.1.20:4701`. agent-device 0.21 releases after 0.21.44 warn instead.
 
 ## Turn it on (operator)
 
@@ -75,7 +77,11 @@ For agents on other machines, the worker or gateway must be reachable over HTTPS
 
 </Steps>
 
-**Check:** `simlock worker list` ends each worker's line with `agent-device available`. `agent-device off` or `agent-device unavailable:` with a reason means it does not work there; `simlock doctor` says how to fix it:
+On a Mac with iOS on, the worker builds agent-device's iOS runner in the background when it starts, so the first `open` on an iOS simulator does not wait for the build. This needs agent-device 0.22.4 or later. If it cannot, the worker's log says so and the first `open` builds the runner as before.
+
+agent-device stops an idle iOS simulator runner after 5 minutes, so a new session on the same lease starts it again. To keep a runner between sessions, set `capabilities.agent-device.iosRunnerIdleStopMs` to a longer time in milliseconds, or to `0` to never stop it while idle. The lease's end still stops it: its TTL, the one agent-device asks for (5 minutes with agent-device 0.22) and renews while the session lives, or, on a worker with `lease.idleAfterMs`, that long with no agent-device command.
+
+**Check:** `simlock worker list` (with `--gateway` for a fleet) shows `agent-device available` on each worker's line, among the worker's optional modules. `agent-device off` or `agent-device unavailable:` with a reason means it does not work there; `simlock doctor` says how to fix it:
 
 ```text
 agent-device  fail  found 0.20.3, need 0.21.40 or later; install agent-device 0.21.40 or later, then restart the daemon (`simlock daemon stop`, then `simlock daemon start`)
@@ -87,17 +93,17 @@ If agent-device is missing or too old, Simlock keeps running without it, and eve
 
 <Steps>
 
-1. Connect agent-device to Simlock once. The URL is the worker's HTTP address, or the gateway's (port 4700 by default), followed by `/v1/agent-device`:
+1. Name your session. agent-device refuses to connect without one:
+
+   ```sh
+   export AGENT_DEVICE_SESSION=agent-1
+   ```
+
+2. Connect agent-device to Simlock once. The URL is the worker's HTTP address, or the gateway's (port 4700 by default), followed by `/v1/agent-device`:
 
    ```sh
    export AGENT_DEVICE_DAEMON_AUTH_TOKEN=slk_Qm9yZWFsaXMtNzEzMi1kZXZpY2UtdG9rZW4tZXhhbXBsZQ
    agent-device connect proxy --daemon-base-url https://mac-studio-2.example.com/v1/agent-device
-   ```
-
-2. Name your session:
-
-   ```sh
-   export AGENT_DEVICE_SESSION=agent-1
    ```
 
 3. Open a device, install and drive the app, and close:
@@ -116,7 +122,7 @@ If agent-device is missing or too old, Simlock keeps running without it, and eve
 **Check:** while the session is open, `simlock status` on the worker shows a lease held by the agent's token.
 
 <Aside type="caution" title="Several agents on one machine">
-Each agent sets its own `AGENT_DEVICE_SESSION` (or passes `--session` on every command). Without one, a command uses the last session saved on that machine, which may be another agent's.
+Each agent sets its own `AGENT_DEVICE_SESSION` (or passes `--session` on every command). `connect` refuses without one. A later command without one could use the last session saved on that machine, which may be another agent's.
 </Aside>
 
 Each agent-device session holds one device. For a second device, open a second session.
@@ -129,11 +135,12 @@ Each agent-device session holds one device. For a second device, open a second s
 | --- | --- |
 | `--device "iPhone 16"` | That model. |
 | `--target mobile`, `tv` or `desktop` | A phone, a TV or a desktop device. |
-| `--os` | An OS version or range: `26.0`, `>=18 <27`, `18 - 26`. A range gets the newest installed version inside it. |
+| `--os` | An OS version or range: `26.0`, `>=18 <27`, `18 - 26`. A range gets the newest installed version inside it, on Android without an image tag, never an API level that has only automated test device images. |
 | `--image-tag` | On Android, a system image tag, such as `google_apis_playstore`. |
 | `--device-baseline` (`deviceBaseline` in an allocate) | A fresh copy of a saved baseline ([Lease a copy of a prepared device](/simlock/docs/using-devices/lease-a-prepared-device)). `--target` is ignored beside it, and `--physical` is refused with it. |
 | `--device-mode` (`deviceMode` in an allocate) | A `full` or `slim` iOS simulator. Without it, the worker's default. Below iOS 18.5 you get full. |
 | `deviceExcept` in an allocate | With `deviceMode: "slim"`, slim categories to keep running, such as `["store", "other"]`, as `simlock lease --except` does. The agent-device CLI has no flag for it; a raw allocate carries the key. `null` means absent. |
+| `deviceNeeds` in an allocate | With `deviceMode: "slim"`, slim features the lease keeps working, such as `["push"]`, as `simlock lease --needs` does. The agent-device CLI has no flag for it; a raw allocate carries the key. `null` means absent. |
 | `runId` in an allocate | The run id of the Simlock lease, so `simlock release --run <id>` ends it. A `runId` outside the rule (1 to 128 letters, digits, `.`, `_` or `-`) still goes to agent-device, and the lease has none. |
 | `--physical` | An enrolled phone ([Use a real phone](#use-a-real-phone)). |
 
@@ -143,14 +150,34 @@ The reply to `open` names the model, OS and image tag you got, and the baseline 
 
 If every matching device is taken, `open` waits up to 330 seconds, then fails with `timed out waiting for a device; nothing was leased`.
 
+## Open a handed-over lease
+
+An owner who leased a device can give one agent that device without their own token: `simlock lease handover <lease-id>` prints a secret ([Tokens and roles](/simlock/docs/concepts/tokens-and-roles#hand-one-lease-to-an-agent)). The agent connects with the secret and opens, with no lease id to pass:
+
+```sh
+export AGENT_DEVICE_SESSION=agent-1
+export AGENT_DEVICE_DAEMON_AUTH_TOKEN=<secret>
+agent-device connect proxy --daemon-base-url https://<host>/v1/agent-device
+agent-device open
+```
+
+`open` leases nothing: agent-device opens on the handed-over lease's device, and the platform follows that device. It works on a standalone worker and through a gateway.
+
+- **Every call is held to that lease.** A call that names another lease, one of the owner's included, is refused with `refused: lease <id> is not one of yours`. A call that names none, such as `session list` or `devices`, sees only this lease.
+- **Before `open`, nothing else is served.** `devices` shows this lease's device alone. Every other call, an upload or an artifact included, is answered `agent-device is not open on the handed-over lease; run open` (`UNAUTHORIZED`, reason `LEASE_NOT_FOUND`) and nothing reaches agent-device. `/health` is answered as usual. agent-device's own client refuses first when it can: with no `open` in the session, a call that needs a device (not `open`, `install`, `reinstall`, `uninstall`, `installSource`, `devices`, `artifacts`, `connect`, `connection`, `close`, `disconnect`, `metro`, `session` or `shutdown`) fails with `INVALID_ARGS` `No active proxy device lease for this session; run open first`, and the call never leaves the machine. The reply above is what a call sees when it reaches the worker.
+- **The device is already chosen.** An `open` that asks for another device is refused with `refused: the handed-over lease's device is already chosen; drop <flag>`: `--device`, `--os`, `--image-tag`, `--device-mode`, `--device-baseline`, `--physical`, another platform than the lease's, and a `--udid` or `--serial` that is not its device. Its own platform, none, and its own address are fine, and `--target` is ignored. Run `open` with no device flags. After an `open`, agent-device's client answers an `open` for another platform itself: `Active remote connection is already bound to a different platform. Re-run connect --force to replace it`. The refusal above shows when that `open` is the session's first call.
+- **One agent-device lease at a time.** A second `open` while one is open is refused: `refused: lease <id> is already open in agent-device; close it first`.
+- **`close` and `disconnect` end the lease**, and the secret stops working, unless `open` passed `retainOnClose`: then both stay until a release or the TTL. `disconnect` with no session open and `connect --force` only release agent-device's lease: the simlock lease and the secret stay, and the next `open` attaches again. When the owner runs `simlock release`, or the TTL ends the lease, Simlock ends the agent-device lease and removes its session folders, and the agent's next call is refused with 401.
+- **After a restart, `open` again.** A restart forgets the open, so the next call is answered as before an `open`, and a heartbeat of the old agent-device lease id is answered `LEASE_NOT_FOUND`. The lease and the secret stay while the lease lives, and the owner's own agent-device leases are never offered to the agent.
+
 ## What to expect
 
 - **Each lease is its own.** Every lease has its own agent-device sessions, uploads and artifacts, so two runs on one token never share a session, even under the same session name. A call that names no lease, such as `session list`, sees the whole token's.
-- **Commands and heartbeats keep the lease alive.** Standalone `boot` checks the lease but does not renew it. The TTL is the one agent-device asks for, or the worker's default (15 minutes). An operator can cap it with `capabilities.agent-device.leaseTtlCapMs`.
+- **Heartbeats renew the lease, but only agent-device's commands count as use of the device.** On a worker whose operator set `lease.idleAfterMs`, a lease with no use for that long ends as `idle`, however often agent-device renews it; every agent-device command counts, from a local CLI or through a gateway, and a command counts for as long as it runs. Input messages and tunnel bytes count too. Standalone `boot` checks the lease but does not renew it. The TTL is the one agent-device asks for, or the worker's default (15 minutes). An operator can cap it with `capabilities.agent-device.leaseTtlCapMs`.
 - **`close` gives the device back.** Simlock ends the lease and deletes the device; the next agent gets a new one.
 - **`install` sends the app from your machine.** agent-device uploads it. A path on the worker is refused.
 - **`devices` lists only your devices**, and nothing before `open`.
-- **Simlock picks the device.** Do not pass `--udid` or `--serial`. After `open`, `--device` may name only the leased device: its name, its model in any letter case (an enrolled phone's model too, even when the catalog does not list it), or a catalog alias of that model. `test --device` takes only the names or ids of devices you hold. Simlock answers `boot` on a leased device itself; its `id` is the device's UDID on iOS or serial on Android. The agent-device `leaseId` is the Simlock lease id, usable with `/v1/leases/<id>/…`.
+- **Simlock picks the device.** Do not pass `--udid` or `--serial`. After `open`, `--device` may name only the leased device: its name, its model in any letter case (an enrolled phone's model too, even when the catalog does not list it), or a catalog alias of that model. `test --device` takes only the names or ids of devices you hold. Simlock answers `boot` on a leased device itself; its `id` is the device's UDID on iOS or serial on Android. The agent-device `leaseId` is the Simlock lease id, usable with `/v1/leases/<id>/…`, except on a handed-over lease, where Simlock makes it and it is not a Simlock lease id.
 - **A `batch`** can nest at most 8 levels deep and hold at most 1000 steps in all.
 - **`orientation` on an iPhone or iPad simulator** (not a foldable iPhone Duo) is done by Simlock, and replies `Rotation requested: landscape-left (unconfirmed)`: it was sent, but nothing confirms it happened. Use `portrait`, `portrait-upside-down`, `landscape-left` or `landscape-right`, or `upside-down`, `left` and `right`. On every other device, and as a `batch` step, agent-device rotates as it normally does.
 
@@ -176,10 +203,22 @@ agent-device close --session s1
 
 - All local agents share the file's one token, so a call that names no lease, such as `devices` before `open`, sees every local agent's devices. Give each agent its own `--session` name.
 - The token stays the same across restarts, so a saved connection keeps working.
-- If the file changes anyway (you changed `http.port`, or revoked the token), agent-device refuses the saved connection with `Active remote connection config changed`. Run the `connect` line again with `--force`.
+- If the file changes anyway (you changed `http.port` or `http.host`, or revoked the token), agent-device refuses the saved connection with `Active remote connection config changed`. Run the `connect` line again with `--force`.
 - The worker removes the file, and revokes its token, when you turn HTTP or agent-device off.
 - A worker that has joined a gateway does not write the file.
 - The file's token is labelled `agent-device on this Mac`. Do not give your own tokens that label: the worker revokes them at its next start.
+
+### If the worker listens on one network address
+
+The file reaches the worker on this Mac's loopback when `http.host` is `127.0.0.1` (the default), `localhost`, `::1`, `0.0.0.0` or `::`. With one network address, such as `192.168.1.20`, the worker listens only there, so the file names that address over plain `http://`. From 0.22, agent-device refuses to send the token there. agent-device 0.21 releases after 0.21.44 warn instead.
+
+Use the first of these that fits:
+
+1. Set `http.host` back to `127.0.0.1` and restart the daemon ([Change the address or port](/simlock/docs/worker/console-and-http#change-the-address-or-port)). Agents on other machines then connect through an HTTPS proxy on this Mac, `ssh -L`, or Tailscale Serve. All of them work with `http.host` on `127.0.0.1`.
+2. If other machines must reach the worker's HTTP directly, set `http.host` to `0.0.0.0` and restart the daemon. Agents on those machines still need HTTPS, `ssh -L` or Tailscale Serve: from 0.22, agent-device refuses the worker's plain `http://` network address. On this Mac, the file then names loopback, so no override is needed. The worker then listens on every interface, so use this only on a trusted network, not on a Mac you bound to one address to keep other networks out.
+3. As a last choice, keep the address and set `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` before each command that contacts the worker, for example `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 agent-device open --platform ios --session s1`. Do not set it in a shell profile or CI-wide environment. It allows plain `http://` to any host from that command, and anyone on the network path can read the token. Traffic from this Mac to its own address stays on the Mac, so the risk is any other `http://` URL the command uses. Use it only with an address reserved for this Mac: on a DHCP network another machine can get the address later and receive the token.
+
+After options 1 or 2, the file's URL changes, so run the `connect` line again with `--force`.
 
 ## Use a real phone
 
@@ -206,16 +245,22 @@ If that worker disconnects, nothing is released: requests answer `agent-device i
 
 ## When Simlock ends the lease
 
-If the lease ends any other way than your `close` (it expired, an operator released it, or the device was lost), a heartbeat or standalone `boot` answers:
+If the lease ends any other way than your `close` (it expired, an operator released it, it went idle, or the device was lost), a heartbeat or standalone `boot` answers:
 
 ```text
 lease ended by simlock; run disconnect, then open
 ```
 
+If the lease ended because its device was not used for the worker's idle limit (`lease.idleAfterMs`), a command answers instead:
+
+```text
+lease ended by simlock: its device was not used for the worker's idle limit; run disconnect, then open
+```
+
 Run `agent-device disconnect`, then `open`. You get a new, clean device.
 
 <Aside type="caution" title="After an agent-device or Simlock restart">
-Simlock keeps your lease, device and apps, and your next heartbeat succeeds. agent-device's own session is gone. On iOS, a command before a new `open` answers `SESSION_NOT_FOUND`, or `AMBIGUOUS_MATCH` (`<n> devices match this request equally`) while other simulators are booted on the worker; the devices it lists are not yours to pick. Run `open <app>` again on the same session: it opens on your leased device. On Android, commands go on without a new `open`. While Simlock restores the lease, a heartbeat can answer `… the lease is being restored after an agent-device restart; try again`: retry it. A lease made with `retainOnClose` loses that flag across a restart.
+Simlock keeps your lease, device and apps, and your next heartbeat succeeds. agent-device's own session is gone. On iOS, a command before a new `open` answers `SESSION_NOT_FOUND`, or `AMBIGUOUS_MATCH` (`<n> devices match this request equally`) while other simulators are booted on the worker; the devices it lists are not yours to pick. Run `open <app>` again on the same session: it opens on your leased device. On Android, commands go on without a new `open`. While Simlock restores the lease, a heartbeat can answer `… the lease is being restored after an agent-device restart; try again`: retry it. A lease made with `retainOnClose` keeps that flag when only agent-device restarts, and loses it when a worker with no gateway restarts: `close` then ends the lease. If `close` answers `SESSION_NOT_FOUND`, you still hold the lease: end it with `simlock release --run <id>`, using the run id `simlock status` shows.
 </Aside>
 
 ## When it fails
@@ -252,7 +297,7 @@ Sign-in errors (`UNAUTHENTICATED`, `FORBIDDEN`) and errors from outside Simlock,
 | `refused: malformed osVersion`, `refused: malformed imageTag`, `refused: malformed deviceBaseline` | Pass text. |
 | `refused: a batch nests more than 8 levels deep`, `refused: a batch has more than 1000 steps` | Split the batch. |
 | `Unknown orientation <name>; use portrait, portrait-upside-down, landscape-left or landscape-right` | Use one of those; `auto` is refused. |
-| `refused by simlock: <message>` | Simlock refused the lease, for example an unknown model, an OS range it cannot read, an image tag on iOS, a `deviceMode` other than `slim` or `full`, or a bad `deviceExcept`. Fix what the message names. |
+| `refused by simlock: <message>` | Simlock refused the lease, for example an unknown model, an OS range it cannot read, an image tag on iOS, a `deviceMode` other than `slim` or `full`, or a bad `deviceExcept` or `deviceNeeds`. Fix what the message names. |
 | `refused by simlock: No worker in the fleet can currently serve this request` | Every worker that serves agent-device is drained. Ask the operator to bring one back, or wait. |
 | `agent-device is not available on this simlock: <reason>` | agent-device is missing, too old, starting or crashed on the worker. Ask the operator. |
 | `agent-device is not available on this simlock: phone daemon: <message>` | Phone support on the worker is starting or down. Simulator leases keep working. |

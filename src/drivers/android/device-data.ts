@@ -1,5 +1,11 @@
-import type { DeviceDataTable } from "../../core/index.js";
+import type { DeviceDataTable } from "../../driver-api/index.js";
 import type { AndroidDriverData } from "./data.js";
+import {
+  isRedroidDriverData,
+  readRedroidDeviceData,
+  REDROID_DEVICE_DATA_MIGRATION,
+  writeRedroidDeviceData,
+} from "./redroid/index.js";
 
 interface AndroidDeviceDataRow {
   readonly avd_name: string;
@@ -36,6 +42,7 @@ export const androidDeviceDataTable: DeviceDataTable = {
        serial TEXT NOT NULL
      ) STRICT`,
     "ALTER TABLE android_device_data ADD COLUMN avd_home TEXT",
+    REDROID_DEVICE_DATA_MIGRATION,
   ],
   name: "android-device-data",
   read(database, deviceId) {
@@ -44,7 +51,11 @@ export const androidDeviceDataTable: DeviceDataTable = {
         "SELECT avd_name, avd_home, config_hash, image_identity, port, serial FROM android_device_data WHERE device_id = ?",
       )
       .get(deviceId) as AndroidDeviceDataRow | undefined;
-    if (row === undefined) throw new Error(`No android driver data for device ${deviceId}`);
+    if (row === undefined) {
+      const redroid = readRedroidDeviceData(database, deviceId);
+      if (redroid === undefined) throw new Error(`No android driver data for device ${deviceId}`);
+      return redroid;
+    }
     return {
       ...(row.avd_home === null ? {} : { avdHome: row.avd_home }),
       avdName: row.avd_name,
@@ -54,8 +65,12 @@ export const androidDeviceDataTable: DeviceDataTable = {
       serial: row.serial,
     };
   },
-  version: 2,
+  version: 3,
   write(database, deviceId, driverData) {
+    if (isRedroidDriverData(driverData)) {
+      writeRedroidDeviceData(database, deviceId, driverData);
+      return;
+    }
     if (!isAndroidDeviceData(driverData)) {
       throw new Error(`Invalid android driver data for device ${deviceId}`);
     }

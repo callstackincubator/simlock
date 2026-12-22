@@ -1,19 +1,21 @@
 import type { EventBus } from "../bus/index.js";
-import type { Clock, Logger } from "../ports/index.js";
-import type { Config } from "./config.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { Config } from "./config/index.js";
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
-import type { DeviceState, Platform } from "./domain.js";
 import type {
+  DeviceState,
+  Platform,
   Driver,
   DriverDevice,
   DriverRejection,
   DriverRejectionReason,
   DriverSource,
   PrerequisiteCheck,
-} from "./driver.js";
+} from "../driver-api/index.js";
 import type { CapacityReader, LeaseExpirer, WarmPoolReader } from "./core-ports.js";
 import type { Registry } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
+import type { SerializedDecision } from "./domain/index.js";
 import type { StartupRead } from "./startup-read.js";
 
 export type DoctorFinding =
@@ -93,6 +95,13 @@ export type DoctorFinding =
       readonly remedy: string;
     }
   | {
+      readonly kind: "tag-names-absent-backend";
+      readonly key: string;
+      readonly tag: string;
+      readonly message: string;
+      readonly remedy: string;
+    }
+  | {
       readonly kind: "module-unavailable" | "module-advisory";
       readonly module: string;
       readonly message: string;
@@ -167,6 +176,11 @@ export interface DoctorOptions {
   readonly optionalModules?: () =>
     | readonly OptionalModuleFinding[]
     | Promise<readonly OptionalModuleFinding[]>;
+  /** why: ADR 0102 §5: the ids of every backend the registry defines and the tag lists the operator wrote (`key` is the config key), so a tag equal to a backend this worker does not run is a finding. */
+  readonly backendTags?: {
+    readonly backendIds: readonly string[];
+    readonly lists: readonly { readonly key: string; readonly tags: readonly string[] }[];
+  };
   readonly warmPool?: {
     readonly figures: WarmPoolReader["figures"];
     readonly runningCapacity: () => CapacityReader["runningCapacity"];

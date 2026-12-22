@@ -8,4 +8,4 @@ docs/internal/adr/README.md merge=union
 * text=auto eol=lf
 
 # why: the Windows process-table fixture is a captured PowerShell answer; its CRLF line ends are part of what the parser reads.
-src/ports/fixtures/win32-process-table.txt -text
+src/ports/supervision/fixtures/win32-process-table.txt -text

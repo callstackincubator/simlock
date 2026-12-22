@@ -1,15 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
   PassthroughRefusedError,
   type PassthroughCommand,
   type PassthroughContext,
-} from "./driver.js";
-import type { DeviceTcp } from "./device-tcp.js";
-import { FakeDeviceTcp } from "./fake-device-tcp.js";
-import { FakeDriver } from "./fake-driver.js";
-import { DriverCatalog, NoDriverError, UnknownPassthroughToolError } from "./driver-catalog.js";
+} from "../driver-api/index.js";
+import type { DeviceTcp } from "../driver-api/io/tcp/index.js";
+import { AppFilesError } from "../driver-api/io/app-files/index.js";
+import { FakeAppFiles } from "../driver-api/io/app-files/testing.js";
+import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { DriverCatalog } from "./driver-catalog.js";
+import { NoDriverError, UnknownPassthroughToolError } from "./errors/index.js";
 
 type FakeDriverOptions = ConstructorParameters<typeof FakeDriver>[0];
 
@@ -73,6 +78,53 @@ describe("DriverCatalog", () => {
         expect.objectContaining({ code: "TUNNEL_UNSUPPORTED", message }),
       );
     }
+  });
+
+  it("hands a copy into an app to its driver's appFiles, and for a platform with none answers unsupported and a write or a read APP_FILES_FAILED naming the platform", async () => {
+    const clock = new FakeClock();
+    const appFiles = new FakeAppFiles(new MemoryFilesystem());
+    const catalog = new DriverCatalog([
+      new FakeDriver({ availableOsVersions: ["14"], appFiles, clock, platform: "android" }),
+      new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" }),
+    ]);
+    const device = { address: "", deviceId: "sim", driverData: {}, physical: false } as const;
+    const request = { app: "com.acme.app", archive: "/missing.tar", to: "." };
+    const signal = new AbortController().signal;
+
+    expect(catalog.supportsAppFiles("android", device)).toBe(true);
+    expect(catalog.supportsAppFiles("ios", device)).toBe(false);
+    await expect(catalog.writeAppFiles("ios", device, request, signal)).rejects.toEqual(
+      expect.objectContaining({
+        code: "APP_FILES_FAILED",
+        message: "the ios driver copies nothing into apps",
+        name: AppFilesError.name,
+      }),
+    );
+    await expect(
+      catalog.readAppFiles(
+        "ios",
+        device,
+        { app: "com.acme.app", archive: "/out.tar", from: "a", onBytes: () => undefined },
+        signal,
+      ),
+    ).rejects.toEqual(
+      expect.objectContaining({
+        code: "APP_FILES_FAILED",
+        message: "the ios driver copies nothing out of apps",
+        name: AppFilesError.name,
+      }),
+    );
+    expect(appFiles.writes).toEqual([]);
+
+    const told: number[] = [];
+    appFiles.serve("com.acme.app", "a", new Uint8Array([1, 2, 3]));
+    await catalog.readAppFiles(
+      "android",
+      device,
+      { app: "com.acme.app", archive: "/out.tar", from: "a", onBytes: (total) => told.push(total) },
+      signal,
+    );
+    expect(told).toEqual([3]);
   });
 
   it("delegates an emulator port to a driver whose deviceTcp has the emulator members, and answers TUNNEL_UNSUPPORTED, naming the device, for one without them or without a deviceTcp", async () => {
@@ -147,6 +199,45 @@ describe("DriverCatalog", () => {
         platform: "ios",
       }),
     ).resolves.toEqual({ physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" });
+  });
+
+  it("answers a platform's running and drained backends from its driver, whether it has any backends, none for a platform whose driver has none or that has no driver, and hands a catalog read's backend to the driver", async () => {
+    const clock = new FakeClock();
+    const android = new FakeDriver({
+      backend: "avd",
+      clock,
+      drainedBackends: ["redroid"],
+      platform: "android",
+    });
+    const ios = new FakeDriver({ clock, platform: "ios" });
+    const listed = vi.spyOn(android, "listCatalog");
+    const catalog = new DriverCatalog([android, ios]);
+
+    expect(catalog.backends("android")).toEqual(["avd"]);
+    expect(catalog.backends("ios")).toEqual([]);
+    expect(new DriverCatalog([ios]).backends("android")).toEqual([]);
+    expect(catalog.drainedBackends("android")).toEqual(["redroid"]);
+    expect(catalog.drainedBackends("ios")).toEqual([]);
+    expect(new DriverCatalog([ios]).drainedBackends("android")).toEqual([]);
+    expect(
+      [
+        catalog.hasBackends("android"),
+        catalog.hasBackends("ios"),
+        new DriverCatalog([ios]).hasBackends("android"),
+      ],
+      "hasBackends",
+    ).toEqual([true, false, false]);
+    expect(
+      [
+        catalog.backendTakesImageTags("ios", "avd"),
+        new DriverCatalog([]).backendTakesImageTags("android", "avd"),
+      ],
+      "a platform without the concept takes tags",
+    ).toEqual([true, true]);
+
+    await catalog.listCatalog("android", { backend: "avd" });
+
+    expect(listed).toHaveBeenCalledWith({ backend: "avd" });
   });
 
   it("retains NoDriverError-compatible platform, name, and message", () => {
@@ -442,6 +533,37 @@ describe("DriverCatalog", () => {
       });
 
       expect((await catalog.listCatalog())[0]?.classDefaults).toEqual({ phone: "Pixel 9" });
+    });
+
+    it("is the first model an untagged lease can use, else the first with any paired level", async () => {
+      const defaultOf = async (modelRuntimes: Record<string, string[]>) => {
+        const driver = new FakeDriver({
+          availableOsVersions: ["34", "36"],
+          clock: new FakeClock(),
+          knownModels: ["Pixel 9", "Pixel 7"],
+          modelClasses: { "Pixel 7": "phone", "Pixel 9": "phone" },
+          modelRuntimes,
+          platform: "android",
+          tagOnlyRuntimes: { "Pixel 7": ["36"], "Pixel 9": ["36"] },
+        });
+        const catalog = new DriverCatalog([driver], {
+          preferences: { android: { phone: ["Pixel 9", "Pixel 7"] } },
+        });
+        return (await catalog.listCatalog())[0]?.classDefaults;
+      };
+
+      expect(await defaultOf({ "Pixel 7": ["34"], "Pixel 9": ["36"] })).toEqual({
+        phone: "Pixel 7",
+      });
+      expect(await defaultOf({ "Pixel 7": ["36"], "Pixel 9": ["36"] })).toEqual({
+        phone: "Pixel 9",
+      });
+      expect(await defaultOf({ "Pixel 7": ["34"], "Pixel 9": ["34", "36"] })).toEqual({
+        phone: "Pixel 9",
+      });
+      expect(await defaultOf({ "Pixel 7": ["36"], "Pixel 9": [] })).toEqual({
+        phone: "Pixel 7",
+      });
     });
 
     it("is the first name on the preference list the catalog lists", async () => {

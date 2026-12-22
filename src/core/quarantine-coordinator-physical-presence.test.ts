@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats, MemoryFilesystem } from "../ports/index.js";
-import { type FakePhysicalDevice } from "./fake-driver.js";
-import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
-import { createCore, loadConfig } from "./index.js";
-import type { PhysicalDevice } from "./domain.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { type FakePhysicalDevice, FakeDriver } from "../driver-api/testing.js";
+import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import { createCore } from "./index.js";
+import { loadConfig } from "./config/index.js";
+import type { PhysicalDevice } from "../driver-api/index.js";
 import { retryConfig, createHarness, flush } from "./test-quarantine-coordinator.js";
 
 // why: index.ts does not export the coordinator, so its retry timers, claims and give-up order are an ordering the surface cannot force.

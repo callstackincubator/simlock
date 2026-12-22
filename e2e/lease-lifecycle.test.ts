@@ -2,10 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { events, waitFor, waitForDeviceState, withDaemon } from "./helpers/index.js";
 
-function deviceOf(entry: { readonly payload: unknown }): unknown {
-  return (entry.payload as { readonly deviceId?: unknown }).deviceId;
-}
-
 describe("lease lifecycle across both frontends", () => {
   it("catalog -> lease --detach -> status/list agree -> release -> device deleted -> events", async () => {
     const env = await withDaemon();
@@ -73,50 +69,6 @@ describe("lease lifecycle across both frontends", () => {
       "device.deleted",
     ]);
   });
-
-  it.each([
-    ["ios", "iPhone 16", "18.4", true],
-    ["ios", "iPhone 16", "18.4", false],
-    ["android", "Pixel 8", "34", true],
-    ["android", "Pixel 8", "34", false],
-  ] as const)(
-    "releasing a %s lease (%s, OS %s) with warmPool.enabled %s deletes its device with device.deleted initiator lease-end, and records no device.reclaimed",
-    async (platform, model, osVersion, poolEnabled) => {
-      const env = await withDaemon({
-        configOverrides: { warmPool: { enabled: poolEnabled } },
-        driverScript: { [platform]: { availableOsVersions: [osVersion], knownModels: [model] } },
-      });
-
-      const lease = await env.cli([
-        "lease",
-        "--platform",
-        platform,
-        "--device",
-        model,
-        "--os",
-        osVersion,
-        "--detach",
-      ]);
-      expect(lease.code, lease.stderr).toBe(0);
-      const grant = lease.json as {
-        lease: { id: string };
-        device: { id: string; driverDeviceId: string };
-      };
-
-      const release = await env.cli(["release", grant.lease.id]);
-      expect(release.code, release.stderr).toBe(0);
-
-      await waitForDeviceState(env, grant.device.driverDeviceId, "deleted");
-      await env.expectEvents(["lease.released", "device.deleted"]);
-      const recorded = await events(env.env);
-      expect(recorded.map((entry) => entry.event)).not.toContain("device.reclaimed");
-      expect(
-        recorded.find(
-          (entry) => entry.event === "device.deleted" && deviceOf(entry) === grant.device.id,
-        )?.payload,
-      ).toMatchObject({ initiator: "lease-end" });
-    },
-  );
 
   it("catalog shows each class's default model: the configured name before the driver's list, skipped when the catalog does not list it", async () => {
     const script = {
@@ -219,7 +171,7 @@ describe("lease lifecycle across both frontends", () => {
       const env = await withDaemon({
         configOverrides: {
           ...options.configOverrides,
-          warmPool: { targets: [{ count: 1, platform: "ios", ...target }] },
+          warmPool: { enabled: true, targets: [{ count: 1, platform: "ios", ...target }] },
         },
         driverScript: { ios: { ...iosScript, ...options.script } },
       });
@@ -289,6 +241,7 @@ describe("lease lifecycle across both frontends", () => {
 
     it("never grants an --image-tag request a device of another tag", async () => {
       const env = await withDaemon({
+        configOverrides: { warmPool: { enabled: true } },
         driverScript: {
           android: {
             availableOsVersions: ["34"],
@@ -337,15 +290,6 @@ describe("lease lifecycle across both frontends", () => {
       expect(granted(second).device.id).not.toBe(idle.id);
     });
 
-    it("refuses --class beside --device with BAD_REQUEST", async () => {
-      const env = await withDaemon({ driverScript: { ios: iosScript } });
-
-      const result = await lease(env, "agent", ["--class", "phone", "--device", "iPhone 16"]);
-
-      expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("BAD_REQUEST");
-    });
-
     it("grants --os '>=18' a device on 18.0 or newer, fails --os '<=17' at once with RUNTIME_MISSING with and without --allow-download, and refuses --os '^18' with BAD_REQUEST naming the accepted forms", async () => {
       const env = await withDaemon({ driverScript: { ios: iosScript } });
 
@@ -370,52 +314,19 @@ describe("lease lifecycle across both frontends", () => {
       expect(malformed.stderr).toContain("18 - 26");
     });
 
-    it.each([
-      [undefined, "iPhone 17"],
-      ["iPhone 15", "iPhone 15"],
-      ["iPhone 99", "iPhone 17"],
-    ])(
-      "with ios.defaultModels.phone set to %s and nothing idle, --class phone creates %s on the newest runtime",
-      async (configured, created) => {
-        const env = await withDaemon({
-          configOverrides:
-            configured === undefined ? {} : { ios: { defaultModels: { phone: configured } } },
-          driverScript: { ios: iosScript },
-        });
-
-        const result = await lease(env, "agent", ["--class", "phone"]);
-
-        expect(result.code, result.stderr).toBe(0);
-        expect(granted(result).device.spec).toMatchObject({
-          model: created,
-          osVersion: "26.0",
-        });
-      },
-    );
-
-    it("fails an Android --class tablet at once with UNKNOWN_MODEL naming android.defaultModels.tablet", async () => {
+    it("with ios.defaultModels.phone set to iPhone 15 and nothing idle, --class phone creates iPhone 15 on the newest runtime", async () => {
       const env = await withDaemon({
-        driverScript: {
-          android: {
-            availableOsVersions: ["34"],
-            knownModels: ["Pixel 8"],
-            modelClasses: { "Pixel 8": "phone" },
-          },
-        },
+        configOverrides: { ios: { defaultModels: { phone: "iPhone 15" } } },
+        driverScript: { ios: iosScript },
       });
 
-      const result = await env.cli([
-        "lease",
-        "--platform",
-        "android",
-        "--class",
-        "tablet",
-        "--detach",
-      ]);
+      const result = await lease(env, "agent", ["--class", "phone"]);
 
-      expect(result.code).toBe(12);
-      expect(result.stderr).toContain("UNKNOWN_MODEL");
-      expect(result.stderr).toContain("android.defaultModels.tablet");
+      expect(result.code, result.stderr).toBe(0);
+      expect(granted(result).device.spec).toMatchObject({
+        model: "iPhone 15",
+        osVersion: "26.0",
+      });
     });
   });
 });

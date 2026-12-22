@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NodeSqliteOpener } from "../../../ports/index.js";
+import { NodeSqliteOpener } from "../../../ports/storage/index.js";
 import { openUsageReads } from "./index.js";
 import {
   MIN,
@@ -19,6 +19,7 @@ import {
   capacity,
   figure,
 } from "./test-usage.js";
+import { eventPayload } from "../../../test-support/events.js";
 
 afterEach(async () => {
   await Promise.all(
@@ -29,69 +30,103 @@ afterEach(async () => {
 describe("usage projection: device facts", () => {
   it("one device fact row per listed device event and per lease.declined, with durationMs, platform from the event (absent when the event has none) and workerId on a relayed one; a device.ready with bootDuration 0 writes none", async () => {
     const r = await rig({ fleet: true });
-    r.emit("device.provisioned", {
-      deviceId: "d1",
-      driver: "fake",
-      duration: 1_200,
-      spec: { platform: "android" },
-    });
+    r.emit(
+      "device.provisioned",
+      eventPayload("device.provisioned", {
+        deviceId: "d1",
+        driver: "fake",
+        duration: 1_200,
+        spec: { platform: "android" },
+      }),
+    );
     r.at(T0 + 1_000);
-    r.emit("device.ready", { bootDuration: 3_400, deviceId: "d1", platform: "ios" });
+    r.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 3_400, deviceId: "d1", platform: "ios" }),
+    );
     r.at(T0 + 2_000);
-    r.emit("device.ready", { bootDuration: 0, deviceId: "d1", platform: "ios" });
+    r.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 0, deviceId: "d1", platform: "ios" }),
+    );
     r.at(T0 + 3_000);
-    r.emit("device.quarantined", {
-      deviceId: "d2",
-      kind: "stalled",
-      maxRetries: 3,
-      nextRetryAt: T0 + HOUR,
-      platform: "ios",
-    });
+    r.emit(
+      "device.quarantined",
+      eventPayload("device.quarantined", {
+        deviceId: "d2",
+        kind: "stalled",
+        maxRetries: 3,
+        nextRetryAt: T0 + HOUR,
+        platform: "ios",
+      }),
+    );
     r.at(T0 + 4_000);
-    r.emit("device.recovered", {
-      attempts: 1,
-      deviceId: "d3",
-      duration: 900,
-      leaseId: "L",
-      platform: "android",
-    });
+    r.emit(
+      "device.recovered",
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "d3",
+        duration: 900,
+        leaseId: "L",
+        platform: "android",
+      }),
+    );
     r.at(T0 + 5_000);
-    r.emit("device.quarantine-recovered", {
-      attempts: 2,
-      deviceId: "d4",
-      platform: "ios",
-      strategy: "erase",
-    });
+    r.emit(
+      "device.quarantine-recovered",
+      eventPayload("device.quarantine-recovered", {
+        attempts: 2,
+        deviceId: "d4",
+        platform: "ios",
+        strategy: "erase",
+      }),
+    );
     r.at(T0 + 6_000);
-    r.emit("device.recovery-failed", {
-      attempts: 3,
-      deviceId: "d5",
-      error: "e",
-      leaseId: "L",
-      platform: "ios",
-      reason: "r",
-    });
+    r.emit(
+      "device.recovery-failed",
+      eventPayload("device.recovery-failed", {
+        attempts: 3,
+        deviceId: "d5",
+        error: "e",
+        leaseId: "L",
+        platform: "ios",
+        reason: "r",
+      }),
+    );
     r.at(T0 + 7_000);
-    r.emit("device.quarantine-abandoned", { attempts: 3, deviceId: "d6", platform: "android" });
+    r.emit(
+      "device.quarantine-abandoned",
+      eventPayload("device.quarantine-abandoned", {
+        attempts: 3,
+        deviceId: "d6",
+        platform: "android",
+      }),
+    );
     r.at(T0 + 8_000);
-    r.emit("device.quarantine-stranded", {
-      attempts: 3,
-      deviceId: "d7",
-      error: "e",
-      platform: "ios",
-    });
+    r.emit(
+      "device.quarantine-stranded",
+      eventPayload("device.quarantine-stranded", {
+        attempts: 3,
+        deviceId: "d7",
+        error: "e",
+        platform: "ios",
+      }),
+    );
     r.at(T0 + 9_000);
     r.emit("device.ready", { bootDuration: 2_000, deviceId: "d8" } as never);
     r.at(T0 + 10_000);
     r.relay("w1", "device.ready", { bootDuration: 5_000, deviceId: "d9", platform: "android" });
     r.at(T0 + 11_000);
-    r.emit("lease.declined", {
-      fleetRequestId: "F",
-      reason: "no-wait",
-      requestId: "P",
-      requestSpec: { platform: "android" },
-      requester: "alice",
-    });
+    r.emit(
+      "lease.declined",
+      eventPayload("lease.declined", {
+        fleetRequestId: "F",
+        reason: "no-wait",
+        requestId: "P",
+        requestSpec: { platform: "android" },
+        requester: "alice",
+      }),
+    );
     r.emit("lease.requested", requested("P", { fleetRequestId: "F" }));
 
     const facts = await factsOf(r);
@@ -147,7 +182,10 @@ describe("usage reads", () => {
           r.at(T0 + 1_000);
           r.emit("lease.requested", requested("R1", { fleetRequestId: "F1" }));
           r.at(T0 + 5_000);
-          r.emit("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" });
+          r.emit(
+            "device.ready",
+            eventPayload("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" }),
+          );
           r.at(T0 + 2 * MIN);
           r.emit("capacity.changed", capacity({ ios: [1, 0, 4] }));
         },
@@ -161,7 +199,10 @@ describe("usage reads", () => {
           r.at(T0 + 100_000);
           r.emit("lease.requested", requested("R1"));
           r.at(T0 + 110_000);
-          r.emit("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" });
+          r.emit(
+            "device.ready",
+            eventPayload("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" }),
+          );
         },
         expected: T0 + MIN,
         name: "minute rows",
@@ -169,7 +210,10 @@ describe("usage reads", () => {
       {
         act: (r) => {
           r.at(T0 + 10_000);
-          r.emit("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" });
+          r.emit(
+            "device.ready",
+            eventPayload("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" }),
+          );
           r.at(T0 + MIN + 20_000);
           r.emit("lease.requested", requested("R1"));
           r.at(T0 + 3 * MIN);
@@ -191,16 +235,28 @@ describe("usage reads", () => {
     const r = await rig();
     r.at(T0 - 1);
     r.emit("lease.requested", requested("before"));
-    r.emit("device.ready", { bootDuration: 1, deviceId: "d-before", platform: "ios" });
+    r.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 1, deviceId: "d-before", platform: "ios" }),
+    );
     r.at(T0);
     r.emit("lease.requested", requested("b"));
     r.emit("lease.requested", requested("a"));
-    r.emit("device.ready", { bootDuration: 1, deviceId: "d-1", platform: "ios" });
+    r.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 1, deviceId: "d-1", platform: "ios" }),
+    );
     r.at(T0 + 500);
-    r.emit("device.ready", { bootDuration: 1, deviceId: "d-2", platform: "ios" });
+    r.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 1, deviceId: "d-2", platform: "ios" }),
+    );
     r.at(T0 + 1_000);
     r.emit("lease.requested", requested("at-to"));
-    r.emit("device.ready", { bootDuration: 1, deviceId: "d-to", platform: "ios" });
+    r.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 1, deviceId: "d-to", platform: "ios" }),
+    );
 
     const requests = await readWith(r, (reads) => reads.requestRows({ from: T0, to: T0 + 1_000 }));
     const facts = await readWith(r, (reads) => reads.deviceFacts({ from: T0, to: T0 + 1_000 }));
@@ -251,7 +307,10 @@ describe("usage reads", () => {
       const minutesBefore = reads.minuteBuckets(minutes);
       r.at(T0 + 1_000);
       r.emit("lease.requested", requested("R2"));
-      r.emit("device.ready", { bootDuration: 1, deviceId: "d", platform: "ios" });
+      r.emit(
+        "device.ready",
+        eventPayload("device.ready", { bootDuration: 1, deviceId: "d", platform: "ios" }),
+      );
       r.emit("capacity.changed", capacity({ ios: [2, 0, 4] }));
       const during = {
         facts: reads.deviceFacts({ from: 0, to: ALL }).length,

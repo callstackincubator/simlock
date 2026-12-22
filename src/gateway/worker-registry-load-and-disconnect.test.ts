@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import {
   catalogFixture,
   deviceFixture,
@@ -41,6 +41,34 @@ describe("WorkerRegistry", () => {
       expect(workers.view("wrk_2")).not.toHaveProperty("load");
       expect(reconnected).not.toHaveProperty("load");
       expect(workers.view("wrk_3")).not.toHaveProperty("load");
+    });
+
+    it("a view that is not connected shows its devices' first minute and no CPU now", () => {
+      const { workers } = registry();
+      const cpu = { cores: 1.3, firstMinuteSeconds: 95 };
+      const devices = [
+        { ...deviceFixture("dev_1", "leased"), cpu },
+        { ...deviceFixture("dev_2", "leased"), cpu: { cores: 0.5 } },
+      ];
+      for (const id of ["wrk_1", "wrk_2", "wrk_3"]) {
+        workers.connected(id, undefined, "0.3.0");
+        workers.refresh(id, { devices });
+      }
+      expect(workers.view("wrk_1")?.devices?.map((device) => device.cpu)).toEqual([
+        cpu,
+        { cores: 0.5 },
+      ]);
+
+      workers.disconnected("wrk_1");
+      const turned = incompatible(workers, "wrk_2");
+
+      for (const view of [workers.view("wrk_1"), turned]) {
+        expect(view?.devices?.map((device) => device.cpu)).toEqual([
+          { firstMinuteSeconds: 95 },
+          undefined,
+        ]);
+        expect(view?.devices?.[1]).not.toHaveProperty("cpu");
+      }
     });
 
     it("a refresh without load leaves the view without load, after one with load", () => {

@@ -23,10 +23,21 @@ interface World {
   readonly assignees?: readonly string[];
   readonly comments?: readonly (string | { body: string; by: string })[];
   readonly repro?: boolean;
-  readonly pull?: { additions: number; deletions: number; changed_files: number };
   readonly files?: readonly string[];
   readonly prComments?: readonly string[];
   readonly permissions?: Readonly<Record<string, string>>;
+  readonly reporter?: string;
+  readonly paused?: string;
+  readonly merged?: readonly Merged[];
+}
+
+// why: a closed PR as the cap reads it: its branch, how long ago it merged (never, when
+// absent), and the labels of the bug the branch names.
+interface Merged {
+  readonly ref: string;
+  readonly hoursAgo?: number;
+  readonly labels?: readonly string[];
+  readonly closes?: number;
 }
 
 // why: the fake answers the REST calls the script makes on issue 5 and PR 9, and records every
@@ -41,12 +52,20 @@ const at = (/^repos\/o\/r\/(.*)$/.exec(path ?? "") ?? [])[1] ?? "";
 const out = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };
 const missing = () => { process.stderr.write("gh: Not Found (HTTP 404)\n"); process.exit(1); };
 const page = (items) => (args.includes("page=1") ? items : []);
-if (method === "GET" && at === "issues/5") out({ state: world.state, labels: world.labels.map((name) => ({ name })), assignees: world.assignees.map((login) => ({ login })) });
+if (method === "GET" && at === "actions/variables/AGENTS_PAUSED") {
+  if (world.paused === undefined) missing();
+  process.stdout.write(world.paused + "\n");
+  process.exit(0);
+}
+if (method === "GET" && at === "issues/5") out({ state: world.state, user: { login: world.reporter }, labels: world.labels.map((name) => ({ name })), assignees: world.assignees.map((login) => ({ login })) });
+const ago = (hours) => new Date(Date.now() - hours * 3600000).toISOString();
+if (method === "GET" && at === "pulls") out(page(world.merged.map((m) => ({ head: { ref: m.ref }, body: m.closes === undefined ? null : "Closes #" + m.closes, merged_at: m.hoursAgo === undefined ? null : ago(m.hoursAgo), updated_at: ago(m.hoursAgo ?? 1) }))));
+const fixed = world.merged.find((m) => "issues/" + (m.closes ?? m.ref.slice(4)) === at);
+if (method === "GET" && fixed !== undefined) out({ labels: (fixed.labels ?? ["fast-track"]).map((name) => ({ name })) });
 if (method === "GET" && at === "issues/5/comments") out(page(world.comments.map((c) => (typeof c === "string" ? { body: c, user: { login: "ann" }, author_association: "MEMBER" } : { body: c.body, user: { login: c.by }, author_association: "MEMBER" }))));
 const who = /^collaborators\/(.+)\/permission$/.exec(at);
 if (method === "GET" && who !== null) world.permissions[who[1]] === undefined ? missing() : out({ permission: world.permissions[who[1]] });
 if (method === "GET" && at === "branches/bug/5-repro") world.repro ? out({ name: "bug/5-repro" }) : missing();
-if (method === "GET" && at === "pulls/9") out(world.pull);
 if (method === "GET" && at === "pulls/9/files") out(page(world.files.map((filename) => ({ filename }))));
 if (method === "GET" && at === "issues/9/comments") out(page(world.prComments.map((body) => ({ body }))));
 if ((method === "POST" && at === "issues/5/labels") || (method === "DELETE" && at === "issues/5/labels/bug:new")) {
@@ -71,12 +90,26 @@ const report = (facts: Record<string, string> = {}) =>
     "- b",
     "## Fast track",
     ...[
-      "Defect",
       "Fix tried",
-      "Nothing public added or broken",
+      "One component",
+      "Nothing public broken",
       "No ADR or rule changed",
       "One fix",
     ].map((name) => `- ${name}: ${facts[name] ?? "yes"}`),
+    "",
+    FOOTER,
+  ].join("\n");
+
+const brief = (facts: Record<string, string> = {}) =>
+  [
+    "## Spec brief",
+    "The lease timeout's default becomes ten minutes.",
+    "## Small change",
+    ...["Decided", "One PR", "Inside the decisions", "Nothing broken"].map(
+      (name) => `- ${name}: ${facts[name] ?? "yes"}`,
+    ),
+    "## Done when",
+    "- `simlock config show` prints the new default.",
     "",
     FOOTER,
   ].join("\n");
@@ -89,10 +122,11 @@ function fastTrack(world: World, ...args: string[]) {
     assignees: [],
     comments: [report()],
     repro: true,
-    pull: { additions: 60, deletions: 10, changed_files: 3 },
     files: ["src/leasing/a.ts", "src/leasing/a.test.ts"],
     prComments: [],
     permissions: { ann: "write", bob: "admin", eve: "read" },
+    reporter: "ann",
+    merged: [],
     ...world,
   };
   writeFileSync(join(dir, "world.json"), JSON.stringify(filled));
@@ -108,127 +142,34 @@ function fastTrack(world: World, ...args: string[]) {
 // why: each case spawns node and a fake gh several times; under a loaded suite run the default
 // five seconds is not enough.
 describe("fast-track.mjs entry check", { timeout: 30_000 }, () => {
-  it("moves a bug:new issue whose report says yes five times to bug:ready, labelled fast-track", () => {
-    const result = fastTrack({});
+  it("holds every bug and changes no label while agents are paused", () => {
+    const result = fastTrack({ paused: "main is red" });
 
-    expect(result).toMatchObject({ status: 0, out: "fast-track: #5 is bug:ready\n" });
-    expect(result.calls).toBe("POST labels[]=bug:ready labels[]=fast-track\nDELETE \n");
-  });
-
-  it("reads the newest report, and passes a person's comments before it and an agent's after it", () => {
-    const result = fastTrack({
-      comments: [
-        "It also happens on Android.",
-        report({ Defect: "no — a gap" }),
-        { body: `Supersedes the report above.\n\n${report()}`, by: "bob" },
-        `Opened #6 for the stale doc.\n\n${FOOTER}`,
-      ],
+    expect(result).toEqual({
+      status: 1,
+      out: "fast-track: #5 held: agents are paused: main is red. Resume: gh variable delete AGENTS_PAUSED\n",
+      calls: "",
     });
-
-    expect(result.status).toBe(0);
-  });
-
-  it.each([
-    ["a closed issue", { state: "closed" }, "the issue is closed"],
-    ["a bug the maintainer already took", { labels: ["bug:ready"] }, "carries bug:ready"],
-    ["an assigned issue", { assignees: ["ann"] }, "assigned to ann"],
-    ["an issue with no report", { comments: [`Seen.\n\n${FOOTER}`] }, "no triage report"],
-    [
-      "a report written before the fast track",
-      { comments: [report().replace(/## Fast track\n(?:- .*\n)+/, "")] },
-      "no Fast track section",
-    ],
-    [
-      "a report that says no once",
-      { comments: [report({ "One fix": "no — agent-device could carry it" })] },
-      "One fix: no — agent-device could carry it",
-    ],
-    [
-      "a person's reply after the report",
-      { comments: [report(), "Not sure about the fix."] },
-      "a person commented after the report",
-    ],
-    [
-      "a report from an account that cannot write to the repo",
-      { comments: [report({ Defect: "no — a gap" }), { body: report(), by: "eve" }] },
-      "not from an account that can write to the repo",
-    ],
-    [
-      "a comment with the agent footer from an account that cannot write to the repo",
-      { comments: [report(), { body: `Looks right.\n\n${FOOTER}`, by: "eve" }] },
-      "a person commented after the report",
-    ],
-    [
-      "a report from an account the repo does not know",
-      { comments: [{ body: report(), by: "gone" }] },
-      "not from an account that can write to the repo",
-    ],
-    ["a missing reproduction branch", { repro: false }, "bug/5-repro does not exist"],
-  ] satisfies [string, World, string][])("holds %s and changes no label", (_, world, why) => {
-    const result = fastTrack(world);
-
-    expect(result.status).toBe(1);
-    expect(result.out).toContain("fast-track: #5 held:");
-    expect(result.out).toContain(why);
-    expect(result.calls).toBe("");
   });
 });
 
-describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
-  const tracked = { labels: ["bug:ready", "fast-track"] };
+// why: as above, each case spawns node and a fake gh several times, which a loaded suite run
+// stretches past the default.
+describe("fast-track.mjs on a request", { timeout: 30_000 }, () => {
+  const request = { labels: ["request:new"], comments: [brief()], repro: false };
 
-  it("passes a small fix of a fast-tracked bug", () => {
-    expect(fastTrack(tracked, "--pr", "9")).toMatchObject({
+  it("labels fast-track a request:new issue whose brief says yes four times, and leaves its state label", () => {
+    const result = fastTrack(request);
+
+    expect(result).toEqual({
       status: 0,
-      out: "fast-track: #5 PR #9 passes the exit check\n",
+      out: "fast-track: #5 is a small change\n",
+      calls: "POST labels[]=fast-track\n",
     });
-  });
-
-  it("checks nothing on a bug the maintainer set ready", () => {
-    const result = fastTrack(
-      { labels: ["bug:ready"], pull: { additions: 900, deletions: 0, changed_files: 30 } },
-      "--pr",
-      "9",
-    );
-
-    expect(result).toMatchObject({ status: 0 });
-    expect(result.out).toContain("was not fast-tracked");
-  });
-
-  it.each([
-    [
-      "over the line limit",
-      { pull: { additions: 200, deletions: 51, changed_files: 3 } },
-      "changes 251 lines, over 250",
-    ],
-    [
-      "over the file limit",
-      { pull: { additions: 10, deletions: 0, changed_files: 9 } },
-      "changes 9 files, over 8",
-    ],
-    ["that touches the CLI tree", { files: ["src/cli/tree.ts"] }, "a surface file"],
-    ["that touches an HTTP source file", { files: ["src/http/app.ts"] }, "a surface file"],
-    [
-      "that touches the e2e provider entry",
-      { files: ["packages/e2e/src/index.ts"] },
-      "a surface file",
-    ],
-    ["that bumps the protocol", { files: ["src/contract/protocol.ts"] }, "the protocol version"],
-    ["that changes an ADR", { files: ["docs/internal/adr/0005-x.md"] }, "an ADR"],
-    [
-      "with a decision taken in delivery",
-      { prComments: [`## Decision taken\n\n**Question:** x\n\n${FOOTER}`] },
-      'has a "Decision taken" comment',
-    ],
-  ] satisfies [string, World, string][])("holds a fast-tracked fix %s", (_, world, why) => {
-    const result = fastTrack({ ...tracked, ...world }, "--pr", "9");
-
-    expect(result.status).toBe(1);
-    expect(result.out).toContain(why);
-    expect(result.out).toContain("Remove the fast-track label from #5");
-  });
-
-  it("does not hold a fix for an HTTP test file", () => {
-    expect(fastTrack({ ...tracked, files: ["src/http/app.test.ts"] }, "--pr", "9").status).toBe(0);
+    expect(fastTrack(request, "--dry-run")).toEqual({
+      status: 0,
+      out: "fast-track: #5 would be a small change\n",
+      calls: "",
+    });
   });
 });

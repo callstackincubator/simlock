@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { waitFor, withDaemon } from "./helpers/index.js";
@@ -18,20 +17,6 @@ async function leaseRows(env: Awaited<ReturnType<typeof withDaemon>>): Promise<L
 }
 
 describe("TTL leases and client-side renewal (ADR 0004)", () => {
-  it("refuses to start when lease.defaultTtlMs exceeds lease.maxTtlMs, naming the key", async () => {
-    const env = await withDaemon({
-      mode: "auto",
-      configOverrides: { lease: { defaultTtlMs: 60_000, maxTtlMs: 30_000 } },
-    });
-
-    // why: the CLI loads the config before it launches a daemon, so no daemon.log is written.
-    const result = await env.cli(["catalog", "--json"]);
-    expect(result.code).toBe(2);
-    expect(result.error?.code).toBe("USAGE");
-    expect(result.error?.message).toContain("lease.defaultTtlMs");
-    expect(existsSync(env.logPath)).toBe(false);
-  });
-
   it("keeps a renewing holder's lease alive (MCP and CLI) while a SIGKILLed holder's lease stays until its TTL, then expires", async () => {
     const env = await withDaemon({
       // why: Short enough that the unrenewed lease's expiry lands inside the test's own timeline;

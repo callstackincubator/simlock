@@ -1,4 +1,3 @@
-import { asDaemonRefusal } from "./errors.js";
 import { connectDaemonClient } from "./connect.js";
 import type { CliEnvironment } from "./types.js";
 
@@ -17,8 +16,8 @@ export async function stopRunningDaemon(
   try {
     client = await connectDaemonClient(environment, token, { launch: false });
   } catch (error: unknown) {
-    if ((await asDaemonRefusal(error)) !== undefined) throw error;
-    return false;
+    if (await environment.isDaemonAbsent(error)) return false;
+    throw error;
   }
   try {
     await client.stopDaemon();
@@ -35,7 +34,7 @@ async function waitForDaemonGone(environment: CliEnvironment): Promise<void> {
   const deadline = environment.clock.now() + STOP_LIMIT_MS;
   while (await environment.daemonEndpointPresent()) {
     if (environment.clock.now() >= deadline) {
-      const { SimlockError } = await import("../contract/index.js");
+      const { SimlockError } = await import("../contract/errors/index.js");
       throw new SimlockError(
         "SERVICE_FAILED",
         "domain",

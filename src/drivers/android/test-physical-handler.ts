@@ -1,22 +1,21 @@
 import { resolve } from "node:path";
-import { OWNED_ROOT_MARKER_FILE } from "../../core/index.js";
-import {
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpListenerFactory,
-  FakeTcpProbe,
-  type Filesystem,
-  MemoryFilesystem,
-  type ProcessHandle,
-  type ProcessResult,
-  type ProcessRunner,
-  type ProcessRunOptions,
-  type ProcessStreamOptions,
-  type StreamingProcessHandle,
-} from "../../ports/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../device-root/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
+import { FakeTcpListenerFactory, FakeTcpProbe } from "../../ports/tcp/index.js";
+import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
+import type {
+  ProcessHandle,
+  ProcessResult,
+  ProcessRunner,
+  ProcessRunOptions,
+  ProcessStreamOptions,
+  StreamingProcessHandle,
+} from "../../ports/process/index.js";
 import type { AndroidDriverConfig } from "./definition.js";
 import { AndroidDriver } from "./index.js";
-import { binaries, memoryAndroidSourceDatabase } from "./testing.js";
+import { autoGpuLaunch } from "./test-driver-harness.js";
+import { binaries, installedImage, memoryAndroidSourceDatabase } from "./testing.js";
 
 export const sdk = "/android-sdk";
 
@@ -232,7 +231,7 @@ export async function world(
     clock: new FakeClock(),
     database: await memoryAndroidSourceDatabase(),
     driverConfig: {},
-    ...(options.config === undefined ? {} : { config: options.config }),
+    config: { emulator: autoGpuLaunch, ...options.config },
     env: { ANDROID_HOME: sdk, ...options.env },
     filesystem,
     homeDirectory: home,
@@ -261,7 +260,7 @@ export async function androidFilesystem(): Promise<MemoryFilesystem> {
     `${avdDirectory}/${OWNED_ROOT_MARKER_FILE}`,
     JSON.stringify({ instanceId, owner: "simlock", platform: "android", schemaVersion: 1 }),
   );
-  await filesystem.mkdirp(`${sdk}/system-images/android-34/google_apis/arm64-v8a`);
+  await installedImage(filesystem, `${sdk}/system-images/android-34/google_apis/arm64-v8a`);
   return filesystem;
 }
 

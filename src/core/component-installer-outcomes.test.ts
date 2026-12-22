@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DriverCrashError, InsufficientDiskSpaceError } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { DriverCrashError, InsufficientDiskSpaceError } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry } from "./testing.js";
 import {
   gibibyte,

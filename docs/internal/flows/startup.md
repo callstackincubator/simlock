@@ -6,7 +6,7 @@ Entry: `src/daemon/main.ts` `startDaemon` → `DaemonServer.start` (`src/daemon/
 ## Both modes, before the branch
 
 1. `prepareDataDirectory` creates the data directory `0700` when missing; an existing one keeps its mode, and one group or others can reach is a `warn` line once the logger exists.
-   `loadConfig` reads `config.json`; its warnings are logged once the logger exists.
+   `loadConfig` reads `config.json` and carries old setting names over in memory (ADR 0132); its warnings and one line for each rename or drop are logged once the logger exists.
 2. `Logger` → `daemon.log`. At `log.level: debug` the `ProcessRunner` is wrapped.
 3. Host info read once (`sw_vers` on macOS); bounded, never throws.
 4. `EventBus` → the event history is created (`createEventHistory`). It touches no file yet.
@@ -60,16 +60,16 @@ Before step 16, a driver with `deviceTcp` sweeps the reverse rules into 47000-47
 20. Restore TTL timers for the leases left. One whose deadline passed expires
     through the ordinary expiry path. The physical watcher notes enrolled devices
     left in `reclaiming`.
-21. Core converge — `StartupConverger.converge(read)`, readable platforms only,
-    unleased and unclaimed virtual devices only:
+21. Core converge — `StartupConverger.converge(read)`, readable platforms and backends only,
+    unleased, unclaimed virtual devices only; rerun for a later-starting backend's (ADR 0102):
     1. Quarantine re-arm: retry timers of `quarantined` devices.
     2. Interrupted reclaims (`reclaiming`): with `deferredReclaimLeaseId` → full
        reclaim in the background under a `reclaim` claim; else shut down,
        `device.shutdown` (initiator `startup-interrupted-reclaim`).
     3. Spent deletes: `shutdown` devices that may not be granted again are deleted
        inline. A failed delete is logged; the device stays `shutdown`.
-    4. Idle devices of a `virtualDevices: false` platform: a `ready` one is shut down, then each
-       is deleted (initiator `virtual-devices-off`). Claimed and leased ones are skipped.
+    4. Idle devices of a `virtualDevices: false` platform or a delisted backend (ADR 0102 §4):
+       a `ready` one is shut down, then each is deleted (initiator `virtual-devices-off`).
     5. Baselines `checkStale` (a failure is logged), so a baseline the driver calls stale is known before the first lease.
     6. Warm pool and capacity observer start. The pool closes the lease rows of its learned-kind
        record whose lease the registry no longer holds, and its first pass boots the recorded kinds.
@@ -79,7 +79,7 @@ Arm (skipped when a stop already ran):
 
 23. Owner-routed push subscription.
 24. `daemon.started` (redacted config), then one event per driver rejection.
-25. Health monitor and physical device watcher start.
+25. Health monitor and physical device watcher start. Then `Settings.migrate()` rewrites `config.json` (ADR 0132) once the history has started, unless the daemon is stopping.
 
 Converge throws → health `failed`; parked requests get `DAEMON_STARTUP_FAILED`;
 stop `convergence-failed`; the start rejects.
@@ -99,12 +99,12 @@ HTTP fails to bind → the converge hook waits for the listener before step 22's
 |---|---|---|
 | `running` | kept; timer restored | unchanged |
 | `stopped` or `transitioning` | ended | background reclaim |
-| absent, platform readable | ended | marked missing in the same write (`device.deleted`, initiator `doctor`); no reclaim |
+| absent, platform and its backend readable | ended | marked missing in the same write (`device.deleted`, initiator `doctor`); no reclaim |
 | platform unreadable | ended | stays `reclaiming` with `deferredReclaimLeaseId`; no reclaim, no claim |
 
-An ended lease emits `lease.released` reason `device-lost`, or `lease.expired`
-when its deadline passed while no daemon ran. A later start that reads the
-platform runs the deferred reclaim (step 21.2).
+An ended lease emits `lease.released` reason `device-lost`, or `lease.expired` when its deadline passed
+while no daemon ran. A later start that reads the platform runs the deferred reclaim (step 21.2).
+A device of a backend the listing reports unreadable (ADR 0102 §7) keeps its lease and state, whatever the row.
 
 ## Gateway
 
@@ -116,7 +116,7 @@ platform runs the deferred reclaim (step 21.2).
    the event history starts → HTTP starts (uplink listener on the same server).
 4. Converge — `GatewayService.start`, then `FleetLeaseCoordinator.start`. A worker
    that dials before it ends is refused and redials.
-5. `daemon.started`. The gateway's dispatcher never parks a request.
+5. `daemon.started`, then `Settings.migrate()` rewrites `config.json` (ADR 0132) once the history has started, unless the daemon is stopping. The gateway's dispatcher never parks a request.
 
 ## Stop
 
@@ -130,10 +130,10 @@ platform runs the deferred reclaim (step 21.2).
 4. Unsubscribe pushes; dispose host load, dispatcher, reaper, health monitor, then wait for every
    cleanup run in flight (scheduled, dry-run or rule-scoped) and every health tick or
    recovery reboot in flight to end; dispose physical watcher.
-5. Settle — later converge steps are skipped; leasing drains the physical
-   watcher and background reclaims; core drains the warm pool.
-   Then core shuts down every ready device with no lease (`core.shutdownIdle`, initiator
-   `daemon-stop`; leased devices keep running), before any driver is disposed.
+5. Settle — later converge steps are skipped; leasing drains the physical watcher and
+   background reclaims, then `stopCreations()` ends new creations and evictions; core drains the
+   warm pool, cancelling a creation inside a driver, then shuts down every ready device with no
+   lease (`core.shutdownIdle`, initiator `daemon-stop`) before any driver is disposed.
 6. Dispose — core and leasing timers, `ComponentInstaller.close`, then leasing stops planning
    and waits for every lease request already provisioning or booting (a failed boot destroys its
    device; a queued request starts nothing and ends with the daemon), then the modules' stop

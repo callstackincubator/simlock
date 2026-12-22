@@ -3,23 +3,27 @@ import {
   type DriverCatalogEntry,
   type DriverDevice,
   type ExactDeviceRequest,
-  OWNED_ROOT_MARKER_FILE,
   type VirtualSpec,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../device-root/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  MemoryFilesystem,
-  ScriptedProcessRunner,
   type ProcessHandle,
   type ProcessResult,
   type ProcessRunner,
   type ProcessRunOptions,
+} from "../../ports/process/index.js";
+import {
+  ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+} from "../../ports/process/testing.js";
+import { recorded } from "../test-recordings.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";
 import { type LibraryDeviceProfile } from "./profiles/index.js";
 import {
   ANDROID_SDK_ROOT,
+  installedImage,
   processResult,
   pixelDevices,
   writeDevicesXml,
@@ -40,6 +44,13 @@ export class EmulatorExitingRunner extends ScriptedProcessRunner {
   /** why: a test of an emulator that ignores `emu kill` sets this. */
   ignoresEmuKill = false;
 
+  /** why: the flag probe never enters `calls`, so a test that counts commands after an abort reads its runs here. */
+  helpRuns = 0;
+
+  /** why: a test of a stop that lands during `emulator -help` makes it never answer, and is told when it starts. */
+  helpHangs = false;
+  onHelp: (() => void) | undefined;
+
   /** why: the flag probe is not one of the calls a boot test scripts, so it is answered here and never enters `calls` or the script's order. */
   override run(
     command: string,
@@ -47,6 +58,9 @@ export class EmulatorExitingRunner extends ScriptedProcessRunner {
     options: ProcessRunOptions = {},
   ): Promise<ProcessResult> {
     if (command === binaries.emulator && args[0] === "-help") {
+      this.helpRuns += 1;
+      this.onHelp?.();
+      if (this.helpHangs) return new Promise<ProcessResult>(() => undefined);
       return Promise.resolve(ok(emulatorHelpListing));
     }
     return super.run(command, args, options);
@@ -70,17 +84,8 @@ export class EmulatorExitingRunner extends ScriptedProcessRunner {
   }
 }
 
-/** why: an emulator new enough to list every flag Simlock passes, `-crash-report-mode` included. */
-export const emulatorHelpListing = [
-  "-avd",
-  "-port",
-  "-no-snapshot-save",
-  "-grpc",
-  "-grpc-use-token",
-  "-crash-report-mode",
-]
-  .map((flag) => `  ${flag} <value>  described`)
-  .join("\n");
+/** why: what the newest recorded emulator prints for `-help`: it lists every option Simlock passes, `-crash-report-mode` included. */
+export const emulatorHelpListing = recorded("emulator", ["-help"]).stdout;
 
 const defaultSeedHome = join(avdDirectory, "sources", "seed_two");
 
@@ -98,12 +103,15 @@ export const seedEmulatorLine = [
   "-WiFiPacketStream",
 ];
 
+/** why: the window flag of the launch settings a test leaves unset: `android.emulator.headless` defaults to true. */
+export const defaultWindowFlags: readonly string[] = ["-no-window"];
+
 export function bootingAt(
   folder: string,
   launch: readonly string[],
   hangs: boolean,
   notReadyPolls = 0,
-  flags: readonly string[] = [],
+  flags: readonly string[] = defaultWindowFlags,
 ) {
   const serial = "emulator-5586";
   const notReady = Array.from({ length: notReadyPolls }, () =>
@@ -137,7 +145,7 @@ export function bootingAt(
 export function seedStages(
   home = defaultSeedHome,
   emulatorVersion = "Android emulator version 36.1.9",
-  flags: readonly string[] = [],
+  flags: readonly string[] = defaultWindowFlags,
 ) {
   const serial = "emulator-5586";
   return {
@@ -183,7 +191,7 @@ export function seedStages(
 export function makingTheSeed(
   home = defaultSeedHome,
   emulatorVersion = "Android emulator version 36.1.9",
-  flags: readonly string[] = [],
+  flags: readonly string[] = defaultWindowFlags,
 ): ScriptedProcessExpectation[] {
   const stage = seedStages(home, emulatorVersion, flags);
   return [
@@ -239,7 +247,10 @@ export async function androidFilesystem(
     );
   }
   for (const [api, tag, abi] of options.images ?? [["34", "google_apis", "arm64-v8a"]]) {
-    await filesystem.mkdirp(`${ANDROID_SDK_ROOT}/system-images/android-${api}/${tag}/${abi}`);
+    await installedImage(
+      filesystem,
+      `${ANDROID_SDK_ROOT}/system-images/android-${api}/${tag}/${abi}`,
+    );
   }
   if (options.config !== undefined) {
     await filesystem.mkdirp(`${avdDirectory}/simlock_one.avd`);
@@ -301,7 +312,7 @@ export function copyBootExpectations(options: {
           "-avd",
           "simlock",
           ...seedEmulatorLine,
-          ...(options.emulatorFlags ?? []),
+          ...(options.emulatorFlags ?? defaultWindowFlags),
           ...(options.launch ?? ["-snapshot", "simlock_boot"]),
         ],
         command: binaries.emulator,
@@ -570,4 +581,14 @@ export async function taggedHarness(
   ]);
   const driver = await build(filesystem, runner, { hostAbi, ids: ["one", "two"] });
   return { driver, filesystem, runner };
+}
+
+/** why: the hash a version before the record stored: FNV-1a over the parts it took, because no public surface writes an old hash. */
+export function legacyHash(parts: readonly string[]): string {
+  let hash = 0x811c9dc5;
+  for (const character of parts.join("\u0000")) {
+    hash ^= character.charCodeAt(0);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }

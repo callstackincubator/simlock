@@ -90,6 +90,8 @@ describe("the recent events of a tab", () => {
       confirm: () => Promise.resolve(),
       fetch: () => Promise.reject(new Error("unused")),
       notify: () => undefined,
+      enrol: () => Promise.resolve(),
+      setting: () => Promise.resolve(),
       preferences: {} as never,
       session: {} as never,
     };

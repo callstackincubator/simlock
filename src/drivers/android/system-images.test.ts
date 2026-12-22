@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem, ScriptedProcessRunner, FakeClock } from "../../ports/index.js";
-import type { ProcessRunner } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import { recorded } from "../test-recordings.js";
 import { AndroidLicenseNotAcceptedError, SystemImages } from "./system-images.js";
+import { testLibraryProfile } from "./test-sdk-fixtures.js";
 import {
   ANDROID_HOME_DIRECTORY as home,
   ANDROID_SDK_ROOT as sdk,
+  installedImage,
   InstallReflectingProcessRunner,
   processResult,
   userAvd,
@@ -22,7 +27,7 @@ async function androidFilesystem(
     await filesystem.mkdirp(`${sdk}/${directory}`);
   }
   for (const [api, tag, abi] of options.images ?? [["34", "google_apis", "arm64-v8a"]]) {
-    await filesystem.mkdirp(`${sdk}/system-images/android-${api}/${tag}/${abi}`);
+    await installedImage(filesystem, `${sdk}/system-images/android-${api}/${tag}/${abi}`);
   }
   return filesystem;
 }
@@ -68,12 +73,12 @@ function installFor(
 // why: a part of a decomposed module (ADR 0063) is tested through its own surface: these build
 // `SystemImages` directly over a memory filesystem and a scripted `sdkmanager`.
 describe("SystemImages", () => {
-  describe("Android SDK license handling", () => {
-    const licenseNotAcceptedOutput =
-      "Warning: License for package Android SDK Platform 35 not accepted.\n\n" +
-      "1 package(s) were skipped due to license issues. Please accept the license(s) and try " +
-      "again.\nTo resolve, run: sdkmanager --licenses\n";
+  const licenseNotAcceptedOutput =
+    "Warning: License for package Android SDK Platform 35 not accepted.\n\n" +
+    "1 package(s) were skipped due to license issues. Please accept the license(s) and try " +
+    "again.\nTo resolve, run: sdkmanager --licenses\n";
 
+  describe("Android SDK license handling", () => {
     it("fails naming downloads.acceptAndroidLicenses when licenses are unaccepted and the flag is off", async () => {
       const filesystem = await androidFilesystem();
       const runner = new ScriptedProcessRunner([
@@ -160,6 +165,7 @@ describe("SystemImages", () => {
       expect(result).toEqual({
         outcome: "installed",
         receipt: { package: package35, revision: "1", stamp: expect.stringMatching(/^.+@\d+$/) },
+        serves: { backend: "avd", osVersion: "35" },
         version: "35",
       });
       expect(runner.calls.find((call) => call.args[0] === "--install")?.options).toEqual({
@@ -217,20 +223,88 @@ describe("SystemImages", () => {
       });
     });
 
-    it("fails with sdkmanager's own output when the install is rejected outright", async () => {
+    it("refuses a level whose package sdkmanager cannot find, naming the level and the package", async () => {
       const filesystem = await androidFilesystem();
+      // why: what the real sdkmanager answers for a level the SDK has no package for: it spells 37 `android-37.0`. #2515 reports the INTERNAL answer it gave.
+      const absentPackage = "system-images;android-37;google_apis;arm64-v8a";
       const runner = new ScriptedProcessRunner([
         {
-          match: { args: ["--install", package35], command: sdkmanager },
-          result: { code: 1, stderr: "no network", stdout: "" },
+          match: { args: ["--install", absentPackage], command: sdkmanager },
+          result: recorded(sdkmanager, ["--install", absentPackage]),
         },
       ]);
       const part = createPart(filesystem, runner);
 
-      await expect(installFor(part, "35")).rejects.toMatchObject({
-        message: expect.stringContaining("no network"),
-        name: "DriverCrashError",
+      await expect(installFor(part, "37")).rejects.toMatchObject({
+        message: `Android 37 has no system image to install: the Android SDK offers no package ${absentPackage}`,
+        name: "AndroidPackageNotOfferedError",
+        downloadable: false,
       });
+    });
+
+    it.each([
+      ["the first attempt", false],
+      ["the retry after licenses were accepted", true],
+    ] as const)(
+      "refuses an install whose download sdkmanager could not unpack, on %s, with a failure that says to run the command again",
+      async (_attempt, afterLicenses) => {
+        const filesystem = await androidFilesystem();
+        const unpack = {
+          match: { args: ["--install", package35], command: sdkmanager },
+          result: recorded(sdkmanager, ["--install", package35]),
+        };
+        const runner = new ScriptedProcessRunner(
+          afterLicenses
+            ? [
+                {
+                  match: unpack.match,
+                  result: { code: 1, stderr: "", stdout: licenseNotAcceptedOutput },
+                },
+                processResult(sdkmanager, ["--licenses"], "All licenses accepted.\n"),
+                unpack,
+              ]
+            : [unpack],
+        );
+        const part = createPart(filesystem, runner, { acceptAndroidLicenses: afterLicenses });
+
+        const error = await installFor(part, "35").catch((caught: unknown) => caught);
+
+        expect(error).toMatchObject({
+          message: expect.stringMatching(
+            /Error on ZipFile unknown archive.*Run the command again\.$/s,
+          ),
+          name: "DriverCrashError",
+          downloadFailed: true,
+        });
+      },
+    );
+
+    it("still fails with sdkmanager's own output when its package-preparing error has another cause than an unpackable download", async () => {
+      const filesystem = await androidFilesystem();
+      const unpack = recorded(sdkmanager, ["--install", package35]);
+      const runner = new ScriptedProcessRunner([
+        {
+          match: { args: ["--install", package35], command: sdkmanager },
+          result: {
+            ...unpack,
+            stderr: unpack.stderr.replace(
+              "Error on ZipFile unknown archive",
+              "No space left on device",
+            ),
+          },
+        },
+      ]);
+
+      const error = await installFor(createPart(filesystem, runner), "35").catch(
+        (caught: unknown) => caught,
+      );
+
+      expect(error).toMatchObject({
+        message: expect.stringContaining("No space left on device"),
+        name: "DriverCrashError",
+        downloadFailed: false,
+      });
+      expect((error as Error).message).not.toContain("Run the command again");
     });
 
     it("reports each percentage sdkmanager prints as progress, and nothing for a line without one", async () => {
@@ -300,6 +374,63 @@ describe("SystemImages", () => {
       });
     });
 
+    it("finds and lists nothing of a folder an interrupted download left, but keeps an image known by its package.xml alone beside a stray file", async () => {
+      const filesystem = await androidFilesystem({ images: [] });
+      const partial = `${sdk}/system-images/android-35/google_apis/arm64-v8a`;
+      await filesystem.mkdirp(`${partial}/.installer`);
+      await filesystem.writeFileAtomic(`${partial}/.installer/.installData`, "partial");
+      const described = `${sdk}/system-images/android-34/google_apis/arm64-v8a`;
+      await filesystem.mkdirp(described);
+      await filesystem.writeFileAtomic(`${described}/package.xml`, "<ns2:repository/>");
+      await filesystem.writeFileAtomic(`${sdk}/system-images/android-34/google_apis/README`, "");
+      const part = createPart(filesystem, new ScriptedProcessRunner([]));
+
+      await expect(part.findComponent("35")).resolves.toBeUndefined();
+      await expect(part.findComponent("34")).resolves.toEqual({
+        receipt: {
+          package: "system-images;android-34;google_apis;arm64-v8a",
+          revision: "unknown",
+          stamp: "",
+        },
+        serves: { backend: "avd", osVersion: "34" },
+        version: "34",
+      });
+      expect((await part.listComponents()).map((component) => component.version)).toEqual(["34"]);
+    });
+
+    it("fails an install after which sdkmanager exits 0 and the folder still holds nothing else", async () => {
+      const filesystem = await androidFilesystem({ images: [] });
+      const partial = `${sdk}/system-images/android-35/google_apis/arm64-v8a`;
+      await filesystem.mkdirp(`${partial}/.installer`);
+      await filesystem.writeFileAtomic(`${partial}/.installer/.installData`, "partial");
+      const runner = new ScriptedProcessRunner([
+        processResult(sdkmanager, ["--install", package35]),
+      ]);
+      const part = createPart(filesystem, runner);
+
+      const outcome = await installFor(part, "35").catch((caught: unknown) => caught);
+
+      expect({ calls: runner.calls.map((call) => call.args), outcome }).toMatchObject({
+        calls: [["--install", package35]],
+        outcome: {
+          message: `sdkmanager reported success but ${package35} is still not installed`,
+          name: "DriverCrashError",
+        },
+      });
+    });
+
+    it("keeps an image whose package.xml or source.properties cannot be read for another reason", async () => {
+      for (const file of ["package.xml", "source.properties"]) {
+        const filesystem = await androidFilesystem({ images: [] });
+        const image = `${sdk}/system-images/android-34/google_apis/arm64-v8a`;
+        await filesystem.mkdirp(image);
+        filesystem.defineFailure(`${image}/${file}`, "EIO");
+        const part = createPart(filesystem, new ScriptedProcessRunner([]));
+
+        await expect(part.findComponent("34"), file).resolves.toMatchObject({ version: "34" });
+      }
+    });
+
     it("finds the image an API level means with its receipt, and nothing for a level that is not installed", async () => {
       const filesystem = await androidFilesystem();
       await filesystem.writeFileAtomic(
@@ -315,10 +446,62 @@ describe("SystemImages", () => {
           revision: "7",
           stamp: expect.stringMatching(/^.+@\d+$/),
         },
+        serves: { backend: "avd", osVersion: "34" },
         version: "34",
       });
       await expect(part.findComponent("35")).resolves.toBeUndefined();
       expect(runner.calls).toEqual([]);
+    });
+
+    it("finds no component for a level whose only images are automated test device images, and the other image beside them", async () => {
+      const levels = async (tags: string[]) => {
+        const filesystem = await androidFilesystem({
+          images: tags.map((tag): [string, string, string] => ["36", tag, "arm64-v8a"]),
+        });
+        return createPart(filesystem, new ScriptedProcessRunner([])).findComponent("36");
+      };
+
+      await expect(levels(["aosp_atd"])).resolves.toBeUndefined();
+      await expect(levels(["aosp_atd", "google_apis"])).resolves.toMatchObject({
+        receipt: { package: "system-images;android-36;google_apis;arm64-v8a" },
+        version: "36",
+      });
+      await expect(levels(["google_apis_playstore"])).resolves.toMatchObject({
+        receipt: { package: "system-images;android-36;google_apis_playstore;arm64-v8a" },
+      });
+    });
+  });
+
+  describe("requireImage()", () => {
+    it("picks, for a request naming no tag, the non-automated-test image at the level, whichever image is listed first, and the named image when a tag is named", async () => {
+      const arm = "arm64-v8a";
+      const profile = testLibraryProfile({ name: "Pixel 9", names: ["Pixel 9"] });
+      const pick = async (tags: string[], imageTag?: string) => {
+        const filesystem = await androidFilesystem({
+          images: tags.map((tag): [string, string, string] => ["36", tag, arm]),
+        });
+        return createPart(filesystem, new ScriptedProcessRunner([])).requireImage(
+          profile,
+          "36",
+          imageTag,
+        );
+      };
+
+      await expect(pick(["aosp_atd", "google_apis"])).resolves.toMatchObject({
+        apiLevel: "36",
+        tag: "google_apis",
+      });
+      await expect(pick(["aosp_atd", "google_apis_playstore"])).resolves.toMatchObject({
+        tag: "google_apis_playstore",
+      });
+      await expect(pick(["aosp_atd", "google_apis"], "aosp_atd")).resolves.toMatchObject({
+        tag: "aosp_atd",
+      });
+      await expect(pick(["aosp_atd"])).rejects.toMatchObject({
+        component: "36",
+        downloadable: true,
+        message: expect.stringContaining("only automated test device images (aosp_atd) do"),
+      });
     });
   });
 
@@ -348,8 +531,9 @@ describe("SystemImages", () => {
           receipt: {
             package: "system-images;android-35;default;arm64-v8a",
             revision: "unknown",
-            stamp: "",
+            stamp: expect.stringMatching(/^.+@\d+$/),
           },
+          serves: { backend: "avd", osVersion: "35" },
           sizeBytes: 3,
           variant: "default/arm64-v8a",
           version: "35",
@@ -361,6 +545,7 @@ describe("SystemImages", () => {
             revision: "7",
             stamp: expect.stringMatching(/^.+@\d+$/),
           },
+          serves: { backend: "avd", osVersion: "35" },
           sizeBytes: "Pkg.Revision=7\n".length + 10,
           variant: "google_apis/arm64-v8a",
           version: "35",

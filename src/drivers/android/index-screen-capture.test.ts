@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
-import {
-  FakeClock,
-  FakeTcpProbe,
-  FakeTcpStreamConnector,
-  type ProcessHandle,
-  type ProcessResult,
-  type ProcessRunner,
-  type ProcessRunOptions,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeTcpProbe, FakeTcpStreamConnector } from "../../ports/tcp/index.js";
+import type {
+  ProcessHandle,
+  ProcessResult,
+  ProcessRunner,
+  ProcessRunOptions,
+} from "../../ports/process/index.js";
 import {
   androidFilesystem,
   binaries,

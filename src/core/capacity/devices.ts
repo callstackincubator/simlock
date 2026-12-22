@@ -1,4 +1,4 @@
-import type { VirtualDevice, VirtualSpec } from "../domain.js";
+import type { VirtualDevice, VirtualSpec } from "../../driver-api/index.js";
 import type { PlannedCapacityDevice, RegisteredCapacityDevice } from "./strategy.js";
 
 /**
@@ -14,6 +14,7 @@ export function capacityDevice(record: VirtualDevice): RegisteredCapacityDevice 
     id: record.id,
     mode: record.state === "provisioning" ? "full" : record.mode,
     platform: record.spec.platform,
+    ...(record.spec.backend === undefined ? {} : { backend: record.spec.backend }),
     state: record.state,
   };
 }
@@ -25,5 +26,9 @@ export function capacityDevices(
 }
 
 export function plannedCapacityDevice(spec: VirtualSpec): PlannedCapacityDevice {
-  return { mode: "full", platform: spec.platform };
+  return {
+    mode: "full",
+    platform: spec.platform,
+    ...(spec.backend === undefined ? {} : { backend: spec.backend }),
+  };
 }

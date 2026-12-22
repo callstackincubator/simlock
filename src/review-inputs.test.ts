@@ -27,6 +27,15 @@ const fail = () => {
   process.stderr.write("fake gh: unexpected: " + args.join(" ") + "\\n");
   process.exit(9);
 };
+if (args[0] === "api" && args[1] === "graphql" && args.includes("number=7")) {
+  if (github.threads === null) {
+    process.stderr.write("gh: Bad credentials (HTTP 401)\\n");
+    process.exit(1);
+  }
+  const reviewThreads = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: github.threads };
+  process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads } } } }));
+  process.exit(0);
+}
 if (args[0] !== "api" || args[1] !== "-X" || args[2] !== "GET") fail();
 const fields = {};
 let filter;
@@ -68,9 +77,25 @@ beforeAll(() => {
   writeFileSync(join(work, "docs", "internal", "adr", "README.md"), "# ADRs\n");
   writeFileSync(join(work, "docs", "internal", "agent-rules", "always-in-scope.md"), "# Scope\n");
   git(work, "init", "-q", "-b", "main");
+  mkdirSync(join(work, ".agents", "briefs"), { recursive: true });
+  writeFileSync(join(work, ".agents", "briefs", "review-code.md"), "legacy lens\n");
+  writeFileSync(join(work, "docs", "internal", "REVIEW.md"), "legacy protocol\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "chore: legacy instructions");
+  git(work, "rm", "-qr", ".agents/briefs", "docs/internal/REVIEW.md");
+  const review = join(work, ".agents", "skills", "review");
+  const tests = join(work, ".agents", "skills", "write-tests");
+  mkdirSync(join(review, "references"), { recursive: true });
+  mkdirSync(tests);
+  writeFileSync(join(review, "REVIEW.md"), "base protocol\n");
+  writeFileSync(join(review, "references", "review-code.md"), "base lens\n");
+  writeFileSync(join(tests, "SKILL.md"), "## Tests agents run\nbase commands\n## Never\nother\n");
   git(work, "add", "-A");
   git(work, "commit", "-q", "-m", "chore: base");
   git(work, "checkout", "-q", "-b", "bug/12");
+  writeFileSync(join(review, "REVIEW.md"), "candidate protocol\n");
+  writeFileSync(join(review, "references", "review-code.md"), "candidate lens\n");
+  writeFileSync(join(tests, "SKILL.md"), "## Tests agents run\ncandidate commands\n");
   writeFileSync(join(work, "src", "a.test.ts"), "test\n");
   git(work, "add", "-A");
   git(work, "commit", "-q", "-m", "test: red");
@@ -78,25 +103,31 @@ beforeAll(() => {
   git(work, "push", "-q", "origin", "main", "bug/12:refs/pull/7/head");
 });
 
-const comment = (body: string) => ({ body });
-const plain = (n: number) => Array.from({ length: n }, (_, i) => comment(`Comment ${i}.`));
-
 function inputs(
   issue: object,
   comments: readonly { body: string }[],
   previous?: string,
   base = "main",
   head = "bug/12",
+  threads: readonly object[] | null = [],
+  replay: NodeJS.ProcessEnv = {},
+  repos: object = {},
+  body: string | null = null,
 ) {
   const file = join(mkdtempSync(join(root, "gh-")), "github.json");
   writeFileSync(
     file,
     JSON.stringify({
-      "repos/o/r/pulls/7": { head: { ref: head }, base: { ref: base }, body: null },
+      "repos/o/r/pulls/7": {
+        head: { ref: head, ...("head" in repos ? { repo: repos.head } : {}) },
+        base: { ref: base, ...("base" in repos ? { repo: repos.base } : {}) },
+        body,
+      },
       "repos/o/r/issues/12": issue,
       "repos/o/r/issues/12/comments": comments,
       "repos/o/r/issues/5": { body: "Feature\r\nfive." },
       "repos/o/r/issues/602": FEATURE,
+      threads,
     }),
   );
   writeFakeCommand(dirname(file), "gh", FAKE_GH);
@@ -105,6 +136,7 @@ function inputs(
     ...fakeCommandEnv(dirname(file)),
     FAKE_GH_FILE: file,
     TMPDIR: root,
+    ...replay,
   };
   delete env.GH_REPO;
   const stdout = execFileSync(
@@ -119,7 +151,7 @@ function inputs(
   const out = stdout.trim().split("\n").at(-1) ?? "";
   const read = (name: string) =>
     existsSync(join(out, name)) ? readFileSync(join(out, name), "utf8") : null;
-  return { read };
+  return { read, out };
 }
 
 const FEATURE = {
@@ -130,112 +162,35 @@ const FEATURE = {
 const BUG = { body: "The bug.", labels: [{ name: "bug:ready" }], parent_issue_url: null };
 
 describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
-  it("writes the issue the branch names, and its parent from parent_issue_url", () => {
-    const parented = { ...BUG, parent_issue_url: "https://api.github.com/repos/o/r/issues/5" };
-    const result = inputs(parented, []);
-    expect(result.read("issue.md")).toBe("The bug.\n");
-    expect(result.read("feature.md")).toBe("Feature\nfive.\n");
-    expect(inputs(BUG, []).read("feature.md")).toBeNull();
-  });
+  it("builds inputs for a PR from this repository's own branch, and refuses one from a fork or from a fork that is gone", () => {
+    const ours = { full_name: "o/r" };
+    const from = (head: object | null) =>
+      inputs(BUG, [], undefined, "main", "bug/12", [], {}, { head, base: ours });
 
-  it("writes the feature as issue.md for a feature/<N>-adr branch and a feature/<N>-adr-<suffix> one", () => {
-    expect(inputs(BUG, [], undefined, "main", "feature/602-adr").read("issue.md")).toBe(
-      "Feature 602.\n",
+    const snapshot = from(ours);
+    expect(snapshot.read("commit")).toMatch(/^[0-9a-f]{40}\n$/);
+    expect(snapshot.read("review-protocol.md")).toBe("base protocol\n");
+    expect(snapshot.read("briefs/review-code.md")).toBe("base lens\n");
+    expect(snapshot.read("test-commands.md")).toBe("## Tests agents run\nbase commands\n");
+    const lens = (round: number) =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [join(dirname(SCRIPT), "assignment.mjs"), "code-reviewer", "--route", "claude"],
+          {
+            input: `pr: 7\nround: ${round}\ninputs: ${snapshot.out}\nworktree: ${work}\nlens: both`,
+            encoding: "utf8",
+            stdio: "pipe",
+          },
+        ),
+      );
+    const worker = lens(1);
+    expect(worker).toMatchObject({ agent: "general-purpose", model: "opus", effort: "high" });
+    expect(worker.prompt.join("\n")).toContain(`${snapshot.out}/briefs/review-code.md`);
+    expect(() => lens(2)).toThrow(/review-later-round.md/);
+    expect(() => from({ full_name: "guest/r" })).toThrow(
+      /PR 7 comes from guest\/r: no review runs on an outside commit/,
     );
-    expect(inputs(BUG, [], undefined, "main", "feature/602-adr-amend").read("issue.md")).toBe(
-      "Feature 602.\n",
-    );
-  });
-
-  it("lists in stale-refs.txt the lines holding a word the issue's Retired words section names", () => {
-    const retiring = { ...BUG, body: "The bug.\n\n### Retired words\n\n- `test`: renamed\n" };
-
-    expect(inputs(retiring, []).read("stale-refs.txt")).toBe(
-      "word test (retired by the spec)\n  src/a.test.ts:1:test\n",
-    );
-    expect(inputs(BUG, []).read("stale-refs.txt")).toBe(
-      "(the sweep found no line naming anything the diff removed)\n",
-    );
-  });
-
-  it("takes the last triage report across pages of comments, page 2 included", () => {
-    const comments = [
-      ...plain(99),
-      comment("## Simplest fix\nold"),
-      comment("## Simplest fix\nnew"),
-      comment("Thanks."),
-    ];
-    expect(inputs(BUG, comments).read("triage.md")).toBe("## Simplest fix\nnew\n");
-  });
-
-  it("keeps page 1's triage report when page 2 has none", () => {
-    const comments = [...plain(99), comment("## Simplest fix\nold"), comment("Thanks.")];
-    expect(inputs(BUG, comments).read("triage.md")).toBe("## Simplest fix\nold\n");
-  });
-
-  it("writes no triage.md for a bug with no triage report", () => {
-    expect(inputs(BUG, plain(3)).read("triage.md")).toBeNull();
-    expect(inputs(BUG, [comment("## Simplest fix\nold")]).read("triage.md")).not.toBeNull();
-  });
-  it("rejects unavailable or non-ancestor previous commits instead of losing the fix delta", () => {
-    expect(() => inputs(BUG, [], "deadbeef")).toThrow(/previous commit/);
-    git(work, "checkout", "-q", "-b", "unrelated", "main");
-    writeFileSync(join(work, "unrelated.md"), "other branch");
-    git(work, "add", "-A");
-    git(work, "commit", "-q", "-m", "docs: unrelated");
-    const other = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: work,
-      encoding: "utf8",
-    }).trim();
-    git(work, "checkout", "-q", "bug/12");
-    expect(() => inputs(BUG, [], other)).toThrow(/ancestor/);
-  });
-
-  it("puts in tests-after-red.patch every later change to a file a test: commit wrote, but not a later test: commit that only adds", () => {
-    git(work, "checkout", "-q", "-b", "cycles", "bug/12");
-    const commit = (subject: string, path: string, text: string) => {
-      writeFileSync(join(work, path), text);
-      git(work, "add", "-A");
-      git(work, "commit", "-q", "-m", subject);
-    };
-    commit("test: one", "src/c.test.ts", "assert one exact\n");
-    commit("feat: one", "src/c.ts", "one\n");
-    commit("test: two", "src/c.test.ts", "assert one exact\nassert two\n");
-    commit("feat: two", "src/c.test.ts", "assert one loose\nassert two\n");
-    commit("test: three", "src/c.test.ts", "assert one loose\nassert three\n");
-    git(work, "push", "-q", "-f", "origin", "cycles:refs/pull/7/head");
-
-    const patch = inputs(BUG, []).read("tests-after-red.patch") ?? "";
-
-    git(work, "push", "-q", "-f", "origin", "bug/12:refs/pull/7/head");
-    git(work, "checkout", "-q", "bug/12");
-    expect(patch).toContain("feat: two");
-    expect(patch).toContain("-assert one exact");
-    expect(patch).toContain("+assert one loose");
-    expect(patch).toContain("test: three");
-    expect(patch).toContain("-assert two");
-    expect(patch).not.toContain("test: two");
-    expect(patch).not.toContain("feat: one");
-  });
-
-  it("pins the actual stacked base and limits fix.patch to changes since previous", () => {
-    git(work, "branch", "stack-base", "bug/12");
-    const previous = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: work,
-      encoding: "utf8",
-    }).trim();
-    writeFileSync(join(work, "src", "fix.test.ts"), "fixed assertion\n");
-    git(work, "add", "-A");
-    git(work, "commit", "-q", "-m", "test: fix");
-    git(work, "push", "-q", "origin", "stack-base", "bug/12:refs/pull/7/head");
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
-    const result = inputs(BUG, [], previous, "stack-base");
-    expect(result.read("base")).toBe(`${previous}\n`);
-    expect(result.read("merge-base")).toBe(`${previous}\n`);
-    expect(result.read("previous")).toBe(`${previous}\n`);
-    expect(result.read("commit")).toBe(`${head}\n`);
-    expect(result.read("fix.patch")).toContain("+fixed assertion");
-    expect(result.read("diff.patch")).toContain("fix.test.ts");
-    expect(result.read("diff.patch")).not.toContain("a.test.ts");
+    expect(() => from(null)).toThrow(/PR 7 comes from a deleted fork/);
   });
 });

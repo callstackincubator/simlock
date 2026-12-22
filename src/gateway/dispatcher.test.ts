@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { OPERATIONS, SimlockError, type OperationName } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { SimlockError } from "../contract/errors/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   deviceFixture,
   hostFixture,
@@ -460,6 +461,66 @@ describe("GatewayDispatcher", () => {
     ).resolves.toEqual({ removed: false, workerId: "wrk_ghost" });
   });
 
+  it("worker.drain and worker.undrain answer after the worker was told, at most 5 s after the record changed, at once for a worker nobody can reach, and never fail because of the worker", async () => {
+    const operations = ["worker.drain", "worker.undrain"] as const;
+    const answered = async (
+      operation: (typeof operations)[number],
+      tell: (() => Promise<void>) | undefined,
+      reachable = true,
+    ) => {
+      const { clock, directory, dispatcher, workers } = harness();
+      workers.connected("wrk_1", "mac-mini-1", "0.3.0");
+      if (operation === "worker.undrain") await workers.setDrained("wrk_1", true);
+      if (reachable) directory.add("wrk_1", new ScriptedWorkerClient());
+      if (tell !== undefined) directory.onTellDrained.set("wrk_1", tell);
+      let outcome: unknown = "waiting";
+      const call = dispatcher
+        .dispatch(operation, { workerId: "wrk_1" }, session())
+        .then((answer) => (outcome = answer));
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      return { call, clock, directory, outcome: () => outcome, workers };
+    };
+
+    for (const operation of operations) {
+      const drained = operation === "worker.drain";
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const waiting = await answered(operation, () => held);
+      expect(waiting.outcome(), `${operation} while the worker has not answered`).toBe("waiting");
+      expect(waiting.workers.view("wrk_1")?.drained, "the view already says so").toBe(drained);
+      expect(waiting.directory.drainTold).toEqual(["wrk_1"]);
+      release();
+      await waiting.call;
+      expect(waiting.outcome(), `${operation} once it ended`).toEqual({
+        drained,
+        workerId: "wrk_1",
+      });
+
+      const silent = await answered(operation, () => new Promise<void>(() => undefined));
+      silent.clock.advance(4_999);
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      expect(silent.outcome(), `${operation} 4.999 s in`).toBe("waiting");
+      silent.clock.advance(1);
+      await silent.call;
+      expect(silent.outcome(), `${operation} 5 s in`).toEqual({ drained, workerId: "wrk_1" });
+
+      const away = await answered(operation, undefined, false);
+      expect(away.outcome(), `${operation} for a worker with no uplink`).toEqual({
+        drained,
+        workerId: "wrk_1",
+      });
+      expect(away.directory.drainTold).toEqual([]);
+    }
+
+    const { directory, dispatcher } = harness();
+    await expect(
+      dispatcher.dispatch("worker.undrain", { workerId: "wrk_ghost" }, session()),
+    ).rejects.toMatchObject({ code: "UNKNOWN_WORKER" });
+    expect(directory.drainTold, "an unknown id tells no worker").toEqual([]);
+  });
+
   it("answers UNKNOWN_WORKER when asked to drain a worker it has no view of", async () => {
     const { dispatcher } = harness();
 
@@ -480,6 +541,33 @@ describe("GatewayDispatcher", () => {
     await expect(
       dispatcher.dispatch(operation, input, session({ role: "agent" })),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("lets a viewer read fleet workers, status, leases and redacted config while refusing worker mutations and secrets", async () => {
+    const { dispatcher, workers } = harness();
+    workers.connected("wrk_1", "mac-mini-1", "0.3.0");
+    const viewer = session({ principal: "tok_viewer", role: "viewer" });
+
+    await expect(dispatcher.dispatch("worker.list", {}, viewer)).resolves.toMatchObject({
+      workers: [expect.objectContaining({ id: "wrk_1" })],
+    });
+    await expect(dispatcher.dispatch("status.get", {}, viewer)).resolves.toMatchObject({
+      workers: [expect.objectContaining({ id: "wrk_1" })],
+    });
+    await expect(dispatcher.dispatch("lease.list", {}, viewer)).resolves.toEqual({ leases: [] });
+    await expect(dispatcher.dispatch("config.get", {}, viewer)).resolves.toBeDefined();
+
+    for (const [operation, input] of [
+      ["config.get", { showSecrets: true }],
+      ["worker.drain", { workerId: "wrk_1" }],
+      ["worker.undrain", { workerId: "wrk_1" }],
+      ["worker.remove", { workerId: "wrk_1" }],
+      ["lease.request", { model: "iPhone 17", noWait: true, platform: "ios" }],
+    ] as const) {
+      await expect(dispatcher.dispatch(operation, input, viewer), operation).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
   });
 
   it("has an answer for every operation the contract declares", async () => {

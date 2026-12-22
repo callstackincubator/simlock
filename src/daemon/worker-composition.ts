@@ -1,84 +1,98 @@
 import type { Server } from "node:http";
+import { createBackendStartSink } from "./backend-start-sink.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../bus/index.js";
-import { fitHostFacts, fitHostLoad, type ProtocolRange } from "../contract/index.js";
+import { registryLiveLeases } from "./live-leases.js";
+import { fitHostFacts, fitHostLoad } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
+import { type BackendDefinition, type Config, driverConfig } from "../core/config/index.js";
 import {
-  type Config,
-  type DeviceClass,
-  type DeviceDataTable,
-  type DeviceMode,
-  type Driver,
-  type Platform,
   type ModelPreferences,
-  type PrerequisiteCheck,
   type ServiceCheck,
   CleanupReaper,
   ComponentInstaller,
-  DEVICE_CLASSES,
-  driverConfig,
-  DiskSpaceGuard,
   DriverCatalog,
   HostFactsReader,
   createCore,
-  latestPresence,
   loadInstanceId,
   Registry,
   Nuke,
-  SerializedDecision,
-  stableError,
   sweepWriteLeftovers,
-  toDriverDevice,
 } from "../core/index.js";
-import { createLeasing } from "../leasing/index.js";
+import { deviceCpuTable } from "./device-cpu-table.js";
+import { latestPresence } from "../core/presence/index.js";
+import { SerializedDecision } from "../core/domain/index.js";
+import {
+  type DeviceClass,
+  type DeviceMode,
+  type Platform,
+  AVD_BACKEND,
+  DEVICE_CLASSES,
+  type DeviceDataTable,
+  type Driver,
+  type PrerequisiteCheck,
+  type VirtualDevice,
+  DiskSpaceGuard,
+  toDriverDevice,
+} from "../driver-api/index.js";
+import { createLeasing, type LeaseUse } from "../leasing/index.js";
+import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
-import { androidDriverConfig } from "../drivers/android/index.js";
+import { androidDriverConfig, redroidDriverConfig } from "../drivers/android/index.js";
 import { iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
-import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
+import { appFilesRefusal } from "./app-files-refusal.js";
+import { createLeaseFiles, LeaseFilesError, type LeaseFilesLimits } from "../lease-files/index.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
 import {
   LoggingProcessRunner,
-  type Clock,
-  type Filesystem,
+  type ProcessSupervisor,
+  NodeProcessTable,
+} from "../ports/supervision/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { NodeTreeArchive, type Filesystem } from "../ports/filesystem/index.js";
+import {
   type HostLoadProbe,
   productionHostLoadProbe,
   type HostSystem,
-  type IdGenerator,
-  type IpcConnector,
-  type IpcListenerFactory,
-  type Logger,
-  type LogLevel,
-  type NpmCli,
-  type SystemStats,
-  type ProcessRunner,
-  type ProcessSupervisor,
-  type TcpProbe,
-  type UplinkConnector,
   defaultWorkerLockPath,
   NodeWorkerLock,
   type WorkerLockHandle,
-  NodeProcessTable,
-} from "../ports/index.js";
+} from "../ports/host/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { IpcConnector, IpcListenerFactory, UplinkConnector } from "../ports/link/index.js";
+import type { Logger, LogLevel } from "../ports/logging/index.js";
+import type { NpmCli, UpdaterLauncher } from "../ports/service/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { TcpProbe } from "../ports/tcp/index.js";
 import { createLeaseInputs } from "./lease-inputs.js";
-import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
+import {
+  createModuleHost,
+  type ModuleCapabilitySource,
+  type OptionalModuleDefinition,
+} from "../modules/index.js";
 import { DaemonServer } from "./server.js";
+import type { Settings } from "./settings.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
-import { describeLeaseRequestFailure } from "./error-code.js";
+import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
-import { discoverDrivers } from "./driver-discovery.js";
-import { driversWithDefaults } from "../driver-registry/index.js";
+import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
+import { backendDefinitions, driversWithDefaults } from "../driver-registry/index.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface WorkerOptions {
   readonly defaultRequesterId?: string;
@@ -92,6 +106,12 @@ export interface WorkerOptions {
   readonly relayTargets?: RelayTargets;
   readonly relayTwoWayTargets?: TwoWayRelayTargets;
   readonly serviceCheck?: ServiceCheck;
+  /** why: test-only, replaces the launcher, package root and shared-install check of either role's update coordinator. */
+  readonly updater?: {
+    readonly launcher: UpdaterLauncher;
+    readonly otherRoleRunning: () => Promise<boolean>;
+    readonly packageRoot: string;
+  };
   /** why: test-only, moves the worker lock (never decides whether it is taken). */
   readonly workerLockPath?: string;
 }
@@ -107,6 +127,8 @@ export interface SharedParts {
   readonly eventBus: EventBus;
   readonly eventHistory: EventHistoryHandle;
   readonly filesystem: Filesystem;
+  /** why: told the history's start once the socket is claimed, so `startDaemon` can wait on it before it rewrites `config.json`. */
+  readonly historyStarted: (outcome: Promise<void>) => void;
   readonly hostSystem: HostSystem;
   readonly idGenerator: IdGenerator;
   readonly ipc: IpcConnector & IpcListenerFactory;
@@ -116,11 +138,12 @@ export interface SharedParts {
   readonly processRunner: ProcessRunner;
   readonly processSupervisor: ProcessSupervisor;
   readonly role: "worker";
+  readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
   readonly tcpProbe: TcpProbe;
-  /** why: the WebSocket adapters sit past the ports index, so only `main.ts` imports them. */
+  /** why: the WebSocket adapters sit in their own `ws-uplink` family, so only `main.ts` imports them. */
   readonly upgradeRouter: (options: {
     readonly clock: Clock;
     readonly leaseSocket: ReturnType<typeof createHttpApp>["leaseSocket"];
@@ -156,6 +179,7 @@ export async function composeWorker(
     processRunner,
     processSupervisor,
     role,
+    settings,
     socketPath,
     state,
     systemStats,
@@ -179,6 +203,7 @@ export async function composeWorker(
     },
     state,
   });
+  await auth.bindLiveLeases(registryLiveLeases(registry));
   // why: Before discovery, because every root a driver validates is checked against it, and it
   // is written exactly once per home and never regenerated (ADR 0001, decision 2).
   const instanceId = await loadInstanceId({
@@ -203,10 +228,20 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
-  const { drivers, prerequisiteChecks, rejections } =
+  const recordedBackends = [
+    ...new Set([
+      ...recordedAndroidBackends(registry.snapshot.virtualDevices),
+      ...recordedSourceBackends(state.database),
+    ]),
+  ];
+  const backendStartSink = createBackendStartSink();
+  const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
+          androidVirtualDevices: config.android.virtualDevices,
+          backendStartSink,
+          recordedBackends: new Map([["android", recordedBackends]]),
           clock,
           database: state.database,
           ...(config.android.defaultImageTag === undefined
@@ -223,13 +258,17 @@ export async function composeWorker(
           processRunner,
           processSupervisor,
           processTable: new NodeProcessTable({ platform: process.platform, processRunner }),
+          registry,
           simlockHome: dataDirectory,
           iosConfig: driverConfig(config, iosDriverConfig),
           slimByDefault: deviceModeWiring(config).slimByDefault,
           androidConfig: driverConfig(config, androidDriverConfig),
+          redroidSettings: driverConfig(config, redroidDriverConfig).redroid,
           tcpProbe,
         })
       : {
+          backendRejections: [],
+          cleanupDrivers: [],
           drivers: options.drivers,
           prerequisiteChecks: options.prerequisiteChecks ?? [],
           rejections: [],
@@ -243,7 +282,11 @@ export async function composeWorker(
   void hostFacts.refresh();
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner,
+        })
       : options.hostLoadProbe;
   const memoryPressure =
     hostLoadProbe === null
@@ -271,7 +314,24 @@ export async function composeWorker(
     timeoutMs: config.downloads.timeoutMs,
   });
   const modelPreferences = modelPreferenceWiring(config, drivers);
+  // why: a drained backend's devices still count their RAM until they are gone.
+  const sizedBackends = new Set([
+    ...listedAndroidBackends(config.android.virtualDevices),
+    ...recordedBackends,
+  ]);
   const core = createCore({
+    processTable: deviceCpuTable(process.platform, processRunner),
+    backendTags: {
+      backendIds: backendDefinitions.map((definition) => definition.id),
+      lists: [
+        { key: "tags", tags: config.tags },
+        { key: "android.virtualTags", tags: config.android.virtualTags },
+      ],
+    },
+    backendBytesPerDevice: backendRamFigures(
+      backendDefinitions.filter((definition) => sizedBackends.has(definition.id)),
+      config.android,
+    ),
     ...(memoryPressure === undefined
       ? {}
       : {
@@ -286,6 +346,7 @@ export async function composeWorker(
     decisions,
     drivers,
     driverRejections: rejections,
+    refusedDrivers: cleanupDrivers,
     diskPath: dataDirectory,
     eventBus,
     filesystem,
@@ -298,12 +359,16 @@ export async function composeWorker(
     state,
     systemStats,
   });
+  // why: what agent-device's daemon needs of the worker (a driver's `agentDeviceEnvironment`) reaches it as `driverEnvironment` and no lease's grant, which `virtualLeaseEnvironment` fills.
   const leaseEnvironment: Record<string, string> = Object.assign(
     {},
     ...drivers.map((driver) => driver.virtualLeaseEnvironment()),
+    ...drivers.map((driver) => driver.agentDeviceEnvironment?.() ?? {}),
   );
   // why: a module's context is built before leasing exists, so `cancelPending` answers only once leasing does.
   let cancelPendingRequest: ((requesterId: string) => Promise<unknown>) | undefined;
+  // why: the same delay for the use port: a module holds it from its creation, and a call before leasing exists acted on no lease.
+  let leaseUseOf: LeaseUse | undefined;
   const catalog = new DriverCatalog(drivers);
   const leaseInputs = createLeaseInputs({
     openInput: (platform, device, signal) => catalog.openInput(platform, device, signal),
@@ -343,6 +408,10 @@ export async function composeWorker(
           catalog.connectEmulatorPort(platform, device, name, signal),
       },
       inputs: leaseInputs,
+      leaseUse: {
+        hold: (leaseId) => leaseUseOf?.hold(leaseId) ?? (() => undefined),
+        touch: (leaseId) => leaseUseOf?.touch(leaseId),
+      },
       screens: catalog,
       tcpProbe,
     },
@@ -351,10 +420,49 @@ export async function composeWorker(
     tokens: auth.tokens,
     role: "worker",
   });
+  const deviceOfGrant = (leaseId: string) => {
+    const lease = registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
+    return registry.snapshot.devices.find((candidate) => candidate.id === lease?.deviceId);
+  };
   const leaseFiles = createLeaseFiles({
+    appFiles: {
+      supports: (grant) => {
+        const device = deviceOfGrant(grant.id);
+        return (
+          device !== undefined && catalog.supportsAppFiles(grant.platform, toDriverDevice(device))
+        );
+      },
+      read: async (grant, request, signal) => {
+        const device = deviceOfGrant(grant.id);
+        if (device === undefined) {
+          throw new LeaseFilesError("UNKNOWN_LEASE", `Unknown lease: ${grant.id}`, {
+            leaseId: grant.id,
+          });
+        }
+        try {
+          await catalog.readAppFiles(grant.platform, toDriverDevice(device), request, signal);
+        } catch (error: unknown) {
+          throw appFilesRefusal(request.app, error, { direction: "out of", from: request.from });
+        }
+      },
+      write: async (grant, request, signal) => {
+        const device = deviceOfGrant(grant.id);
+        if (device === undefined) {
+          throw new LeaseFilesError("UNKNOWN_LEASE", `Unknown lease: ${grant.id}`, {
+            leaseId: grant.id,
+          });
+        }
+        try {
+          await catalog.writeAppFiles(grant.platform, toDriverDevice(device), request, signal);
+        } catch (error: unknown) {
+          throw appFilesRefusal(request.app, error);
+        }
+      },
+    },
+    archive: new NodeTreeArchive(filesystem),
     clock,
     dataDirectory,
-    diskPressureThreshold: config.diskPressure.freeBytesThreshold,
+    diskPressureThreshold: () => config.diskPressure.freeBytesThreshold,
     filesystem,
     findGrant: (leaseId) => {
       const lease = registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
@@ -389,9 +497,19 @@ export async function composeWorker(
     modelPreferences,
   });
   cancelPendingRequest = (requesterId) => leasing.cancelPending(requesterId);
+  leaseUseOf = leasing.use;
   // why: Core declared ports only leasing can implement; this is the one place they are handed over,
   // before any request is admitted (ADR 0018 §2).
   core.connect(leasing.corePorts);
+  backendStartSink.bind((platform, backend) => {
+    core.resumeBackend(platform, backend).catch((error: unknown) => {
+      logger.error("Taking a started backend's devices up again failed", {
+        backend,
+        platform,
+        reason: errorMessage(error),
+      });
+    });
+  });
   const reaper = new CleanupReaper({
     clock,
     config,
@@ -512,22 +630,24 @@ export async function composeWorker(
     // why: the source's name is the config key's; the core names no module, so the composition supplies it.
     capabilitySources: [
       ...moduleHost.capabilitySources,
-      // why: a tag is the operator's word, so nothing reads its state: it is always available (ADR 0091 §2).
-      ...config.tags.map((name) => ({
-        name,
-        read: () => Promise.resolve({ state: "available" }),
-      })),
+      ...workerTagSources(
+        config.tags,
+        backendDefinitions.map((definition) => definition.id),
+      ),
     ],
     capacity: core.capacityReader,
     warmPool: core.warmPoolReader,
     catalog: core.catalog,
+    backendIds: backendDefinitions.map((definition) => definition.id),
     deviceModes: leasing,
     clock,
     components,
     // why: the server only shows `drivers` (`config.get`, `daemon.started`), so it shows the values in use; the drivers above read config.json's own keys.
     config: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
     doctor: core.doctor,
+    settings,
     driverRejections: rejections,
+    backendRejections,
     defaultRequesterId:
       options.defaultRequesterId ?? process.env.SIMLOCK_AGENT_ID ?? String(process.pid),
     eventBus,
@@ -569,6 +689,7 @@ export async function composeWorker(
     execEnv: execBaseEnvironment(process.env),
     queue: leasing,
     presence: latestPresence,
+    deviceCpu: (deviceId) => core.deviceCpu?.current(deviceId),
     reaper,
     relayTargets: {
       ...moduleHost.relayTargets,
@@ -593,6 +714,7 @@ export async function composeWorker(
     resolveRole: { resolve: (hello) => auth.resolveHelloRole(hello) },
     adminSecret: auth.adminSecret,
     tokens: auth.tokens,
+    handovers: auth.handovers,
     update: createUpdateCoordinator({
       ...updateOptionsFor({
         clock,
@@ -602,9 +724,11 @@ export async function composeWorker(
         ipc,
         npm,
         role,
+        settings,
         version,
         versionCheck,
       }),
+      ...options.updater,
       leasing,
       registry,
     }),
@@ -614,6 +738,8 @@ export async function composeWorker(
       stopping = true;
       await leasing.settle();
       await core.autoEnrollment.settle();
+      // why: before the drain cancels a creation: a cancelled make frees its slot, and a queued request would start its own creation in front of the stop.
+      leasing.stopCreations();
       await core.drain();
       // why: after the reclaims settled, so a device that just came back ready is shut down too; before `dispose`, which stops adb.
       await core.shutdownIdle();
@@ -631,11 +757,12 @@ export async function composeWorker(
       // why: a lease request still booting a device would otherwise fail against a disposed driver and leave its adb server and device behind (#1200).
       await leasing.settleAcquisitions();
       await moduleHost.beforeDriversDispose();
-      const disposals = await Promise.allSettled(drivers.map((driver) => driver.dispose?.()));
+      const disposed = [...drivers, ...cleanupDrivers];
+      const disposals = await Promise.allSettled(disposed.map((driver) => driver.dispose?.()));
       for (const [index, disposal] of disposals.entries()) {
         if (disposal.status === "rejected") {
           logger.error("Driver disposal failed", {
-            platform: drivers[index]?.platform,
+            platform: disposed[index]?.platform,
             reason: disposal.reason instanceof Error ? disposal.reason.message : "unknown",
           });
         }
@@ -678,10 +805,12 @@ export async function composeWorker(
         () => undefined,
         (error: unknown) => error ?? new Error("worker lock check failed"),
       );
-      startHistory(
-        eventHistory,
-        logger,
-        stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+      parts.historyStarted(
+        startHistory(
+          eventHistory,
+          logger,
+          stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+        ),
       );
       moduleHost.afterSocketClaimed();
       // why: dialled here, once the socket is claimed and `#readyPromise` is set. The gateway's first
@@ -689,7 +818,7 @@ export async function composeWorker(
       // `events.subscribe` does park on startup readiness, so the refresh that follows the
       // subscribe reads `running` instead of keeping `starting`. A daemon that fails its
       // claim never reaches this line, so its uplink is never dialled. Nothing awaits the
-      // uplink: a worker whose gateway is down must still come up and serve its local agents
+      // uplink: a worker whose gateway is down must still come up and serve its local agents (or refuse new leases, under `gateway.localLeases: "deny"`)
       // (`GatewayUplink` retries on its own backoff). The dial waits for the first host load reading,
       // because the gateway reads `status.get` once on connect and next on its 30 s beat, so a dial that beats the first host load reading leaves the worker without a Load for that long.
       if (gatewayUplink !== undefined) {
@@ -713,6 +842,7 @@ export async function composeWorker(
       daemon.dispatch(operation, input, session);
     const app = createHttpApp({
       acceptSession: (connection, session) => daemon.acceptSession(connection, session),
+      classifyError,
       clock,
       dispatch,
       eventBus,
@@ -721,7 +851,7 @@ export async function composeWorker(
       leaseRequests: leasing.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ dispatch })],
+      mounts: [...moduleHost.mounts(moduleMountDeps(dispatch, classifyError))],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry,
       auth,
@@ -841,4 +971,70 @@ function deviceRoots(drivers: readonly Driver[]): string[] {
   return drivers.flatMap((driver) =>
     "deviceRoot" in driver && typeof driver.deviceRoot === "string" ? [driver.deviceRoot] : [],
   );
+}
+
+/** why: a tag is the operator's word, so nothing reads its state: it is always available (ADR 0091 §2). A tag equal to a backend id names that backend (ADR 0102 §5), so it is no capability of the worker: only the devices of that backend carry it. */
+export function workerTagSources(
+  tags: readonly string[],
+  backendIds: readonly string[],
+): readonly ModuleCapabilitySource[] {
+  return tags
+    .filter((name) => !backendIds.includes(name))
+    .map((name) => ({ name, read: () => Promise.resolve({ state: "available" }) }));
+}
+
+/** why: ADR 0102 §1: the bytes one device of each backend takes, for the resource capacity strategy. */
+export function backendRamFigures(
+  definitions: readonly BackendDefinition[],
+  settings: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, number>> {
+  return Object.fromEntries(
+    definitions.flatMap((definition) =>
+      definition.bytesPerDevice === undefined
+        ? []
+        : [[definition.id, definition.bytesPerDevice(settings)]],
+    ),
+  );
+}
+
+/** why: ADR 0102 §4 and §3: a seed or a saved baseline on disk counts as a record that names its backend (`avd` for a seed and for a baseline that names none), so `avd` loads as drained when the list leaves it out and the sources stay reachable (baseline list, remove and nuke). */
+export function recordedSourceBackends(
+  database: Pick<SqliteDatabase, "prepare">,
+): readonly string[] {
+  const exists = (table: string): boolean =>
+    database
+      .prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table) !== undefined;
+  const backends = new Set<string>();
+  if (
+    exists("android_source_data") &&
+    database.prepare("SELECT 1 AS found FROM android_source_data LIMIT 1").get() !== undefined
+  ) {
+    backends.add(AVD_BACKEND);
+  }
+  if (exists("baselines")) {
+    for (const row of database
+      .prepare(
+        "SELECT DISTINCT COALESCE(backend, ?) AS backend FROM baselines WHERE platform = 'android'",
+      )
+      .all(AVD_BACKEND)) {
+      backends.add(String(row.backend));
+    }
+  }
+  return [...backends];
+}
+
+/** why: ADR 0102 §4: the Android backends the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
+export function recordedAndroidBackends(devices: readonly VirtualDevice[]): readonly string[] {
+  return [
+    ...new Set(
+      devices.flatMap((device) =>
+        device.spec.platform === "android" &&
+        device.spec.backend !== undefined &&
+        device.state !== "deleted"
+          ? [device.spec.backend]
+          : [],
+      ),
+    ),
+  ];
 }

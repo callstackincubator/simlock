@@ -102,7 +102,7 @@ test("keeps HTTP/1 reads moving while four watched screens capture, and closes t
       return;
     }
     const answers: Record<string, unknown> = {
-      "/v1/identity": { name: "Synthetic operator", via: "token" },
+      "/v1/identity": { name: "Synthetic operator", role: "admin", via: "token" },
       "/v1/healthz": { ok: true },
       "/v1/status": { daemon: { mode: "worker", version: "0.5.0" } },
       "/v1/inbox": { items: [], now: Date.now() },
@@ -182,9 +182,14 @@ test("keeps HTTP/1 reads moving while four watched screens capture, and closes t
     );
     emit();
     await page.clock.runFor(350);
-    await expect(page.locator(".screens-slot")).toHaveCount(3);
+    // why: a watched tile stays, saying why, until Stop watching (decision on #2547).
+    const gone = page.locator(".screens-slot", { hasText: "The device is gone." });
+    await expect(page.locator(".screens-slot")).toHaveCount(4);
+    await expect(gone).toHaveCount(1);
     await expect.poll(() => captures.has("a/one")).toBe(false);
     await expect.poll(() => captures.size).toBe(3);
+    await gone.getByRole("button", { name: /^Stop watching/ }).click();
+    await expect(page.locator(".screens-slot")).toHaveCount(3);
     await page.getByRole("button", { name: /^Watch .*\(four\)$/ }).click();
     await expect(page.locator(".screens-slot")).toHaveCount(4);
     await expect.poll(() => captures.size).toBe(4);

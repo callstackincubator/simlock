@@ -3,7 +3,7 @@ import {
   type DriverComponent,
   DriverCrashError,
   type InstalledComponent,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 import { isRecord, type Runtime } from "./simctl-parse.js";
 import { LATEST_COMPONENT } from "./runtime-versions.js";
 
@@ -187,7 +187,11 @@ export function installedComponent(
   runtime: Runtime,
   images: readonly RuntimeImage[],
 ): InstalledComponent {
-  return { receipt: runtimeReceipt(runtime, images), version: runtime.version };
+  return {
+    receipt: runtimeReceipt(runtime, images),
+    serves: { osVersion: runtime.version },
+    version: runtime.version,
+  };
 }
 
 export function withBareMajorHint(component: string, error: unknown): unknown {

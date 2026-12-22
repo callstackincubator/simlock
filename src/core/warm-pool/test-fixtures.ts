@@ -1,23 +1,27 @@
-import { beforeEach, vi, type Mock } from "vitest";
+import { expect, vi, type Mock } from "vitest";
 
 import { EventBus } from "../../bus/index.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import type { CurrentBaseline } from "../baselines.js";
 import type { RunningCapacity } from "../capacity/index.js";
 import type { MemoryPressureReader } from "../core-ports.js";
 import { DeviceOperationClaims } from "../device-operation-claims.js";
 import {
   exactRequirement,
-  type VirtualDevice,
-  type VirtualSpec,
   type LeaseRecord,
-  type Platform,
   type TargetResolution,
   type WaitingDemand,
-} from "../domain.js";
+} from "../domain/index.js";
+import {
+  type VirtualDevice,
+  type VirtualSpec,
+  type Platform,
+  BootTimeoutError,
+  type DeviceRequest,
+} from "../../driver-api/index.js";
 import type { PlatformCatalog } from "../driver-catalog.js";
-import { BootTimeoutError, type DeviceRequest } from "../driver.js";
-import { SerializedDecision } from "../serialized-decision.js";
+import { SerializedDecision } from "../domain/index.js";
 import type { StateDatabase } from "../../state/index.js";
 import { openMemoryState } from "../testing.js";
 import type { WarmTarget } from "./config.js";
@@ -47,10 +51,23 @@ export const iphone15: WarmTarget = {
 };
 
 export let learnedState: StateDatabase;
+let learnedStateTest: string | undefined;
 
-beforeEach(async () => {
+function currentTest(): string {
+  const { testPath, currentTestName } = expect.getState();
+  return `${testPath ?? ""} > ${currentTestName ?? ""}`;
+}
+
+/**
+ * why: each test starts from an empty learned record, which every harness it builds shares, as a
+ * restarted pool shares the daemon's. Each test file runs this before each test: a hook this file
+ * registered when it loads would reach only the first test file of a worker that shares it
+ * between files, and `harness` throws when it was not run for the current test.
+ */
+export async function openLearnedState(): Promise<void> {
   learnedState = await openMemoryState([warmPoolOwner]);
-});
+  learnedStateTest = currentTest();
+}
 
 export function device(
   id: string,
@@ -105,7 +122,10 @@ export function waiter(spec: VirtualSpec, inFlight = false): WaitingDemand {
 }
 
 export type BaselineFixture = Partial<
-  Pick<CurrentBaseline, "imageTag" | "mode" | "model" | "osVersion" | "platform" | "staleReason">
+  Pick<
+    CurrentBaseline,
+    "backend" | "imageTag" | "mode" | "model" | "osVersion" | "platform" | "staleReason"
+  >
 > & { readonly version: number };
 
 type PressureReading = ReturnType<MemoryPressureReader["current"]>;
@@ -130,6 +150,13 @@ export function fakeMemoryPressure(initial?: PressureReading) {
   };
 }
 
+function currentLearnedState(): StateDatabase {
+  if (learnedStateTest !== currentTest()) {
+    throw new Error("the test file runs `beforeEach(openLearnedState)` before a harness reads it");
+  }
+  return learnedState;
+}
+
 export function harness(
   initial: readonly VirtualDevice[],
   options: {
@@ -152,8 +179,10 @@ export function harness(
     /** why: What a target resolves to; by default the request's own model and OS (26.0 when none). */
     resolve?: (request: DeviceRequest) => TargetResolution | Promise<TargetResolution>;
     /** why: Holds a creation until the test lets it go; the creation fails when this rejects. */
-    provision?: (spec: VirtualSpec, attempt: number) => Promise<void>;
+    provision?: (spec: VirtualSpec, attempt: number, signal?: AbortSignal) => Promise<void>;
     refuseProvision?: boolean;
+    /** why: runs inside the budget's reservation call, so a test can begin a drain while a creation takes its reservation. */
+    onReserveProvisioning?: () => void;
     /** why: The budget allows a creation when asked, then refuses the reservation: a lost race. */
     refuseReservation?: boolean;
     /** why: The budget's reservation call throws, which no refusal does. */
@@ -163,10 +192,19 @@ export function harness(
     state?: StateDatabase;
     /** why: called with the id of each device the budget is asked to admit a boot of, while a pass proposes. */
     onAdmit?: (deviceId: string) => void;
+    /** why: a delete of a device throws while this returns true, as a driver that will not shut a simulator down does. */
+    disposeFails?: () => boolean;
     /** why: the current version of each baseline by name; a baseline not listed is removed. */
     baselines?: Readonly<Record<string, BaselineFixture>>;
+    /** why: the ids of the platform's running backends, in order; by default none, as a platform with one way to make devices. */
+    backends?: readonly string[];
+    /** why: the running backends that take no image tag; by default every backend takes tags. */
+    tagless?: readonly string[];
     /** why: what a platform's catalog read answers; by default a catalog that lists nothing. */
-    catalog?: (platform?: Platform) => Promise<readonly PlatformCatalog[]>;
+    catalog?: (
+      platform?: Platform,
+      options?: { readonly backend?: string },
+    ) => Promise<readonly PlatformCatalog[]>;
     /** why: the worker's memory pressure; by default none, so no step is held. */
     memoryPressure?: MemoryPressureReader;
   } = {},
@@ -197,6 +235,7 @@ export function harness(
     if (passes.count > 200) throw new Error("the warm pool is spinning");
     return options.waiting?.() ?? [];
   });
+  const disposeCalls: { claimed: boolean; deviceId: string }[] = [];
   const shutdownCalls: string[] = [];
   const shutdownArgs: unknown[][] = [];
   const bootCalls: string[] = [];
@@ -218,6 +257,9 @@ export function harness(
   };
   const poolOptions: WarmPoolOptions = {
     baselines: {
+      isSuperseded: (device) =>
+        device.spec.baseline !== undefined &&
+        options.baselines?.[device.spec.baseline.name]?.version !== device.spec.baseline.version,
       current: (name) => {
         const entry = options.baselines?.[name];
         return entry === undefined
@@ -267,6 +309,7 @@ export function harness(
         options.refuseProvision === true ? { ok: false, reason: "device-limit" } : { ok: true },
       tryReserveProvisioning: () => {
         reserveAttempts.count += 1;
+        options.onReserveProvisioning?.();
         if (options.reserveThrows === true) throw new Error("the budget is unreadable");
         if (options.refuseProvision === true || options.refuseReservation === true)
           return { ok: false, reason: "device-limit" };
@@ -295,7 +338,12 @@ export function harness(
         };
       },
     },
-    catalog: { listCatalog: options.catalog ?? (async () => []), virtualDevices: () => true },
+    catalog: {
+      backendTakesImageTags: (_platform, backend) => options.tagless?.includes(backend) !== true,
+      backends: () => options.backends ?? [],
+      listCatalog: options.catalog ?? (async () => []),
+      virtualDevices: () => true,
+    },
     claims: {
       claim: (id) => claims.claim(id),
       isClaimed: (id) => claims.isClaimed(id),
@@ -333,6 +381,15 @@ export function harness(
         if (options.boot !== undefined) return options.boot(target);
         return setState(target.id, "ready");
       },
+      dispose: async (target, _initiator, _operation, existing) => {
+        disposeCalls.push({ claimed: existing !== undefined, deviceId: target.id });
+        if (options.disposeFails?.() === true) {
+          existing?.release();
+          throw new Error("shutdown failed");
+        }
+        existing?.release();
+        return setState(target.id, "deleted");
+      },
       shutdown: async (target, ...rest) => {
         shutdownCalls.push(target.id);
         shutdownArgs.push(rest);
@@ -351,7 +408,7 @@ export function harness(
         };
         provisionCalls.push(record);
         try {
-          await options.provision?.(spec, provisionCalls.length);
+          await options.provision?.(spec, provisionCalls.length, provisionOptions.signal);
         } catch (error: unknown) {
           provisionOptions.reservation.release();
           throw error instanceof Error ? error : new BootTimeoutError("new");
@@ -386,13 +443,14 @@ export function harness(
         return { leases: state.leases, virtualDevices: state.devices };
       },
     },
-    state: options.state ?? learnedState,
+    state: options.state ?? currentLearnedState(),
   };
   const pool = new WarmPool(poolOptions);
   return {
     bootCalls,
     claims,
     clock,
+    disposeCalls,
     eventBus,
     kick,
     lease,

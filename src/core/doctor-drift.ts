@@ -1,6 +1,10 @@
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
-import type { DeviceRecord, DeviceState } from "./domain.js";
-import type { ObservedDevice, ObservedMark } from "./driver.js";
+import type {
+  DeviceRecord,
+  DeviceState,
+  ObservedDevice,
+  ObservedMark,
+} from "../driver-api/index.js";
 import { type DoctorFinding, key, type ProvenanceDrift } from "./doctor-types.js";
 
 export function registryDriftFindings(
@@ -99,6 +103,7 @@ export function isDrift(finding: DoctorFinding): boolean {
     finding.kind !== "prerequisite-missing" &&
     finding.kind !== "service-broken" &&
     finding.kind !== "warm-pool-target-unreachable" &&
+    finding.kind !== "tag-names-absent-backend" &&
     finding.kind !== "module-unavailable" &&
     finding.kind !== "module-advisory"
   );

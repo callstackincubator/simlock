@@ -2,20 +2,25 @@ import {
   compareVersions,
   type OsConstraint,
   parseOsConstraint,
-  requestedClass,
   satisfies,
-} from "../../contract/index.js";
+  zeroMinorSpelling,
+} from "../../contract/grammar/index.js";
+import { requestedClass } from "../../contract/index.js";
 import {
   baselineMismatch,
-  findCatalogModel,
-  modelClass,
-  pairedRuntimes,
-  type DeviceClass,
   type DeviceRequirement,
   type FittableSpec,
   fits,
   fitsPhysical,
-} from "../../core/index.js";
+  unmetNames,
+} from "../../core/domain/index.js";
+import { type DeviceClass } from "../../driver-api/index.js";
+import {
+  findCatalogModel,
+  modelClass,
+  pairedRuntimes,
+  untaggedRuntimes,
+} from "../../contract/catalog/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
 
@@ -23,7 +28,13 @@ export function matchRequest(worker: WorkerView, request: RoutableRequest): stri
   if (request.physical === true) return undefined;
   const narrowed = withBaseline(worker, request);
   const catalog = catalogOf(worker, narrowed);
-  return catalog === undefined ? undefined : servingModel(catalog, narrowed);
+  if (catalog === undefined) return undefined;
+  const asCame = servingModel(catalog, narrowed);
+  if (asCame !== undefined) return asCame;
+  const defaulted = withDefaultImageTag(worker, catalog, narrowed);
+  return defaulted.request === narrowed
+    ? undefined
+    : servingModel(defaulted.catalog, defaulted.request);
 }
 
 type BaselineListed = NonNullable<WorkerView["baselines"]>[number];
@@ -77,9 +88,27 @@ export function withBaseline(worker: WorkerView, request: RoutableRequest): Rout
 }
 
 function servingModel(catalog: PlatformEntry, request: RoutableRequest): string | undefined {
-  return candidates(catalog, request).find((model) =>
-    pairedRuntimesOf(catalog, model, request).some((runtime) => osFits(runtime, request)),
-  );
+  return candidates(catalog, request).find((model) => {
+    const runtimes = pairedRuntimesOf(catalog, model, request);
+    const resolved = withZeroMinor(request, runtimes);
+    return runtimes.some((runtime) => osFits(runtime, resolved));
+  });
+}
+
+/**
+ * why: ADR 0015 §2 (#2489): the worker lets a bare Android level no listed runtime spells literally
+ * select its zero-minor spelling (`37` -> `37.0`, never `37.1`), so routing reads the request as
+ * the worker will resolve it, over the runtimes this model can use.
+ */
+function withZeroMinor(request: RoutableRequest, runtimes: readonly string[]): RoutableRequest {
+  const { osVersion } = request;
+  const zeroMinor = osVersion === undefined ? undefined : zeroMinorSpelling(osVersion);
+  if (request.platform !== "android" || osVersion === undefined || zeroMinor === undefined) {
+    return request;
+  }
+  return runtimes.includes(osVersion) || !runtimes.includes(zeroMinor)
+    ? request
+    : { ...request, osVersion: zeroMinor };
 }
 
 export function deviceFit(
@@ -90,7 +119,6 @@ export function deviceFit(
   const narrowed = withBaseline(worker, request);
   const catalog = catalogOf(worker, narrowed);
   if (catalog === undefined) return undefined;
-  if (servingModel(catalog, narrowed) === undefined) return undefined;
   const defaulted = withDefaultImageTag(worker, catalog, narrowed);
   const effective = defaulted.request;
   const model = servingModel(defaulted.catalog, effective);
@@ -98,7 +126,11 @@ export function deviceFit(
   const entry = baselineEntry(worker, request);
   const requirement: DeviceRequirement = {
     imageTag: effective.imageTag,
-    osVersion: osRequirement(defaulted.catalog, model, effective),
+    osVersion: osRequirement(
+      defaulted.catalog,
+      model,
+      withZeroMinor(effective, pairedRuntimesOf(defaulted.catalog, model, effective)),
+    ),
     platform: effective.platform,
     target:
       effective.model === undefined
@@ -186,8 +218,12 @@ function pairedRuntimesOf(
   request: RoutableRequest,
 ): readonly string[] {
   const { imageTag } = request;
+  if (imageTag === undefined) {
+    return request.baseline === undefined
+      ? untaggedRuntimes(catalog, model)
+      : pairedRuntimes(catalog, model);
+  }
   const runtimes = pairedRuntimes(catalog, model);
-  if (imageTag === undefined) return runtimes;
   return runtimes.filter((runtime) =>
     (catalog.images ?? []).some((image) => image.tag === imageTag && image.runtime === runtime),
   );
@@ -198,7 +234,9 @@ export function physicalMatch(
   worker: WorkerView,
   request: RoutableRequest,
   which: "enrolled" | "pickable",
+  byTags = false,
 ): boolean {
+  const tags = byTags ? unservedNames(worker, request) : [];
   return (worker.devices ?? []).some((device) => {
     if (device.physical !== true || device.state === "deleted") return false;
     if (which === "pickable" && (device.state !== "ready" || device.presence?.present === false)) {
@@ -206,10 +244,27 @@ export function physicalMatch(
     }
     const { spec } = device;
     return fitsPhysical(
-      { spec, ...(device.class === undefined ? {} : { class: device.class }) },
-      request,
+      {
+        spec,
+        ...(device.class === undefined ? {} : { class: device.class }),
+        ...(device.tags === undefined ? {} : { tags: device.tags }),
+      },
+      { ...request, tags },
     );
   });
+}
+
+/** why: ADR 0092 §3: the names of `requires` the worker's own available capabilities do not hold; a phone's tags must. */
+export function unservedNames(
+  worker: WorkerView,
+  request: RoutableRequest,
+  deviceTags: readonly string[] = [],
+): readonly string[] {
+  if (request.requires === undefined) return [];
+  const workerCapabilities = (worker.capabilities ?? [])
+    .filter((entry) => entry.state === "available")
+    .map((entry) => entry.name);
+  return unmetNames(request.requires, { deviceTags, workerCapabilities });
 }
 
 export function hasPlatform(worker: WorkerView, request: RoutableRequest): boolean {

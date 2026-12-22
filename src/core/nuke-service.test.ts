@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { loadTestRegistry } from "./testing.js";
-import type { VirtualDevice, LeaseRecord } from "./domain.js";
-import { FakeDriver } from "./fake-driver.js";
+import { BackendNotRunningError, type VirtualDevice } from "../driver-api/index.js";
+import type { LeaseRecord } from "./domain/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import { NukeService, type NukeDeviceLifecycle, type NukeRegistryView } from "./nuke-service.js";
+import { businessEvent } from "../test-support/events.js";
 
 /** why: no settle ever runs in these tests, so holding the settler runs the work as it is. */
 const noSettler = { holdWhile: <Result>(work: () => Promise<Result>) => work() };
@@ -44,8 +47,11 @@ function createHarness(
   drivers: readonly FakeDriver[] = [],
   removeBaselines: () => Promise<{
     readonly failure?: unknown;
+    readonly left?: readonly string[];
     readonly names: readonly string[];
   }> = async () => ({ names: [] }),
+  refusedDrivers: readonly FakeDriver[] = [],
+  sink?: MemoryLogSink,
 ) {
   const registry = new MutableRegistry(devices);
   const calls: string[] = [];
@@ -79,6 +85,10 @@ function createHarness(
     baselines: { removeAll: removeBaselines },
     devices: lifecycle,
     drivers,
+    refusedDrivers,
+    ...(sink === undefined
+      ? {}
+      : { logger: new JsonLinesLogger({ clock: new FakeClock(1_000), sink }) }),
     leases: {
       async beginMaintenance() {
         calls.push("release-maintenance:begin");
@@ -118,18 +128,58 @@ describe("NukeService", () => {
     driver.setSources([seed, baseline, orphan]);
     const harness = createHarness([], () => undefined, [driver]);
 
-    await harness.service.nuke(false);
+    const plain = await harness.service.nuke(false);
+    expect(plain.deletedSeeds).toEqual([]);
     expect((await driver.listSources()).map((source) => source.id)).toEqual([
       "seed-1",
       "base-1",
       "orphan-1",
     ]);
 
-    await harness.service.nuke(true);
+    const full = await harness.service.nuke(true);
+    expect(full.deletedSeeds).toEqual(["seed-1"]);
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["base-1", "orphan-1"]);
   });
 
-  it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read", async () => {
+  it("deletes the seeds and simulators of a refused driver's set with --delete-devices, for its own platform or all, and keeps them in a plain nuke", async () => {
+    const seed = { id: "seed-1", kind: "seed", model: "iPhone", osVersion: "27.0" } as const;
+    const orphan = { ...seed, id: "orphan-1", orphan: true } as const;
+    const simulator = {
+      address: "udid-1",
+      deviceId: "udid-1",
+      driverData: {},
+      runState: "stopped",
+    } as const;
+    const refuse = (platform: "ios" | "android") => {
+      const refused = new FakeDriver({ clock: new FakeClock(), platform });
+      refused.setSources([seed, orphan]);
+      refused.setManagedReality({ devices: [simulator], processes: [] });
+      return refused;
+    };
+    const left = async (refused: FakeDriver) => [
+      (await refused.listSources()).map((source) => source.id),
+      (await refused.listManaged()).devices.map((device) => device.deviceId),
+    ];
+
+    const plain = refuse("ios");
+    await createHarness([], () => undefined, [], undefined, [plain]).service.nuke(false);
+    expect(await left(plain)).toEqual([["seed-1", "orphan-1"], ["udid-1"]]);
+
+    const named = refuse("ios");
+    const other = refuse("android");
+    await createHarness([], () => undefined, [], undefined, [named, other]).service.nuke(
+      true,
+      "ios",
+    );
+    expect(await left(named)).toEqual([["orphan-1"], []]);
+    expect(await left(other)).toEqual([["seed-1", "orphan-1"], ["udid-1"]]);
+
+    const all = refuse("ios");
+    await createHarness([], () => undefined, [], undefined, [all]).service.nuke(true);
+    expect(await left(all)).toEqual([["orphan-1"], []]);
+  });
+
+  it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read, and a refused driver's other simulators and seeds when one simulator will not delete or its simulators cannot be listed, and keeps a refused driver's simulators and seeds when its root no longer proves ours", async () => {
     const stuck = { id: "seed-stuck", kind: "seed", model: "iPhone", osVersion: "27.0" } as const;
     const other = { ...stuck, id: "seed-other" };
     const unreadable = new FakeDriver({ clock: new FakeClock(), platform: "android" });
@@ -142,24 +192,95 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: [],
+      deletedSeeds: ["seed-other"],
     });
 
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["seed-stuck"]);
+
+    const simulator = (deviceId: string) =>
+      ({ address: deviceId, deviceId, driverData: {}, runState: "stopped" }) as const;
+    const stubborn = new FakeDriver({ clock: new FakeClock(), platform: "ios" });
+    stubborn.setSources([stuck]);
+    stubborn.setManagedReality({
+      devices: [simulator("udid-1"), simulator("udid-2")],
+      processes: [],
+    });
+    stubborn.failOn("destroy", 1, new Error("simctl delete failed"));
+    const unlisted = new FakeDriver({ clock: new FakeClock(), platform: "android" });
+    unlisted.setSources([other]);
+    unlisted.failOn("listManaged", 1, new Error("set unreadable"));
+
+    await expect(
+      createHarness([], () => undefined, [], undefined, [unlisted, stubborn]).service.nuke(true),
+    ).resolves.toEqual({
+      releasedLeaseIds: ["lse_1", "lse_2"],
+      removedBaselines: [],
+      deletedSeeds: ["seed-other", "seed-stuck"],
+    });
+
+    expect((await stubborn.listManaged()).devices.map((device) => device.deviceId)).toEqual([
+      "udid-1",
+    ]);
+    expect((await stubborn.listSources()).map((source) => source.id)).toEqual([]);
+    expect((await unlisted.listSources()).map((source) => source.id)).toEqual([]);
+
+    const swapped = new FakeDriver({ clock: new FakeClock(), platform: "ios" });
+    swapped.setManagedReality({ devices: [simulator("user-own")], processes: [] });
+    swapped.failOn("revalidateRoot", 1, new Error("root is not Simlock's any more"));
+
+    await createHarness([], () => undefined, [], undefined, [swapped]).service.nuke(true);
+
+    expect((await swapped.listManaged()).devices.map((device) => device.deviceId)).toEqual([
+      "user-own",
+    ]);
+
+    const swappedSeeds = new FakeDriver({ clock: new FakeClock(), platform: "ios" });
+    swappedSeeds.setSources([stuck]);
+    swappedSeeds.failOn("revalidateRoot", 1, new Error("root is not Simlock's any more"));
+
+    await expect(
+      createHarness([], () => undefined, [], undefined, [swappedSeeds]).service.nuke(true),
+    ).resolves.toMatchObject({ deletedSeeds: [] });
+
+    expect((await swappedSeeds.listSources()).map((source) => source.id)).toEqual(["seed-stuck"]);
   });
 
-  it("still reports the released leases and reopens admission when a baseline source will not delete, answering the names whose rows went", async () => {
+  it("still reports the released leases and reopens admission when a baseline source will not delete, answering the names whose rows went and logging the sources left, and leaves the seeds of an avd backend that did not load", async () => {
+    const sink = new MemoryLogSink();
+    const seed = { id: "seed-avd", kind: "seed", model: "Pixel", osVersion: "35" } as const;
+    const android = new FakeDriver({ clock: new FakeClock(), platform: "android" });
+    android.setSources([seed]);
+    android.failOn("listSources", 1, new BackendNotRunningError("android", "avd"));
     const harness = createHarness(
       [],
       () => undefined,
+      [android],
+      async () => ({
+        failure: new BackendNotRunningError("android", "avd"),
+        left: ["base-avd-1", "base-avd-2"],
+        names: ["checkout"],
+      }),
       [],
-      async () => ({ failure: new Error("destroySource failed"), names: ["checkout"] }),
+      sink,
     );
 
     await expect(harness.service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: ["checkout"],
+      deletedSeeds: [],
     });
     expect(harness.calls.at(-1)).toBe("maintenance:end");
+    expect(sink.records.map((record) => record.fields)).toEqual([
+      {
+        error: "BackendNotRunningError: The avd backend of android is not running",
+        platform: "android",
+      },
+      {
+        error: "BackendNotRunningError: The avd backend of android is not running",
+        sources: ["base-avd-1", "base-avd-2"],
+      },
+    ]);
+    expect((await android.listSources()).map((source) => source.id)).toEqual(["seed-avd"]);
   });
 
   it("fences acquisition before releasing killed leases and returns their ids", async () => {
@@ -168,6 +289,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(false)).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: [],
+      deletedSeeds: [],
     });
 
     expect(harness.calls).toEqual([
@@ -343,6 +465,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(false)).resolves.toEqual({
       releasedLeaseIds: [],
       removedBaselines: [],
+      deletedSeeds: [],
     });
     expect(harness.calls).toEqual([
       "maintenance:begin",
@@ -412,10 +535,11 @@ describe("NukeService", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       return device;
     }
     const android = {
@@ -442,24 +566,27 @@ describe("NukeService", () => {
       { fakeDeviceId: "ghost-shutdown-android" },
       "ghost-shutdown-android",
     );
-    await registry.transitionDevice(ghostShutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: ghostShutdown.id, initiator: "test" },
-    });
+    await registry.transitionDevice(
+      ghostShutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: ghostShutdown.id, initiator: "lease-engine" }),
+    );
     const provisionedShutdown = await driver.provision(ios);
     const healthyShutdown = await register(
       ios,
       provisionedShutdown.driverData,
       provisionedShutdown.deviceId,
     );
-    await registry.transitionDevice(healthyShutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: healthyShutdown.id, initiator: "test" },
-    });
+    await registry.transitionDevice(
+      healthyShutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: healthyShutdown.id, initiator: "lease-engine" }),
+    );
 
     await expect(service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: [],
       removedBaselines: [],
+      deletedSeeds: [],
     });
 
     const stateOf = (deviceId: string) =>

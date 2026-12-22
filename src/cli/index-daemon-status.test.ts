@@ -5,9 +5,10 @@ import {
   serviceDefinition,
   type ServiceManager,
   type ServiceState,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { IpcError, MemoryIpcTransport, type IpcConnector } from "../ports/link/index.js";
 import { runCli } from "./index.js";
-import { fakeClient, outputCapture, simlockError } from "./test-index.js";
+import { fakeClient, outputCapture, realCliEnvironmentPorts, simlockError } from "./test-index.js";
 
 async function runDaemonStatus(
   testCase: {
@@ -24,7 +25,8 @@ async function runDaemonStatus(
   const environment = output.environmentWith({
     daemonHome: { role: testCase.role, dataDirectory: "/simlock", gatewayPresent: false },
     connectExistingAdmin: async () => {
-      if (!testCase.running) throw new Error("connect ECONNREFUSED");
+      if (!testCase.running)
+        throw new IpcError("connection-refused", "connect ECONNREFUSED", undefined);
       return fakeClient();
     },
     service: {
@@ -50,12 +52,141 @@ async function runDaemonStatus(
   return output;
 }
 
+// why: 144 bytes, so `<dataDirectory>/daemon.sock` is 156, past macOS's 103, as in the report.
+const LONG_DIRECTORY = `/Users/me/${"x".repeat(134)}`;
+
+const UNREACHABLE = {
+  absent: { dataDirectory: "/simlock", ipc: (): IpcConnector => new MemoryIpcTransport() },
+  socketPathTooLong: {
+    dataDirectory: LONG_DIRECTORY,
+    ipc: (): IpcConnector => new MemoryIpcTransport(),
+  },
+  // why: what `connect` gives on a socket its user may not open (a live listener, mode 000, macOS); `normalizeIpcError` reads it as `unknown`.
+  accessDenied: {
+    dataDirectory: "/simlock",
+    ipc: (): IpcConnector => ({
+      connect: async (endpoint) => {
+        const cause = Object.assign(new Error(`connect EACCES ${endpoint}`), { code: "EACCES" });
+        throw new IpcError("unknown", cause.message, cause);
+      },
+    }),
+  },
+  // why: something listens and drops the connection when hello arrives.
+  droppedAtHello: {
+    dataDirectory: "/simlock",
+    ipc: (): IpcConnector => {
+      const ipc = new MemoryIpcTransport();
+      void ipc.listen("/simlock/daemon.sock", (connection) => {
+        connection.onData(() => void connection.close());
+      });
+      return ipc;
+    },
+  },
+} as const;
+
+const DAEMON_COMMANDS = {
+  stop: ["daemon", "stop"],
+  stopJson: ["daemon", "stop", "--json"],
+  status: ["daemon", "status"],
+  statusJson: ["daemon", "status", "--json"],
+  restartJson: ["daemon", "restart", "--json"],
+  install: ["daemon", "install"],
+  uninstall: ["daemon", "uninstall"],
+} as const;
+
+/** why: the real CLI environment, so the socket path is resolved and its connect failure classified by the code the built CLI runs; only the transport and the service manager are fakes. */
+async function runAgainst(
+  failure: keyof typeof UNREACHABLE,
+  role: "worker" | "gateway",
+  command: keyof typeof DAEMON_COMMANDS,
+) {
+  const home = "/Users/me";
+  const manager = new FakeServiceManager({
+    state: { state: "installed", path: `/Users/me/Library/LaunchAgents/${role}.plist` },
+  });
+  // why: a credential from the environment, so a connect that reaches a listener reads no `admin.token` and waits on no clock.
+  const output = outputCapture(
+    {
+      ...realCliEnvironmentPorts(),
+      ipc: UNREACHABLE[failure].ipc(),
+      daemonHome: {
+        role,
+        dataDirectory: UNREACHABLE[failure].dataDirectory,
+        gatewayPresent: role === "gateway",
+      },
+      hostPlatform: "darwin",
+      service: {
+        manager,
+        platform: "darwin",
+        home,
+        user: () => "me",
+        root: join(home, ".simlock"),
+        nodePath: "/Users/me/.nvm/versions/node/v22.13.0/bin/node",
+        mainPath: "/Users/me/simlock/dist/daemon/main.js",
+      },
+    },
+    { SIMLOCK_ADMIN_TOKEN: "admin-token" },
+  );
+  const flags = role === "gateway" ? ["--gateway"] : [];
+  const exitCode = await runCli([...flags, ...DAEMON_COMMANDS[command]], output.environmentWith());
+  const errorLine = output.stderr.split("\n").find((line) => line.startsWith('{"error"'));
+  return {
+    exitCode,
+    // why: a --json answer is compared as a value, so the order of its keys is not part of the claim.
+    stdout: command.endsWith("Json") && exitCode === 0 ? JSON.parse(output.stdout) : output.stdout,
+    error: errorLine && (JSON.parse(errorLine) as { error: unknown }).error,
+    installs: manager.installs.length,
+    uninstalls: manager.uninstalls.length,
+  };
+}
+
+function answered(stdout: unknown, uninstalls = 0) {
+  return { exitCode: 0, stdout, error: undefined, installs: 0, uninstalls };
+}
+
+function refused(exitCode: number, code: string, message: string) {
+  return { exitCode, stdout: "", error: { code, message }, installs: 0, uninstalls: 0 };
+}
+
+const REFUSALS = {
+  socketPathTooLong: refused(
+    2,
+    "USAGE",
+    `Daemon socket path is 156 bytes, but this platform allows at most 103: ${LONG_DIRECTORY}/daemon.sock. Point SIMLOCK_HOME at a shorter directory.`,
+  ),
+  accessDenied: refused(1, "INTERNAL", "connect EACCES /simlock/daemon.sock"),
+  droppedAtHello: refused(1, "DAEMON_CONNECTION_LOST", "Daemon connection closed"),
+} as const;
+
+function absentAnswers(role: "worker" | "gateway") {
+  const name = `com.callstack.simlock.${role}`;
+  const path = `/Users/me/Library/LaunchAgents/${role}.plist`;
+  return {
+    stop: answered("Daemon not running\n"),
+    stopJson: answered({ status: "not-running" }),
+    status: answered(`Daemon stopped\nService: installed (launchd, ${name})\n`),
+    statusJson: answered({
+      status: "stopped",
+      service: { state: "installed", manager: "launchd", name, path },
+    }),
+    restartJson: answered({ status: "not-running" }),
+    uninstall: answered(`Service removed: ${name} (launchd)\n`, 1),
+  };
+}
+
+/** why: install with nothing listening launches a daemon, which none of these rows is about; restart's message for a dropped connection is #2579's. */
+function rowsOf(failure: keyof typeof UNREACHABLE): (keyof typeof DAEMON_COMMANDS)[] {
+  const all = Object.keys(DAEMON_COMMANDS) as (keyof typeof DAEMON_COMMANDS)[];
+  if (failure === "absent") return all.filter((command) => command !== "install");
+  if (failure === "droppedAtHello") return all.filter((command) => command !== "restartJson");
+  return all;
+}
+
 describe("CLI: daemon status (ADR 0003 §11)", () => {
   it.each([
-    { name: "the socket cannot be reached at all", error: () => new Error("connect ECONNREFUSED") },
     {
-      name: "a transport-kind SimlockError (connection lost)",
-      error: () => simlockError("DAEMON_CONNECTION_LOST"),
+      name: "the socket refuses the connection",
+      error: () => new IpcError("connection-refused", "connect ECONNREFUSED", undefined),
     },
   ])("reports stopped when $name", async ({ error }) => {
     const output = outputCapture();
@@ -87,6 +218,22 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     const parsed = JSON.parse(output.stdout) as { status: string; error: { code: string } };
     expect(parsed.status).toBe("handshake-refused");
     expect(parsed.error.code).toBe("ADMIN_AUTHENTICATION_FAILED");
+  });
+
+  it("daemon stop, status, install and uninstall answer no daemon running only when nothing listens: any other connect failure fails the command as daemon restart does, and installs or removes no service, for a worker and a gateway, in text and --json", async () => {
+    const actual: Record<string, unknown> = {};
+    const expected: Record<string, unknown> = {};
+    for (const failure of Object.keys(UNREACHABLE) as (keyof typeof UNREACHABLE)[]) {
+      for (const role of ["worker", "gateway"] as const) {
+        const absent: Record<string, unknown> = absentAnswers(role);
+        for (const command of rowsOf(failure)) {
+          const row = `${failure} ${role} ${command}`;
+          actual[row] = await runAgainst(failure, role, command);
+          expected[row] = failure === "absent" ? absent[command] : REFUSALS[failure];
+        }
+      }
+    }
+    expect(actual).toEqual(expected);
   });
 
   it("never auto-launches the daemon for daemon status", async () => {
@@ -213,7 +360,7 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     const environment = output.environmentWith({
       daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
       connectExistingAdmin: async () => {
-        throw new Error("connect ECONNREFUSED");
+        throw new IpcError("connection-refused", "connect ECONNREFUSED", undefined);
       },
       service: {
         manager: {
@@ -302,6 +449,69 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
       "Missing [android] android-emulator: The Android emulator package is not installed. " +
         "Run `sdkmanager --install emulator`.",
       "Missing [ios] xcode: Xcode is not installed. Run `xcode-select`.",
+    ]);
+    expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
+  });
+
+  it("simlock doctor ends a prerequisite message that has no sentence stop with a period before its remedy, adds none to a message that ends in a period, an exclamation mark or a question mark, and keeps the JSON report unchanged", async () => {
+    const output = outputCapture();
+    const findings = [
+      {
+        kind: "prerequisite-missing" as const,
+        message:
+          "the Docker context is not found: open /home/dana/.docker/contexts/meta/abc/meta.json",
+        platform: "android" as const,
+        prerequisite: "redroid-context-missing",
+        remedy: "Set `android.redroid.context` to a name `docker context ls` lists.",
+      },
+      {
+        kind: "prerequisite-missing" as const,
+        message: "sdkmanager cannot run",
+        platform: "android" as const,
+        prerequisite: "android-jdk",
+        remedy: "Install a JDK and set JAVA_HOME to it.",
+      },
+      {
+        kind: "prerequisite-missing" as const,
+        message: "Xcode is not installed.",
+        platform: "ios" as const,
+        prerequisite: "xcode",
+        remedy: "Run `xcode-select`.",
+      },
+      {
+        kind: "prerequisite-missing" as const,
+        message: "Is the emulator installed?",
+        platform: "android" as const,
+        prerequisite: "android-emulator",
+        remedy: "Run `sdkmanager --install emulator`.",
+      },
+      {
+        kind: "prerequisite-missing" as const,
+        message: "No Android SDK found!",
+        platform: "android" as const,
+        prerequisite: "android-sdk",
+        remedy: "Set `ANDROID_HOME`.",
+      },
+    ];
+
+    await expect(
+      runCli(
+        ["doctor"],
+        output.environmentWith({
+          connectAdmin: async () =>
+            fakeClient({ runDoctor: () => Promise.resolve({ findings, sources: [] }) }),
+        }),
+      ),
+    ).resolves.toBe(0);
+
+    expect(output.stderr.split("\n").filter((line) => line.startsWith("Missing"))).toEqual([
+      "Missing [android] redroid-context-missing: the Docker context is not found: " +
+        "open /home/dana/.docker/contexts/meta/abc/meta.json. " +
+        "Set `android.redroid.context` to a name `docker context ls` lists.",
+      "Missing [android] android-jdk: sdkmanager cannot run. Install a JDK and set JAVA_HOME to it.",
+      "Missing [ios] xcode: Xcode is not installed. Run `xcode-select`.",
+      "Missing [android] android-emulator: Is the emulator installed? Run `sdkmanager --install emulator`.",
+      "Missing [android] android-sdk: No Android SDK found! Set `ANDROID_HOME`.",
     ]);
     expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
   });

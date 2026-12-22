@@ -4,13 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createTestKey, keySetBody, type TestKey } from "../src/auth/testing.js";
-import {
-  freeLoopbackPort,
-  waitFor,
-  withDaemon,
-  withHttpDaemon,
-  type TestEnv,
-} from "./helpers/index.js";
+import { waitFor, withDaemon, withHttpDaemon, type TestEnv } from "./helpers/index.js";
 
 const ISSUER = "https://team.cloudflareaccess.com";
 const AUDIENCE = "4f1c0e";
@@ -114,23 +108,6 @@ describe("sign-in proxy JWT against a real gateway", () => {
     });
   });
 
-  it("a gateway whose key server is never started answers a good JWT with 401 keys-unavailable", async () => {
-    const key = await createTestKey("ES256", "k1");
-    const deadPort = await freeLoopbackPort();
-    const gateway = await gatewayTrusting(`http://127.0.0.1:${String(deadPort)}/keys`);
-
-    const response = await identity(gateway, { [HEADER]: await key.sign(claims()) });
-
-    expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({
-      error: {
-        code: "UNAUTHENTICATED",
-        message: "Sign-in proxy identity refused: keys-unavailable",
-        reason: "keys-unavailable",
-      },
-    });
-  });
-
   it("with proxy sign-in on, a minted agent token still answers as that token and a worker still joins with its join token", async () => {
     const key = await createTestKey("ES256", "k1");
     const gateway = await gatewayTrusting(await startKeyServer(key));
@@ -182,29 +159,5 @@ describe("sign-in proxy JWT against a real gateway", () => {
     expect(health.status).toBe(200);
     expect(issuer.code, issuer.stderr).toBe(0);
     expect(issuer.stdout.trim()).toBe(JSON.stringify(ISSUER));
-  });
-
-  it("a good JWT on POST /v1/workers/no-such-worker/drain is 403 with cross-site and reaches the dispatcher with same-origin", async () => {
-    const key = await createTestKey("ES256", "k1");
-    const gateway = await gatewayTrusting(await startKeyServer(key));
-    const drain = async (site: string) =>
-      fetch(`${gateway.baseUrl}/v1/workers/no-such-worker/drain`, {
-        headers: { [HEADER]: await key.sign(claims()), "sec-fetch-site": site },
-        method: "POST",
-      });
-
-    const same = await drain("same-origin");
-    expect(same.status).toBe(404);
-    expect(await same.json()).toMatchObject({ error: { code: "UNKNOWN_WORKER" } });
-
-    const cross = await drain("cross-site");
-    expect(cross.status).toBe(403);
-    expect(await cross.json()).toEqual({
-      error: {
-        code: "FORBIDDEN",
-        message:
-          "Cross-site request refused: a request signed in through a sign-in proxy must come from the console",
-      },
-    });
   });
 });

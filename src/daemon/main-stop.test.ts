@@ -1,3 +1,4 @@
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,35 +6,26 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer, Server } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registryOwner } from "../core/index.js";
-import {
-  FakeDriver,
-  fakeDeviceDataTable,
-  fakeDeviceDataTables,
-  loadTestRegistry,
-} from "../core/testing.js";
+import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
+import { fakeDeviceDataTables, loadTestRegistry } from "../core/testing.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { openStateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  NodeSqliteOpener,
-  NoopLogger,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink, NoopLogger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import {
   STANDALONE_OFF,
   connectRetrying,
   pollUntilListening,
-  runningDaemons,
   start,
   stopDaemons,
-  temporaryDirectories,
 } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import {
   freeLoopbackPort,
   portLostIn,
@@ -64,7 +56,7 @@ describe("startDaemon stopped while starting", () => {
       ],
       deviceDataTables: fakeDeviceDataTables,
       filesystem,
-      hostLoadProbe: null,
+      ...hostFakes(),
       socketPath,
       version: "1.2.3",
     });
@@ -102,6 +94,7 @@ describe("startDaemon HTTP gateway startup readiness", () => {
       await seedTokensDatabase(directory, [["tok_agent", secret, "agent"]]);
       const sink = new MemoryLogSink();
       const startPromise = startDaemon({
+        ...hostFakes(),
         clock,
         configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
         dataDirectory: directory,
@@ -498,12 +491,14 @@ describe("startDaemon stop with a warm target", () => {
       const daemon = await startUnlessPortLost(
         sink,
         startDaemon({
+          ...hostFakes(),
           deviceDataTables: fakeDeviceDataTables,
           clock,
           configOverrides: {
             capacity: { config: { maxRunning: 8 }, strategy: "fixed" },
             http: { enabled: true, host: "127.0.0.1", port },
             warmPool: {
+              enabled: true,
               maxConcurrentBoots: 1,
               targets: [{ count: 2, model: "iPhone 16", osVersion: "26.5", platform: "ios" }],
             },
@@ -533,6 +528,163 @@ describe("startDaemon stop with a warm target", () => {
   });
 });
 
+describe("startDaemon stop with a creation inside the driver", () => {
+  it("ends the stop without the creation finishing when the driver honours the signal", async () => {
+    const clock = new FakeClock(1_000);
+    const driver = new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
+    driver.hangProvision();
+    const { daemon, directory } = await start({
+      clock,
+      configOverrides: {
+        capacity: { config: { maxRunning: 8 }, strategy: "fixed" },
+        warmPool: {
+          enabled: true,
+          targets: [{ count: 1, model: "iPhone 16", osVersion: "26.5", platform: "ios" }],
+        },
+      },
+      drivers: [driver],
+    });
+    await expect
+      .poll(() => driver.calls.filter((call) => call.operation === "provision").length)
+      .toBe(1);
+
+    // why: a stop that waits for the creation never ends, so the wait is raced to fail on this assertion instead of the test's timeout.
+    const stopped = daemon.stop("test-stop-creation").then(() => "stopped");
+    const hung = new Promise((resolve) => setTimeout(() => resolve("hung"), 3_000));
+    expect(await Promise.race([stopped, hung])).toBe("stopped");
+
+    expect(driver.calls.filter((call) => call.operation === "makeReady")).toEqual([]);
+    const state = await openStateDatabase({
+      dataDirectory: directory,
+      filesystem: new MemoryFilesystem(),
+      logger: new NoopLogger(),
+      oldFiles: [],
+      owners: [registryOwner, fakeDeviceDataTable],
+      sqlite: new NodeSqliteOpener(),
+      upgradeStep: "unused",
+    });
+    const registry = await loadTestRegistry({
+      clock,
+      eventBus: new EventBus(clock),
+      idGenerator: { generate: () => "1" },
+      state,
+    });
+    expect(registry.snapshot.devices).toEqual([]);
+    state.close();
+  });
+});
+
+describe("startDaemon stop with a request queued behind a warm target's creation", () => {
+  const turnOfTheEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  it("starts no creation for the queued request when the stop cancels the creation holding its slot, even when another creation that ignores the signal ends after the cancel", async () => {
+    // why: an iOS creation that ignores the signal, held until the test lets it end.
+    class IgnoringDriver extends FakeDriver {
+      holding = false;
+      finish: () => void = () => undefined;
+      override async provision(
+        spec: Parameters<FakeDriver["provision"]>[0],
+        options?: Parameters<FakeDriver["provision"]>[1],
+      ): ReturnType<FakeDriver["provision"]> {
+        this.holding = true;
+        await new Promise<void>((resolve) => {
+          this.finish = resolve;
+        });
+        return super.provision(
+          spec,
+          options?.source === undefined ? {} : { source: options.source },
+        );
+      }
+    }
+    const cases = [
+      { model: "Pixel 8", secondFlight: false },
+      { model: "Pixel 9", secondFlight: false },
+      { model: "Pixel 8", secondFlight: true },
+      { model: "Pixel 9", secondFlight: true },
+    ];
+    for (const { model, secondFlight } of cases) {
+      const label = `${model}, second flight ${secondFlight}`;
+      const clock = new FakeClock(1_000);
+      const android = new FakeDriver({ availableOsVersions: ["36"], clock, platform: "android" });
+      android.hangProvision();
+      const ios = new IgnoringDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
+      const { daemon, sink } = await start({
+        clock,
+        configOverrides: {
+          capacity: {
+            config: { android: { maxRunning: 1 }, maxRunning: 8 },
+            strategy: "fixed",
+          },
+          warmPool: {
+            enabled: true,
+            // why: the default is a quarter of the host's CPUs, 1 on a CI runner, and the held android creation would then keep the iOS creation from starting.
+            maxConcurrentBoots: 2,
+            targets: [
+              { count: 1, model: "Pixel 9", osVersion: "36", platform: "android" },
+              ...(secondFlight
+                ? [{ count: 1, model: "iPhone 16", osVersion: "26.5", platform: "ios" as const }]
+                : []),
+            ],
+          },
+        },
+        drivers: secondFlight ? [android, ios] : [android],
+      });
+      await expect
+        .poll(() => android.calls.filter((call) => call.operation === "provision").length, {
+          message: label,
+        })
+        .toBe(1);
+      if (secondFlight) {
+        await expect.poll(() => ios.holding, { message: label }).toBe(true);
+      }
+      let outcome = "pending";
+      void daemon
+        .dispatch(
+          "lease.request",
+          { model, osVersion: "36", platform: "android", requesterId: "queued" },
+          {
+            manageEventSubscription: () => undefined,
+            via: "socket",
+            principal: "agent",
+            role: "agent",
+          },
+        )
+        .then(
+          () => {
+            outcome = "granted";
+          },
+          () => {
+            outcome = "failed";
+          },
+        );
+      for (let turn = 0; turn < 20; turn += 1) await turnOfTheEventLoop();
+
+      const stopped = daemon.stop("test-stop-queued");
+      if (secondFlight) {
+        await expect
+          .poll(
+            () =>
+              sink.records.some(
+                (record) =>
+                  record.message === "warm pool creation of a device was cancelled by the stop",
+              ),
+            { message: label },
+          )
+          .toBe(true);
+        ios.finish();
+      }
+      await stopped;
+      for (let turn = 0; turn < 20; turn += 1) await turnOfTheEventLoop();
+
+      expect(
+        android.calls.filter((call) => call.operation === "provision"),
+        label,
+      ).toHaveLength(1);
+      expect(outcome, label).not.toBe("granted");
+    }
+  });
+});
+
 describe("startDaemon HTTP gateway stop-during-start race (review finding S5)", () => {
   it("never lets the HTTP gateway outlive full teardown when daemon.stop lands while the gateway is still mid-bind", async () => {
     // why: each attempt has its own data folder, since a daemon that lost the port is still stopping in its folder and holds `daemon.sock`.
@@ -548,6 +700,7 @@ describe("startDaemon HTTP gateway stop-during-start race (review finding S5)", 
       const restoreListen = delayTcpListen(200);
       try {
         const startPromise = startDaemon({
+          ...hostFakes(),
           clock,
           configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
           dataDirectory: directory,
@@ -614,6 +767,7 @@ describe("startDaemon socket race with HTTP enabled", () => {
     const filesystem = new MemoryFilesystem();
     const options = (port: number): StartDaemonOptions =>
       ({
+        ...hostFakes(),
         clock: new FakeClock(1_000),
         configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
         dataDirectory: directory,
@@ -668,6 +822,7 @@ describe("startDaemon gateway uplink when the socket claim fails", () => {
     const { port } = gateway.address() as { readonly port: number };
     const options = (gatewayUrl?: string): StartDaemonOptions =>
       ({
+        ...hostFakes(),
         clock: new FakeClock(1_000),
         configOverrides:
           gatewayUrl === undefined
@@ -707,10 +862,11 @@ describe("startDaemon gateway uplink when the socket claim fails", () => {
       await expect(first).resolves.toBeDefined();
       const outcome = await startDaemon(options(`ws://127.0.0.1:${port}`)).then(
         () => "resolved" as const,
-        () => "rejected" as const,
+        (error: unknown) => error,
       );
       await new Promise((resolve) => setTimeout(resolve, 500));
-      expect({ dials, outcome }).toEqual({ dials: [], outcome: "rejected" });
+      expect(outcome).toMatchObject({ name: "DaemonAlreadyRunningError" });
+      expect(dials).toEqual([]);
     } finally {
       await new Promise<void>((resolve) => gateway.close(() => resolve()));
       if (held) await new Promise<void>((resolve) => holder.close(() => resolve()));
@@ -730,6 +886,7 @@ describe("startDaemon HTTP gateway bind failure", () => {
     try {
       await expect(
         startDaemon({
+          ...hostFakes(),
           clock,
           configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
           dataDirectory: directory,
@@ -769,7 +926,7 @@ describe("startDaemon HTTP gateway bind failure", () => {
           drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
           deviceDataTables: fakeDeviceDataTables,
           filesystem: new MemoryFilesystem(),
-          hostLoadProbe: null,
+          ...hostFakes(),
           logger,
           role,
           version: "1.2.3",

@@ -1,6 +1,7 @@
 import type { EventBus } from "../../bus/index.js";
 import type { StateDatabase } from "../../state/index.js";
-import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../../ports/index.js";
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../../ports/logging/index.js";
 import {
   capacityDevice,
   capacityDevices,
@@ -8,23 +9,26 @@ import {
   plannedCapacityDevice,
 } from "../capacity/index.js";
 import type { MemoryPressureReader } from "../core-ports.js";
-import type { DeviceOperationClaims } from "../device-operation-claims.js";
+import type { DeviceOperationClaim, DeviceOperationClaims } from "../device-operation-claims.js";
 import type { DeviceProvisioner } from "../device-provisioner.js";
 import {
+  AVD_BACKEND,
   type DeviceMode,
   type VirtualDevice,
   type VirtualSpec,
-  type LeaseRecord,
   type Platform,
+  type DeviceRequest,
+} from "../../driver-api/index.js";
+import {
+  type LeaseRecord,
   sameSpec,
   type TargetResolution,
   type WaitingDemand,
-} from "../domain.js";
-import type { DeviceRequest } from "../driver.js";
+} from "../domain/index.js";
 import type { DriverCatalog } from "../driver-catalog.js";
 import type { ManagedDeviceLifecycle } from "../managed-device-lifecycle.js";
-import type { SerializedDecision } from "../serialized-decision.js";
-import { stableError } from "../stable-error.js";
+import type { SerializedDecision } from "../domain/index.js";
+import { stableError } from "../../shared/stable-error/index.js";
 import type { CurrentBaseline } from "../baselines.js";
 import { DEFAULT_BASELINE_LEARN_AFTER, type WarmPoolConfig, type WarmTarget } from "./config.js";
 import {
@@ -48,12 +52,20 @@ export interface WarmPoolOptions {
   readonly servedModes?: readonly DeviceMode[] | undefined;
   /** why: a learned baseline kind is warmed from the baseline's newest version, and goes when the baseline is removed or stale. */
   readonly baselines: {
+    isSuperseded(device: VirtualDevice): boolean;
     current(
       name: string,
     ):
       | Pick<
           CurrentBaseline,
-          "imageTag" | "mode" | "model" | "osVersion" | "platform" | "staleReason" | "version"
+          | "backend"
+          | "imageTag"
+          | "mode"
+          | "model"
+          | "osVersion"
+          | "platform"
+          | "staleReason"
+          | "version"
         >
       | undefined;
   };
@@ -76,8 +88,11 @@ export interface WarmPoolOptions {
   readonly hasDriver: (platform: Platform) => boolean;
   readonly idle: { readonly shutdownAfterMs: number };
   /** why: the pool reads the catalog of a platform with a learned kind, to forget a kind whose model or runtime is gone. */
-  readonly catalog: Pick<DriverCatalog, "listCatalog" | "virtualDevices">;
-  readonly lifecycle: Pick<ManagedDeviceLifecycle, "bootWarm" | "shutdown">;
+  readonly catalog: Pick<
+    DriverCatalog,
+    "backendTakesImageTags" | "backends" | "listCatalog" | "virtualDevices"
+  >;
+  readonly lifecycle: Pick<ManagedDeviceLifecycle, "bootWarm" | "dispose" | "shutdown">;
   readonly logger?: Logger;
   /** why: ADR 0068 §3: the pool starts nothing at `warming-paused` and sheds one idle device per reading. */
   readonly memoryPressure: MemoryPressureReader;
@@ -110,10 +125,10 @@ interface Flight {
  * that arrives during a pass asks for one more, not one each.
  *
  * Every action that is attempted ends in `kick()`, whether it worked or not, so a request waiting
- * on a boot the pool started plans again either way; one declined before it began does not. A
- * boot or creation for a target or for a waiting request runs beside the pass, up to
- * `maxConcurrentBoots` at a time with the waiting requests' own, and asks for the next pass when
- * it ends.
+ * on a boot the pool started plans again either way; one declined before it began, or a creation
+ * the stop cancelled, does not. A boot or creation for a target or for a waiting request runs
+ * beside the pass, up to `maxConcurrentBoots` at a time with the waiting requests' own, and asks
+ * for the next pass when it ends.
  */
 export class WarmPool {
   readonly #logger: Logger;
@@ -122,6 +137,8 @@ export class WarmPool {
   readonly #retryAfter = new Map<string, number>();
   readonly #schedule = new RetrySchedule();
   readonly #flights = new Set<Flight>();
+  /** why: the copies of a gone baseline version whose delete failed, each under the claim that keeps it out of grants. */
+  readonly #undeleted = new Map<string, { claim: DeviceOperationClaim; device: VirtualDevice }>();
   readonly #learned: LearnedKinds;
   readonly #catalogCheck: CatalogCheck;
   /** why: whether the rows left open by a daemon that stopped have been closed against the registry. */
@@ -131,6 +148,8 @@ export class WarmPool {
   #again = false;
   #disposed = false;
   #draining = false;
+  /** why: aborted once by the drain, so a creation still inside the driver ends with the stop. */
+  readonly #cancelCreations = new AbortController();
   #started = false;
   /** why: the `readingAt` of the reading the last shed was proposed for: a reading sheds once, however many passes run on it. */
   #shedAt: number | undefined;
@@ -204,8 +223,10 @@ export class WarmPool {
   forgetKinds(match: LearnedKindMatch): VirtualSpec[] {
     const forgotten = this.#learned.forgetMatching(match, (spec) => this.#newestVersion(spec));
     for (const spec of forgotten) {
-      if (!this.#resolved.some((configured) => sameSpec(configured.spec, spec)))
-        this.#schedule.succeeded(spec);
+      // why: the pool plans and fails a plain Android kind on its first running backend (`#onFirstRunning`), so the count is reset under that spec.
+      const planned = this.#onFirstRunning(spec);
+      if (!this.#resolved.some((configured) => sameSpec(configured.spec, planned)))
+        this.#schedule.succeeded(planned);
       this.#logger.info("a warm pool learned kind was forgotten by the operator", kindFields(spec));
     }
     if (forgotten.length > 0) this.#trigger();
@@ -223,6 +244,7 @@ export class WarmPool {
         );
         if (device === undefined) return;
         this.#holdRefill();
+        if (!this.#onFirstBackend(device.spec)) return;
         this.#recording("learn a lease", () =>
           this.#learned.learn(
             device.spec,
@@ -240,6 +262,26 @@ export class WarmPool {
         ),
       );
     }
+  }
+
+  /** why: ADR 0102 §5: a plain lease and a pool target resolve on the platform's first running backend, so a kind made on another one (by `requires`) is no demand the pool can fill. */
+  #onFirstBackend(spec: VirtualSpec): boolean {
+    const [first] = this.options.catalog.backends(spec.platform);
+    return first === undefined || spec.backend === undefined || spec.backend === first;
+  }
+
+  /** why: ADR 0102 §5: a plain learned kind is stored with no backend, because it is learned only from a grant on the platform's first running backend, so it is warmed there: on whichever backend is first now. */
+  #onFirstRunning(spec: VirtualSpec): VirtualSpec {
+    if (spec.platform !== "android" || spec.baseline !== undefined) return spec;
+    const running = this.options.catalog.backends(spec.platform);
+    // why: a lease naming an image tag is made only on a backend that takes tags, so a tagged kind is warmed on the first of those.
+    const first =
+      spec.imageTag === undefined
+        ? running[0]
+        : running.find((backend) =>
+            this.options.catalog.backendTakesImageTags(spec.platform, backend),
+          );
+    return first === undefined ? spec : { ...spec, backend: first };
   }
 
   /** why: a grant of a simulator or emulator starts the wait before the pool refills; the timer's pass is the one that fills, as no other event need come. */
@@ -295,6 +337,7 @@ export class WarmPool {
       osVersion: current.osVersion,
       physical: false,
       platform: current.platform,
+      ...(current.platform === "android" ? { backend: current.backend ?? AVD_BACKEND } : {}),
       ...(current.mode === "slim" ? { mode: "slim" as const } : {}),
       ...(current.imageTag === undefined ? {} : { imageTag: current.imageTag }),
       baseline: { name: named.name, version: current.version },
@@ -307,7 +350,7 @@ export class WarmPool {
     try {
       return this.#learned
         .kinds(this.options.clock.now())
-        .map((kind) => ({ ...kind, spec: this.#newestVersion(kind.spec) }));
+        .map((kind) => ({ ...kind, spec: this.#newestVersion(this.#onFirstRunning(kind.spec)) }));
     } catch (error: unknown) {
       if (!this.#readLogged) {
         this.#logger.warn("the warm pool's record could not be read", {
@@ -356,6 +399,7 @@ export class WarmPool {
    */
   async drain(): Promise<void> {
     this.close();
+    this.#cancelCreations.abort(new Error("the warm pool was drained"));
     await this.settle();
   }
 
@@ -491,6 +535,7 @@ export class WarmPool {
         await this.#act(proposal);
       }
       this.#announceMissed(reports);
+      if (this.#undeleted.size > 0) await this.#retryDiscards();
       this.#armRetry();
     } catch (error: unknown) {
       this.#logger.error("a warm pool pass failed", { step: "pass", error: stableError(error) });
@@ -511,7 +556,7 @@ export class WarmPool {
         platform: kind.spec.platform,
       });
     }
-    this.#catalogCheck.start(new Set(kinds.map((kind) => kind.spec.platform)));
+    this.#catalogCheck.start(kinds);
   }
 
   /**
@@ -829,10 +874,12 @@ export class WarmPool {
       return { claim, device, reservation: reservation.reservation };
     });
     if (held === undefined) return false;
+    let superseded = false;
     try {
       const done = await this.options.lifecycle.bootWarm(held.device, held.claim);
       if (done === undefined) return false;
       this.#schedule.succeeded(target);
+      superseded = this.options.baselines.isSuperseded(held.device);
     } catch (error: unknown) {
       this.#logFailure(held.device, "boot", error);
       this.#failed(target);
@@ -842,6 +889,7 @@ export class WarmPool {
         held.reservation.release();
       });
     }
+    if (superseded) await this.#discardSuperseded(held.device);
     this.options.acquisition.kick();
     return true;
   }
@@ -861,14 +909,28 @@ export class WarmPool {
       return attempt.ok ? attempt.reservation : undefined;
     });
     if (reservation === undefined) return false;
+    if (this.#cancelCreations.signal.aborted) {
+      reservation.release();
+      return false;
+    }
     try {
       const handoff = await this.options.provisioner.provision(spec, {
         claim: { kind: "boot" },
         reservation,
+        signal: this.#cancelCreations.signal,
       });
       await this.options.decisions.run(() => handoff.claim.release());
       this.#schedule.succeeded(target);
+      if (this.options.baselines.isSuperseded(handoff.device))
+        await this.#discardSuperseded(handoff.device);
     } catch (error: unknown) {
+      if (error === this.#cancelCreations.signal.reason) {
+        this.#logger.info("warm pool creation of a device was cancelled by the stop", {
+          model: spec.model,
+          platform: spec.platform,
+        });
+        return true;
+      }
       this.#logger.warn("warm pool creation of a device failed", {
         model: spec.model,
         step: "provision",
@@ -878,6 +940,37 @@ export class WarmPool {
     }
     this.options.acquisition.kick();
     return true;
+  }
+
+  /** why: a copy of a baseline version a save replaced or a remove deleted while it was being made is never granted, and nothing else deletes it soon (#2607, #2611). */
+  async #discardSuperseded(device: VirtualDevice, held?: DeviceOperationClaim): Promise<void> {
+    try {
+      await this.options.lifecycle.dispose(device, "baseline-replaced", "cleanup", held);
+      held?.release();
+    } catch (error: unknown) {
+      this.#logger.warn("deleting a warm pool copy of a gone baseline version failed", {
+        deviceId: device.id,
+        step: "delete",
+        error: stableError(error),
+      });
+      const claim = await this.options.decisions.run(() =>
+        this.options.claims.tryClaim(device.id, "cleanup"),
+      );
+      if (claim !== undefined) this.#undeleted.set(device.id, { claim, device });
+    }
+  }
+
+  /** why: a superseded copy whose delete failed stays claimed, so no lease is granted on it, until a pass deletes it. */
+  async #retryDiscards(): Promise<void> {
+    const pending = Array.from(this.#undeleted);
+    this.#undeleted.clear();
+    for (const [deviceId, { claim }] of pending) {
+      const device = this.options.registry.snapshot.virtualDevices.find(
+        (candidate) => candidate.id === deviceId && candidate.state !== "deleted",
+      );
+      if (device === undefined) claim.release();
+      else await this.#discardSuperseded(device, claim);
+    }
   }
 
   #failed(target: VirtualSpec): void {

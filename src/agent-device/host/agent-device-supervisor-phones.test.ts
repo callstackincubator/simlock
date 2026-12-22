@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MemoryFilesystem } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   home,
   stateDir,
@@ -39,6 +39,30 @@ describe("AgentDeviceSupervisor in the phones role", () => {
   };
 
   it.each([
+    ["with no signing keys", undefined],
+    ["with the signing keys set", signing],
+  ] as const)(
+    "gives the phone daemon no AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS whatever the key holds, %s",
+    async (_case, ios) => {
+      const harness = await run({
+        baseEnvironment: {
+          AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS: "5",
+          HOME: "/home/operator",
+          PATH: "/usr/local/bin:/usr/bin",
+        },
+        expectations: [versionRun(), phoneSpawn()],
+        ...(ios === undefined ? {} : { ios }),
+        iosRunnerIdleStopMs: ios === undefined ? 0 : 600_000,
+        role: "phones",
+      });
+
+      const env = harness.runner.calls[1]?.options.env;
+      expect(env?.["AGENT_DEVICE_IOS_TEAM_ID"]).toBe(ios?.teamId);
+      expect(env).not.toHaveProperty("AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS");
+    },
+  );
+
+  it.each([
     ["iOS and Android on, keys set", ["ios", "android"], signing, signingEnvironment],
     ["iOS and Android on, keys unset", ["ios", "android"], undefined, {}],
     [
@@ -70,6 +94,7 @@ describe("AgentDeviceSupervisor in the phones role", () => {
         driverEnvironment: {
           ANDROID_ADB_SERVER_PORT: "5038",
           SIMLOCK_IOS_DEVICE_SET: "/devices/ios",
+          SIMLOCK_IOS_XCRUN_DIR: "/home/.simlock/jail/bin",
         },
         expectations: [versionRun(), phoneSpawn()],
         ...(ios === undefined ? {} : { ios }),

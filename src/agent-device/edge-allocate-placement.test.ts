@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
-import { DispatchError } from "../daemon/dispatch.js";
-import { FakeClock, NodeSqliteOpener } from "../ports/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { DispatchError } from "../dispatch/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
 import { FakeAgentDevice } from "./testing.js";
 import {
   heartbeat,
@@ -21,6 +22,8 @@ import {
   queueTimeoutMessage,
   maxTtlMs,
   adminSession,
+  sessionFor,
+  principals,
   type Rig,
   androidDriver,
   sleep,
@@ -380,17 +383,17 @@ describe("the agent-device front, through the whole worker daemon", () => {
     await granted(rig, 1);
     const hangUp = new AbortController();
     const second = track(allocate(rig, 2, {}, { signal: hangUp.signal, token: secrets.two }));
-    await sleep(50);
-    expect(second.done()).toBe(false);
     await expect.poll(async () => (await waiting(rig)).length).toBe(1);
+    expect(second.done()).toBe(false);
 
     hangUp.abort();
     await second.promise.catch(() => undefined);
     await expect.poll(async () => (await waiting(rig)).length).toBe(0);
     await release(rig, 1);
-    await sleep(50);
+    // why: the next request gets the freed device, so the one that hung up had its turn and took none.
+    await granted(rig, 4);
 
-    expect(await leases(rig)).toEqual([]);
+    expect((await leases(rig)).map((lease) => lease.id)).toEqual([hex(4)]);
     expect(allocatesReceived(rig, 2)).toEqual([]);
 
     const slow = await setUp({
@@ -415,6 +418,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
         signal: early.signal,
       }),
     );
+    // why: a daemon that is still starting shows nothing of a request it holds, so only time says it has arrived.
     await sleep(100);
     expect(parked.done()).toBe(false);
     early.abort();
@@ -422,9 +426,9 @@ describe("the agent-device front, through the whole worker daemon", () => {
     await sleep(50);
     slow.clock.advance(30_000);
     const ready = { ...slow, daemon: await slow.started };
-    await sleep(100);
+    await granted(ready, 5);
 
-    expect(await leases(ready)).toEqual([]);
+    expect((await leases(ready)).map((lease) => lease.id)).toEqual([hex(5)]);
     expect(await requestedSpecs(ready, hex(3))).toEqual([]);
     expect(allocatesReceived(ready, 3)).toEqual([]);
   });
@@ -443,11 +447,10 @@ describe("the agent-device front, through the whole worker daemon", () => {
     const rig = await setUp({ drivers: slowDevice });
     const hangUp = new AbortController();
     const first = track(allocate(rig, 1, {}, { signal: hangUp.signal }));
-    await sleep(50);
-    expect(first.done()).toBe(false);
     await expect
       .poll(() => rig.driver.calls.some((call) => call.operation === "makeReady"))
       .toBe(true);
+    expect(first.done()).toBe(false);
 
     hangUp.abort();
     await first.promise.catch(() => undefined);
@@ -462,11 +465,10 @@ describe("the agent-device front, through the whole worker daemon", () => {
     failing.driver.failOn("makeReady", 1, new Error("boot failed"));
     const abort = new AbortController();
     const second = track(allocate(failing, 2, {}, { signal: abort.signal }));
-    await sleep(50);
-    expect(second.done()).toBe(false);
     await expect
       .poll(() => failing.driver.calls.some((call) => call.operation === "makeReady"))
       .toBe(true);
+    expect(second.done()).toBe(false);
     abort.abort();
     await second.promise.catch(() => undefined);
 
@@ -557,4 +559,33 @@ describe("the agent-device front, through the whole worker daemon", () => {
       });
     }
   });
+});
+
+describe("the agent-device front: an allocate whose simlock request someone cancels (#2521)", () => {
+  it.each([
+    ["lease.cancel", () => ["lease.cancel", { requesterId: hex(2) }, sessionFor(principals.one)]],
+    [
+      "lease.release-run",
+      () => ["lease.release-run", { runId: "123-2" }, sessionFor(principals.one)],
+    ],
+    ["nuke.run", () => ["nuke.run", {}, adminSession]],
+  ] as const)(
+    "refuses with the cancel's own message, not the generic one, when %s ends it, and leaves no lease for it",
+    async (_label, cancel) => {
+      const rig = await setUp({ maxRunning: 1 });
+      await granted(rig, 1);
+      const second = track(allocate(rig, 2, { runId: "123-2" }));
+      await expect.poll(async () => (await waiting(rig)).length).toBe(1);
+
+      const [operation, input, session] = cancel();
+      await rig.daemon.dispatch(operation as never, input as never, session as never);
+
+      const answer = await envelopeOf(await second.promise);
+      expect(answer.result).toBeUndefined();
+      expect(answer.error?.data?.message).toMatch(
+        /^refused by simlock: (Lease request cancelled: \S+|Request cancelled by nuke)$/,
+      );
+      expect(allocatesReceived(rig, 2)).toEqual([]);
+    },
+  );
 });

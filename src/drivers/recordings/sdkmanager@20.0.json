@@ -1,0 +1,12 @@
+{
+  "calls": [
+    {
+      "argv": ["--version"],
+      "code": 0,
+      "stdout": "20.0\n\n",
+      "stderr": "Warning: This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.\n"
+    }
+  ],
+  "tool": "sdkmanager",
+  "version": "20.0"
+}

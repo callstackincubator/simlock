@@ -1,31 +1,23 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { NoProcessRunner } from "../test-support/host-fakes.js";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
-import {
-  FakeClock,
-  FakeHostInfo,
-  FakeHostLoadProbe,
-  type HostLoadCounters,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeHostInfo, FakeHostLoadProbe, type HostLoadCounters } from "../ports/host/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
-import {
-  STANDALONE_OFF,
-  connectRetrying,
-  runningDaemons,
-  startGateway,
-  stopDaemons,
-  temporaryDirectories,
-} from "./test-main.js";
+import { STANDALONE_OFF, connectRetrying, startGateway, stopDaemons } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
@@ -47,6 +39,7 @@ async function startOnClock(overrides: Partial<StartDaemonOptions> = {}) {
   temporaryDirectories.push(directory);
   const clock = new FakeClock(1_000);
   const daemon = await startDaemon({
+    directoryAccess: fakeDirectoryAccess(),
     configOverrides: STANDALONE_OFF,
     deviceDataTables: fakeDeviceDataTables,
     clock,
@@ -54,6 +47,7 @@ async function startOnClock(overrides: Partial<StartDaemonOptions> = {}) {
     drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
     filesystem: new MemoryFilesystem(),
     hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+    processRunner: new NoProcessRunner(),
     logger: new JsonLinesLogger({ clock, level: "debug", sink: new MemoryLogSink() }),
     version: "1.2.3",
     ...overrides,
@@ -94,6 +88,9 @@ describe("startDaemon host load", () => {
     const clock = new FakeClock(1_000);
     const socketPath = resolveDaemonSocketPath(directory);
     const startPromise = startDaemon({
+      directoryAccess: fakeDirectoryAccess(),
+      hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+      processRunner: new NoProcessRunner(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -244,6 +241,9 @@ describe("startDaemon host load", () => {
       const clock = new FakeClock(1_000);
       await expect(
         startDaemon({
+          directoryAccess: fakeDirectoryAccess(),
+          hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+          processRunner: new NoProcessRunner(),
           clock,
           configOverrides: STANDALONE_OFF,
           dataDirectory: directory,
@@ -290,12 +290,31 @@ describe("startDaemon in gateway mode host load", () => {
   });
 
   it("a gateway started with no hostLoadProbe builds the production probe, the same factory a worker uses", async () => {
-    const { daemon } = await startGateway({});
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-default-probe-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(1_000);
+    // why: the gateway helper passes no probe by building none, and this test needs the daemon's own default.
+    const { started: daemon } = await startOnFreePort((port) =>
+      startDaemon({
+        directoryAccess: fakeDirectoryAccess(),
+        hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+        // why: the production probe asks the runner for memory (`sysctl`, PowerShell); this one starts nothing, so that part is left out and the test starts no process.
+        processRunner: new NoProcessRunner(),
+        clock,
+        configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
+        role: "gateway",
+        dataDirectory: directory,
+        drivers: [],
+        filesystem: new MemoryFilesystem(),
+        logger: new JsonLinesLogger({ clock, level: "debug", sink: new MemoryLogSink() }),
+        version: "1.2.3",
+      } as StartDaemonOptions),
+    );
+    runningDaemons.push(daemon);
 
+    // why: disk is the part every host's probe reads through its own `NodeFilesystem`, with no process.
     await expect
-      .poll(
-        async () => ((await statusOf(daemon)).load as { memory?: { totalBytes: number } })?.memory,
-      )
+      .poll(async () => ((await statusOf(daemon)).load as { disk?: { totalBytes: number } })?.disk)
       .toMatchObject({ totalBytes: expect.any(Number) });
   });
 
@@ -306,6 +325,9 @@ describe("startDaemon in gateway mode host load", () => {
       await expect(
         startOnFreePort((port) =>
           startDaemon({
+            directoryAccess: fakeDirectoryAccess(),
+            hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+            processRunner: new NoProcessRunner(),
             clock,
             configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
             role: "gateway",

@@ -1,16 +1,18 @@
+import type { DeviceDeletedInitiator } from "../bus/index.js";
 import { vi, type Mock } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import type { VirtualDevice, VirtualSpec } from "./domain.js";
-import { FakeDriver } from "./testing.js";
+import type { VirtualDevice, VirtualSpec } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   QuarantineCoordinator,
   type QuarantineRegistry,
   type QuarantineRetryConfig,
 } from "./quarantine-coordinator.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 
 export const spec: VirtualSpec = {
   physical: false,
@@ -75,7 +77,10 @@ export class FakeRegistry implements QuarantineRegistry {
       return { ...rest, state: to };
     });
   }
-  async deleteQuarantined(deviceId: string, initiator: string): Promise<VirtualDevice> {
+  async deleteQuarantined(
+    deviceId: string,
+    initiator: DeviceDeletedInitiator,
+  ): Promise<VirtualDevice> {
     this.deletions.push(initiator);
     return this.#update(deviceId, (device) => {
       const {
@@ -122,6 +127,7 @@ export async function createHarness(
     readonly logger?: Logger;
     readonly others?: readonly VirtualDevice[];
     readonly physicalDeviceReady?: (deviceId: string) => void;
+    readonly probeIntervalMs?: number;
     readonly target?: Pick<VirtualDevice, "lastLeaseEndedAt" | "leaseIdentity"> & {
       readonly state?: VirtualDevice["state"];
     };
@@ -144,6 +150,7 @@ export async function createHarness(
     eventBus: bus,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     notifyAvailability,
+    ...(options.probeIntervalMs === undefined ? {} : { probeIntervalMs: options.probeIntervalMs }),
     ...(options.physicalDeviceReady === undefined
       ? {}
       : { physicalDeviceReady: options.physicalDeviceReady }),

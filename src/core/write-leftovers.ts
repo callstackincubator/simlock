@@ -1,5 +1,7 @@
 import { basename, dirname, join } from "node:path";
-import type { Filesystem, Logger, ProcessSupervisor } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { ProcessSupervisor } from "../ports/supervision/index.js";
 
 const TEMPORARY_FILE =
   /^\.[^/]+\.(\d+)\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;

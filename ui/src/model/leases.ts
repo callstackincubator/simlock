@@ -7,7 +7,7 @@ import {
   holderOf,
   isExpiring,
   workerOfLease,
-} from "../../../src/contract/inbox";
+} from "../../../src/contract/inbox/index";
 import { defined } from "./defined";
 import { type ConsoleEvent, textField, workerIdOf } from "./events";
 import { agentKind, shortHolder, type AgentKind } from "./holder";
@@ -136,6 +136,48 @@ export interface LeaseRowView {
   readonly heldMs: number;
   readonly held: string;
   readonly renewedAgo: string;
+  readonly lastUsed?: string;
+  readonly idleLeft?: string;
+  readonly endsFirst: "idle" | "ttl";
+  // why: the two facts as one sentence part, so each screen draws one string.
+  readonly useLine?: string;
+}
+
+// why: the list row and the lease drawer say the same things about use: when it last was, that it is
+// in use now, or that it never was; the idle countdown only while a limit is counting; and which of
+// the idle end and the TTL deadline comes first. A lease with no limit, and no use yet, says nothing.
+function useFacts(
+  record: Pick<LeaseRecord, "idleDeadline" | "inUse" | "lastUsedAt" | "ttlDeadline">,
+  deadline: number,
+  now: number,
+): {
+  readonly endsFirst: "idle" | "ttl";
+  readonly idleLeft?: string;
+  readonly lastUsed?: string;
+  readonly useLine?: string;
+} {
+  const { idleDeadline } = record;
+  const lastUsed = lastUsedText(record, now);
+  const idleLeft = idleDeadline === undefined ? undefined : formatCountdown(idleDeadline - now);
+  const endsFirst = idleDeadline !== undefined && idleDeadline < deadline ? "idle" : "ttl";
+  const idlePart =
+    idleLeft === undefined
+      ? undefined
+      : `idle end in ${idleLeft}${endsFirst === "idle" ? ", before the TTL" : ""}`;
+  const useLine = [lastUsed, idlePart].filter((part) => part !== undefined).join(" · ");
+  return {
+    endsFirst,
+    ...defined({ idleLeft, lastUsed, useLine: useLine === "" ? undefined : useLine }),
+  };
+}
+
+function lastUsedText(
+  { idleDeadline, inUse, lastUsedAt }: Pick<LeaseRecord, "idleDeadline" | "inUse" | "lastUsedAt">,
+  now: number,
+): string | undefined {
+  if (inUse === true) return "in use";
+  if (lastUsedAt !== undefined) return `used ${formatAgo(now - lastUsedAt)}`;
+  return idleDeadline === undefined ? undefined : "never used";
 }
 
 export function leaseRows(input: {
@@ -170,6 +212,7 @@ export function leaseRows(input: {
       listSub: [lease.label, sub].filter((part) => part !== undefined).join(" · "),
       sub,
       to: leasePath(lease.id),
+      ...useFacts(lease, lease.ttlDeadline, now),
       ...(lease.label === undefined ? {} : { label: lease.label }),
       ...(worker === undefined ? {} : { worker }),
       ...(device === undefined ? {} : { platform: device.spec.platform }),
@@ -227,6 +270,10 @@ export interface LeaseInspection {
   readonly percent?: number;
   readonly heldFor: string;
   readonly renewed: string;
+  readonly lastUsed?: string;
+  readonly idleLeft?: string;
+  readonly endsFirst: "idle" | "ttl";
+  readonly useLine?: string;
   readonly granted: string;
   readonly device: {
     readonly mode?: string;
@@ -309,11 +356,24 @@ function recordFacts(
   id: string,
 ): Pick<
   LeaseInspection,
-  "renewed" | "title" | "kind" | "percent" | "holder" | "label" | "ownerId" | "ttl" | "token"
+  | "renewed"
+  | "title"
+  | "kind"
+  | "percent"
+  | "holder"
+  | "label"
+  | "ownerId"
+  | "ttl"
+  | "token"
+  | "endsFirst"
+  | "idleLeft"
+  | "lastUsed"
+  | "useLine"
 > {
-  if (record === undefined) return { kind: "unknown", renewed: "—", title: id };
+  if (record === undefined) return { endsFirst: "ttl", kind: "unknown", renewed: "—", title: id };
   const holder = holderOf(record.requesterId, tokens);
   return {
+    ...useFacts(record, deadline, now),
     holder,
     kind: agentKind(record.requesterId),
     ...(record.label === undefined ? {} : { label: record.label }),

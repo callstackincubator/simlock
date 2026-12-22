@@ -1,7 +1,7 @@
 import type { z } from "zod";
 
 import type { waitingRequestSchema } from "../../../src/contract/schemas";
-import { describeRequestedDevice, platformName } from "../../../src/contract/inbox";
+import { describeRequestedDevice, platformName } from "../../../src/contract/inbox/index";
 import { itemPath } from "./paths";
 import { formatDuration } from "./time";
 import { type Toned, waitingStageStatus } from "./tones";
@@ -90,6 +90,7 @@ const WORKER_WHY_TEXT: Readonly<
   disconnected: () => "Not connected",
   drained: () => "Drained",
   incompatible: () => "Protocol mismatch",
+  "worker-too-old": () => "On an older release; waits for an updated worker",
   "baseline-mismatch": () => "Baseline is for another device",
   "baseline-stale": () => "Baseline is stale",
   "no-baseline": () => "Does not hold the baseline",

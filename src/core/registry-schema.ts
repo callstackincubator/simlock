@@ -1,4 +1,4 @@
-import type { SqliteSchemaOwner } from "../ports/index.js";
+import type { SqliteSchemaOwner } from "../ports/storage/index.js";
 
 const REGISTRY_V1 = `
 CREATE TABLE devices (
@@ -160,6 +160,20 @@ const REGISTRY_V10 = `
 ALTER TABLE lease_requests ADD COLUMN requires TEXT;
 `;
 
+const REGISTRY_V11 = `
+ALTER TABLE devices ADD COLUMN tags TEXT;
+`;
+
+const REGISTRY_V12 = `
+ALTER TABLE devices ADD COLUMN needs TEXT;
+ALTER TABLE lease_requests ADD COLUMN needs TEXT;
+`;
+
+const REGISTRY_V13 = `
+ALTER TABLE devices ADD COLUMN backend TEXT;
+UPDATE devices SET backend = 'avd' WHERE platform = 'android' AND physical = 0;
+`;
+
 export const registryOwner: SqliteSchemaOwner = {
   migrations: [
     REGISTRY_V1,
@@ -172,7 +186,10 @@ export const registryOwner: SqliteSchemaOwner = {
     REGISTRY_V8,
     REGISTRY_V9,
     REGISTRY_V10,
+    REGISTRY_V11,
+    REGISTRY_V12,
+    REGISTRY_V13,
   ],
   name: "registry",
-  version: 10,
+  version: 13,
 };

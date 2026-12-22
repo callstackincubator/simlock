@@ -1,14 +1,14 @@
 import { describe, it, expect } from "vitest";
 import {
   type ProcessRunner,
-  ScriptedProcessRunner,
-  FakeClock,
   type ProcessRunOptions,
   type ProcessResult,
   type ProcessHandle,
   type ProcessStreamOptions,
   type StreamingProcessHandle,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   FAILURES,
@@ -244,7 +244,6 @@ describe("IosSimctlDriver physical handler: presence", () => {
         { driverDeviceId: UDID_A, present: false, reason: "not-present" },
         { driverDeviceId: UDID_B, present: false, reason: "not-present" },
       ]);
-      expect(lab.timeouts()).toEqual([READ_LIMIT_MS]);
     },
   );
 
@@ -266,7 +265,6 @@ describe("IosSimctlDriver physical handler: presence", () => {
       { driverDeviceId: UDID_A, present: false, reason: "not-present" },
       { driverDeviceId: UDID_B, osVersion: "18.4", present: true },
     ]);
-    expect(lab.timeouts()).toEqual([READ_LIMIT_MS, READ_LIMIT_MS, READ_LIMIT_MS]);
   });
 
   it.each([

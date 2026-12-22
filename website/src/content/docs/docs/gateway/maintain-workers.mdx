@@ -31,8 +31,9 @@ simlock --gateway worker list
 | Part | Shows |
 | --- | --- |
 | Id and `(label)` | The worker's id, which the commands take, and its label. |
-| State | `connected`, `disconnected` or `incompatible`, plus `starting` while it starts and `drained` while it takes no leases from the gateway. |
-| `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the limit per platform, and leases held. |
+| State | `connected`, `disconnected` or `incompatible` (the gateway doesn't serve that worker's release), plus `starting` while it starts and `drained` while it takes no leases from the gateway. |
+| `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the device limit per platform, and leases held. A worker that has not reported them yet shows `capacity unknown` or `leases unknown`. |
+| `protocol 4-4 vs gateway 5-5` | On an `incompatible` worker, and after it disconnects until it reconnects: the protocol versions the worker speaks, then the ones the gateway speaks, so you can tell which of the two to update. |
 | `simlock 0.3.0 (0.4.0 available)` | Its Simlock version, and npm's newest release when that is newer. |
 | `updating to <version>: <stage>` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. |
 | System | Its OS, platform tools and optional modules. |
@@ -82,7 +83,8 @@ A request in the fleet queue that only this worker could serve fails with `NO_CA
 **Check:** `worker list` no longer shows `drained` on its line.
 
 - A drain lasts until you undrain: across a disconnect, a worker restart and a gateway restart. An update and a reconnect don't end it.
-- It stops only leases from the gateway. Agents on the worker machine itself still lease its devices.
+- A drain also stops the worker's background seed settles, so a drained machine goes quiet. A settle already running finishes, and `simlock seed` on the worker still works. The command waits up to 5 seconds for the worker to answer and prints the same line when it doesn't: the worker is told again when it connects. A worker restarted without its gateway settles seeds again until the gateway is back.
+- It stops only leases from the gateway. Agents on the worker machine itself still lease its devices, unless the worker refuses local leases (see [A worker can refuse local leases](/simlock/docs/concepts/workers-and-gateways#a-worker-can-refuse-local-leases)).
 - Draining twice, or undraining a worker that isn't drained, changes nothing.
 - In the console, a worker's **Drain** and **Undrain** do the same.
 
@@ -105,13 +107,15 @@ The worker waits for its leases to end, installs the update and restarts, as `si
 - A worker already on the newest release answers `mac-studio-2 (3f81a2c4) is already on the latest (0.4.0)`.
 - An update doesn't end a drain.
 - You can update a worker shown as `incompatible`: that is how it comes back into the fleet.
+- Update the gateway first, then its workers one at a time. A gateway serves the workers of its own release and, when its release says so, of the release before it. A release can say it serves only its own, and then a worker on another release is `incompatible` until it is updated.
+- A request an older worker can't understand goes to another worker, or waits in the queue; `simlock list` shows that worker as `on an older release; waits for an updated worker`. It goes to the worker once the worker is updated.
 - In the console, the worker's **⋯** menu offers **Update…**, and **Update now** while it waits for leases. See [Web console](/simlock/docs/reference/console#update-a-worker).
 
 To update the gateway itself, run `simlock update --gateway` on its machine. It installs and restarts at once, with no wait; requests waiting in the fleet queue are lost, as in any gateway restart.
 
 ## Install runtimes and images on workers
 
-A gateway never downloads a runtime or system image while granting a lease. Install what your agents need ahead of time:
+A gateway installs a runtime or system image for a lease only when `gateway.downloads.policy` allows it (see [`gateway.downloads`](/simlock/docs/reference/configuration)); by default it never does. Install what your agents need ahead of time:
 
 ```sh
 simlock --gateway component install ios 18.5 --all-workers
@@ -121,8 +125,8 @@ simlock --gateway component install ios 18.5 --all-workers
 {"results":[{"workerId":"4b1e9c2a-6d3f-4a8e-9b2c-7f1d0e5a3c68","label":"mac-mini-2","outcome":"installed","version":"18.5"},{"workerId":"9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50","label":"mac-studio-1","outcome":"skipped","error":{"code":"WORKER_UNREACHABLE","message":"Worker 9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50 is not connected"}}]}
 ```
 
-- `--all-workers` asks every connected worker and lists the rest as `skipped`.
-- `--worker <id>` asks one worker; repeat it for several. An unknown id fails the whole command with `UNKNOWN_WORKER` (exit 12), and a named worker that is not connected with `WORKER_UNREACHABLE` (exit 1), before any worker is asked.
+- `--all-workers` asks every connected worker whose config the gateway has read, and lists the rest as `skipped`: a disconnected or incompatible worker, or one that has just connected.
+- `--worker <id>` asks one worker; repeat it for several. An unknown id fails the whole command with `UNKNOWN_WORKER` (exit 12), and a named worker that is not connected, is incompatible or whose config the gateway has not read yet with `WORKER_UNREACHABLE` (exit 1), before any worker is asked.
 - Drained workers are asked too: a drain stops leases, not maintenance.
 - All workers install at once, each under its own `downloads.policy` and disk checks. Progress goes to stderr, each line with the worker's id.
 
@@ -132,7 +136,7 @@ simlock --gateway component install ios 18.5 --all-workers
 | `already-installed` | The worker had it. |
 | `refused` | The worker's `downloads.policy` allows no installs. |
 | `failed` | The worker tried and failed. `error` says why. |
-| `skipped` | Not asked: the worker isn't connected. |
+| `skipped` | Not asked: the worker isn't connected, is incompatible, or the gateway hasn't read its config yet. `error.message` says which. |
 | `unknown` | The connection dropped, or no answer came within the worker's download timeout plus a minute. The install may still finish. |
 
 **Check:** the command exits 0 when every worker answered `installed` or `already-installed`, and 15 otherwise. To retry, run it again with `--worker` for the workers that didn't succeed.

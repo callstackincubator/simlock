@@ -89,6 +89,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
       ...scope,
       deviceKey: "device-key-1",
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
 
@@ -99,6 +100,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(plain)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
   });
@@ -114,6 +116,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(rig)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
   });
@@ -209,6 +212,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(expiring)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
     expect(atRelease).toEqual([expiringBefore]);
@@ -222,6 +226,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(operator)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
     expect(atOperatorRelease).toEqual([operatorBefore]);
@@ -240,6 +245,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(lost)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
     expect(atLostRelease).toEqual([lostBefore]);
@@ -249,7 +255,9 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     const rig = await setUp();
     await granted(rig, 1);
 
-    expect((await envelopeOf(await release(rig, 1))).result).toMatchObject({ released: true });
+    expect((await envelopeOf(await release(rig, 1))).result).toMatchObject({
+      data: { released: true },
+    });
     await expect.poll(async () => liveStates(rig)).toEqual(["ready"]);
     await sleep(50);
 
@@ -279,6 +287,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
       expect(releasesReceived(rig).at(-1)?.params).toEqual({
         ...scope,
         leaseId: hex(1),
+        session: `${leaseTenant(principals.one, 1)}:lease`,
         tenantId: leaseTenant(principals.one, 1),
       });
     },
@@ -368,7 +377,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
 
     const agentRelease = await envelopeOf(await release(rig, 1));
 
-    expect(agentRelease.result).toMatchObject({ ok: true, released: false });
+    expect(agentRelease.result).toMatchObject({ data: { released: false }, ok: true });
     expect(wipes(rig)).toBe(before);
     rig.fake.releaseCommand();
     await expect.poll(() => wipes(rig)).toBeGreaterThan(before);
@@ -390,6 +399,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
       clientId: "client-1",
       leaseId: hex(1),
       runId: "run-1",
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
     expect(byLease.get(hex(2))).toEqual({
@@ -397,6 +407,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
       clientId: "client-2",
       leaseId: hex(2),
       runId: "run-2",
+      session: `${leaseTenant(principals.one, 2)}:lease`,
       tenantId: leaseTenant(principals.one, 2),
     });
   });
@@ -468,7 +479,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(rig)).toHaveLength(1);
     expect(rig.fake.releaseReplies).toHaveLength(1);
     expect(JSON.parse(rig.fake.releaseReplies[0] ?? "")).toMatchObject({
-      result: { ok: true, released: false },
+      result: { data: { released: false }, ok: true },
     });
   });
 

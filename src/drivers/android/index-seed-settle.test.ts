@@ -1,34 +1,60 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock, FakeProcessTable, type ProcessEntry } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
+import { type AndroidEmulatorLaunchOptions } from "./index.js";
 import {
   androidFilesystem,
   avdDirectory,
   createDriver,
   EmulatorHost,
+  legacyHash,
+  memoryAndroidSourceDatabase,
   RecordingRunner,
 } from "./testing.js";
 
 const sources = `${avdDirectory}/sources`;
 
+/** why: the `Active jobs:` section of `dumpsys jobscheduler` as two real images printed it, a job running and none. */
+const jobsFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/dumpsys-jobscheduler-${name}.txt`, import.meta.url), "utf8");
+const api35Running = jobsFixture("api35-running");
+const api36Running = jobsFixture("api36-running");
+const api36Idle = jobsFixture("api36-idle");
+const JOBS_READ = "shell dumpsys jobscheduler | grep -A 1 Active.jobs:";
+
 /** why: the quick seed `seed_two` is made and copied by a plain provision, as a first lease makes it; the settle's own folder is `seed_three`. */
-async function quickSeedWorld(platform?: NodeJS.Platform) {
+// why: the driver polls every 5 s on Windows, and the cases state their times on the 2 s poll, so the platform is named here and never read off the machine the tests run on.
+async function quickSeedWorld(
+  platform: NodeJS.Platform = "darwin",
+  emulator?: AndroidEmulatorLaunchOptions,
+) {
   const filesystem = await androidFilesystem();
   const host = new EmulatorHost(filesystem);
   const runner = new RecordingRunner(host.runner());
   const clock = new FakeClock();
   const table = new FakeProcessTable();
+  const sink = new MemoryLogSink();
+  const logger = new JsonLinesLogger({ clock, sink });
+  const database = await memoryAndroidSourceDatabase();
   const driver = await createDriver(filesystem, runner, {
     clock,
+    database,
+    logger,
     ids: ["one", "two", "three", "four"],
-    ...(platform === undefined ? {} : { platform }),
+    platform,
     processTable: table,
+    ...(emulator === undefined ? {} : { emulator }),
   });
   await driver.provision(
     await driver.resolveSpec({ model: "Pixel 5", osVersion: "34", platform: "android" }),
   );
-  return { clock, driver, filesystem, host, runner, table };
+  const warnings = () =>
+    sink.records.filter(({ level }) => level === "warn").map(({ message }) => message);
+  return { clock, database, driver, filesystem, host, runner, table, warnings };
 }
 
 type World = Awaited<ReturnType<typeof quickSeedWorld>>;
@@ -70,43 +96,97 @@ async function runToEnd(
   expect(state.state, "the settle ended within 20 simulated minutes").toBe(ends);
 }
 
-/** why: how the guest's network comes up in each case: `dumpsys connectivity` names a default network from the start, or the log announces one at a time while `dumpsys` still says none. */
-const cases = [
+/**
+ * why: how the guest's network comes up in each case: `dumpsys connectivity` names a default network
+ * from the start, or the log announces one at a time while `dumpsys` still says none; and what
+ * JobScheduler shows by time, no job at all when a case says nothing (`undefined` fails the read).
+ */
+const cases: readonly {
+  readonly announcedAtMs: number | undefined;
+  readonly busyUntilMs: number;
+  /** why: ADR 0119 §3: the limit core gave the settle; absent is the driver's own 15 minutes. */
+  readonly capAfterReadyMs?: number;
+  readonly reason: "idle" | "cap";
+  readonly name: string;
+  readonly network: number | undefined;
+  readonly settledAfterMs: number;
+  readonly jobs?: (nowMs: number) => string | undefined;
+  readonly warns?: string;
+}[] = [
   {
     announcedAtMs: 10_000,
     busyUntilMs: 60_000,
     reason: "idle",
-    name: "idle at 180 s, the listener fired at 10 s",
+    name: "under 0.35 cores over the last 30 s at 80 s, no job since ready, the listener fired at 10 s",
     network: undefined,
-    settledAfterMs: 180_000,
+    settledAfterMs: 80_000,
   },
   {
     announcedAtMs: undefined,
     busyUntilMs: 60_000,
     reason: "idle",
-    name: "idle at 180 s, the listener never fired but dumpsys connectivity shows a default network",
+    name: "idle at 80 s, the listener never fired but dumpsys connectivity shows a default network",
     network: 100,
-    settledAfterMs: 180_000,
+    settledAfterMs: 80_000,
   },
   {
     announcedAtMs: 300_000,
     busyUntilMs: 60_000,
     reason: "idle",
-    name: "idle at 180 s with no default network yet: the save waits for the listener",
+    name: "idle at 80 s with no default network yet: the save waits for the listener",
     network: undefined,
     settledAfterMs: 300_000,
   },
   {
     announcedAtMs: undefined,
     busyUntilMs: 60_000,
+    reason: "idle",
+    name: "quiet CPU, but an API 36.1 job runs until 120 s: saved 30 s after the last read that showed one",
+    network: 100,
+    jobs: (nowMs) => (nowMs < 120_000 ? api36Running : api36Idle),
+    settledAfterMs: 144_000,
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
+    reason: "idle",
+    name: "an API 35 job runs again from 66 s to 90 s after a lull: the 30 s start again from it",
+    network: 100,
+    jobs: (nowMs) =>
+      nowMs < 40_000 || (nowMs >= 66_000 && nowMs < 90_000) ? api35Running : api36Idle,
+    settledAfterMs: 114_000,
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
     reason: "cap",
-    name: "idle at 180 s but no default network by the cap: saved at 900 s",
+    name: "a jobscheduler read that never succeeds counts as a job running: saved at the cap",
+    network: 100,
+    jobs: () => undefined,
+    settledAfterMs: 900_000,
+    warns: "could not read a settling copy's running jobs: exit 1",
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
+    reason: "cap",
+    name: "an Active jobs: section in a form never seen counts as a job running: saved at the cap",
+    network: 100,
+    jobs: () => "Active jobs:\n  Slot #0: idle\n",
+    settledAfterMs: 900_000,
+    warns: "could not read a settling copy's running jobs: no known form",
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
+    reason: "cap",
+    name: "idle at 80 s but no default network by the cap: saved at 900 s",
     network: undefined,
     settledAfterMs: 900_000,
   },
   {
     announcedAtMs: undefined,
-    busyUntilMs: 850_000,
+    busyUntilMs: 880_000,
     reason: "cap",
     name: "idle only at the cap: saved at 900 s",
     network: 100,
@@ -120,7 +200,25 @@ const cases = [
     network: 100,
     settledAfterMs: 900_000,
   },
-] as const;
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: Number.POSITIVE_INFINITY,
+    capAfterReadyMs: 300_000,
+    reason: "cap",
+    name: "never idle with a limit of 300 s: saved at 300 s",
+    network: 100,
+    settledAfterMs: 300_000,
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
+    capAfterReadyMs: 300_000,
+    reason: "idle",
+    name: "idle at 80 s with a limit of 300 s: saved at 80 s",
+    network: 100,
+    settledAfterMs: 80_000,
+  },
+];
 
 /** why: the settle of a source, as core asks for it. */
 function startSettle(world: World, sourceId: string): Promise<unknown> {
@@ -149,9 +247,13 @@ describe("AndroidDriver settleSeed", () => {
 
       const settle = world.driver.settleSeed?.("seed_two", {
         signal: new AbortController().signal,
+        ...(scenario.capAfterReadyMs === undefined
+          ? {}
+          : { capAfterReadyMs: scenario.capAfterReadyMs }),
       });
       if (settle === undefined) throw new Error("the driver offers no settleSeed");
       await runToEnd(settle, world, scenario.busyUntilMs, (nowMs) => {
+        if (scenario.jobs !== undefined) world.host.jobs = scenario.jobs(nowMs);
         if (nowMs !== scenario.announcedAtMs) return;
         savedBeforeAnnouncement = saved();
         world.host.announceDefaultNetwork();
@@ -162,7 +264,11 @@ describe("AndroidDriver settleSeed", () => {
         settledAfterMs: scenario.settledAfterMs,
         sourceId: "seed_three",
       });
-      if (scenario.announcedAtMs !== undefined && scenario.announcedAtMs > 180_000) {
+      expect(
+        world.warnings().filter((line) => line.includes("running jobs")),
+        `${scenario.name}: a read that cannot be judged is logged once`,
+      ).toEqual(scenario.warns === undefined ? [] : [expect.stringContaining(scenario.warns)]);
+      if (scenario.announcedAtMs !== undefined && scenario.announcedAtMs > 80_000) {
         expect(
           savedBeforeAnnouncement,
           `${scenario.name}: nothing was saved before the log line`,
@@ -237,7 +343,7 @@ describe("AndroidDriver settleSeed", () => {
       },
       {
         atStep: (nowMs: number) => {
-          if (nowMs === 100_000) controller.abort(stopping);
+          if (nowMs === 50_000) controller.abort(stopping);
         },
         verify: (error: unknown) => expect(error).toBe(stopping),
         name: "an abort",
@@ -270,12 +376,44 @@ describe("AndroidDriver settleSeed", () => {
     }
   });
 
-  it("reads the process table every 2 s, and every 5 s on Windows where each read starts a PowerShell", async () => {
-    for (const [platform, pollMs] of [
-      ["darwin", 2_000],
-      ["win32", 5_000],
+  it("a settle whose signal is aborted after the idle wait, as the copy's snapshot is saved, still saves it: it answers the settled seed, which is the kind's seed afterwards", async () => {
+    const world = await quickSeedWorld();
+    const controller = new AbortController();
+    const run = world.runner.run.bind(world.runner);
+    vi.spyOn(world.runner, "run").mockImplementation((command, args, options) => {
+      if (args.join(" ") === "-s emulator-5586 emu avd snapshot save simlock_boot") {
+        controller.abort(new Error("a lease needs the capacity"));
+      }
+      return run(command, args, options);
+    });
+
+    const settle = world.driver.settleSeed?.("seed_two", { signal: controller.signal });
+    if (settle === undefined) throw new Error("the driver offers no settleSeed");
+    await runToEnd(settle, world, 60_000, () => undefined);
+
+    expect(controller.signal.aborted, "the signal was aborted as the save ran").toBe(true);
+    await expect(settle, "the settle answers the settled seed").resolves.toMatchObject({
+      sourceId: "seed_three",
+    });
+    await expect(
+      world.driver.listSources(),
+      "the settled seed is the kind's seed",
+    ).resolves.toMatchObject([{ id: "seed_three", kind: "seed", settled: true }]);
+  });
+
+  it("reads the process table every 2 s, and every 5 s on Windows where each read starts a PowerShell, and JobScheduler on the first read 5 s after the last", async () => {
+    for (const [platform, pollMs, jobsMs] of [
+      ["darwin", 2_000, 6_000],
+      ["win32", 5_000, 5_000],
     ] as const) {
       const world = await quickSeedWorld(platform);
+      world.host.jobs = api36Running;
+      const jobsAt: number[] = [];
+      const run = world.runner.run.bind(world.runner);
+      vi.spyOn(world.runner, "run").mockImplementation((command, args, options) => {
+        if (args.slice(2).join(" ") === JOBS_READ) jobsAt.push(world.clock.now());
+        return run(command, args, options);
+      });
       const readAt: number[] = [];
       const list = world.table.list.bind(world.table);
       vi.spyOn(world.table, "list").mockImplementation(() => {
@@ -284,7 +422,8 @@ describe("AndroidDriver settleSeed", () => {
       });
       const settle = startSettle(world, "seed_two");
       const state = promiseState(settle);
-      for (let step = 0; step < 400 && state.state === "pending"; step += 1) {
+      for (let step = 0; step < 800 && state.state === "pending"; step += 1) {
+        if (step === 400) world.host.jobs = api36Idle;
         const rootPid = world.host.pidAnswering("emulator-5586");
         if (rootPid !== undefined)
           world.table.set(emulatorTree(rootPid, world.clock.now(), 60_000));
@@ -293,12 +432,23 @@ describe("AndroidDriver settleSeed", () => {
       }
       await settle;
 
+      const jobGaps = new Set(jobsAt.slice(1).map((at, index) => at - (jobsAt[index] ?? 0)));
+      expect(jobsAt.length, `${platform}: JobScheduler was read many times`).toBeGreaterThan(10);
+      expect(
+        jobGaps,
+        `${platform}: every JobScheduler read follows the last by ${jobsMs} ms`,
+      ).toEqual(new Set([jobsMs]));
       const gaps = readAt.slice(1).map((at, index) => at - (readAt[index] ?? 0));
       expect(gaps.length, `${platform}: the table was read many times`).toBeGreaterThan(10);
       expect(new Set(gaps), `${platform}: every read follows the last by ${pollMs} ms`).toEqual(
         new Set([pollMs]),
       );
     }
+  });
+
+  it("settles seeds early, so core's early settle reaches it", async () => {
+    const world = await quickSeedWorld();
+    expect(world.driver.settlesSeedsEarly).toBe(true);
   });
 
   it("refuses a source that is no ready quick seed", async () => {
@@ -328,5 +478,71 @@ describe("AndroidDriver settleSeed", () => {
     expect(withoutTable.settleSeed, "a driver given no process table offers no settle").toBe(
       undefined,
     );
+  });
+
+  it("boots the settle's copy under the quick seed's graphics and keeps them in the settled seed, whether the quick seed records them or an older version's hash names them", async () => {
+    const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: false };
+    const settled = async (
+      emulator: AndroidEmulatorLaunchOptions | undefined,
+      older?: readonly string[],
+    ): Promise<{ readonly flags: readonly string[]; readonly staleReason: string | undefined }> => {
+      const world = await quickSeedWorld("darwin", emulator);
+      if (older !== undefined) {
+        const configPath = `${sources}/seed_two/simlock.avd/config.ini`;
+        const config = await world.filesystem.readFile(configPath);
+        const kept = config.split("\n").filter((line) => !/^simlock\.(headless|gpu)=/.test(line));
+        await world.filesystem.writeFileAtomic(configPath, kept.join("\n"));
+        const row = world.database
+          .prepare("SELECT image_identity, emulator_version FROM android_source_data")
+          .get() as { image_identity: string; emulator_version: string };
+        world.database.prepare("UPDATE android_source_data SET config_hash = ?").run(
+          legacyHash([
+            row.image_identity,
+            row.emulator_version,
+            kept
+              .filter((line) => /^(image\.sysdir\.1|hw\.|disk\.dataPartition\.)/.test(line))
+              .sort()
+              .join("\n"),
+            ...older,
+            "wifi=-feature -WiFiPacketStream",
+          ]),
+        );
+      }
+      world.host.defaultNetwork = 100;
+      const callsBefore = world.runner.calls.length;
+      const settle = startSettle(world, "seed_two");
+      await runToEnd(settle, world, 60_000, () => undefined);
+      const [listed] = await world.driver.listSources();
+      const launches = world.runner.calls
+        .slice(callsBefore)
+        .filter((call) => call.args.includes("-avd"));
+      return {
+        flags: launches.flatMap((call) =>
+          call.args.filter((arg) => ["-no-window", "-gpu", "host"].includes(arg)),
+        ),
+        staleReason: listed?.staleReason,
+      };
+    };
+
+    expect({
+      "made by this version, config unset": await settled(undefined),
+      "made by this version under host": await settled({ ...launch, gpu: "host" }),
+      "older, names headless and auto": await settled({ ...launch, headless: true }, [
+        "headless=true",
+        "gpu=auto",
+      ]),
+      "older, names no graphics, config now headless": await settled(
+        { ...launch, headless: true },
+        [],
+      ),
+    }).toEqual({
+      "made by this version, config unset": { flags: ["-no-window"], staleReason: undefined },
+      "made by this version under host": { flags: ["-gpu", "host"], staleReason: undefined },
+      "older, names headless and auto": { flags: ["-no-window"], staleReason: undefined },
+      "older, names no graphics, config now headless": {
+        flags: [],
+        staleReason: "android.emulator launch settings changed",
+      },
+    });
   });
 });

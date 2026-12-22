@@ -1,17 +1,20 @@
+import { readsEveryLease } from "../contract/index.js";
 import {
   type DeviceRecord,
-  encodeScreenFrame,
-  SCREEN_FRAME_TAG,
-  type LeaseRecord,
   type Platform,
   type PhysicalDriverDevice,
+  toDriverDevice,
+  type VirtualDriverDevice,
+} from "../driver-api/index.js";
+import {
+  encodeScreenFrame,
+  SCREEN_FRAME_TAG,
   type ScreenFeed,
   ScreenNotSupportedError,
   type ScreenSettings,
   ScreenUnavailableError,
-  toDriverDevice,
-  type VirtualDriverDevice,
-} from "../core/index.js";
+} from "../driver-api/io/screen/index.js";
+import { type LeaseRecord } from "../core/domain/index.js";
 import { type Broadcast, createBroadcast } from "./broadcast.js";
 import type { CaptureRegistry, CaptureSlot } from "./captures.js";
 import type { StreamCaller } from "./caller.js";
@@ -25,6 +28,7 @@ import {
   unknownDevice,
   unknownLease,
   unknownWorker,
+  viewerGone,
 } from "./refusal.js";
 import type { StreamLink, StreamTarget } from "./service.js";
 
@@ -105,7 +109,9 @@ export function createWorkerStreamLink(options: WorkerStreamLinkOptions): Stream
       },
       (error: unknown) => {
         forget();
-        for (const waiter of entry.waiters.splice(0)) waiter.reject(error);
+        for (const waiter of entry.waiters.splice(0)) {
+          waiter.reject(waiter.signal.aborted ? viewerGone() : error);
+        }
       },
     );
     return entry;
@@ -186,10 +192,6 @@ function closedOnce(feed: ScreenFeed): ScreenFeed {
   return { body: feed.body, close: () => (closing ??= feed.close()) };
 }
 
-function viewerGone(): StreamRefusalError {
-  return streamUnavailable("The viewer went away before the picture started");
-}
-
 function refusalFor(error: unknown): StreamRefusalError {
   if (error instanceof StreamRefusalError) return error;
   if (error instanceof ScreenNotSupportedError) return notStreamable(error.message);
@@ -206,10 +208,10 @@ function requireDevice(
   target: StreamTarget,
   caller: StreamCaller,
 ): DeviceRecord {
-  // why: only an operator watches a device, and an agent gets the answer an unknown device gets, so
+  // why: only an operator or viewer watches a device, and an agent gets the answer an unknown device gets, so
   // it cannot learn which devices exist or which one its lease holds. A lease's stream was checked
   // against its owner by the HTTP layer before it got here.
-  if (target.leaseId === undefined && caller.role !== "operator") {
+  if (target.leaseId === undefined && !readsEveryLease(caller.role)) {
     throw unknownDevice(target.deviceId);
   }
   // why: a worker answers only for its own id (ADR 0012 section 1); a gateway names the worker it relays to,

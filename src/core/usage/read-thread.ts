@@ -2,9 +2,9 @@ import { parentPort } from "node:worker_threads";
 
 import type { UsageOutput } from "../../contract/index.js";
 import { openUsageReads } from "../../history/index.js";
-import { filterSqliteExperimentalWarning, NodeSqliteOpener } from "../../ports/index.js";
+import { filterSqliteExperimentalWarning, NodeSqliteOpener } from "../../ports/storage/index.js";
 import { computeUsage, ledgerOf } from "./compute-usage.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export interface ReadRequest {
   readonly id: number;

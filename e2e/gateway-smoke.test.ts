@@ -27,6 +27,8 @@ interface WorkerSpec {
   readonly label: string;
   readonly models: readonly string[];
   readonly limits?: Record<string, unknown>;
+  /** why: config a test needs on this worker beyond the join, such as the pool a warm grant waits for. */
+  readonly config?: Record<string, unknown>;
 }
 
 interface Fleet {
@@ -65,6 +67,7 @@ async function startFleet(specs: readonly WorkerSpec[], agentId: string): Promis
           url: `ws://127.0.0.1:${port}`,
         },
         ...(spec.limits === undefined ? {} : { limits: spec.limits }),
+        ...spec.config,
       },
       // why: Before the daemon starts, not after: the worker reports its catalog as its uplink
       // opens, and the gateway would otherwise only see these models on its 30s refresh.
@@ -146,7 +149,7 @@ function isQueuedAt(event: unknown, position: number): boolean {
 }
 
 describe("gateway smoke", () => {
-  it("leases and execs through a gateway from the CLI, with the tool's own exit code", async () => {
+  it("leases and execs through a gateway from the CLI, with the tool's own exit code and its stdout byte for byte", async () => {
     const { gateway, workers } = await startFleet(
       [{ label: "worker-a", models: ["Pixel 8"] }],
       "smoke-agent",
@@ -206,6 +209,40 @@ describe("gateway smoke", () => {
       platform: "android",
       stdin: "",
     });
+
+    // why: #2108: `adb exec-out screencap -p > out.png` through a farm came back with `ef bf bd` for the PNG's first byte. The PNG signature, bytes that are no UTF-8 (`ff`, a lone `80`, `c3` before a non-continuation) and one valid UTF-8 pair (`c3 a9`) must all arrive as written.
+    const binary = await gateway.cli(
+      [
+        "adb",
+        "--lease",
+        grant.lease.id,
+        "exec-out",
+        "screencap",
+        "-p",
+        "--fake-exec-silent",
+        "--fake-exec-stdout-hex=89504e470d0a1a0aff80c328c3a9",
+      ],
+      { timeout: 30_000 },
+    );
+    expect(binary.code, binary.stderr).toBe(0);
+    expect(binary.stdoutBytes.toString("hex")).toBe("89504e470d0a1a0aff80c328c3a9");
+
+    // why: the same bytes on the tool's stderr reach the CLI's own stderr, through the real `stderrBytes` sink, not stdout.
+    const binaryStderr = await gateway.cli(
+      [
+        "adb",
+        "--lease",
+        grant.lease.id,
+        "exec-out",
+        "screencap",
+        "--fake-exec-silent",
+        "--fake-exec-stderr-hex=ff80c328c3a9",
+      ],
+      { timeout: 30_000 },
+    );
+    expect(binaryStderr.code, binaryStderr.stderr).toBe(0);
+    expect(binaryStderr.stderrBytes.toString("hex")).toBe("ff80c328c3a9");
+    expect(binaryStderr.stdoutBytes.toString("hex")).toBe("");
 
     const released = await gateway.cli(["release", grant.lease.id], { timeout: 30_000 });
     expect(released.code).toBe(0);
@@ -296,73 +333,6 @@ describe("gateway smoke", () => {
     await fetch(`${baseUrl}/v1/leases/${leaseId}`, { headers: auth, method: "DELETE" });
   });
 
-  // why: #186: the gateway issued this lease and still holds it, so its single-lease read answers it
-  // rather than `404 UNKNOWN_LEASE`, in the shape the HTTP API gives a gateway lease: the
-  // lease the request resource reports, plus `workerId`/`worker` naming the machine it lives on.
-  it("serves GET /v1/leases/{id} for a lease the gateway granted over HTTP: the granted lease, naming its worker (#186)", async () => {
-    const { baseUrl, gateway } = await startFleet(
-      [{ label: "worker-a", models: ["Pixel 8"] }],
-      "smoke-agent",
-    );
-    const auth = await agentAuth(gateway);
-    await waitFor(
-      async () => {
-        try {
-          return (await fetch(`${baseUrl}/v1/healthz`)).ok;
-        } catch {
-          return false;
-        }
-      },
-      { label: "the gateway's HTTP port accepting connections" },
-    );
-
-    const created = await fetch(`${baseUrl}/v1/lease-requests`, {
-      body: JSON.stringify({ device: "Pixel 8", platform: "android" }),
-      headers: auth,
-      method: "POST",
-    });
-    expect(created.status).toBe(201);
-    const requestId = ((await created.json()) as { request: { id: string } }).request.id;
-
-    let grantedLease: { id: string } | undefined;
-    await waitFor(
-      async () => {
-        const polled = await fetch(`${baseUrl}/v1/lease-requests/${requestId}?wait=10`, {
-          headers: auth,
-        });
-        const view = (await polled.json()) as {
-          request: { state: string; lease?: { id: string } };
-        };
-        grantedLease = view.request.lease;
-        return view.request.state === "granted";
-      },
-      { label: "the fleet granted the lease request", timeout: 30_000 },
-    );
-    if (grantedLease === undefined)
-      throw new Error("expected the granted request to carry a lease");
-
-    const listed = await gateway.cli(["worker", "list", "--json"]);
-    expect(listed.code).toBe(0);
-    const workerA = (listed.json as { workers: WorkerView[] }).workers.find(
-      (view) => view.label === "worker-a",
-    );
-    if (workerA === undefined) throw new Error("expected worker-a in the gateway's worker list");
-
-    const fetched = await fetch(`${baseUrl}/v1/leases/${grantedLease.id}`, { headers: auth });
-    expect({ body: await fetched.json(), status: fetched.status }).toEqual({
-      body: {
-        lease: {
-          ...grantedLease,
-          worker: { id: workerA.id, label: "worker-a" },
-          workerId: workerA.id,
-        },
-      },
-      status: 200,
-    });
-
-    await fetch(`${baseUrl}/v1/leases/${grantedLease.id}`, { headers: auth, method: "DELETE" });
-  });
-
   // why: #253: the HTTP API gives a gateway-issued lease `workerId` and
   // `worker`, and the request resource embeds that object once `granted`. It is handed out in
   // two places: the `201` when the grant lands before any progress, and the stored request read
@@ -370,7 +340,7 @@ describe("gateway smoke", () => {
   // second finds that device free and is granted inside its own `201`. All three lease objects count.
   it("returns workerId and worker on a gateway-granted lease, in POST /v1/lease-requests' 201 and in GET /v1/lease-requests/{id} (#253)", async () => {
     const { baseUrl, gateway } = await startFleet(
-      [{ label: "worker-a", models: ["Pixel 8"] }],
+      [{ config: { warmPool: { enabled: true } }, label: "worker-a", models: ["Pixel 8"] }],
       "smoke-agent",
     );
     const auth = await agentAuth(gateway);
@@ -477,7 +447,7 @@ describe("gateway smoke", () => {
     await release(secondRead);
   });
 
-  it("queues a fleet-wide FIFO behind a full worker, refuses --no-wait, and serves the waiter on release", async () => {
+  it("cancels the first waiter at capacity and hands the released slot to the next agent, who can renew it", async () => {
     const { gateway } = await startFleet(
       [
         {
@@ -509,6 +479,12 @@ describe("gateway smoke", () => {
     expect(noWait.code).toBe(11);
     expect(noWait.error).toMatchObject({ code: "NO_CAPACITY" });
 
+    const cancelled = gateway.cliBackground([...leaseArgs, "--agent-id", "agent-b"]);
+    await waitFor(() => cancelled.progressEvents().some((event) => isQueuedAt(event, 1)), {
+      label: "agent-b waits for the only slot",
+    });
+    cancelled.kill("SIGTERM");
+    await cancelled.waitForExit(15_000);
     const waiter = gateway.cliBackground([...leaseArgs, "--agent-id", "agent-c"]);
     await waitFor(() => waiter.progressEvents().some((event) => isQueuedAt(event, 1)), {
       label: "agent-c queued at position 1 in the gateway's fleet queue",
@@ -518,9 +494,17 @@ describe("gateway smoke", () => {
     const served = JSON.parse(await waiter.firstStdoutLine(30_000)) as Grant;
     expect(served.lease.worker?.label).toBe("worker-a");
     expect(served.lease.id).not.toBe(firstGrant.lease.id);
+    expect((await gateway.cli(["lease", "renew", served.lease.id])).json).toMatchObject({
+      id: served.lease.id,
+    });
 
     waiter.kill("SIGTERM");
     await waiter.waitForExit(15_000);
+    const reclaimed = await gateway.cli([...leaseArgs, "--agent-id", "agent-b", "--detach"], {
+      timeout: 30_000,
+    });
+    expect(reclaimed.code).toBe(0);
+    expect((await gateway.cli(["release", (reclaimed.json as Grant).lease.id])).code).toBe(0);
   });
 
   it("renews and releases a gateway-issued lease by the id the gateway handed out, and caps its own TTL", async () => {

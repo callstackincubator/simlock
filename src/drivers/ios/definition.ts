@@ -3,11 +3,13 @@ import { join } from "node:path";
 import {
   booleanValue,
   invalidValue,
-  type DriverConfigEntry,
   objectValidator,
+  positiveInteger,
   positiveNumber,
   stringArray,
-} from "../../core/index.js";
+  type Validator,
+} from "../../shared/validation/index.js";
+import { type DriverConfigEntry } from "../../core/config/index.js";
 
 export interface IosDriverConfig {
   readonly slim: {
@@ -31,8 +33,37 @@ export interface IosDriverConfig {
     readonly createTimeoutMs: number;
     /** why: `false` shows each simulator Simlock boots in DeviceHub or Simulator.app; it needs `drivers.ios.deviceSet: default`. */
     readonly headless: boolean;
+    /** why: ADR 0117: this many simulator boots run together; the rest wait their turn, first come first served. Optional so a caller that writes a whole section stays valid. */
+    readonly maxConcurrentBoots?: number;
+  };
+  readonly sandbox: {
+    /** why: ADR 0103 §1: a worker sandboxes every simulator it leases only when its operator turns this on. */
+    readonly enabled: boolean;
+    /** why: the loopback ports a sandboxed simulator may reach once a lease's `reverse` opens one (ADR 0103 §6). */
+    readonly reversePorts: readonly number[];
   };
 }
+
+const DEFAULT_REVERSE_PORTS = [3000, 4200, 5173, 8080, 8081, 8097, 19000, 19001, 19002, 19006];
+const MAX_REVERSE_PORTS = 100;
+const MAX_PORT = 65_535;
+
+/** why: ADR 0103 §6: the ports are whole numbers the profile text is built from, so nothing else may reach it; a repeat is kept once. */
+const reversePorts: Validator = (value, path) => {
+  const expected = `at most ${String(MAX_REVERSE_PORTS)} whole numbers from 1 to ${String(MAX_PORT)}`;
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REVERSE_PORTS) {
+    throw invalidValue(path, expected);
+  }
+  const ports = value as unknown[];
+  if (
+    !ports.every(
+      (port) => Number.isInteger(port) && (port as number) >= 1 && (port as number) <= MAX_PORT,
+    )
+  ) {
+    throw invalidValue(path, expected);
+  }
+  return [...new Set(ports as number[])];
+};
 
 export function defaultIosDeviceRoot(simlockHome: string): string {
   return join(simlockHome, "devices", "ios");
@@ -48,7 +79,8 @@ export const iosDriverConfig: DriverConfigEntry<IosDriverConfig> = {
   defaults: {
     slim: { bootTimeoutMs: 600_000 },
     full: { bootTimeoutMs: 300_000 },
-    simulator: { audio: true, createTimeoutMs: 30_000, headless: true },
+    simulator: { audio: true, createTimeoutMs: 30_000, headless: true, maxConcurrentBoots: 1 },
+    sandbox: { enabled: false, reversePorts: DEFAULT_REVERSE_PORTS },
   },
   // why: ADR 0083 §1: the two lists are checked on the merged config, because the file and the overrides are validated one layer at a time.
   check: (section: IosDriverConfig) => {
@@ -70,6 +102,8 @@ export const iosDriverConfig: DriverConfigEntry<IosDriverConfig> = {
       audio: booleanValue,
       createTimeoutMs: positiveNumber,
       headless: booleanValue,
+      maxConcurrentBoots: positiveInteger,
     }),
+    sandbox: objectValidator({ enabled: booleanValue, reversePorts }),
   },
 };

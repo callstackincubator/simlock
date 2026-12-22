@@ -1,0 +1,32 @@
+id: fixed-turns-clock-loop
+language: TypeScript
+severity: error
+message: >-
+  a loop that gives each step of a fake clock a fixed number of turns runs out of fake time when
+  the machine is busy: use advanceUntil(clock, promise, { withinMs, stepMs }) from
+  src/test-support/advance-until.ts, which waits for the work each step started, or say why the
+  turns are enough in a "why:" comment above the loop (testing 5)
+files:
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/test-*.ts"
+  - "**/testing.ts"
+  - "src/test-support/**"
+  - "e2e/helpers/**"
+ignores:
+  - "**/*.timing.test.ts"
+  - "**/*.pin.test.ts"
+  - "e2e/slow-*"
+rule:
+  any:
+    - kind: for_statement
+    - kind: while_statement
+  all:
+    - has: { field: condition, regex: "&&" }
+    - has:
+        stopBy: end
+        kind: call_expression
+        has:
+          field: function
+          regex: "(^|\\.)(advance|advanceTimersByTime|advanceTimersByTimeAsync)$"
+    - has: { stopBy: end, kind: await_expression }

@@ -1,11 +1,26 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformCatalog } from "../driver-catalog.js";
-import type { VirtualDevice, VirtualSpec } from "../domain.js";
+import {
+  BackendNotRunningError,
+  type VirtualDevice,
+  type VirtualSpec,
+} from "../../driver-api/index.js";
 import type { StateDatabase } from "../../state/index.js";
 import { openMemoryState } from "../testing.js";
 import type { WarmTarget } from "./config.js";
 import { LearnedKinds, warmPoolOwner } from "./learned.js";
-import { device, harness, iosListing, minute, now, type BaselineFixture } from "./test-fixtures.js";
+import {
+  device,
+  harness,
+  iosListing,
+  minute,
+  now,
+  type BaselineFixture,
+  openLearnedState,
+} from "./test-fixtures.js";
+import { eventPayload } from "../../test-support/events.js";
+
+beforeEach(openLearnedState);
 
 // why: the warm pool is a decomposed module (ADR 0063 section 2); these tests drive its converger and learned-kinds parts directly.
 describe("warm pool learned kinds", () => {
@@ -13,7 +28,14 @@ describe("warm pool learned kinds", () => {
   const granted = (rig: ReturnType<typeof harness>, leaseId: string, deviceId: string): void =>
     void rig.eventBus.emit(
       "lease.granted",
-      { deviceId, leaseId, platform: "ios", requestId: "req", requester: "a", source: "warm" },
+      eventPayload("lease.granted", {
+        deviceId,
+        leaseId,
+        platform: "ios",
+        requestId: "req",
+        requester: "a",
+        source: "warm",
+      }),
       "test",
     );
 
@@ -167,7 +189,45 @@ describe("warm pool learned kinds", () => {
     ).toEqual([false, false, true, false]);
   });
 
-  it("warms a learned baseline kind as the baseline's newest version: its model, OS, mode, image tag, platform and version, and forgets it on its third failed creation in a row", async () => {
+  it("deletes a copy of a baseline version replaced while it was made, and one whose delete failed stays claimed, out of every grant, until a later pass deletes it", async () => {
+    const stored = { ...device("d1", "ready", 0).spec, baseline: { name: "checkout", version: 1 } };
+    const state = await openMemoryState([warmPoolOwner]);
+    new LearnedKinds(state).learn(stored, "l1", now - minute);
+    const baselines: Record<string, { version: number }> = { checkout: { version: 1 } };
+    const failing = { value: true };
+    const rig = harness([], {
+      baselines,
+      catalog: async () => [iosListing],
+      disposeFails: () => failing.value,
+      provision: async () => {
+        baselines.checkout = { version: 2 };
+      },
+      state,
+    });
+
+    await rig.pool.pass();
+    await rig.pool.settle();
+    const copy = rig.provisionCalls[0]?.deviceId ?? "";
+    const afterFailure = {
+      claimed: rig.claims.operationFor(copy),
+      state: rig.state.devices.find((item) => item.id === copy)?.state,
+    };
+    failing.value = false;
+    await rig.pool.pass();
+    await rig.pool.settle();
+
+    expect({
+      afterFailure,
+      claimedAfterwards: rig.claims.isClaimed(copy),
+      state: rig.state.devices.find((item) => item.id === copy)?.state,
+    }).toEqual({
+      afterFailure: { claimed: "cleanup", state: "ready" },
+      claimedAfterwards: false,
+      state: "deleted",
+    });
+  });
+
+  it("warms a learned baseline kind as the baseline's newest version: its model, OS, mode, image tag, platform, backend and version, and forgets it on its third failed creation in a row", async () => {
     const stored = { ...device("d1", "ready", 0).spec, baseline: { name: "checkout", version: 1 } };
     const storedAndroid = {
       ...device("d2", "ready", 0, "android").spec,
@@ -204,6 +264,7 @@ describe("warm pool learned kinds", () => {
     };
     const warmed = (rig: Awaited<ReturnType<typeof run>>) =>
       rig.provisionCalls.map((call) => ({
+        backend: call.spec.backend,
         baseline: call.spec.baseline,
         imageTag: call.spec.imageTag,
         mode: call.spec.mode,
@@ -243,6 +304,7 @@ describe("warm pool learned kinds", () => {
       warmed(await run(storedAndroid, { ...pixel, imageTag: "google_apis_playstore", version: 2 })),
     ).toEqual([
       {
+        backend: "avd",
         baseline: { name: "checkout", version: 2 },
         imageTag: "google_apis_playstore",
         model: "Pixel 8",
@@ -252,6 +314,7 @@ describe("warm pool learned kinds", () => {
     ]);
     expect(warmed(await run(stored, { ...pixel, imageTag: "google_apis", version: 2 }))).toEqual([
       {
+        backend: "avd",
         baseline: { name: "checkout", version: 2 },
         imageTag: "google_apis",
         model: "Pixel 8",
@@ -284,6 +347,51 @@ describe("warm pool learned kinds", () => {
       failing.clock.advance(10 * minute);
     }
     expect(new LearnedKinds(state).kinds(failing.clock.now())).toEqual([]);
+  });
+
+  it("warms a plain learned Android kind on the platform's first running backend, whichever that is now, and the first that takes image tags for a tagged kind, and a baseline kind on the backend that saved its baseline", async () => {
+    const androidListing: PlatformCatalog = {
+      ...iosListing,
+      modelRuntimes: { "Pixel 8": ["35"] },
+      models: ["Pixel 8"],
+      platform: "android",
+      runtimes: ["35"],
+    };
+    const plain = { ...device("d2", "ready", 0, "android").spec, backend: "avd" };
+    const based = { ...plain, baseline: { name: "checkout", version: 1 } };
+    const run = async (
+      learnedAs: VirtualSpec,
+      backends: readonly string[],
+      tagless: readonly string[] = [],
+    ) => {
+      const state = await openMemoryState([warmPoolOwner]);
+      new LearnedKinds(state).learn(learnedAs, "l1", now - minute);
+      const rig = harness([], {
+        backends,
+        tagless,
+        baselines: {
+          checkout: {
+            backend: "avd",
+            model: "Pixel 8",
+            osVersion: "35",
+            platform: "android",
+            version: 2,
+          },
+        },
+        catalog: async () => [androidListing],
+        state,
+      });
+      await rig.pool.pass();
+      await rig.pool.settle();
+      return rig.provisionCalls.map((call) => call.spec.backend);
+    };
+
+    expect(await run(plain, ["redroid", "avd"])).toEqual(["redroid"]);
+    expect(await run(plain, ["avd", "redroid"])).toEqual(["avd"]);
+    expect(await run(based, ["redroid", "avd"])).toEqual(["avd"]);
+    const { backend: _stored, ...unplaced } = plain;
+    const tagged = { ...unplaced, imageTag: "google_apis" };
+    expect(await run(tagged, ["redroid", "avd"], ["redroid"])).toEqual(["avd"]);
   });
 
   it("closes at start() the lease rows the registry no longer holds, and the first pass boots the recorded kinds", async () => {
@@ -499,6 +607,102 @@ describe("warm pool learned kinds", () => {
     await rig.pool.pass();
     await rig.pool.settle();
     expect(new LearnedKinds(state).kinds(rig.clock.now())).toHaveLength(0);
+  });
+
+  it("forgets an untagged learned kind on a level only an image tag reaches, judged on the entry of the backend the kind names, else on the platform's, and reads a backend no more often for two kinds naming it than for one", async () => {
+    const pixel = (extra: Partial<PlatformCatalog> = {}): PlatformCatalog => ({
+      ...iosListing,
+      images: [{ abi: "arm64", runtime: "35", tag: "aosp_atd" }],
+      modelRuntimes: { "Pixel 8": ["35", "36"] },
+      models: ["Pixel 8"],
+      platform: "android",
+      runtimes: ["35", "36"],
+      ...extra,
+    });
+    const tagOnly = pixel({ tagOnlyRuntimes: { "Pixel 8": ["35"] } });
+    const kindAt = (osVersion: string, extra: Partial<VirtualSpec> = {}): VirtualSpec => ({
+      ...device("d2", "ready", 0, "android").spec,
+      osVersion,
+      ...extra,
+    });
+    const run = async (
+      kinds: readonly VirtualSpec[],
+      answers: {
+        readonly platform: PlatformCatalog;
+        readonly avd?: PlatformCatalog | "not running";
+        readonly backends?: readonly string[];
+      },
+    ) => {
+      const state = await openMemoryState([warmPoolOwner]);
+      kinds.forEach((spec, index) => {
+        new LearnedKinds(state).learn(spec, `l${index}`, now - minute);
+        new LearnedKinds(state).ended(`l${index}`, now - 30_000);
+      });
+      const listCatalog = vi.fn(
+        async (_platform?: string, options?: { readonly backend?: string }) => {
+          if (options?.backend === undefined) return [answers.platform];
+          if (answers.avd === undefined || answers.avd === "not running") {
+            throw new BackendNotRunningError("android", options.backend);
+          }
+          return [answers.avd];
+        },
+      );
+      const rig = harness([device("d1", "ready", 0)], {
+        backends: answers.backends ?? [],
+        baselineLearnAfter: 1,
+        baselines: {
+          checkout: { model: "Pixel 8", osVersion: "35", platform: "android", version: 4 },
+        },
+        catalog: listCatalog,
+        state,
+      });
+      await rig.pool.pass();
+      const backendReads = listCatalog.mock.calls.filter(
+        ([, options]) => options?.backend === "avd",
+      ).length;
+      await rig.pool.pass();
+      await rig.pool.settle();
+      return {
+        backendReads,
+        kept: new LearnedKinds(state).kinds(rig.clock.now()).map((kind) => kind.spec.osVersion),
+      };
+    };
+    const noRead = { platform: pixel() };
+
+    expect((await run([kindAt("35")], noRead)).kept).toEqual(["35"]);
+    expect((await run([kindAt("35")], { platform: tagOnly })).kept).toEqual([]);
+    expect(
+      (await run([kindAt("35", { imageTag: "aosp_atd" })], { platform: tagOnly })).kept,
+    ).toEqual(["35"]);
+    expect((await run([kindAt("36")], { platform: tagOnly })).kept).toEqual(["36"]);
+    expect(
+      (
+        await run([kindAt("35", { baseline: { name: "checkout", version: 1 } })], {
+          platform: tagOnly,
+        })
+      ).kept,
+    ).toEqual(["35"]);
+
+    const split = { avd: tagOnly, backends: ["avd"], platform: pixel() };
+    expect((await run([kindAt("35")], split)).kept).toEqual([]);
+    expect((await run([kindAt("35")], { ...split, backends: [] })).kept).toEqual(["35"]);
+    expect(
+      (
+        await run([kindAt("35", { imageTag: "aosp_atd" })], {
+          ...split,
+          avd: pixel({ ...tagOnly, images: [] }),
+        })
+      ).kept,
+    ).toEqual(["35"]);
+    expect(
+      (await run([kindAt("35")], { ...split, avd: "not running", platform: tagOnly })).kept,
+    ).toEqual([]);
+    expect(
+      (await run([kindAt("35")], { ...split, avd: "not running", platform: pixel() })).kept,
+    ).toEqual(["35"]);
+    const one = await run([kindAt("35")], split);
+    expect(one.backendReads).toBeGreaterThan(0);
+    expect((await run([kindAt("35"), kindAt("36")], split)).backendReads).toBe(one.backendReads);
   });
 
   describe("with a learned kind beside the configured targets", () => {

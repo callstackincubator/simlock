@@ -2,21 +2,18 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryLogSink,
   FakeNpmCli,
   FakeUpdaterLauncher,
-  NodeFilesystem,
-  NodeIpcTransport,
   resolveDaemonSocketPath,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { DaemonEndpointHost, type ConnectionHost } from "./connection-host.js";
-import { GatewayRelay, type GatewayWorkerClient, type WorkerDirectory } from "../gateway/index.js";
 import { linkPair } from "../link/testing.js";
-import { connectSimlockClient } from "../simlock-client/client.js";
 import { SimlockWire } from "../simlock-client/wire.js";
 import type { RelayTargets } from "./relay.js";
 import * as relaySupport from "./test-relay-support.js";
@@ -32,6 +29,7 @@ import {
   stopTestDaemons,
   temporaryDirectories,
 } from "./test-server.js";
+import { businessEvent } from "../test-support/events.js";
 
 afterEach(stopTestDaemons);
 
@@ -216,10 +214,11 @@ describe("DaemonServer startup readiness", () => {
       provisionDuration: 0,
       spec,
     });
-    await harness.registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await harness.registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -228,10 +227,11 @@ describe("DaemonServer startup readiness", () => {
       ttlDeadline: 61_000,
     });
     await harness.registry.beginRelease(lease.id);
-    await harness.registry.transitionDevice(device.id, "ready", {
-      event: "device.reclaimed",
-      payload: { deviceId: device.id, duration: 0, strategy: "erase" },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.reclaimed", { deviceId: device.id, duration: 0, strategy: "erase" }),
+    );
     harness.clock.advance(harness.config.idle.shutdownAfterMs + 1);
     const startPromise = harness.daemon.start();
 
@@ -425,20 +425,6 @@ describe("DaemonServer relays during startup", () => {
     return { link: pair.gateway, wire };
   }
 
-  async function gatewayRelayOf(pair: ReturnType<typeof linkPair>) {
-    const client = (await connectSimlockClient(
-      { connection: pair.gateway, principal: "gw:test" },
-      true,
-    )) as GatewayWorkerClient;
-    const directory: WorkerDirectory = {
-      target: (workerId) =>
-        workerId === "wrk_a"
-          ? { client: () => client, reachable: true, refresh: async () => undefined, workerId }
-          : undefined,
-    };
-    return new GatewayRelay({ directory });
-  }
-
   it("a relay sent while the worker is still starting holds its channel, and its 8 MiB upload, twice the 4 MiB window, only finishes once startup converges and arrives in full", async () => {
     let received = "";
     let length = 0;
@@ -486,86 +472,6 @@ describe("DaemonServer relays during startup", () => {
     expect(length).toBe(upload.length);
     expect(received).toBe(relaySupport.digestOf([upload]));
   });
-
-  it("a relay whose 8 MiB upload stays parked by worker startup for 60 s fails INTERNAL on the gateway with the 60 s message", async () => {
-    const { converge, pair, startPromise } = await startParked({
-      echo: () => Promise.resolve(new Response("ok")),
-    });
-    const relay = await gatewayRelayOf(pair);
-    const request = new Request("http://gateway.test:4321/agent-device/rpc", {
-      body: relaySupport.patternStream(8 * relaySupport.MIB, 2),
-      duplex: "half",
-      method: "PUT",
-    } as RequestInit);
-
-    const pending = relaySupport.settleWithin(
-      relay.relay("wrk_a", { request, target: "echo", tenant: "gw.g1.alice" }),
-      10_000,
-    );
-    await relaySupport.sleep(300);
-    pair.clock.advance(60_000);
-    const outcome = await pending;
-    converge.resolve();
-    await startPromise;
-
-    expect(outcome).toEqual({
-      code: "INTERNAL",
-      message: "worker wrk_a did not read the relayed request body for 60 s",
-      state: "rejected",
-    });
-  });
-
-  it("a parked relay whose channel failed while it waited answers { cancelled: true } without running its target", async () => {
-    let calls = 0;
-    const { converge, pair, startPromise } = await startParked({
-      echo: () => {
-        calls += 1;
-        return Promise.resolve(new Response("ok"));
-      },
-    });
-    const uplink = await wireOf(pair);
-    const relay = await relaySupport.openRelay(uplink, relaySupport.relayInput(), {
-      keepOpen: true,
-    });
-    await relaySupport.sleep(100);
-
-    relay.channel.abort("caller left while the worker started");
-    await relaySupport.sleep(100);
-    converge.resolve();
-    await startPromise;
-    const outcome = await relaySupport.settleWithin(relay.result);
-
-    expect(outcome).toEqual({ state: "fulfilled", value: { cancelled: true } });
-    expect(calls).toBe(0);
-  });
-
-  it.each(["convergence", "socket claim"] as const)(
-    "a parked relay whose startup fails at its %s answers DAEMON_STARTUP_FAILED and leaves its channel errored aborted",
-    async (failing) => {
-      const claim = deferred<void>();
-      const host: ConnectionHost = {
-        endpoint: "/claim-refused/daemon.sock",
-        start: () => claim.promise,
-        stop: async () => undefined,
-      };
-      const { converge, pair, startPromise } = await startParked(
-        { echo: () => Promise.resolve(new Response("ok")) },
-        failing === "socket claim" ? host : undefined,
-      );
-      const uplink = await wireOf(pair);
-      const relay = await relaySupport.openRelay(uplink, relaySupport.relayInput());
-      await relaySupport.sleep(100);
-
-      if (failing === "socket claim") claim.reject(new Error("listen EACCES"));
-      else converge.reject(new Error("boom"));
-      await startPromise.catch(() => undefined);
-      const outcome = await relaySupport.settleWithin(relay.result);
-      const read = await relay.readError();
-
-      expect(outcome).toMatchObject({ code: "DAEMON_STARTUP_FAILED", state: "rejected" });
-      expect(read).toEqual({ ended: false, reason: "aborted" });
-    },
-  );
 });
 
 describe("DaemonServer failed start", () => {

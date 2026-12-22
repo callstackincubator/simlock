@@ -1,6 +1,6 @@
 {
   "name": "@simlock/e2e",
-  "version": "0.8.0",
+  "version": "0.12.0",
   "description": "A device provider that leases iOS simulators and Android emulators from a simlock farm for the e2e test runner.",
   "homepage": "https://incubator.callstack.com/simlock/docs/using-devices/ci",
   "bugs": {
@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "@e2e-dev/mobile": "0.12.9",
-    "agent-device": "0.21.41",
+    "agent-device": "0.22.4",
     "e2e": "0.25.0"
   },
   "peerDependencies": {

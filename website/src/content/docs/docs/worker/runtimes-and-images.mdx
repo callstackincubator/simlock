@@ -36,14 +36,14 @@ Platform: ios
       iPad Pro 11-inch (M4): 18.4, 26.0
 ```
 
-- The default runtime is the newest one installed.
+- The default runtime is the newest one installed. On Android, a lease with no `--os` and no image tag gets it only when that API level has an image other than an automated test device image (such as `aosp_atd`); otherwise it gets the newest level that has one.
 - Models are grouped by class. Each class shows the model a lease for that class gets.
 - A model works only with the runtimes on its own line. `(no paired runtime)` means no installed runtime works with it.
 - For Android, the output also lists each installed system image with its API level, tag and CPU type. A listed tag is what `simlock lease --image-tag` accepts. Models you made in Android Studio are marked `(custom)`.
 - When the worker sets `android.defaultImageTag`, a `Default image tag: <tag>` line follows the `Runtimes` line. Through a gateway it shows only when every Android worker reports the same tag. `--json` carries it as `defaultImageTag` under the same rule.
 - A platform whose tools are missing is not listed. Run `simlock doctor` to see why.
 
-`catalog` shows only what is installed and never downloads. Add `--json` for the structured form.
+`catalog` shows only what is installed and never downloads. On iOS, a runtime installed through Xcode can take up to a minute to show. Add `--json` for the structured form.
 
 ## Install a runtime or image
 
@@ -70,8 +70,9 @@ Platform: ios
 **Check:** `outcome` is `installed`, or `already-installed` if it was there already, so running the command twice is safe. `simlock catalog` lists the new runtime, and agents can lease it at once.
 
 - **Time.** An install gets `downloads.timeoutMs` (20 minutes by default), including time spent waiting its turn.
-- **One download per platform at a time.** A second install prints `{"stage":"waiting"}` and waits. A lease or install that needs a component already downloading waits for that download.
+- **One download per platform at a time.** A second install prints `{"stage":"waiting"}` and waits. A lease or install that needs a component already downloading waits for that download. A gateway that installs a runtime for a lease asks the worker the same way, so its install shares the queue.
 - **Stopping the daemon cancels an install.** Run the command again afterwards.
+- **A Redroid image** installs as `redroid-<API level>`, for example `simlock component install android redroid-34`: see [Run Redroid devices on Linux or Colima](/simlock/docs/worker/redroid).
 - **Another Android image tag**, such as `google_apis_playstore`, installs with `sdkmanager`. An Android lease with `--image-tag` uses only an image of that tag that is already installed.
 
 ## Decide when Simlock may download
@@ -83,6 +84,8 @@ Simlock downloads a component only when someone allows it: you, with `simlock co
 | `never` | refused | refused | refused with `DOWNLOADS_DISABLED` |
 | `on-request` (default) | refused | allowed | allowed |
 | `always` | allowed | allowed | allowed |
+
+A lease without `--device` never downloads, whatever the policy: it is a class request and gets only an OS already installed.
 
 For example, on a machine where only you install components:
 
@@ -98,6 +101,12 @@ A lease that needs a component it may not download fails with `RUNTIME_MISSING`,
 
 ```text
 iOS 26.0 is not installed; pass --allow-download (or set downloads.policy) to download it
+```
+
+When the missing component is a Redroid image, or the lease names a device class and an exact OS version and the missing component has a name, the message ends with the command that installs it:
+
+```text
+Runtime missing for android 34: install it with simlock component install android redroid-34
 ```
 
 The warm pool never downloads anything.
@@ -187,6 +196,8 @@ On iOS, the result's `residue` field names what can stay behind:
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
 | `INSUFFICIENT_DISK_SPACE` | 12 | Less free disk than the install needs. Nothing was downloaded. The message says how much is needed and free. | [Free disk space](/simlock/docs/worker/free-disk), then install again. |
+| `RUNTIME_MISSING` | 12 | The Android SDK has no system image for that level. The message names the package. | Install a level the SDK offers. |
+| `DOWNLOAD_FAILED` | 11 | The download broke part way. | Run the install again. |
 | `DOWNLOAD_TIMEOUT` | 10 | The install took longer than `downloads.timeoutMs`, waiting included. | Run it again; the download may be further along. Or raise `downloads.timeoutMs`. |
 | `DOWNLOADS_DISABLED` | 12 | `downloads.policy` is `never`. | Set it to `on-request`, or install from Xcode or `sdkmanager`. |
 | `LICENSE_NOT_ACCEPTED` | 12 | The Android SDK licence is not accepted. | [Accept the licences](#accept-the-android-sdk-licences). |

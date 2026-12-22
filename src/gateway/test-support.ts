@@ -34,7 +34,8 @@ import type {
 } from "../admin/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import { SimlockError } from "../admin/index.js";
-import { OPERATIONS, PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import type { BaselineEntry, platformCatalogSchema } from "../contract/index.js";
 
 type CatalogOutput = z.infer<(typeof OPERATIONS)["catalog.get"]["output"]>;
@@ -135,9 +136,10 @@ export function physicalDeviceFixture(
     readonly model?: string;
     readonly osVersion?: string;
     readonly platform?: "ios" | "android";
+    readonly tags?: readonly string[];
   } = {},
 ) {
-  const { presence, class: deviceClass, model, osVersion, platform } = overrides;
+  const { presence, class: deviceClass, model, osVersion, platform, tags } = overrides;
   return {
     class: deviceClass ?? "phone",
     id,
@@ -151,6 +153,7 @@ export function physicalDeviceFixture(
     },
     state,
     ...(presence === undefined ? {} : { presence }),
+    ...(tags === undefined ? {} : { tags }),
   } as unknown as ReturnType<typeof deviceFixture>;
 }
 
@@ -245,7 +248,10 @@ type ExecOutcome =
   | {
       readonly kind: "ok";
       readonly exitCode: number;
-      readonly output?: readonly { readonly stream: "stdout" | "stderr"; readonly chunk: string }[];
+      readonly output?: readonly {
+        readonly stream: "stdout" | "stderr";
+        readonly chunk: string | Uint8Array;
+      }[];
       readonly started?: boolean;
     }
   | { readonly kind: "error"; readonly error: unknown }
@@ -277,6 +283,8 @@ export class ScriptedWorkerClient {
    * -- the workerViewSchema field's own optionality is `config === undefined`, exercised at
    * `WorkerRegistry`'s own level in `worker-registry.test.ts`, not through this fake. */
   leaseMaxTtlMs = 24 * 60 * 60_000;
+  /** why: the version this session negotiated with the gateway, as the real client keeps it; a test sets an older one to model a worker of the last release. */
+  protocolVersion: number | undefined = PROTOCOL_VERSION_RANGE.max;
   readonly calls: string[] = [];
   failWith: unknown;
   subscribeDespiteFailure = false;
@@ -308,7 +316,7 @@ export class ScriptedWorkerClient {
    * settles) still leaves a test a way to invoke `onOutput` later by hand, simulating a worker
    * that keeps streaming output on a call the gateway has already given up awaiting.
    */
-  lastExecOptions: ExecOptions | undefined;
+  lastExecOptions: ExecOptions<string | Uint8Array> | undefined;
   /** why: every input a gateway forwarded to this worker, to see which fields reached it. */
   readonly execInputs: ExecInput[] = [];
   /**
@@ -384,12 +392,58 @@ export class ScriptedWorkerClient {
   // why: the degraded client lets `daemon.update` through (ADR 0042 §1), so this answers even when `failWith` is set.
   updateFailWith: unknown;
 
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
   async updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {
     this.calls.push("daemon.update");
     this.updateInputs.push(input);
     if (this.hangingCalls.has("daemon.update")) return new Promise<never>(() => {});
     if (this.updateFailWith !== undefined) throw this.updateFailWith;
     return this.updateAnswer;
+  }
+
+  /** why: how each `worker.drain` and `worker.undrain` call is answered, one outcome per call in the order sent; a call with none is answered at once. */
+  readonly drainOutcomes: (
+    | { readonly kind: "hang" }
+    | { readonly kind: "error"; readonly error: unknown }
+    | { readonly kind: "hold"; readonly answered: Promise<void> }
+  )[] = [];
+
+  /** why: the next drain call is answered only once the test ends it, as a worker whose answer is still on the wire; `fail` ends it as a connection that closed under the call. */
+  holdNextDrainCall(): { readonly release: () => void; readonly fail: (error: unknown) => void } {
+    let release!: () => void;
+    let fail!: (error: unknown) => void;
+    const answered = new Promise<void>((resolve, reject) => {
+      release = resolve;
+      fail = reject;
+    });
+    this.drainOutcomes.push({ kind: "hold", answered });
+    return { fail, release };
+  }
+
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
+  async drainWorker(input: { readonly workerId: string }): Promise<{
+    readonly workerId: string;
+    readonly drained: true;
+  }> {
+    await this.#answerDrainCall("worker.drain");
+    return { drained: true, workerId: input.workerId };
+  }
+
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
+  async undrainWorker(input: { readonly workerId: string }): Promise<{
+    readonly workerId: string;
+    readonly drained: false;
+  }> {
+    await this.#answerDrainCall("worker.undrain");
+    return { drained: false, workerId: input.workerId };
+  }
+
+  async #answerDrainCall(name: "worker.drain" | "worker.undrain"): Promise<void> {
+    this.calls.push(name);
+    const outcome = this.drainOutcomes.shift();
+    if (outcome?.kind === "hang") return new Promise<never>(() => {});
+    if (outcome?.kind === "error") throw outcome.error;
+    await outcome?.answered;
   }
 
   async getStatus(): Promise<StatusGetOutput> {
@@ -447,7 +501,10 @@ export class ScriptedWorkerClient {
   }
 
   // fallow-ignore-next-line -- one scripted outcome per branch of a real exec (complexity), reached through the GatewayWorkerClient that asClient() casts this double to (unused-class-member).
-  async exec(input: ExecInput, options: ExecOptions = {}): Promise<ExecOutput> {
+  async exec(
+    input: ExecInput,
+    options: ExecOptions<string | Uint8Array> = {},
+  ): Promise<ExecOutput> {
     this.calls.push(`device.exec:${input.requesterId ?? ""}`);
     this.#throwIfFailing();
     this.lastExecOptions = options;
@@ -539,6 +596,31 @@ export class ScriptedWorkerClient {
       downloads: { policy: this.downloadPolicy, timeoutMs: this.downloadTimeoutMs },
       lease: { maxTtlMs: this.leaseMaxTtlMs },
     };
+  }
+
+  /** why: the worker's own history, oldest first, which `events.replay` pages through newest first as a real worker does. */
+  readonly replayLog: EventEnvelope[] = [];
+  /** why: makes the n-th `events.replay` call (counted from 1) throw `error`; every other call answers. */
+  failReplayAt: { readonly call: number; readonly error: unknown } | undefined;
+  /** why: makes the n-th `events.replay` call (counted from 1) never answer, as a worker that stopped replying. */
+  hangReplayAt: number | undefined;
+  /** why: the input of each `events.replay` call, to see where a catch-up asked back to. */
+  readonly replayRequests: Array<{ readonly beforeId?: string; readonly limit?: number }> = [];
+
+  async replayEvents(input: {
+    readonly beforeId?: string;
+    readonly limit?: number;
+  }): Promise<EventEnvelope[]> {
+    this.calls.push("events.replay");
+    this.replayRequests.push(input);
+    if (this.failReplayAt?.call === this.replayRequests.length) throw this.failReplayAt.error;
+    if (this.hangReplayAt === this.replayRequests.length) return new Promise<never>(() => {});
+    this.#throwIfFailing();
+    const end =
+      input.beforeId === undefined
+        ? this.replayLog.length
+        : this.replayLog.findIndex((event) => event.id === input.beforeId);
+    return this.replayLog.slice(Math.max(0, end - (input.limit ?? 100)), end);
   }
 
   async subscribeEvents(

@@ -1,3 +1,5 @@
+import { hostFakes } from "../test-support/host-fakes.js";
+import { allowRealProcesses } from "../test-support/real-processes.js";
 import { createCipheriv, createHash } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
@@ -6,28 +8,27 @@ import { join } from "node:path";
 
 import { expect, vi } from "vitest";
 
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import type { AppFiles } from "../driver-api/io/app-files/index.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import type { GatewayRelay } from "../gateway/index.js";
-import {
-  MemoryFilesystem,
-  NodeFilesystem,
-  NoopLogger,
-  SystemClock,
-  type Logger,
-} from "../ports/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger, type Logger } from "../ports/logging/index.js";
+import { SystemClock } from "../ports/clock/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
 import type { LinkChannel, LinkConnection } from "../link/index.js";
 import { linkPair, TappedTransport, type LinkPair } from "../link/testing.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
+import { noRegistry } from "./test-main.js";
 import type { RelayTarget, RelayTargets, TwoWayRelayTarget } from "./relay.js";
 import type { DaemonServer } from "./server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { SimlockWire, type CallHooks, type RelayHead } from "../simlock-client/wire.js";
 import { removeDirectory } from "../test-support/remove-directory.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export const MIB = 1024 * 1024;
-export const KIB = 1024;
 
 export const relayAdminSession: DispatchSession = {
   manageEventSubscription: () => undefined,
@@ -166,6 +167,7 @@ export async function startWorker(
   directories.push(directory);
   const logger = new RecordingLogger();
   const options: StartDaemonOptions = {
+    ...hostFakes(),
     // why: a standalone worker serves HTTP and agent-device by default (ADR 0046); a relay test asks for neither.
     configOverrides: {
       capabilities: { "agent-device": { enabled: false } },
@@ -184,6 +186,7 @@ export async function startWorker(
     // why: some tests run a real command on this worker, in a lease folder that has to exist on disk.
     filesystem: new NodeFilesystem(),
     logger,
+    npm: noRegistry(),
     relayTargets,
     version: "1.0.0-e2e",
     ...extra,
@@ -330,6 +333,10 @@ export interface FleetOptions {
   readonly worker?: Partial<StartDaemonOptions>;
   // why: a test gives the gateway options of its own, such as a lower file silence bound.
   readonly gateway?: Partial<StartDaemonOptions>;
+  /** why: the worker's fake driver copies into and out of an app through this. */
+  readonly appFiles?: AppFiles;
+  /** why: a test serves another platform or a physical device from the worker's fake driver. */
+  readonly driver?: Partial<ConstructorParameters<typeof FakeDriver>[0]>;
 }
 
 export async function startFleet(context: FleetContext, options: FleetOptions = {}) {
@@ -341,6 +348,7 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
   const taps: TappedTransport[] = [];
   const { port, started: gateway } = await startOnFreePort((candidate) =>
     startDaemon({
+      ...hostFakes(),
       configOverrides: {
         http: {
           enabled: true,
@@ -380,8 +388,21 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
     { label: "worker-a", role: "worker" },
     relayAdminSession,
   );
-  const driverOptions =
-    execCommand === undefined ? {} : { passthrough: () => execCommand, passthroughTools: ["adb"] };
+  const driverOptions = {
+    ...(execCommand === undefined
+      ? {}
+      : { passthrough: () => execCommand, passthroughTools: ["adb"] }),
+    ...(options.appFiles === undefined ? {} : { appFiles: options.appFiles }),
+  };
+  if (execCommand !== undefined) allowRealProcesses();
+  const driver = new FakeDriver({
+    availableOsVersions: ["18.0"],
+    clock: new SystemClock(),
+    knownModels: ["Pixel-A"],
+    platform: "android",
+    ...driverOptions,
+    ...options.driver,
+  } as ConstructorParameters<typeof FakeDriver>[0]);
   const worker = await startWorker(
     directories,
     daemons,
@@ -389,19 +410,14 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
     {
       ...(twoWayTarget === undefined ? {} : { relayTwoWayTargets: { echo: twoWayTarget } }),
       ...options.worker,
+      // why: `device.exec` runs a real child process on this worker when the test names a command; with fseventsd off below, it is the only one.
+      ...(execCommand === undefined ? {} : { processRunner: new NodeProcessRunner() }),
       configOverrides: {
+        capabilities: { fseventsd: { enabled: false } },
         diskPressure: { freeBytesThreshold: 0 },
         gateway: { label: "worker-a", token: secret, url: workerDials },
       },
-      drivers: [
-        new FakeDriver({
-          availableOsVersions: ["18.0"],
-          clock: new SystemClock(),
-          knownModels: ["Pixel-A"],
-          platform: "android",
-          ...driverOptions,
-        } as ConstructorParameters<typeof FakeDriver>[0]),
-      ],
+      drivers: [driver],
     },
   );
   let workerId = "";
@@ -417,7 +433,7 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
     { timeout: 10_000 },
   );
   expect(relay).toBeDefined();
-  return { gateway, port, relay: relay as unknown as GatewayRelay, taps, worker, workerId };
+  return { driver, gateway, port, relay: relay as unknown as GatewayRelay, taps, worker, workerId };
 }
 
 export interface CountingProxy {

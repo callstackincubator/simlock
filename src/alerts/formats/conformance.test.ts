@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventEnvelope } from "../../bus/index.js";
-import { ALERT_EVENTS } from "../../core/index.js";
+import { ALERT_EVENTS } from "../../core/config/index.js";
 import { ALERT_FORMAT_REGISTRY } from "./index.js";
 
 describe.each(Object.entries(ALERT_FORMAT_REGISTRY))("format %s", (name, format) => {

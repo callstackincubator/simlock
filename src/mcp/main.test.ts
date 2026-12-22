@@ -7,17 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { buildCliEnvironment } from "../cli/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
-  FakeDaemonLauncher,
   FakeServiceManager,
-  FakeSystemStats,
   NodeDaemonLauncher,
-  MemoryFilesystem,
-  MemoryIpcTransport,
   resolveDaemonSocketPath,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
 import { FakeSimlockClient, sampleGrant } from "./test-support.js";
 import { startMcpStdio, type McpTransport } from "./main.js";
 
@@ -34,6 +29,7 @@ describe("MCP stdio lifecycle", () => {
     const signals = new FakeSignals();
     const stdin = new FakeStdin();
     const runner = await startMcpStdio({
+      requesterId: "mcp-test",
       createServer: () => server as unknown as McpServer,
       createTransport: () => transport,
       signals,
@@ -64,6 +60,7 @@ describe("MCP stdio lifecycle", () => {
     const transport = new SynchronouslyReentrantTransport();
     const server = new FakeServer();
     const runner = await startMcpStdio({
+      requesterId: "mcp-test",
       createServer: () => server as unknown as McpServer,
       createTransport: () => transport,
       signals: new FakeSignals(),
@@ -81,6 +78,7 @@ describe("MCP stdio lifecycle", () => {
     const server = new FakeServer(new Error("startup failed"));
     await expect(
       startMcpStdio({
+        requesterId: "mcp-test",
         createServer: () => server as unknown as McpServer,
         createTransport: () => transport,
       }),
@@ -260,94 +258,15 @@ describe("MCP stdio lifecycle", () => {
     }
   });
 
-  it("sources the connection principal from SIMLOCK_AGENT_ID when no requesterId is given explicitly", async () => {
-    connectWithAutoLaunch.mockReset().mockResolvedValue(new FakeSimlockClient());
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const runner = await startMcpStdio({
-      createTransport: () => serverTransport,
-      env: { SIMLOCK_AGENT_ID: "agent-from-env" },
-      signals: new FakeSignals(),
-    });
-    const mcpClient = new Client({ name: "test", version: "1.0.0" });
-    await mcpClient.connect(clientTransport);
-    await mcpClient
-      .request(
-        { method: "tools/call", params: { arguments: {}, name: "lease_status" } },
-        CallToolResultSchema,
-      )
-      .catch(() => undefined);
-
-    expect(connectWithAutoLaunch).toHaveBeenCalledWith(
-      expect.objectContaining({ principal: "agent-from-env" }),
-    );
-    await mcpClient.close();
-    await runner.shutdown();
+  it("connects with the requester id it is given as the principal", async () => {
+    await expect(principalFor({ requesterId: "explicit-agent" })).resolves.toBe("explicit-agent");
   });
-
-  it("prefers an explicit requesterId over SIMLOCK_AGENT_ID", async () => {
-    connectWithAutoLaunch.mockReset().mockResolvedValue(new FakeSimlockClient());
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const runner = await startMcpStdio({
-      createTransport: () => serverTransport,
-      env: { SIMLOCK_AGENT_ID: "agent-from-env" },
-      requesterId: "explicit-agent",
-      signals: new FakeSignals(),
-    });
-    const mcpClient = new Client({ name: "test", version: "1.0.0" });
-    await mcpClient.connect(clientTransport);
-    await mcpClient
-      .request(
-        { method: "tools/call", params: { arguments: {}, name: "lease_status" } },
-        CallToolResultSchema,
-      )
-      .catch(() => undefined);
-
-    expect(connectWithAutoLaunch).toHaveBeenCalledWith(
-      expect.objectContaining({ principal: "explicit-agent" }),
-    );
-    await mcpClient.close();
-    await runner.shutdown();
-  });
-
-  it("falls back to mcp:<pid> when no requesterId, SIMLOCK_AGENT_ID or session id is given", async () => {
-    await expect(principalFor({ env: {} })).resolves.toBe(`mcp:${process.pid}`);
-  });
-
-  it("prefers an explicit requesterId over a session-derived id", async () => {
-    await expect(
-      principalFor({ env: { CLAUDE_CODE_SESSION_ID: "abc" }, requesterId: "explicit-agent" }),
-    ).resolves.toBe("explicit-agent");
-  });
-
-  it.each([{ CLAUDE_CODE_SESSION_ID: "abc" }, { CODEX_SESSION_ID: "xyz" }])(
-    "the CLI and simlock mcp resolve the same session-derived requester id from the same environment (%o)",
-    async (env) => {
-      const cli = buildCliEnvironment(
-        {
-          clock: new FakeClock(0),
-          daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
-          homeDirectory: "/home/operator",
-          workingDirectory: "/work/project",
-          hostPlatform: "linux",
-          runTool: async () => ({ outcome: "not-found" }),
-          filesystem: new MemoryFilesystem(),
-          ipc: new MemoryIpcTransport(),
-          launcher: new FakeDaemonLauncher(),
-          systemStats: new FakeSystemStats({ cpuCount: 1, totalRamBytes: 1 }),
-        },
-        env,
-      );
-      const expected = "CLAUDE_CODE_SESSION_ID" in env ? "claude-code:abc" : "codex:xyz";
-
-      expect(cli.requesterId).toBe(expected);
-      await expect(principalFor({ env })).resolves.toBe(cli.requesterId);
-    },
-  );
 
   it("finishes when the transport closes during server connection", async () => {
     const transport = new FakeTransport();
     const server = new FakeServer(undefined, () => transport.onclose?.());
     const runner = await startMcpStdio({
+      requesterId: "mcp-test",
       createServer: () => server as unknown as McpServer,
       createTransport: () => transport,
     });
@@ -362,6 +281,7 @@ describe("MCP stdio lifecycle", () => {
     const server = new FakeServer();
     const stdin = new FakeStdin(true);
     const runner = await startMcpStdio({
+      requesterId: "mcp-test",
       createServer: () => server as unknown as McpServer,
       createTransport: () => transport,
       stdin,
@@ -374,10 +294,7 @@ describe("MCP stdio lifecycle", () => {
   });
 });
 
-async function principalFor(options: {
-  readonly env: NodeJS.ProcessEnv;
-  readonly requesterId?: string;
-}): Promise<unknown> {
+async function principalFor(options: { readonly requesterId: string }): Promise<unknown> {
   connectWithAutoLaunch.mockReset().mockResolvedValue(new FakeSimlockClient());
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const runner = await startMcpStdio({

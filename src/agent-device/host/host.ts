@@ -4,9 +4,10 @@ import type { Identity } from "../../auth/index.js";
 import type { AgentDevicePlatform } from "./agent-device-supervisor.js";
 import { FRONT_PREFIX, PROXY_BASE_PATH } from "../shared/paths.js";
 import { frontReply, refusal } from "../shared/replies.js";
+import { AttachedLeases, type AttachTarget } from "./attached-lease.js";
 import { recordingFetch, ReleaseScopeRecord } from "./lease-end.js";
-import type { AgentDeviceUpstream } from "./upstream.js";
-import { errorMessage } from "../../shared/index.js";
+import type { AgentDeviceUpstream, AgentDeviceUpstreamState } from "./upstream.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 type ProxyModule = typeof import("@agent-device/proxy");
 type DaemonProxy = ReturnType<ProxyModule["createDaemonProxy"]>;
@@ -91,7 +92,11 @@ export class AgentDeviceHost {
   >();
   #loading: Promise<ProxyModule | undefined> | undefined;
   #loadError: string | undefined;
-  #proxy: { readonly generation: number; readonly proxy: DaemonProxy } | undefined;
+  // why: a handed-over lease's calls go through a proxy of their own whose upstream never reaches `record`, so the owner's scopes, names and allocates are never written by them (S4).
+  readonly #proxies = new Map<
+    "owner" | "attached",
+    { readonly generation: number; readonly proxy: DaemonProxy }
+  >();
 
   readonly #upstreamFetch: (request: Request) => Promise<Response>;
 
@@ -99,6 +104,7 @@ export class AgentDeviceHost {
     readonly upstream: AgentDeviceUpstream,
     readonly platforms: readonly AgentDevicePlatform[],
     record: ReleaseScopeRecord = new ReleaseScopeRecord(),
+    private readonly attached?: AttachedLeases,
   ) {
     this.#upstreamFetch = recordingFetch(upstream, record);
     // why: the gateway's first status.get reads this host's status, and must not pay for the proxy module's load.
@@ -131,7 +137,12 @@ export class AgentDeviceHost {
     return tagged === undefined ? null : { tenantId: tagged.tenant };
   }
 
-  async forward(request: Request, identity: Identity, tenant?: string): Promise<Response> {
+  async forward(
+    request: Request,
+    identity: Identity,
+    tenant?: string,
+    attach?: AttachTarget,
+  ): Promise<Response> {
     const status = await this.status();
     if (status.state === "unavailable") throw new Error(status.reason);
     const module = await this.#load();
@@ -139,30 +150,43 @@ export class AgentDeviceHost {
     if (module === undefined || current.state === "unavailable") {
       throw new Error(this.#loadError ?? "unavailable");
     }
-    if (this.#proxy?.generation !== current.generation) {
-      this.#proxy = {
-        generation: current.generation,
-        proxy: module.createDaemonProxy({
-          authenticate: (tagged) => this.authenticate(tagged),
-          upstreamBaseUrl: current.baseUrl,
-          upstreamFetch: (upstream) => this.#upstreamFetch(upstream),
-          // why: unset, @agent-device/proxy 0.21.41 leaves an RPC call to the agent-device daemon as long as the client waits (only health and transfers keep their own limits); 0.21.36 cut every upstream call at 300 s.
-          upstreamTimeoutMs: 300_000,
-          upstreamToken: current.token,
-        }),
-      };
-    }
+    const attached = attach !== undefined && this.attached !== undefined;
+    const proxy = this.#proxyFor(module, current, attached ? "attached" : "owner");
     const proxied = this.#rewrite(request);
-    const tag = this.tag(proxied, identity, tenant);
-    try {
-      const response = await this.#proxy.proxy.handle(proxied);
-      if (new URL(proxied.url).pathname === PREFLIGHT_PATH) {
-        return await this.#withTicketPrefix(response);
+    const send = async (outgoing: Request, own = tenant): Promise<Response> => {
+      const tag = this.tag(outgoing, identity, own);
+      try {
+        const response = await proxy.handle(outgoing);
+        if (new URL(outgoing.url).pathname === PREFLIGHT_PATH) {
+          return await this.#withTicketPrefix(response);
+        }
+        return capped(response);
+      } finally {
+        this.#identities.delete(tag);
       }
-      return capped(response);
-    } finally {
-      this.#identities.delete(tag);
-    }
+    };
+    if (!attached) return send(proxied);
+    return this.attached.forward(attach, proxied, (outgoing, own) => send(outgoing, own));
+  }
+
+  #proxyFor(
+    module: ProxyModule,
+    current: Extract<AgentDeviceUpstreamState, { readonly state: "running" }>,
+    caller: "owner" | "attached",
+  ): DaemonProxy {
+    const held = this.#proxies.get(caller);
+    if (held?.generation === current.generation) return held.proxy;
+    const proxy = module.createDaemonProxy({
+      authenticate: (tagged) => this.authenticate(tagged),
+      upstreamBaseUrl: current.baseUrl,
+      upstreamFetch: (upstream) =>
+        caller === "owner" ? this.#upstreamFetch(upstream) : this.upstream.fetch(upstream),
+      // why: unset, @agent-device/proxy 0.21.41 leaves an RPC call to the agent-device daemon as long as the client waits (only health and transfers keep their own limits); 0.21.36 cut every upstream call at 300 s.
+      upstreamTimeoutMs: 300_000,
+      upstreamToken: current.token,
+    });
+    this.#proxies.set(caller, { generation: current.generation, proxy });
+    return proxy;
   }
 
   #load(): Promise<ProxyModule | undefined> {

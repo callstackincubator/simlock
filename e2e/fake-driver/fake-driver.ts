@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 
@@ -37,11 +38,13 @@ import {
   type DeviceSpec,
   type VirtualSpec,
   type Platform,
+} from "../../dist/driver-api/index.js";
+import {
   type ScreenCapture,
   ScreenNotSupportedError,
   ScreenUnavailableError,
-} from "../../dist/core/index.js";
-import { NodeBytePipeLauncher } from "../../dist/ports/index.js";
+} from "../../dist/driver-api/io/screen/index.js";
+import { NodeBytePipeLauncher } from "../../dist/ports/supervision/index.js";
 import type {
   FakeDriverErrorSpec,
   FakeDriverOperation,
@@ -50,6 +53,7 @@ import type {
   ScriptedObservedDevice,
   ScriptedProcessEntry,
 } from "./types.js";
+import { writeScriptFile } from "./write-script-file.js";
 
 type VirtualDriverDevice = DriverDevice & { readonly physical: false };
 
@@ -214,6 +218,12 @@ const PASSTHROUGH_PROGRAM =
   // the half of ADR 0001 decision 7 the wrapper exists for: handing back the scoping that
   // containment removed.
   "} else if (!silent) report(undefined);" +
+  // why: a real `adb exec-out screencap -p` writes PNG bytes to stdout; `--fake-exec-stdout-hex=<hex>` writes those bytes after the report, so a flow can see whether a byte outside UTF-8 survives the trip back.
+  "const stdoutHex = flag('--fake-exec-stdout-hex');" +
+  "if (stdoutHex !== undefined) process.stdout.write(Buffer.from(stdoutHex, 'hex'));" +
+  // why: `--fake-exec-stderr-hex=<hex>` writes bytes to stderr the way `--fake-exec-stdout-hex` does to stdout, so a flow can see whether a byte outside UTF-8 survives the trip to the caller's stderr.
+  "const stderrHex = flag('--fake-exec-stderr-hex');" +
+  "if (stderrHex !== undefined) process.stderr.write(Buffer.from(stderrHex, 'hex'));" +
   // `exitCode` rather than `exit()`: over a pipe (which is how `device.exec` reads it, unlike
   // the CLI's inherited stdio) an immediate `exit()` can truncate a write that has not
   // flushed. Setting the code lets the process end once its streams have drained.
@@ -234,7 +244,7 @@ export class OutOfProcessFakeDriver implements Driver {
   readonly deviceRoot: string;
   readonly passthroughTools: readonly string[];
   readonly screenCapture: ScreenCapture;
-  readonly componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
   readonly #clock: FakeDriverClock;
   /** Versions `installComponent` put in place, with each one's receipt. */
   readonly #installed = new Map<string, Readonly<Record<string, string>>>();
@@ -242,18 +252,22 @@ export class OutOfProcessFakeDriver implements Driver {
   readonly #logPath: string | undefined;
   readonly #scriptPath: string | undefined;
   readonly #devices = new Map<string, "provisioned" | "ready" | "shutdown">();
+  // why: a device a previous daemon made is unknown to this process yet real on disk, so only one this process destroyed is refused.
+  readonly #destroyed = new Set<string>();
   readonly #specs = new Map<string, VirtualSpec>();
   readonly #sources: DriverSource[] = [];
   #lastKnownEstimateMs: FakeDriverPlatformScript["estimateMs"];
   #lastKnownLeaseEnvironment: FakeDriverPlatformScript["leaseEnvironment"];
   #nextDeviceNumber = 1;
+  // why: each daemon process builds a new fake; real drivers never reuse an id across restarts.
+  readonly #process = randomUUID().slice(0, 8);
 
   constructor(options: OutOfProcessFakeDriverOptions) {
     this.platform = options.platform;
     this.deviceRoot = `/fake/${options.platform}`;
     this.passthroughTools = PASSTHROUGH_TOOLS[options.platform];
     // A real directory: the installer measures its free space before every install.
-    this.componentFootprint = { bytes: 0, path: tmpdir() };
+    this.#componentFootprint = { bytes: 0, path: tmpdir() };
     this.#clock = options.clock;
     this.#logPath = options.logPath;
     this.#scriptPath = options.scriptPath;
@@ -288,13 +302,17 @@ export class OutOfProcessFakeDriver implements Driver {
    * operation re-reads it, but synchronously: the port reads this as a property, once at start.
    */
   get defaultModels(): Readonly<Partial<Record<DeviceClass, readonly string[]>>> {
-    if (this.#scriptPath === undefined) return {};
+    return this.#readScriptNow()?.defaultModels ?? {};
+  }
+
+  #readScriptNow(): FakeDriverPlatformScript | undefined {
+    if (this.#scriptPath === undefined) return undefined;
     try {
       const parsed = JSON.parse(readFileSync(this.#scriptPath, "utf8")) as FakeDriverScript;
-      return parsed[this.platform]?.defaultModels ?? {};
+      return parsed[this.platform];
     } catch {
       // The same fallback as `readPlatformScript`: a missing or half-written file reads as unset.
-      return {};
+      return undefined;
     }
   }
 
@@ -373,6 +391,10 @@ export class OutOfProcessFakeDriver implements Driver {
     ];
   }
 
+  componentFootprint(): { readonly path: string; readonly bytes: number } {
+    return this.#componentFootprint;
+  }
+
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
     const script = await this.#beforeCall("findComponent", [component]);
     return this.#find(component, script);
@@ -396,7 +418,7 @@ export class OutOfProcessFakeDriver implements Driver {
     this.#installCount += 1;
     const receipt = { install: String(this.#installCount) };
     this.#installed.set(component, receipt);
-    return { outcome: "installed", receipt, version: component };
+    return { outcome: "installed", receipt, serves: { osVersion: component }, version: component };
   }
 
   /**
@@ -450,6 +472,7 @@ export class OutOfProcessFakeDriver implements Driver {
     if (!this.#available(script).includes(component)) return undefined;
     return {
       receipt: this.#installed.get(component) ?? { preinstalled: component },
+      serves: { osVersion: component },
       version: component,
     };
   }
@@ -482,7 +505,7 @@ export class OutOfProcessFakeDriver implements Driver {
 
   async provision(spec: VirtualSpec): Promise<DriverDevice> {
     await this.#beforeCall("provision", [spec]);
-    const deviceId = `fake-${this.platform}-${this.#nextDeviceNumber}`;
+    const deviceId = `fake-${this.platform}-${this.#process}-${this.#nextDeviceNumber}`;
     this.#nextDeviceNumber += 1;
     this.#devices.set(deviceId, "provisioned");
     this.#specs.set(deviceId, spec);
@@ -494,6 +517,9 @@ export class OutOfProcessFakeDriver implements Driver {
     options: { readonly purpose: "prepare" | "recover"; readonly mode: "slim" | "full" },
   ): Promise<DriverDevice> {
     const script = await this.#beforeCall("makeReady", [device, options]);
+    if (this.#destroyed.has(device.deviceId)) {
+      throw new DriverCrashError(`Fake ${this.platform} device ${device.deviceId} was destroyed`);
+    }
     this.#devices.set(device.deviceId, "ready");
     const slims = script.slimmableOsVersions !== undefined;
     const slimmed =
@@ -563,7 +589,7 @@ export class OutOfProcessFakeDriver implements Driver {
       ...parsed,
       [this.platform]: { ...platformScript, physicalDevices },
     };
-    await writeFile(this.#scriptPath, JSON.stringify(next, null, 2), "utf8");
+    await writeScriptFile(this.#scriptPath, JSON.stringify(next, null, 2));
   }
 
   reclaimStrategy(
@@ -582,6 +608,7 @@ export class OutOfProcessFakeDriver implements Driver {
   async destroy(device: VirtualDriverDevice): Promise<void> {
     await this.#beforeCall("destroy", [device]);
     this.#devices.delete(device.deviceId);
+    this.#destroyed.add(device.deviceId);
   }
 
   async listManaged(): Promise<DriverReality> {
@@ -594,14 +621,18 @@ export class OutOfProcessFakeDriver implements Driver {
       };
     }
 
+    const devices = [...this.#devices.entries()].map(([deviceId, status]) => ({
+      address: defaultAddress(deviceId),
+      deviceId,
+      driverData: { fakeDeviceId: deviceId },
+      runState: runStateFor(status),
+    }));
+    // why: both real drivers list every running device of theirs as a process too.
     return {
-      devices: [...this.#devices.entries()].map(([deviceId, status]) => ({
-        address: defaultAddress(deviceId),
-        deviceId,
-        driverData: { fakeDeviceId: deviceId },
-        runState: runStateFor(status),
-      })),
-      processes: [],
+      devices,
+      processes: devices
+        .filter((device) => device.runState === "running")
+        .map(({ runState: _runState, ...device }) => device),
     };
   }
 
@@ -654,7 +685,6 @@ export class OutOfProcessFakeDriver implements Driver {
   }
 
   /** Not through `#beforeCall`, so a test's call log holds only what the test caused. */
-  // fallow-ignore-next-line unused-class-member -- called through the Driver interface, and by its tests through a test-* harness.
   async toolVersions(): Promise<readonly DriverToolVersion[]> {
     return (await this.#readScript()).toolVersions ?? [];
   }
@@ -683,8 +713,9 @@ export class OutOfProcessFakeDriver implements Driver {
     return this.#lastKnownEstimateMs?.[estimate.operation] ?? 0;
   }
 
+  // why: what `leaseEnvironment` gives a virtual device, as both real drivers answer; read now, since the daemon asks once, at start, before any call.
   virtualLeaseEnvironment(): Readonly<Record<string, string>> {
-    return {};
+    return this.#readScriptNow()?.leaseEnvironment ?? FAKE_LEASE_ENVIRONMENT[this.platform];
   }
 
   leaseEnvironment(
@@ -843,9 +874,9 @@ function runStateFor(status: "provisioned" | "ready" | "shutdown"): ObservedRunS
     case "ready":
       return "running";
     case "shutdown":
-      return "stopped";
+    // why: a device no boot has started is stopped to both real drivers: a new simulator is `Shutdown`, a new AVD has no emulator.
     case "provisioned":
-      return "transitioning";
+      return "stopped";
   }
 }
 

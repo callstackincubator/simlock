@@ -1,0 +1,11 @@
+{
+  "calls": [
+    {
+      "argv": ["-version"],
+      "code": 0,
+      "stdout": "Xcode 27.2\nBuild version 27B52\n"
+    }
+  ],
+  "tool": "xcodebuild",
+  "version": "27.2-27B52"
+}

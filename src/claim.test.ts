@@ -22,6 +22,10 @@ interface Issue {
   readonly assignees?: readonly string[];
   readonly body?: string;
   readonly parent?: number;
+  readonly title?: string;
+  readonly comments?: readonly (string | { body: string; by: string })[];
+  readonly created_at?: string;
+  readonly user?: { readonly login: string };
 }
 
 // why: the fake answers the REST calls the script makes and records the assignment it asks for.
@@ -35,10 +39,22 @@ if (args.join(" ") === "api user -q .login") out("me");
 const [, , method, path] = args;
 const m = /^repos\/o\/r\/(.*)$/.exec(path ?? "");
 const at = m === null ? "" : m[1];
+if (method === "GET" && at === "actions/variables/AGENTS_PAUSED") {
+  if (world.refused !== undefined) { process.stderr.write(world.refused + "\n"); process.exit(1); }
+  if (world.paused === undefined) { process.stderr.write("gh: Not Found (HTTP 404)\n"); process.exit(1); }
+  out(world.paused);
+}
 const issue = (n) => world.issues[n];
 const shape = (n) => ({ ...issue(n), labels: (issue(n).labels ?? []).map((name) => ({ name })), assignees: (issue(n).assignees ?? []).map((login) => ({ login })) });
 let r;
 if (method === "GET" && (r = /^issues\/(\d+)$/.exec(at))) out(shape(r[1]));
+if (method === "GET" && (r = /^issues\/(\d+)\/comments$/.exec(at))) {
+  out(args.includes("page=1") ? (issue(r[1]).comments ?? []).map((c) => ({ body: c.body ?? c, user: { login: c.by ?? "eve" }, created_at: "2026-11-02T08:00:00Z" })) : []);
+}
+if (method === "GET" && (r = /^collaborators\/(\w+)\/permission$/.exec(at))) {
+  if (r[1] !== "ann") { process.stderr.write("gh: Not Found (HTTP 404)\n"); process.exit(1); }
+  out({ permission: "write" });
+}
 if (method === "GET" && (r = /^issues\/(\d+)\/parent$/.exec(at))) {
   if (issue(r[1]).parent === undefined) { process.stderr.write("HTTP 404"); process.exit(1); }
   out({ number: issue(r[1]).parent });
@@ -47,6 +63,11 @@ if (method === "GET" && (r = /^pulls\?head=o:(\w+\/\d+)&state=open$/.exec(at))) 
 if ((method === "POST" || method === "DELETE") && (r = /^issues\/(\d+)\/assignees$/.exec(at))) {
   fs.appendFileSync(d + "/calls", method + " " + r[1] + " " + args.slice(4).join(" ") + "\n");
   out({ assignees: [...(world.raceWith ?? []), "me"].map((login) => ({ login })) });
+}
+if (method === "DELETE" && (r = /^issues\/(\d+)\/labels\/(\w+)$/.exec(at))) {
+  fs.appendFileSync(d + "/calls", "DELETE " + r[1] + " label " + r[2] + "\n");
+  if (world.keepQueued) process.exit(1);
+  out([]);
 }
 process.stderr.write("fake gh: unexpected: " + args.join(" ") + "\n");
 process.exit(9);
@@ -57,100 +78,66 @@ function claim(
     issues: Record<number, Issue>;
     pulls?: Record<string, { draft: boolean }[]>;
     raceWith?: string[];
+    paused?: string;
+    refused?: string;
+    keepQueued?: boolean;
   },
   ...args: string[]
 ) {
   const dir = mkdtempSync(join(tmpdir(), "claim-"));
   writeFileSync(join(dir, "world.json"), JSON.stringify(world));
   writeFakeCommand(dir, "gh", FAKE_GH);
-  const result = spawnSync(process.execPath, [SCRIPT, ...args], {
+  const command = args.includes("--claim")
+    ? [join(dirname(SCRIPT), "deliver-step.mjs"), ...args, "--state-dir", dir, "--json"]
+    : [SCRIPT, ...args];
+  const result = spawnSync(process.execPath, command, {
     encoding: "utf8",
-    env: { ...process.env, ...fakeCommandEnv(dir), FAKE_GH_DIR: dir, GH_REPO: "o/r" },
+    env: {
+      ...process.env,
+      ...fakeCommandEnv(dir),
+      FAKE_GH_DIR: dir,
+      GH_REPO: "o/r",
+      TMPDIR: dir,
+      TEMP: dir,
+      TMP: dir,
+    },
   });
   const calls = existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8") : "";
   return { status: result.status, out: result.stdout + result.stderr, calls };
 }
 
-const task = (body: string, extra: Issue = {}): Issue => ({
-  state: "open",
-  labels: ["task:ready"],
-  body: `Part of #9.\n\n## Depends on\n\n${body}\n\n*Written by an agent.*`,
-  parent: 9,
-  ...extra,
-});
-
 // why: each case spawns node and a fake gh several times; under a loaded suite run the default
 // five seconds is not enough, and a hang still fails within the half minute.
 describe("claim.mjs", { timeout: 30_000 }, () => {
-  it.each([
-    ["a ready bug", { 5: { state: "open", labels: ["bug:ready"] } }, []],
-    ["a ready refactor", { 5: { state: "open", labels: ["refactor:ready"] } }, []],
-    ["a bug:new issue to triage", { 5: { state: "open", labels: ["bug:new"] } }, ["--triage"]],
-    ["a task with no dependency", { 5: task("none") }, []],
-    [
-      "a task whose dependency closed",
-      { 5: task("- #4"), 4: { state: "closed", labels: ["task:ready"] } },
-      [],
-    ],
-  ])("assigns %s to the user", (_, issues, flags) => {
-    expect(claim({ issues }, "5", ...flags)).toEqual({
-      status: 0,
-      out: "claim: #5 assigned to me\n",
-      calls: "POST 5 -f assignees[]=me\n",
+  it("combines a claim with the first build and emits no assignment on refusal", () => {
+    const ready = { state: "open", labels: ["bug:ready"] };
+    const start = (assignees: string[]) =>
+      claim({ issues: { 5: { ...ready, assignees } }, pulls: {} }, "5", "--claim");
+    const free = start([]);
+    expect(free.calls).toBe("POST 5 -f assignees[]=me\n");
+    expect(JSON.parse(free.out).action).toMatchObject({ type: "spawn", role: "implementer" });
+    const busy = start(["another"]);
+    expect(busy.status).toBe(1);
+    expect(busy.calls).toBe("");
+    expect(busy.out).toContain("assigned to another");
+  });
+
+  it("reserves feature tasks for their own stack before assigning a writer", () => {
+    const issues = { 5: { state: "open", labels: ["task:ready"], parent: 12 } };
+    const start = (...flags: string[]) => claim({ issues }, "5", ...flags);
+    expect(start("--feature", "12").status).toBe(0);
+    expect(start("--feature", "13").calls).toBe("");
+    expect(start().calls).toBe("");
+  });
+
+  it("claims nothing while agents are paused, and names the reason and the way back", () => {
+    const issues = { 5: { state: "open", labels: ["bug:ready"] } };
+
+    expect(claim({ issues, paused: "main is red" }, "5")).toEqual({
+      status: 1,
+      out: "claim: #5 not claimed: agents are paused: main is red. Resume: gh variable delete AGENTS_PAUSED\n",
+      calls: "",
     });
-  });
-
-  it("takes a task whose dependency is a reviewed task of the same feature", () => {
-    const issues = { 5: task("- #4"), 4: { state: "open", labels: ["task:ready"], parent: 9 } };
-
-    expect(claim({ issues, pulls: { "task/4": [{ draft: false }] } }, "5").status).toBe(0);
-    expect(claim({ issues, pulls: { "task/4": [{ draft: true }] } }, "5").out).toContain(
-      "depends on #4, which is open with no reviewed PR",
-    );
-    expect(
-      claim(
-        {
-          issues: { ...issues, 4: { ...issues[4], parent: 8 } },
-          pulls: { "task/4": [{ draft: false }] },
-        },
-        "5",
-      ).out,
-    ).toContain("not a task of the same feature");
-  });
-
-  it.each([
-    ["a closed issue", { state: "closed", labels: ["bug:ready"] }, [], "is closed"],
-    [
-      "an assigned issue",
-      { state: "open", labels: ["bug:ready"], assignees: ["ann"] },
-      [],
-      "is assigned to ann",
-    ],
-    [
-      "a bug:new issue without --triage",
-      { state: "open", labels: ["bug:new"] },
-      [],
-      "carries bug:new",
-    ],
-    [
-      "a ready bug with --triage",
-      { state: "open", labels: ["bug:ready"] },
-      ["--triage"],
-      "triage takes a bug:new",
-    ],
-    ["a draft task", { state: "open", labels: ["task:draft"] }, [], "carries task:draft"],
-    [
-      "a planned feature",
-      { state: "open", labels: ["feature:planned"] },
-      [],
-      "carries feature:planned",
-    ],
-  ])("refuses %s and assigns nobody", (_, issue, flags, reason) => {
-    const result = claim({ issues: { 5: issue } }, "5", ...flags);
-
-    expect(result.status).toBe(1);
-    expect(result.out).toContain(reason);
-    expect(result.calls).toBe("");
   });
 
   it("gives the issue back when someone else claimed it at the same moment", () => {

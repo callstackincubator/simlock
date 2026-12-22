@@ -1,5 +1,7 @@
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
-import type { ProcessHandle, ProcessRunner, ProcessRunOptions } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import type { ProcessHandle, ProcessRunner, ProcessRunOptions } from "../../ports/process/index.js";
 
 import { Catalog } from "./catalog.js";
 import type {
@@ -13,6 +15,7 @@ import {
   ANDROID_SDK_ROOT as sdk,
   fitDevices,
   type FitImage,
+  installedImage,
   processResult,
   type Refusal,
   writeDevicesXml,
@@ -29,7 +32,7 @@ export async function androidFilesystem(
   filesystem: MemoryFilesystem = new MemoryFilesystem(),
 ): Promise<MemoryFilesystem> {
   for (const [api, tag, abi] of options.images ?? [["34", "google_apis", "arm64-v8a"]]) {
-    await filesystem.mkdirp(`${sdk}/system-images/android-${api}/${tag}/${abi}`);
+    await installedImage(filesystem, `${sdk}/system-images/android-${api}/${tag}/${abi}`);
   }
   return filesystem;
 }
@@ -47,6 +50,7 @@ export function createPart(
 ): Catalog {
   return new Catalog({
     avdmanager: options.avdmanager ?? avdmanager,
+    clock: new FakeClock(),
     avdmanagerEnv: () => ({ ANDROID_HOME: sdk }),
     deviceProfileSources: options.deviceProfileSources,
     env: { ANDROID_HOME: sdk, ...options.extraEnv },

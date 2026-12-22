@@ -1,5 +1,5 @@
 import type { EventEnvelope } from "../../../bus/index.js";
-import type { SqliteDatabase } from "../../../ports/index.js";
+import type { SqliteDatabase } from "../../../ports/storage/index.js";
 import type { HistoryProjectionOptions, ProjectionHandle } from "../../index.js";
 import { Ledger } from "./ledger.js";
 import { MinuteRecorder } from "./minutes.js";
@@ -52,6 +52,8 @@ class Projector implements ProjectionHandle {
   readonly #queues = new Map<string, { plain: number; physical: number }>();
   readonly #levels = new Map<string, Map<string, Map<UsageValue, number>>>();
   readonly #connected = new Set<string>();
+  /** why: ADR 0109 §5: the time of each worker's latest `worker.connected`; a relayed step stamped before it steps there, so the disconnected stretch keeps its gap. */
+  readonly #connectedAt = new Map<string, number>();
   #lastSeq: number | undefined;
 
   readonly #routes = new Map<string, Route>([
@@ -83,8 +85,8 @@ class Projector implements ProjectionHandle {
     const at = amount(envelope.timestamp);
     if (at === undefined) return;
     const payload = payloadOf(envelope.payload);
-    if (envelope.event === "worker.disconnected") {
-      if (this.#options.fleet) this.#disconnected(payload, at);
+    if (envelope.event === "worker.disconnected" || envelope.event === "worker.connected") {
+      if (this.#options.fleet) this.#workerLink(envelope.event, payload, at);
       return;
     }
     const origin = this.#originOf(payload);
@@ -126,6 +128,7 @@ class Projector implements ProjectionHandle {
     this.#minutes.forget();
     this.#levels.clear();
     this.#connected.clear();
+    this.#connectedAt.clear();
     this.#queues.clear();
   }
 
@@ -151,6 +154,7 @@ class Projector implements ProjectionHandle {
     this.#minutes.forget();
     this.#levels.clear();
     this.#connected.clear();
+    this.#connectedAt.clear();
     this.#queues.clear();
     this.#loaded = false;
   }
@@ -351,7 +355,14 @@ class Projector implements ProjectionHandle {
     this.#level(origin, "all", value, total, at);
   }
 
-  #level(origin: Origin, platform: string, value: UsageValue, level: number, at: number): void {
+  #level(
+    origin: Origin,
+    platform: string,
+    value: UsageValue,
+    level: number,
+    eventAt: number,
+  ): void {
+    const at = this.#stepTime(origin, eventAt);
     this.#minutes.step(origin.worker, platform, value, level, at);
     if (!this.#options.fleet) return;
     if (!origin.relayed) {
@@ -373,6 +384,11 @@ class Projector implements ProjectionHandle {
     }
     byValue.set(value, level);
     this.#fleetTotal(platform, value, at);
+  }
+
+  #stepTime(origin: Origin, eventAt: number): number {
+    if (!origin.relayed) return eventAt;
+    return Math.max(eventAt, this.#connectedAt.get(origin.worker) ?? eventAt);
   }
 
   #fleetTotal(platform: string, value: UsageValue, at: number): void {
@@ -465,9 +481,14 @@ class Projector implements ProjectionHandle {
     }
   }
 
-  #disconnected(payload: Readonly<Record<string, unknown>>, at: number): void {
+  #workerLink(event: string, payload: Readonly<Record<string, unknown>>, at: number): void {
     const worker = text(payload.workerId);
     if (worker === undefined) return;
+    if (event === "worker.connected") this.#connectedAt.set(worker, at);
+    else this.#disconnected(worker, at);
+  }
+
+  #disconnected(worker: string, at: number): void {
     this.#connected.delete(worker);
     const gone = this.#levels.get(worker);
     this.#levels.delete(worker);

@@ -9,15 +9,24 @@
 //                                    messages since the last release on stdin. There is no semver:
 //                                    `feature` moves 0.X, `patch` moves 0.X.Y, and `auto` is `feature`
 //                                    when a message is a `feat` or a breaking change, else `patch`.
-//                                    No message at all is a failure: there is nothing to release.
-//   bump <version>                   Writes the version into package.json and every packages/*/package.json.
+//                                    No message at all is a failure: there is nothing to release; a
+//                                    `chore(release): record` commit does not count as a message.
+//   bump <version>                   Writes the version into package.json and every packages/*/package.json,
+//                                    and `simlock.oldestWorker` into package.json: the oldest release the
+//                                    record names when it is open, else the version.
+//   record-release <version>         Writes the release's record (src/contract/protocol/last-release.ts):
+//                                    the version, the oldest release with the current protocol range, and
+//                                    the range. The version must be package.json's.
 //   changelog <version> <previous-tag> <notes-file>
 //                                    Inserts the release's section into CHANGELOG.md, above the first
 //                                    released section, from the notes file (GitHub's generated
-//                                    notes); an empty previous tag means the first release.
+//                                    notes), and moves the text of a `## Unreleased` section into it
+//                                    and to the top of the notes file;
+//                                    an empty previous tag means the first release.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/u;
+const RECORD_SUBJECT = "chore(release): record ";
 const BUMPS = ["auto", "feature", "patch"];
 // why: a `!` before the colon marks a break on any type, not only `feat`, so a line of any type
 // with it is a feature too.
@@ -63,6 +72,22 @@ function changelogWithRelease(changelog, { version, previousTag, notes, reposito
   return lines.join("\n");
 }
 
+// why: text written by hand under `## Unreleased` ships with the next release, so it moves into that
+// release's section; left above it, it stayed on top long after it shipped.
+function withoutUnreleased(changelog) {
+  const lines = changelog.split("\n");
+  const start = lines.findIndex((line) => /^## Unreleased\s*$/iu.test(line));
+  if (start === -1) return { rest: changelog, unreleased: "" };
+  const after = lines.findIndex((line, index) => index > start && line.startsWith("## "));
+  const end = after === -1 ? lines.length : after;
+  const unreleased = lines
+    .slice(start + 1, end)
+    .join("\n")
+    .trim();
+  const rest = [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+  return { rest, unreleased };
+}
+
 function readPackage() {
   return JSON.parse(readFileSync("package.json", "utf8"));
 }
@@ -71,7 +96,11 @@ function plan(args) {
   const at = args.indexOf("--bump");
   const bump = at === -1 ? undefined : args[at + 1];
   if (!BUMPS.includes(bump)) throw new Error(`plan needs --bump ${BUMPS.join("|")}`);
-  const messages = readFileSync(0, "utf8");
+  // why: a record commit changes only last-release.ts, so a main with nothing else since the tag has nothing to release.
+  const messages = readFileSync(0, "utf8")
+    .split("\n")
+    .filter((line) => !line.startsWith(RECORD_SUBJECT))
+    .join("\n");
   if (messages.trim() === "") {
     throw new Error("no commit since the last release: nothing to release");
   }
@@ -88,9 +117,14 @@ function manifestPaths() {
 
 function bump([version]) {
   parseVersion(version, "the version to write");
+  const record = openRecord(readFileSync(RECORD_PATH, "utf8"));
   for (const manifest of manifestPaths()) {
     const pkg = JSON.parse(readFileSync(manifest, "utf8"));
     pkg.version = version;
+    // why: only the root package is published, and it names the oldest worker its gateway serves.
+    if (manifest === "package.json") {
+      pkg.simlock = { ...pkg.simlock, oldestWorker: record?.oldest ?? version };
+    }
     writeFileSync(manifest, `${JSON.stringify(pkg, null, 2)}\n`);
   }
 }
@@ -99,22 +133,71 @@ function changelog([version, previousTag = "", notesFile]) {
   parseVersion(version, "the released version");
   if (notesFile === undefined) throw new Error("changelog needs a notes file");
   const repository = readPackage().repository.url.replace(/\.git$/u, "");
-  const updated = changelogWithRelease(readFileSync("CHANGELOG.md", "utf8"), {
+  const { rest, unreleased } = withoutUnreleased(readFileSync("CHANGELOG.md", "utf8"));
+  const generated = readFileSync(notesFile, "utf8");
+  // why: the release job publishes the notes file as the GitHub release's notes, so the moved text goes there too.
+  const notes = unreleased === "" ? generated : `${unreleased}\n\n${generated}`;
+  const updated = changelogWithRelease(rest, {
     version,
     previousTag,
-    notes: readFileSync(notesFile, "utf8"),
+    notes,
     repository,
     date: new Date().toISOString().slice(0, 10),
   });
   writeFileSync("CHANGELOG.md", updated);
+  if (unreleased !== "") writeFileSync(notesFile, notes);
 }
 
-const commands = { plan, bump, changelog };
+const RECORD_PATH = "src/contract/protocol/last-release.ts";
+const PROTOCOL_PATH = "src/contract/protocol/protocol.ts";
+
+function protocolRange() {
+  const match = /PROTOCOL_VERSION_RANGE: ProtocolRange = \{ min: (\d+), max: (\d+) \}/u.exec(
+    readFileSync(PROTOCOL_PATH, "utf8"),
+  );
+  if (match === null) throw new Error(`${PROTOCOL_PATH} holds no PROTOCOL_VERSION_RANGE`);
+  return { min: Number(match[1]), max: Number(match[2]) };
+}
+
+const RECORD_MARKER = "export const LAST_RELEASE: LastRelease =";
+
+// why: an open record names its oldest release and range; a closed one holds neither.
+function openRecord(text) {
+  const match = /oldest: "([^"]+)",\s*protocol: \{ min: (\d+), max: (\d+) \}/u.exec(
+    text.slice(text.indexOf(RECORD_MARKER)),
+  );
+  return match === null
+    ? undefined
+    : { oldest: match[1], min: Number(match[2]), max: Number(match[3]) };
+}
+
+// why: the tag job installs no dependencies, so the file's text is written here in the form oxfmt gives it.
+function recordRelease([version]) {
+  const released = readPackage().version;
+  if (version !== released) {
+    throw new Error(`record-release: ${version} is not package.json's version ${released}`);
+  }
+  const { min, max } = protocolRange();
+  const marker = RECORD_MARKER;
+  const text = readFileSync(RECORD_PATH, "utf8");
+  const at = text.indexOf(marker);
+  if (at === -1) throw new Error(`record-release: ${RECORD_PATH} holds no LAST_RELEASE`);
+  const head = text.slice(0, at);
+  const previous = openRecord(text);
+  const oldest =
+    previous !== undefined && previous.min === min && previous.max === max
+      ? previous.oldest
+      : version;
+  const record = `{\n  version: "${version}",\n  oldest: "${oldest}",\n  protocol: { min: ${min}, max: ${max} },\n}`;
+  writeFileSync(RECORD_PATH, `${head}${marker} ${record};\n`);
+}
+
+const commands = { plan, bump, changelog, "record-release": recordRelease };
 const [command, ...rest] = process.argv.slice(2);
 const run = commands[command];
 if (run === undefined) {
   console.error(
-    "usage: release.mjs plan --bump <bump> | bump <version> | changelog <version> <previous-tag> <notes-file>",
+    "usage: release.mjs plan --bump <bump> | bump <version> | record-release <version> | changelog <version> <previous-tag> <notes-file>",
   );
   process.exit(2);
 }

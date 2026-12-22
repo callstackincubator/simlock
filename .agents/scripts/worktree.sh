@@ -17,7 +17,9 @@
 # name with a slash is a branch itself (task/118, bug/79): its directory is task-118, and an
 # existing origin/<branch> is checked out instead of base, so delivery resumes where it stopped.
 # A branch a worktree already holds gets that worktree back, fast-forwarded to origin/<branch>:
-# every stage of a task (build, audit, fix) works in it, one after another.
+# every stage of a task (build, audit, fix) works in it, one after another. That worktree may be
+# one another tool made (a T3 Code thread started on the task's branch), so it is installed into
+# when it has no node_modules. Divergence stops before preparation and preserves both tips.
 #
 # node_modules of the main checkout is cloned with APFS clonefile(2): no data copied, blocks
 # shared copy-on-write. pnpm then relinks offline, which takes about a second. Without
@@ -115,8 +117,9 @@ if [ -n "$holder" ] && [ "$holder" != "$main_root" ]; then
   git -C "$main_root" fetch -q origin
   if git -C "$main_root" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
     git -C "$holder" merge -q --ff-only "origin/$branch" >&2 \
-      || echo "$holder: $branch was not fast-forwarded to origin/$branch" >&2
+      || { echo "$holder: reconcile $branch with origin/$branch before writing" >&2; exit 1; }
   fi
+  [ -e "$holder/node_modules" ] || prepare "$holder"
   echo "$holder"
   exit 0
 fi
@@ -132,7 +135,8 @@ if git -C "$main_root" show-ref --verify --quiet "refs/heads/$branch"; then
 elif git -C "$main_root" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
   git -C "$main_root" worktree add -q --track -b "$branch" "$dir" "origin/$branch" >&2
 else
-  git -C "$main_root" worktree add -q -b "$branch" "$dir" "$base" >&2
+  # why: a branch that tracks its base is pushed onto the base when `push.default` is `upstream`.
+  git -C "$main_root" worktree add -q --no-track -b "$branch" "$dir" "$base" >&2
 fi
 prepare "$dir"
 

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:net";
-import { type AlertDestination } from "../core/index.js";
-import { FetchWebhookPoster, type WebhookPoster } from "../ports/index.js";
+import { type AlertDestination } from "../core/config/index.js";
+import { FetchWebhookPoster, type WebhookPoster } from "../ports/http/index.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 import { harness, session } from "./test-dispatcher.js";
 
@@ -343,6 +343,18 @@ describe("GatewayDispatcher", () => {
         { id: "00008110-001A2B3C4D5E", platform: "ios" },
         "admin",
         "device.add enrols a device plugged into one machine; run it on the worker the device is plugged into",
+      ],
+      [
+        "device.tag",
+        { id: "00008110-001A2B3C4D5E", tags: ["public-net"] },
+        "admin",
+        "device.tag sets the tags of a device plugged into one machine; run it on the worker the device is plugged into",
+      ],
+      [
+        "device.attached",
+        {},
+        "admin",
+        "device.attached lists the phones plugged into one machine; run it on the worker they are plugged into",
       ],
       [
         "device.remove",

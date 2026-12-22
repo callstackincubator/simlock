@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { SimlockAdminClient, StatusGetOutput } from "../simlock-client/client.js";
 import { runCli } from "./index.js";
 import {
@@ -362,6 +362,44 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
       expect(output.stderr).not.toContain("undefined");
       expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
     });
+
+    it("simlock doctor prints one stderr line per tag that names a backend this worker does not run, and exits 0", async () => {
+      const output = outputCapture();
+      const findings = [
+        {
+          key: "android.virtualTags",
+          kind: "tag-names-absent-backend" as const,
+          message:
+            'Tag "redroid" in android.virtualTags names the redroid backend, which this worker does not run',
+          remedy: "list redroid in android.virtualDevices, or remove the tag",
+          tag: "redroid",
+        },
+        {
+          key: "tags",
+          kind: "tag-names-absent-backend" as const,
+          message: "Tag \u001b[31mavd",
+          remedy: "remove the tag\u009b",
+          tag: "avd",
+        },
+      ];
+
+      await expect(
+        runCli(
+          ["doctor"],
+          output.environmentWith({
+            connectAdmin: async () =>
+              fakeClient({ runDoctor: () => Promise.resolve({ findings, sources: [] }) }),
+          }),
+        ),
+      ).resolves.toBe(0);
+
+      expect(
+        output.stderr.split("\n").filter((line) => line.includes("tag-names-absent-backend")),
+      ).toEqual([
+        'tag-names-absent-backend  android.virtualTags: Tag "redroid" in android.virtualTags names the redroid backend, which this worker does not run; list redroid in android.virtualDevices, or remove the tag',
+        "tag-names-absent-backend  tags: Tag \\u001b[31mavd; remove the tag\\u009b",
+      ]);
+    });
   });
 });
 
@@ -451,6 +489,7 @@ describe("CLI text output escapes control characters in remote text", () => {
           osVersion: text,
           platform: "android",
           reenrolled: false,
+          tags: [],
         }),
       });
 

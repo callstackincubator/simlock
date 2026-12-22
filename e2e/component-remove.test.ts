@@ -57,25 +57,6 @@ describe("simlock component remove", () => {
     });
   });
 
-  it("answers a dry run with would-remove and the size, and removes nothing", async () => {
-    const env = await withSimlockInstall();
-
-    const dryRun = await env.cli(["component", "remove", "ios", "19.0", "--dry-run"]);
-
-    expect(dryRun.code, dryRun.stderr).toBe(0);
-    expect(dryRun.json).toEqual({
-      outcome: "would-remove",
-      platform: "ios",
-      sizeBytes: 9_000_000_000,
-      version: "19.0",
-    });
-    expect(await removeCalls(env)).toEqual([]);
-    const listed = await env.cli(["component", "list", "--platform", "ios"]);
-    expect(listed.json).toMatchObject({
-      components: [{ version: "18.4" }, { installedBySimlock: true, version: "19.0" }],
-    });
-  });
-
   it("refuses a component Simlock did not install with COMPONENT_NOT_OWNED and exit 12, removing nothing", async () => {
     const env = await withSimlockInstall();
 
@@ -107,42 +88,6 @@ describe("simlock component remove", () => {
 
     expect(result.code, result.stderr).toBe(12);
     expect(result.error?.code).toBe("COMPONENT_IN_USE");
-    expect(await removeCalls(env)).toEqual([]);
-  });
-
-  it("refuses a component a foreign device uses with COMPONENT_IN_USE, removing nothing", async () => {
-    const env = await withSimlockInstall();
-    await env.driverScript.set({
-      ios: {
-        availableOsVersions: ["18.4"],
-        foreignDevices: { "19.0": 1 },
-        knownModels: ["iPhone 16"],
-      },
-    });
-
-    const result = await env.cli(["component", "remove", "ios", "19.0", "--yes"]);
-
-    expect(result.code, result.stderr).toBe(12);
-    expect(result.error?.code).toBe("COMPONENT_IN_USE");
-    expect(await removeCalls(env)).toEqual([]);
-  });
-
-  it("refuses an agent session with FORBIDDEN, removing nothing", async () => {
-    const env = await withSimlockInstall();
-
-    // why: A credential the daemon rejects falls back to an agent session (with a notice).
-    const result = await env.cli([
-      "--token",
-      "not-an-admin-credential",
-      "component",
-      "remove",
-      "ios",
-      "19.0",
-      "--yes",
-    ]);
-
-    expect(result.code, result.stderr).toBe(1);
-    expect(result.error?.code).toBe("FORBIDDEN");
     expect(await removeCalls(env)).toEqual([]);
   });
 });

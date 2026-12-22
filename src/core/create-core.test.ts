@@ -1,29 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { buildCapacityFigures } from "./capacity/index.js";
+import { type Core, createCore, StartupRead } from "./index.js";
+import { type Config, type ConfigOverrides, loadConfig } from "./config/index.js";
 import {
-  FakeClock,
-  FakeSystemStats,
-  JsonLinesLogger,
-  type Logger,
-  MemoryFilesystem,
-  MemoryLogSink,
-} from "../ports/index.js";
-import {
-  buildCapacityFigures,
-  type Config,
-  type ConfigOverrides,
-  type Core,
-  createCore,
   type DriverRejection,
   DriverCrashError,
-  loadConfig,
   type PrerequisiteCheck,
-} from "./index.js";
-import { type FakePhysicalDevice } from "./fake-driver.js";
+} from "../driver-api/index.js";
+import { type FakePhysicalDevice, FakeDriver } from "../driver-api/testing.js";
 import { ReclaimCoordinator } from "./reclaim-coordinator.js";
-import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
 import { WarmPool } from "./warm-pool/index.js";
+import { businessEvent } from "../test-support/events.js";
 
 async function build(
   options: {
@@ -38,6 +32,7 @@ async function build(
     readonly withAndroid?: boolean;
     /** why: a host with no iOS driver at all, as a Windows or Linux worker (#1689). */
     readonly androidOnly?: boolean;
+    readonly backendBytesPerDevice?: Readonly<Record<string, number>>;
   } = {},
 ) {
   const clock = new FakeClock(1_000);
@@ -87,16 +82,21 @@ async function build(
     registry,
     state: testStateOf(registry),
     systemStats,
+    ...(options.backendBytesPerDevice === undefined
+      ? {}
+      : { backendBytesPerDevice: options.backendBytesPerDevice }),
     ...testComponentWiring({ clock, drivers, eventBus, registry }),
   });
-  return { androidDriver, clock, core, driver, registry };
+  return { androidDriver, clock, core, driver, eventBus, registry };
 }
 
 function withWarmTargets(
   config: Config,
   targets: Config["warmPool"]["targets"] | undefined,
 ): Config {
-  return targets === undefined ? config : { ...config, warmPool: { ...config.warmPool, targets } };
+  return targets === undefined
+    ? config
+    : { ...config, warmPool: { ...config.warmPool, enabled: true, targets } };
 }
 
 /** A lease the registry has just begun releasing: the device is `reclaiming`, the reclaim not yet run. */
@@ -112,10 +112,11 @@ async function releasedLease(
     provisionDuration: 0,
     spec,
   });
-  await registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   const lease = await registry.createLease({
     deviceId: device.id,
     ownerId: "agent",
@@ -204,7 +205,11 @@ describe("createCore", () => {
 
     const result = await core.nuke.nuke(false);
 
-    expect(result).toEqual({ releasedLeaseIds: ["lse_1"], removedBaselines: [] });
+    expect(result).toEqual({
+      releasedLeaseIds: ["lse_1"],
+      removedBaselines: [],
+      deletedSeeds: [],
+    });
     expect(order).toEqual([
       "acquisition.begin",
       "leases.begin",
@@ -336,10 +341,11 @@ describe("createCore", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLease({
       deviceId: device.id,
       ownerId: "agent",
@@ -386,10 +392,11 @@ describe("createCore", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       ownerId: "agent",
@@ -448,6 +455,72 @@ describe("createCore", () => {
     expect(harness.core.claimReader.isClaimed(released.device.id)).toBe(false);
   });
 
+  describe("startup's deletion of an unsandboxed device", () => {
+    async function unsandboxedReady() {
+      const sink = new MemoryLogSink();
+      const harness = await build({ sink });
+      const spec = { physical: false, model: "Phone", osVersion: "1", platform: "ios" } as const;
+      const provisioned = await harness.driver.provision(spec);
+      const device = await harness.registry.registerDevice({
+        driverData: provisioned.driverData,
+        driverDeviceId: provisioned.deviceId,
+        provisionDuration: 0,
+        spec,
+      });
+      await harness.registry.transitionDevice(device.id, "ready", {
+        event: "device.ready",
+        payload: { bootDuration: 0, deviceId: device.id },
+      });
+      harness.core.connect(ports());
+      const read = new StartupRead(
+        new Map([
+          [
+            "ios",
+            {
+              devices: [
+                {
+                  address: provisioned.address,
+                  deviceId: provisioned.deviceId,
+                  driverData: provisioned.driverData,
+                  runState: "running",
+                  sandboxed: false,
+                },
+              ],
+              processes: [],
+            },
+          ],
+        ]),
+      );
+      return { ...harness, device, read, sink };
+    }
+
+    it("shuts a ready device down and destroys it, both for the initiator unsandboxed", async () => {
+      const harness = await unsandboxedReady();
+      await harness.core.converge(harness.read);
+
+      expect(harness.driver.calls.map((call) => call.operation)).toEqual(
+        expect.arrayContaining(["shutdown", "destroy"]),
+      );
+      expect(harness.registry.snapshot.devices[0]?.state).toBe("deleted");
+      expect(
+        harness.eventBus
+          .replay()
+          .filter((event) => event.event === "device.shutdown" || event.event === "device.deleted")
+          .map((event) => (event.payload as { initiator?: string }).initiator),
+      ).toEqual(["unsandboxed", "unsandboxed"]);
+    });
+
+    it("logs a failed shutdown and lets the start go on, the device still ready", async () => {
+      const harness = await unsandboxedReady();
+      harness.driver.failOn("shutdown", 1, new Error("simctl shutdown failed"));
+
+      await expect(harness.core.converge(harness.read)).resolves.toBeUndefined();
+
+      expect(harness.registry.snapshot.devices[0]?.state).toBe("ready");
+      expect(JSON.stringify(harness.sink.records)).toContain("simctl shutdown failed");
+    });
+  });
+
   it("settle awaits the deferred wipes before the warm pool, because a wipe's commit can start a pass", async () => {
     const harness = await build();
     harness.core.connect(ports());
@@ -498,6 +571,59 @@ describe("createCore", () => {
     });
   });
 
+  it("resumeBackend runs startup's four steps for that backend's devices only: a lease ended in the outage is reclaimed, a quarantined device retried, another backend's untouched, and a second call does nothing more", async () => {
+    const harness = await build({ androidOnly: true });
+    const spec = (backend: string) =>
+      ({ physical: false, model: "Phone", osVersion: "1", platform: "android", backend }) as const;
+    const releasedOn = async (backend: string) => {
+      const provisioned = await harness.androidDriver.provision(spec(backend));
+      const device = await harness.registry.registerDevice({
+        driverData: provisioned.driverData,
+        driverDeviceId: provisioned.deviceId,
+        provisionDuration: 0,
+        spec: spec(backend),
+      });
+      await harness.registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
+      const lease = await harness.registry.createLease({
+        deviceId: device.id,
+        ownerId: "agent",
+        requesterId: "agent",
+        ttlDeadline: 61_000,
+        ttlMs: 60_000,
+      });
+      await harness.registry.beginRelease(lease.id);
+      return device.id;
+    };
+    const ended = await releasedOn("redroid");
+    const quarantined = await releasedOn("redroid");
+    await harness.registry.enterQuarantine(quarantined, 0, { kind: "purge-failed" });
+    const other = await releasedOn("avd");
+    harness.core.connect(ports());
+    const stateOf = (id: string) =>
+      harness.registry.snapshot.devices.find((device) => device.id === id)?.state;
+    const settle = async () => {
+      harness.clock.advance(1);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    await harness.core.resumeBackend("android", "redroid");
+    await settle();
+
+    expect([ended, quarantined, other].map(stateOf)).toEqual(["deleted", "deleted", "reclaiming"]);
+    const operations = () =>
+      harness.androidDriver.calls
+        .map((call) => call.operation)
+        .filter((operation) => operation !== "listManaged");
+    const before = operations();
+    await harness.core.resumeBackend("android", "redroid");
+    await settle();
+    expect(operations()).toEqual(before);
+  });
+
   it("logs a spent device it cannot delete at startup and keeps going, leaving the device shut down", async () => {
     const sink = new MemoryLogSink();
     const logger = new JsonLinesLogger({ clock: new FakeClock(0), level: "debug", sink });
@@ -516,7 +642,7 @@ describe("createCore", () => {
     expect(harness.registry.snapshot.devices).toMatchObject([{ id: device.id, state: "shutdown" }]);
   });
 
-  it("logs an orphan device the doctor cannot purge through the logger createCore was given", async () => {
+  it("logs an orphan device the doctor cannot purge, under driverDeviceId, through the logger createCore was given", async () => {
     const sink = new MemoryLogSink();
     const logger = new JsonLinesLogger({ clock: new FakeClock(0), level: "debug", sink });
     const { core, driver } = await build({ logger });
@@ -538,7 +664,15 @@ describe("createCore", () => {
 
     expect(
       sink.records.filter((record) => record.message === "Could not purge orphan device"),
-    ).toMatchObject([{ level: "error", fields: { platform: "ios", reason: "cannot purge" } }]);
+    ).toMatchObject([
+      {
+        level: "error",
+        fields: { driverDeviceId: "orphan-1", platform: "ios", reason: "cannot purge" },
+      },
+    ]);
+    expect(
+      sink.records.find((record) => record.message === "Could not purge orphan device")?.fields,
+    ).not.toHaveProperty("deviceId");
   });
 
   it("keeps going when a spent device cannot be deleted at startup and no logger was given", async () => {
@@ -562,7 +696,10 @@ describe("createCore", () => {
     async function overBudgetWithARefusedPlatformsDeviceFirst() {
       const sink = new MemoryLogSink();
       const rig = await build({
-        overrides: { capacity: { config: { maxRunning: 1 }, strategy: "fixed" } },
+        overrides: {
+          capacity: { config: { maxRunning: 1 }, strategy: "fixed" },
+          warmPool: { enabled: true },
+        },
         sink,
       });
       rig.core.connect(ports());
@@ -573,10 +710,11 @@ describe("createCore", () => {
         provisionDuration: 0,
         spec: { model: "Pixel 8", osVersion: "35", physical: false, platform: "android" },
       });
-      await rig.registry.transitionDevice(ghost.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: ghost.id },
-      });
+      await rig.registry.transitionDevice(
+        ghost.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: ghost.id }),
+      );
       rig.clock.advance(1_000);
 
       const bootable = await rig.driver.provision({
@@ -591,10 +729,11 @@ describe("createCore", () => {
         provisionDuration: 0,
         spec: { model: "Phone", osVersion: "1", physical: false, platform: "ios" },
       });
-      await rig.registry.transitionDevice(idle.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: idle.id },
-      });
+      await rig.registry.transitionDevice(
+        idle.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: idle.id }),
+      );
 
       const shutdownCalls = () =>
         rig.driver.calls
@@ -652,5 +791,26 @@ describe("createCore on a host with no iOS driver (#1689)", () => {
       global: { maxRunning: 2, overLimit: false },
       reserveRunning: { android: 1, ios: 0 },
     });
+  });
+});
+
+describe("createCore with a backend's own RAM figure", () => {
+  it("counts a device of that backend at the figure in the RAM budget", async () => {
+    const GIBIBYTE = 1024 ** 3;
+    const { core, registry } = await build({
+      androidOnly: true,
+      backendBytesPerDevice: { redroid: 3 * GIBIBYTE },
+    });
+    const register = (backend: string) =>
+      registry.registerDevice({
+        driverData: { fakeDeviceId: `fk-${backend}` },
+        driverDeviceId: `drv-${backend}`,
+        provisionDuration: 0,
+        spec: { backend, model: "Pixel 8", osVersion: "34", physical: false, platform: "android" },
+      });
+
+    await register("redroid");
+
+    expect(core.capacityReader.ramBudget?.usedBytes).toBe(3 * GIBIBYTE);
   });
 });

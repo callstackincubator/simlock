@@ -1,33 +1,29 @@
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   FakeNpmCli,
   FakeUpdaterLauncher,
   type NpmCli,
   type NpmOutcome,
-  IpcError,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  MemoryLogSink,
-  NoopLogger,
+  NodeNpmCli,
   resolveDaemonSocketPath,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
+import { JsonLinesLogger, MemoryLogSink, NoopLogger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import type { ProcessResult, ProcessRunner, ProcessRunOptions } from "../ports/process/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
-import {
-  STANDALONE_OFF,
-  runningDaemons,
-  start,
-  stopDaemons,
-  temporaryDirectories,
-} from "./test-main.js";
+import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
@@ -51,7 +47,7 @@ describe("startDaemon version check", () => {
         dataDirectory: directory,
         drivers: [],
         filesystem: new MemoryFilesystem(),
-        hostLoadProbe: null,
+        ...hostFakes(),
         logger: new JsonLinesLogger({ clock, level: "debug", sink }),
         npm,
         version: "0.3.0",
@@ -100,7 +96,7 @@ describe("startDaemon version check", () => {
           drivers: [],
           filesystem:
             refused === "admin.token" ? new SecretRefusingFilesystem() : new MemoryFilesystem(),
-          hostLoadProbe: null,
+          ...hostFakes(),
           ipc: refused === "listen" ? new ListenRefusingTransport() : new MemoryIpcTransport(),
           logger: new NoopLogger(),
           npm,
@@ -160,7 +156,7 @@ describe("startDaemon version check", () => {
         deviceDataTables: fakeDeviceDataTables,
         drivers: [driver],
         filesystem: new MemoryFilesystem(),
-        hostLoadProbe: null,
+        ...hostFakes(),
         ipc: new ListenFailingTransport(code),
         logger: new NoopLogger(),
         npm: new FakeNpmCli({ view: [{ ok: true, output: "0.3.0\n" }] }),
@@ -228,7 +224,7 @@ describe("startDaemon version check", () => {
         deviceDataTables: fakeDeviceDataTables,
         drivers: role === "gateway" ? [] : [driver],
         filesystem: new SecretWithheldFilesystem(),
-        hostLoadProbe: null,
+        ...hostFakes(),
         ipc,
         logger: new JsonLinesLogger({ clock, level: "debug", sink }),
         npm: new FakeNpmCli({ view: [{ ok: true, output: "0.3.0\n" }] }),
@@ -357,6 +353,45 @@ describe("startDaemon version check", () => {
     await expect.poll(() => latestOf(gateway.daemon)).toBe("0.6.0");
   });
 
+  // why: the npm child runs in the data directory, so one that outlives its daemon keeps that folder busy on Windows (#1852).
+  it("stopping a worker or a gateway ends the npm view its version check is still waiting on", async () => {
+    for (const role of ["worker", "gateway"] as const) {
+      const views: { args: readonly string[]; ended: boolean }[] = [];
+      const runner = {
+        run: (_command: string, args: readonly string[], options: ProcessRunOptions) =>
+          new Promise<ProcessResult>((resolve) => {
+            const view = { args, ended: false };
+            views.push(view);
+            options.signal?.addEventListener("abort", () => {
+              view.ended = true;
+              resolve({ code: null, endedBy: "aborted", stderr: "", stdout: "" });
+            });
+          }),
+        spawn: () => {
+          throw new Error("unused");
+        },
+        spawnStreaming: () => {
+          throw new Error("unused");
+        },
+      } satisfies ProcessRunner;
+      const filesystem = new MemoryFilesystem();
+      const script = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+      await filesystem.mkdirp(dirname(script));
+      await filesystem.writeFileAtomic(script, "");
+      const npm = new NodeNpmCli({ dataDirectory: tmpdir(), filesystem, runner });
+
+      const { daemon } = await startChecked(npm, { role });
+      await expect
+        .poll(() => views.map((view) => view.args.slice(1)))
+        .toEqual([["view", "simlock@latest", "version"]]);
+      expect(views[0]?.ended).toBe(false);
+
+      await daemon.stop("test");
+
+      expect({ role, ended: views[0]?.ended }).toEqual({ role, ended: true });
+    }
+  });
+
   it("the test start helpers start gateways while port 4700 is taken and workers with update overrides while port 4701 is taken", async () => {
     for (const port of [4700, 4701]) {
       // why: the default port may already belong to a daemon on the host; either listener supplies the occupied-port fixture.
@@ -413,7 +448,7 @@ describe("startDaemon gateway update", () => {
         dataDirectory: directory,
         drivers: [],
         filesystem,
-        hostLoadProbe: null,
+        ...hostFakes(),
         logger: new NoopLogger(),
         npm: new FakeNpmCli({
           globalRoot: [{ ok: true, output: "/opt" }],
@@ -476,5 +511,193 @@ describe("startDaemon gateway update", () => {
       daemon.dispatch("events.replay", {}, operator) as Promise<readonly { event: string }[]>,
     ).resolves.toContainEqual(expect.objectContaining({ event: "daemon.update-failed" }));
     await expect(filesystem.exists(join(directory, "update-result.json"))).resolves.toBe(false);
+  });
+});
+
+describe("startDaemon restart", () => {
+  const operator = {
+    manageEventSubscription: () => undefined,
+    via: "socket",
+    principal: "test-operator",
+    role: "admin",
+  } as const;
+
+  async function startRestartable(
+    role: "worker" | "gateway",
+    launcher: FakeUpdaterLauncher,
+    filesystem = new MemoryFilesystem(),
+    dataDirectory?: string,
+  ) {
+    await filesystem.mkdirp("/opt/simlock");
+    const { daemon } = await start({
+      role,
+      filesystem,
+      ...(dataDirectory === undefined ? {} : { dataDirectory }),
+      npm: new FakeNpmCli({
+        globalRoot: [{ ok: true, output: "/opt" }],
+        view: [{ ok: true, output: "2.0.0" }],
+      }),
+      updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+    });
+    return daemon;
+  }
+
+  it("an admin restarts the daemon of either role, and the daemon launches the updater once in restart mode", async () => {
+    const outcomes = [];
+    for (const role of ["worker", "gateway"] as const) {
+      const launcher = new FakeUpdaterLauncher();
+      const daemon = await startRestartable(role, launcher);
+
+      const first = await daemon.dispatch("daemon.restart", {}, operator);
+      const second = await daemon.dispatch("daemon.restart", {}, operator);
+
+      outcomes.push({ role, first, second, launches: launcher.launches.length });
+      expect(launcher.launches[0]).toMatchObject({ restart: true, role, pid: process.pid });
+    }
+    expect(outcomes).toEqual([
+      {
+        role: "worker",
+        first: { restarting: true },
+        second: { restarting: true },
+        launches: 1,
+      },
+      {
+        role: "gateway",
+        first: { restarting: true },
+        second: { restarting: true },
+        launches: 1,
+      },
+    ]);
+  });
+
+  it("a restart whose updater exits before the stop, or whose launch throws, leaves the daemon able to restart again, with no update failure and no update field", async () => {
+    class ThrowingOnceLauncher extends FakeUpdaterLauncher {
+      override async launch(
+        ...arguments_: Parameters<FakeUpdaterLauncher["launch"]>
+      ): ReturnType<FakeUpdaterLauncher["launch"]> {
+        if (this.launches.length === 0) {
+          this.launches.push(arguments_[0]);
+          throw new Error("spawn EAGAIN");
+        }
+        return super.launch(...arguments_);
+      }
+    }
+    const outcomes = [];
+    for (const [name, launcher] of [
+      ["the updater exits 1", new FakeUpdaterLauncher({ exit: 1 })],
+      ["the launch throws", new ThrowingOnceLauncher()],
+    ] as const) {
+      const daemon = await startRestartable("worker", launcher);
+
+      const first = await daemon.dispatch("daemon.restart", {}, operator).then(
+        (answer) => answer,
+        (error: unknown) => (error as { code: string }).code,
+      );
+      await expect.poll(() => launcher.launches.length).toBeGreaterThan(0);
+      await daemon.dispatch("daemon.restart", {}, operator);
+      const status = (await daemon.dispatch("status.get", {}, operator)) as {
+        daemon: Record<string, unknown>;
+      };
+      const events = (await daemon.dispatch("events.replay", {}, operator)) as readonly {
+        event: string;
+      }[];
+
+      outcomes.push({
+        name,
+        first,
+        launches: launcher.launches.length,
+        update: status.daemon.update,
+        failures: events.filter((event) => event.event === "daemon.update-failed").length,
+      });
+    }
+
+    expect(outcomes).toEqual([
+      {
+        name: "the updater exits 1",
+        first: { restarting: true },
+        launches: 2,
+        update: null,
+        failures: 0,
+      },
+      { name: "the launch throws", first: "INTERNAL", launches: 2, update: null, failures: 0 },
+    ]);
+  });
+
+  it("a restart is refused while an update runs, an update is refused while a restart runs, a query is answered as before, and an agent is refused", async () => {
+    const agent = { ...operator, principal: "agent", role: "agent" } as const;
+    const answer = (call: Promise<unknown>) =>
+      call.then(
+        (value) => value,
+        (error: unknown) => (error as { code: string }).code,
+      );
+    const request = {
+      leaseId: "held",
+      model: "iPhone 16",
+      osVersion: "26.5",
+      platform: "ios",
+      requesterId: "agent-1",
+    } as const;
+
+    const waiting = await startRestartable("worker", new FakeUpdaterLauncher());
+    await waiting.dispatch("lease.request", request, agent);
+    await waiting.dispatch("daemon.update", {}, operator);
+    const restartWhileWaiting = await answer(waiting.dispatch("daemon.restart", {}, operator));
+
+    const installing = await startRestartable("worker", new FakeUpdaterLauncher());
+    await installing.dispatch("daemon.update", {}, operator);
+    const restartWhileInstalling = await answer(
+      installing.dispatch("daemon.restart", {}, operator),
+    );
+
+    const restarting = await startRestartable("gateway", new FakeUpdaterLauncher());
+    await restarting.dispatch("daemon.restart", {}, operator);
+    const updateWhileRestarting = await answer(restarting.dispatch("daemon.update", {}, operator));
+    const query = await restarting.dispatch("daemon.update", { query: true }, operator);
+    const restartAsAgent = await answer(restarting.dispatch("daemon.restart", {}, agent));
+
+    expect({
+      restartWhileWaiting,
+      restartWhileInstalling,
+      updateWhileRestarting,
+      query: { started: query.started, update: query.update },
+      restartAsAgent,
+    }).toEqual({
+      restartWhileWaiting: "DAEMON_UPDATING",
+      restartWhileInstalling: "DAEMON_UPDATING",
+      updateWhileRestarting: "DAEMON_STOPPING",
+      query: { started: false, update: null },
+      restartAsAgent: "FORBIDDEN",
+    });
+  });
+
+  it("a restart is refused, with nothing launched, while config.json does not load", async () => {
+    const outcomes = [];
+    for (const role of ["worker", "gateway"] as const) {
+      const launcher = new FakeUpdaterLauncher();
+      const filesystem = new MemoryFilesystem();
+      const directory = await mkdtemp(join(tmpdir(), "simlock-main-restart-config-"));
+      temporaryDirectories.push(directory);
+      const daemon = await startRestartable(role, launcher, filesystem, directory);
+      await filesystem.writeFileAtomic(join(directory, "config.json"), "{ not json");
+
+      const refused = await daemon.dispatch("daemon.restart", {}, operator).then(
+        () => undefined,
+        (error: unknown) => error as { code: string; message: string },
+      );
+
+      outcomes.push({
+        role,
+        code: refused?.code,
+        message: refused?.message,
+        launches: launcher.launches.length,
+      });
+    }
+    const refusal = expect.stringMatching(
+      /^config\.json does not load: .+\. The daemon was not restarted\.$/s,
+    );
+    expect(outcomes).toEqual([
+      { role: "worker", code: "BAD_REQUEST", message: refusal, launches: 0 },
+      { role: "gateway", code: "BAD_REQUEST", message: refusal, launches: 0 },
+    ]);
   });
 });

@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 
 import { type AndroidSdkPaths, locateSdk } from "../../src/drivers/android/testing.js";
-import { type Filesystem, NodeFilesystem, NodeProcessRunner } from "../../src/ports/index.js";
+import { type Filesystem, NodeFilesystem } from "../../src/ports/filesystem/index.js";
+import { NodeProcessRunner } from "../../src/ports/process/index.js";
 
 const runner = new NodeProcessRunner();
 // why: the runner needs a deadline on every run; the tools these tests call answer in seconds.
@@ -46,12 +47,14 @@ export async function runSdkTool(
   args: readonly string[],
   options: { readonly timeout?: number } = {},
 ): Promise<{ readonly stdout: string; readonly stderr: string }> {
-  const result = await runner.run(tool, args, {
-    timeoutMs: options.timeout ?? SDK_TOOL_TIMEOUT_MS,
-  });
+  const timeoutMs = options.timeout ?? SDK_TOOL_TIMEOUT_MS;
+  const result = await runner.run(tool, args, { timeoutMs });
   if (result.code === 0) return result;
-  throw Object.assign(
-    new Error(`${tool} ${args.join(" ")} exited ${String(result.code)}: ${result.stderr}`),
-    { killed: result.code === null },
-  );
+  const ending =
+    result.endedBy === "timeout"
+      ? `timed out after ${timeoutMs}ms; stdout: ${result.stdout.trim() || "(empty)"}; stderr: ${result.stderr.trim() || "(empty)"}`
+      : `exited ${String(result.code)}: ${result.stderr}`;
+  throw Object.assign(new Error(`${tool} ${args.join(" ")} ${ending}`), {
+    killed: result.code === null,
+  });
 }

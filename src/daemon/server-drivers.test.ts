@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
-import { type DriverRejection, RuntimeMissingError } from "../core/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { type DriverRejection, RuntimeMissingError } from "../driver-api/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
   createClient,
   createHarness,
@@ -48,6 +48,56 @@ describe("DaemonServer driver rejections", () => {
         event: "driver.adb-server-rejected",
         module: "daemon",
         payload: { port: 5038, reason: "occupied" },
+      }),
+    ]);
+    const started = events.find((event) => event.event === "daemon.started");
+    for (const event of rejected) expect(started?.seq).toBeLessThan(event.seq);
+  });
+
+  it("publishes driver.backend-rejected once for each backend that did not start, after the daemon is up", async () => {
+    const harness = await createHarness({
+      backendRejections: [
+        {
+          event: "driver.backend-rejected",
+          payload: {
+            backend: "avd",
+            message: "the Android SDK lacks the emulator",
+            platform: "android",
+            reason: "sdk-incomplete",
+          },
+        },
+        {
+          event: "driver.backend-rejected",
+          payload: {
+            backend: "redroid",
+            message: "docker is not installed",
+            platform: "android",
+            reason: "docker-missing",
+          },
+        },
+      ],
+    });
+
+    const events = harness.eventBus.replay();
+    const rejected = events.filter((event) => event.event === "driver.backend-rejected");
+    expect(rejected).toEqual([
+      expect.objectContaining({
+        module: "daemon",
+        payload: {
+          backend: "avd",
+          message: "the Android SDK lacks the emulator",
+          platform: "android",
+          reason: "sdk-incomplete",
+        },
+      }),
+      expect.objectContaining({
+        module: "daemon",
+        payload: {
+          backend: "redroid",
+          message: "docker is not installed",
+          platform: "android",
+          reason: "docker-missing",
+        },
       }),
     ]);
     const started = events.find((event) => event.event === "daemon.started");

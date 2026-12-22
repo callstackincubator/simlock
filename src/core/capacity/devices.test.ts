@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { VirtualDevice, VirtualSpec } from "../domain.js";
+import type { VirtualDevice, VirtualSpec } from "../../driver-api/index.js";
 import { capacityDevice, plannedCapacityDevice } from "./devices.js";
 
 const slimSpec: VirtualSpec = {
@@ -51,6 +51,15 @@ describe("capacity devices", () => {
     expect(capacityDevice(record({ mode: "slim", spec: slimSpec, state: "provisioning" }))).toEqual(
       { id: "device-1", mode: "full", platform: "ios", state: "provisioning" },
     );
+  });
+
+  it("carries the backend of a registered and of a planned device, and none for a device with none", () => {
+    const avd: VirtualSpec = { ...fullSpec, backend: "avd", platform: "android" };
+
+    expect(capacityDevice(record({ spec: avd })).backend).toBe("avd");
+    expect(plannedCapacityDevice(avd).backend).toBe("avd");
+    expect(capacityDevice(record({ spec: fullSpec }))).not.toHaveProperty("backend");
+    expect(plannedCapacityDevice(fullSpec)).not.toHaveProperty("backend");
   });
 
   it("counts a planned device at the full size whatever its spec's mode", () => {

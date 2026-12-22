@@ -1,4 +1,5 @@
-import { type Clock, CryptoIdGenerator, type IdGenerator } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
 import { byTimeThenSeq } from "./order.js";
 
 export interface CapacityFiguresPayload {
@@ -10,6 +11,44 @@ export interface CapacityFiguresPayload {
 
 /** why: each reason points an operator at a different fix: the token, its role, or the worker it is pinned to. */
 export type WorkerRejectedReason = "unauthenticated" | "forbidden" | "worker-mismatch";
+
+/**
+ * why: closed lists, so a producer that passes a new value does not typecheck until it is added
+ * here, and the repo test then requires it in docs/internal/EVENTS.md (#2624).
+ */
+export const DEVICE_SHUTDOWN_INITIATORS = [
+  "baseline-remove",
+  "baseline-replaced",
+  "cleanup-reaper",
+  "daemon-stop",
+  "doctor",
+  "lease-engine",
+  "nuke",
+  "startup-interrupted-reclaim",
+  "unsandboxed",
+  "virtual-devices-off",
+  "warm-pool",
+  "warm-pool-active-demand",
+] as const;
+export type DeviceShutdownInitiator = (typeof DEVICE_SHUTDOWN_INITIATORS)[number];
+
+export const DEVICE_DELETED_INITIATORS = [
+  "baseline-remove",
+  "baseline-replaced",
+  "baseline-save",
+  "cleanup-reaper",
+  "doctor",
+  "lease-end",
+  "lease-engine",
+  "nuke",
+  "operator",
+  "quarantine",
+  "quarantine-coordinator",
+  "unsandboxed",
+  "virtual-devices-off",
+  "warm-pool-active-demand",
+] as const;
+export type DeviceDeletedInitiator = (typeof DEVICE_DELETED_INITIATORS)[number];
 
 export interface EventMap {
   "lease.requested": {
@@ -35,17 +74,21 @@ export interface EventMap {
   "lease.released": {
     readonly leaseId: string;
     readonly deviceId: string;
-    readonly reason: "explicit" | "killed" | "device-lost";
+    readonly reason: "explicit" | "killed" | "device-lost" | "idle";
     /** why: ADR 0003 §8: the released lease's owner, so a `lease-lost` push can be routed to every
      * live connection whose principal owns it -- the registry no longer has the lease to look
      * this up from by the time this event fires (`beginRelease` already removed it), so it
      * travels on the event instead. */
     readonly ownerId: string;
+    /** why: ADR 0098 §3: with the lease id it names this one lease, so a push never reaches a handover session of an earlier lease that held the same id. Optional: events stored before this field existed lack it. */
+    readonly grantedAt?: number;
   };
   "lease.expired": {
     readonly leaseId: string;
     readonly deviceId: string;
     readonly ownerId: string;
+    /** why: ADR 0098 §3: see `lease.released`. */
+    readonly grantedAt?: number;
   };
   "lease.rejected": {
     readonly requestId: string;
@@ -68,6 +111,7 @@ export interface EventMap {
       | "daemon-restarted"
       | "worker-failed";
     readonly code?: string;
+    readonly message?: string;
     /** why: On `worker-failed`: the worker the request failed on. Named `worker`, never `workerId`,
      * because `payload.workerId` marks a relayed event (ADR 0014 §6). */
     readonly worker?: string;
@@ -82,6 +126,7 @@ export interface EventMap {
     readonly requester: string;
     readonly requestSpec: unknown;
     readonly reason: EventMap["lease.rejected"]["reason"];
+    readonly message?: string;
   };
   "request.granted": {
     readonly requestId: string;
@@ -182,10 +227,13 @@ export interface EventMap {
     readonly platform: string;
     readonly deviceRoot: string;
   };
-  "device.shutdown": { readonly deviceId: string; readonly initiator: string };
+  "device.shutdown": {
+    readonly deviceId: string;
+    readonly initiator: DeviceShutdownInitiator;
+  };
   "device.deleted": {
     readonly deviceId: string;
-    readonly initiator: string;
+    readonly initiator: DeviceDeletedInitiator;
     readonly physical: boolean;
   };
   "device.enrolled": {
@@ -198,6 +246,21 @@ export interface EventMap {
     readonly appCount: number;
     readonly reenrolled: boolean;
     readonly initiator: "operator" | "auto";
+    readonly tags: readonly string[];
+  };
+  "device.tags-changed": {
+    readonly deviceId: string;
+    readonly platform: string;
+    readonly tags: readonly string[];
+  };
+  "device.cpu-measured": {
+    readonly deviceId: string;
+    readonly platform: "ios" | "android";
+    readonly model: string;
+    readonly osVersion: string;
+    readonly mode: "slim" | "full";
+    readonly cpuSeconds: number;
+    readonly windowMs: number;
   };
   "device.slimmed": {
     readonly deviceId: string;
@@ -265,7 +328,7 @@ export interface EventMap {
     readonly imageTag?: string;
     readonly sourceId: string;
     readonly outcome: "settled" | "cap" | "failed" | "aborted";
-    readonly reason?: "memory-pressure" | "daemon-stopping" | "nuke";
+    readonly reason?: "memory-pressure" | "daemon-stopping" | "nuke" | "seed-make";
     readonly message?: string;
     readonly newSourceId?: string;
     readonly sizeBytes?: number;
@@ -281,6 +344,11 @@ export interface EventMap {
     readonly name: string;
     readonly version: number;
     readonly reason: string;
+  };
+  "config.changed": {
+    readonly keys: readonly string[];
+    readonly applied: "live" | "restart";
+    readonly requesterId: string;
   };
   "daemon.started": { readonly version: string; readonly configSnapshot: unknown };
   "daemon.stopping": { readonly reason: string };
@@ -408,7 +476,24 @@ export interface EventMap {
     readonly root: string;
     readonly reason: string;
   };
+  "driver.sandbox-rejected": {
+    readonly platform: "ios";
+    readonly reason: string;
+    readonly detail: string;
+  };
   "driver.adb-server-rejected": { readonly port: number; readonly reason: string };
+  "driver.backend-rejected": {
+    readonly platform: "android";
+    readonly backend: string;
+    readonly reason:
+      | "sdk-incomplete"
+      | "docker-missing"
+      | "context-missing"
+      | "engine-unreachable"
+      | "engine-not-linux";
+    readonly message: string;
+  };
+  "driver.backend-started": { readonly platform: "android"; readonly backend: string };
 }
 
 export type EventName = keyof EventMap;

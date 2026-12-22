@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { PassthroughRefusedError, type PassthroughContext } from "../../core/index.js";
-import { FakeClock, ScriptedProcessRunner } from "../../ports/index.js";
+import { PassthroughRefusedError, type PassthroughContext } from "../../driver-api/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { AdbTools } from "./adb-tools.js";
 import { PassthroughRules } from "./passthrough-rules.js";
 

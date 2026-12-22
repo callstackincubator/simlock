@@ -36,7 +36,6 @@ export interface RunningDaemon extends ConsoleDaemon {
   readonly port: number;
   readonly socketPath: string;
   cliBackground(args: readonly string[]): CliBackgroundHandle;
-  writeDriverScript(script: FakeDriverScript): Promise<void>;
   stop(): Promise<void>;
   /** why: a stop waits for a boot still running (#1200), so a test that needs the daemon gone mid-boot ends its process instead. */
   kill(): Promise<void>;
@@ -246,6 +245,8 @@ function daemonConfig(mode: "worker" | "gateway", port: number, options: StartOp
   const config = {
     ...(mode === "worker" ? FAKE_CAPACITY : {}),
     http,
+    // why: the daemon's version check runs `npm view simlock@latest` at every start, and a lane daemon must not ask the registry (#1885); a test's own `update` replaces this.
+    update: { check: false },
     ...extraConfig,
     // why: a standalone worker has agent-device on by default (ADR 0046); the console specs do not ask for it, and a test's own `capabilities` (a stream, say) must not replace this pin, so it merges one level deep.
     ...(mode === "worker"
@@ -256,6 +257,8 @@ function daemonConfig(mode: "worker" | "gateway", port: number, options: StartOp
           },
           // why: the console specs wait for a refill right after a grant; the wait itself is proven at the WarmPool seam.
           warmPool: { refillDelayMs: 0, ...(extraConfig.warmPool as object | undefined) },
+          // why: with pressure on, the worker samples this host's real memory and at `warming-paused` the warm pool starts nothing (ADR 0068), so a refill a spec waits for never comes on a loaded host.
+          memoryPressure: { enabled: false, ...(extraConfig.memoryPressure as object | undefined) },
         }
       : {}),
   };
@@ -431,10 +434,10 @@ async function startDaemonOn(
       },
       tokens,
       url: url ?? "",
-      writeDriverScript: (script) => writeFile(scriptPath, JSON.stringify(script)),
     };
   } catch (error: unknown) {
-    await dispose();
+    // why: a failed start must not close the test's own page, which the test still uses after the start returns or throws
+    await dispose({ preservePages: [...activePages] });
     throw error;
   }
 }
@@ -757,7 +760,7 @@ export const test = base.extend<object, { daemon: RunningDaemon; gateway: Runnin
 export { expect };
 
 export async function signIn(page: Page, token: string): Promise<void> {
-  await page.getByLabel("Operator token").fill(token);
+  await page.getByLabel("Operator or viewer token").fill(token);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
@@ -765,7 +768,7 @@ export async function signIn(page: Page, token: string): Promise<void> {
 // and the typing sent before the form shows are lost; wait for the form and the focus first.
 /** Signs in with the keyboard alone: tabs to the token field, types the token and presses Enter. */
 export async function signInWithKeyboard(page: Page, token: string, tab: string): Promise<void> {
-  const field = page.getByLabel("Operator token");
+  const field = page.getByLabel("Operator or viewer token");
   await expect(field).toBeVisible();
   await expect(field).toBeEnabled();
   await page.keyboard.press(tab);

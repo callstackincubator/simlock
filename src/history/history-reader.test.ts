@@ -3,7 +3,8 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NodeFilesystem, NodeSqliteOpener } from "../ports/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
 import { HISTORY_DB_NAME, openHistoryReader } from "./index.js";
 import { ProbeSqliteOpener } from "./testing.js";
 import { JUNK, directories, dataDirectory, rig, stopping, readHistoryOf } from "./test-history.js";

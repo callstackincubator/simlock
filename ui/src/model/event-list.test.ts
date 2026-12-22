@@ -255,6 +255,16 @@ describe("what an event links to", () => {
     expect(eventAction(connected, NO_PLACES)).toBeUndefined();
   });
 
+  it("is the worker a gateway's lease.rejected names, but not one another event's worker field names", () => {
+    const places1 = places({ workers: [worker("wrk_1")] });
+
+    expect(eventAction(event("lease.rejected", { worker: "wrk_1" }), places1)).toEqual({
+      label: "Open worker",
+      to: "/fleet/wrk_1",
+    });
+    expect(eventAction(event("request.granted", { worker: "wrk_1" }), places1)).toBeUndefined();
+  });
+
   it("is no worker for worker.rejected, whose workerId is only a claim", () => {
     const rejected = event("worker.rejected", { workerId: "wrk_1" });
 

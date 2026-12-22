@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ComponentInstallerProgress } from "./component-installer.js";
-import { DriverCrashError } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { DriverCrashError, RuntimeMissingError, UnknownModelError } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { createHarness, installs, flush, track, ios } from "./test-component-installer.js";
 
 describe("ComponentInstaller", () => {
@@ -303,5 +303,92 @@ describe("ComponentInstaller", () => {
         "settled: already-installed",
       ]);
     });
+  });
+
+  it("checks first that a named model can run the version: installs only when a download would fix it, and refuses with the driver's own error before anything downloads", async () => {
+    const outOfRange = Object.assign(
+      new RuntimeMissingError("ios", "16.4", { downloadable: false }),
+      {
+        message: "iPhone 17 supports iOS 26.0 and later; iOS 16.4 is out of range",
+      },
+    );
+    const cases = [
+      {
+        name: "a downloadable version installs",
+        component: "27.0",
+        model: "iPhone 17",
+        outcome: { outcome: "installed", version: "27.0" },
+        installed: ["27.0"],
+      },
+      {
+        name: "a version the model can already run is already installed",
+        component: "26.5",
+        model: "iPhone 17",
+        outcome: { outcome: "already-installed", version: "26.5" },
+        installed: [],
+      },
+      {
+        name: "a version the model can already run is answered at once while another install holds the platform",
+        component: "26.5",
+        model: "iPhone 17",
+        outcome: { outcome: "already-installed", version: "26.5" },
+        installed: ["27.1"],
+        busy: true,
+      },
+      {
+        name: "a version out of the model's range is refused",
+        component: "16.4",
+        model: "iPhone 17",
+        failure: outOfRange,
+        error: outOfRange,
+        installed: [],
+      },
+      {
+        name: "an unknown model is refused",
+        component: "27.0",
+        model: "iPhone 99",
+        error: new UnknownModelError("ios", "iPhone 99"),
+        installed: [],
+      },
+      {
+        name: "no model installs as it always did",
+        component: "27.0",
+        outcome: { outcome: "installed", version: "27.0" },
+        installed: ["27.0"],
+      },
+    ] as const;
+    for (const row of cases) {
+      const harness = await createHarness({
+        drivers: (clock) => [
+          new FakeDriver({
+            availableOsVersions: ["26.5"],
+            clock,
+            knownModels: ["iPhone 17"],
+            platform: "ios",
+          }),
+        ],
+      });
+      if ("failure" in row) harness.ios.failOn("resolveSpec", 1, row.failure);
+
+      if ("busy" in row) {
+        harness.ios.holdInstalls();
+        track(harness.installer.install(ios("27.1")));
+        await flush();
+      }
+      const call = track(
+        harness.installer.install(ios(row.component, "model" in row ? { model: row.model } : {})),
+      );
+      await flush();
+
+      expect(call.settled(), row.name).toBe(true);
+      if ("error" in row) {
+        expect(call.error(), row.name).toEqual(row.error);
+        expect(harness.events, row.name).toEqual([]);
+      } else {
+        expect(call.result(), row.name).toEqual(row.outcome);
+      }
+      expect(installs(harness.ios), row.name).toEqual(row.installed);
+      harness.ios.releaseInstalls();
+    }
   });
 });

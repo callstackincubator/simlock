@@ -442,7 +442,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
     rig.fake.releaseCommand();
     await running.promise;
 
-    expect(released.result).toMatchObject({ ok: true, released: true });
+    expect(released.result).toMatchObject({ data: { released: true }, ok: true });
     expect(await listed(rig)).toEqual([]);
     expectLeaseGone(await envelopeOf(await heartbeat(rig, 1)), "LEASE_NOT_FOUND");
   });
@@ -454,7 +454,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
 
     const released = await envelopeOf(await release(rig, 1));
 
-    expect(released.result).toMatchObject({ ok: true, released: false });
+    expect(released.result).toMatchObject({ data: { released: false }, ok: true });
     expect(rig.fake.leases.has(hex(1))).toBe(false);
     expectEndedBySimlock(await envelopeOf(await heartbeat(rig, 1)));
     await granted(rig, 2);
@@ -497,7 +497,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
 
     const answer = await envelopeOf(await release(rig, 1));
 
-    expect(answer.result).toMatchObject({ ok: true, released: false });
+    expect(answer.result).toMatchObject({ data: { released: false }, ok: true });
     expect(rig.fake.leases.has(hex(1))).toBe(false);
     expect(tap.operations).not.toContain("lease.release");
   });
@@ -535,7 +535,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
     expect(calls).toBeGreaterThan(0);
     expect(frontCalls(tap)).toHaveLength(calls);
     expect(await listed(rig)).toEqual([]);
-  }, 60_000);
+  });
 
   it("when the command ends, the lease is renewed once more, and its deadline does not move again over the next TTL", async () => {
     const rig = await setUp();
@@ -724,7 +724,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
 
     const answer = await envelopeOf(await release(rig, 1));
 
-    expect(answer.result).toMatchObject({ ok: true, released: true });
+    expect(answer.result).toMatchObject({ data: { released: true }, ok: true });
     expect(rig.fake.leases.has(hex(1))).toBe(false);
     expect(await listed(rig)).toEqual([]);
   });
@@ -737,7 +737,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
 
     const answer = await envelopeOf(await release(rig, 1, { token: secrets.two }));
 
-    expect(answer.result).toMatchObject({ ok: true, released: true });
+    expect(answer.result).toMatchObject({ data: { released: true }, ok: true });
     expect(rig.fake.leases.has(hex(1))).toBe(false);
     expect(await listed(rig)).toEqual([hex(1)]);
   });

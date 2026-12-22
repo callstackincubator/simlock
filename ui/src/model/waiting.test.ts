@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { waitingRequestSchema } from "../../../src/contract/index";
-import { describeRequestedDevice as requestedDevice } from "../../../src/contract/inbox";
+import { describeRequestedDevice as requestedDevice } from "../../../src/contract/inbox/index";
 import { chooseWaiting, type WaitingRequest, type WaitingRow, waitingTable } from "./waiting";
 import type { WorkerView } from "./workers";
 
@@ -266,6 +266,7 @@ describe("the waiting table on a gateway", () => {
     ["full", "global-running-limit", "Full: running limit"],
     ["no-free-physical", undefined, "Every matching device is leased or absent"],
     ["not-chosen", undefined, "Not chosen this time"],
+    ["worker-too-old", undefined, "On an older release; waits for an updated worker"],
     ["cannot-keep-except", undefined, "Cannot keep these slim categories"],
     ["no-baseline", undefined, "Does not hold the baseline"],
     ["baseline-stale", undefined, "Baseline is stale"],
@@ -285,7 +286,7 @@ describe("the waiting table on a gateway", () => {
       field as { unwrap(): { element: { shape: { reason: { options: readonly string[] } } } } }
     ).unwrap().element.shape.reason.options;
 
-    expect(listed).toHaveLength(19);
+    expect(listed).toHaveLength(20);
     for (const reason of listed) {
       const text = rowOf({ workers: [{ reason, workerId: "wrk_1" } as never] }).workers?.[0]?.text;
       expect(text).toMatch(/^[A-Z]/);

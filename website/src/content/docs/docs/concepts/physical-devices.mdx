@@ -55,6 +55,7 @@ Enrol a device in one Simlock installation only. A second installation would uni
 - **`--device` matches the model name**, in any letter case. **`--class`** is `phone` or `tablet`; with neither you get a `phone`.
 - **`--os` matches exactly.** `--os 18` does not match 18.4.1; write a range such as `">=18 <19"` for any 18.x.
 - **Slim mode, image tags and downloads do not apply** to a phone.
+- **Tags choose the phone.** An operator tags a phone with `simlock device tag`. A lease with `--physical --requires <tag>` gets only a fitting phone that holds the tag, or one on a worker that has it; see [Tag a phone](/simlock/docs/worker/enrol-phones#tag-a-phone).
 - **A request no enrolled device could ever match fails at once** with `UNKNOWN_MODEL`. One that matches a leased, cleaning or absent device waits for it, in a line of its own.
 - **A lease without `--physical` never gets a phone.** A worker can serve only phones on a platform (`<platform>.virtualDevices` set to `false`); it then refuses every lease without `--physical` on that platform with `UNKNOWN_MODEL`.
 - **A physical lease survives a daemon restart.**

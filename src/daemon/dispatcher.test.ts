@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { type CatalogReader } from "../core/index.js";
+import { statusDeviceSchema } from "../contract/index.js";
 import {
-  OPERATIONS,
-  statusDeviceSchema,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_REFRESH_INTERVAL_MS,
-} from "../contract/index.js";
-import { FakeClock } from "../ports/index.js";
-import { FakeDriver } from "../core/testing.js";
-import { DispatchError } from "./dispatcher.js";
+} from "../contract/worker-view/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { DispatchError } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
 import { HOST_SYSTEM, buildDispatcher, flushPromises, session } from "./test-dispatcher.js";
 
@@ -66,7 +66,7 @@ describe("Dispatcher: parsing", () => {
     },
   );
 
-  it("rejects a requesterId with a control character or longer than 256 characters on lease.request, lease.cancel, device.exec and device.rotate with BAD_REQUEST, and accepts one at 256 or a gateway-namespaced one", async () => {
+  it("rejects a requesterId with a control character or longer than 256 characters on lease.request, lease.cancel, device.exec and device.rotate with BAD_REQUEST, and lease.cancel accepts one at 256 or a gateway-namespaced one", async () => {
     const { dispatcher, registry } = await buildDispatcher();
     const send = (
       operation: "lease.request" | "lease.cancel" | "device.exec" | "device.rotate",
@@ -112,19 +112,29 @@ describe("Dispatcher: parsing", () => {
     });
   });
 
-  it("rejects a ttlMs above lease.maxTtlMs on a request, rather than clamping it, and creates no lease", async () => {
-    const { dispatcher, registry } = await buildDispatcher({
-      lease: { defaultTtlMs: 1_000, maxTtlMs: 1_000 },
-    });
-    await expect(
-      dispatcher.dispatch(
+  it.each([
+    [1_001, "BAD_REQUEST", 0],
+    [1_000, "granted", 1],
+  ])(
+    "on a request with ttlMs %i against lease.maxTtlMs 1000, answers %s and leaves %i lease(s), never clamping (ADR 0004 §4)",
+    async (ttlMs, outcome, leases) => {
+      const { dispatcher, registry } = await buildDispatcher({
+        lease: { defaultTtlMs: 1_000, maxTtlMs: 1_000 },
+      });
+      const request = dispatcher.dispatch(
         "lease.request",
-        { model: "iPhone 17 Pro", platform: "ios", ttlMs: 1_001 },
+        { model: "iPhone 17 Pro", platform: "ios", ttlMs },
         session(),
-      ),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(registry.snapshot.leases).toEqual([]);
-  });
+      );
+
+      if (outcome === "BAD_REQUEST") {
+        await expect(request).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      } else {
+        await expect(request).resolves.toMatchObject({ lease: { ttlMs: 1_000 } });
+      }
+      expect(registry.snapshot.leases).toHaveLength(leases);
+    },
+  );
 
   it("rejects a ttlMs above lease.maxTtlMs on a renew too, leaving the lease's deadline as it was", async () => {
     const { clock, dispatcher, registry } = await buildDispatcher({
@@ -141,19 +151,6 @@ describe("Dispatcher: parsing", () => {
       dispatcher.dispatch("lease.renew", { leaseId: grant.lease.id, ttlMs: 1_001 }, session()),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(registry.snapshot.leases).toMatchObject([{ ttlDeadline: grant.lease.ttlDeadline }]);
-  });
-
-  it("accepts a ttlMs at the cap on a request (ADR 0004 §4)", async () => {
-    const { dispatcher } = await buildDispatcher({
-      lease: { defaultTtlMs: 1_000, maxTtlMs: 1_000 },
-    });
-    await expect(
-      dispatcher.dispatch(
-        "lease.request",
-        { model: "iPhone 17 Pro", platform: "ios", ttlMs: 1_000 },
-        session(),
-      ),
-    ).resolves.toMatchObject({ lease: { ttlMs: 1_000 } });
   });
 
   it("names the stored request to the session on lease.request, and replays it under the same idempotency key", async () => {
@@ -240,6 +237,31 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     }
   });
 
+  it("catalog.get gives each iOS model detail the worker's modes only when it serves one, and leaves every other field byte-identical", async () => {
+    for (const modes of [["slim"], ["full"], ["slim", "full"]] as const) {
+      const catalogWith = async (modelDetails?: Record<string, { id: string }>) => {
+        const { dispatcher } = await buildDispatcher({
+          driverOptions: {
+            knownModels: ["iPhone 17"],
+            ...(modelDetails === undefined ? {} : { modelDetails }),
+          },
+          iosModes: modes,
+        });
+        return (await dispatcher.dispatch("catalog.get", {}, admin)).platforms[0];
+      };
+
+      const detailed = await catalogWith({ "iPhone 17": { id: "iPhone-17" } });
+      const plain = await catalogWith();
+
+      expect(detailed?.modelDetails, String(modes)).toStrictEqual({
+        "iPhone 17":
+          modes.length === 1 ? { id: "iPhone-17", modes: [...modes] } : { id: "iPhone-17" },
+      });
+      const { modelDetails: _details, ...rest } = detailed ?? {};
+      expect(JSON.stringify(rest), String(modes)).toBe(JSON.stringify(plain));
+    }
+  });
+
   it("catalog.get names android.defaultImageTag on the Android entry only, and nothing when it is unset", async () => {
     const android = () =>
       new FakeDriver({ availableOsVersions: ["36"], clock: new FakeClock(0), platform: "android" });
@@ -272,10 +294,49 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     expect(() => OPERATIONS["catalog.get"].output.parse(output("not a tag!"))).toThrow();
   });
 
+  it("catalog.get gives a platform's entry its virtualTags only when there are some, and bounds them to 12 capability names", async () => {
+    const android = () =>
+      new FakeDriver({ availableOsVersions: ["36"], clock: new FakeClock(0), platform: "android" });
+    const entries = async (virtualTags: { ios?: string[]; android?: string[] }) =>
+      (
+        await (
+          await buildDispatcher({ extraDrivers: [android()], virtualTags })
+        ).dispatcher.dispatch("catalog.get", {}, admin)
+      ).platforms;
+
+    const androidOnly = await entries({ android: ["bank-network", "eu-west"] });
+    const neither = await entries({ android: [], ios: [] });
+    const iosOnly = await entries({ ios: ["lab-wifi"] });
+
+    expect(androidOnly.find((entry) => entry.platform === "android")?.virtualTags).toEqual([
+      "bank-network",
+      "eu-west",
+    ]);
+    expect(androidOnly.find((entry) => entry.platform === "ios")).not.toHaveProperty("virtualTags");
+    expect(iosOnly.find((entry) => entry.platform === "ios")?.virtualTags).toEqual(["lab-wifi"]);
+    expect(iosOnly.find((entry) => entry.platform === "android")).not.toHaveProperty("virtualTags");
+    for (const entry of neither) expect(entry).not.toHaveProperty("virtualTags");
+    const output = (virtualTags: string[]) => ({
+      platforms: androidOnly.map((entry) =>
+        entry.platform === "android" ? { ...entry, virtualTags } : entry,
+      ),
+    });
+    expect(() =>
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 12 }, () => "a"))),
+    ).not.toThrow();
+    expect(() =>
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 13 }, () => "a"))),
+    ).toThrow();
+    expect(() => OPERATIONS["catalog.get"].output.parse(output(["Bank"]))).toThrow();
+  });
+
   it("a worker's own worker.list carries its load with readAt taken when its status answered, not after its catalog read", async () => {
     const clock = new FakeClock(10_000);
     const base = await buildDispatcher({ clock });
     const slowCatalog: CatalogReader = {
+      backends: () => [],
+      hasBackends: () => false,
+      backendTakesImageTags: () => true,
       async listCatalog(...arguments_) {
         // why: a later macrotask, so status's own answer has already been taken by then.
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -360,7 +421,11 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       platform: "ios",
       version: "27.0",
     };
-    expect(WORKER_VIEW_CATALOG_EVENTS).toEqual(["component.installed"]);
+    expect(WORKER_VIEW_CATALOG_EVENTS).toEqual([
+      "component.installed",
+      "driver.backend-started",
+      "driver.backend-rejected",
+    ]);
     await dispatcher.dispatch("worker.list", {}, admin);
 
     eventBus.emit("component.installed", payload, "test");
@@ -391,6 +456,9 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     let calls = 0;
     const { dispatcher } = await buildDispatcher({
       catalog: {
+        backends: () => [],
+        hasBackends: () => false,
+        backendTakesImageTags: () => true,
         listCatalog: async () => {
           calls += 1;
           if (calls === 1) throw new Error("the catalog could not be read");
@@ -419,7 +487,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     expect(workers[0]?.catalog?.flatMap((entry) => entry.runtimes)).toEqual(["26.5"]);
   });
 
-  it("an admin reads the config and sees ios.full.bootTimeoutMs, android.bootTimeoutMs and ios.modes, both when unset", async () => {
+  it("an admin reads the config and sees ios.full.bootTimeoutMs, android.bootTimeoutMs and ios.modes when set, and ios.modes when unset", async () => {
     const configured = await buildDispatcher({
       bootTimeouts: { android: 600_000, iosFull: 400_000 },
       iosModes: ["slim"],
@@ -533,6 +601,38 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       "alerts.test sends to a gateway's alert destinations, and this daemon is not a gateway; run it against the gateway",
     );
   });
+
+  it("worker.drain and worker.undrain on a worker answer only its gateway's uplink session, tell the settler, and leave the worker's own list at drained: false", async () => {
+    const { dispatcher, engine } = await buildDispatcher();
+    const told = vi.spyOn(engine.core.seedSettler, "setDrained");
+    const uplink = session({ isGatewayUplink: true, principal: "tok_gateway", role: "admin" });
+
+    await expect(
+      dispatcher.dispatch("worker.drain", { workerId: "instance-1" }, uplink),
+    ).resolves.toEqual({ drained: true, workerId: "instance-1" });
+    const listed = await dispatcher.dispatch("worker.list", {}, uplink);
+    await expect(
+      dispatcher.dispatch("worker.undrain", { workerId: "instance-1" }, uplink),
+    ).resolves.toEqual({ drained: false, workerId: "instance-1" });
+    expect({ drained: listed.workers[0]?.drained, told: told.mock.calls }).toEqual({
+      drained: false,
+      told: [[true], [false]],
+    });
+
+    told.mockClear();
+    const refused = await Promise.all(
+      (["worker.drain", "worker.undrain"] as const).map((operation) =>
+        dispatcher
+          .dispatch(operation, { workerId: "instance-1" }, admin)
+          .catch((error: unknown) => error),
+      ),
+    );
+    expect(refused).toEqual([
+      expect.objectContaining({ code: "UNSUPPORTED_IN_WORKER_MODE" }),
+      expect.objectContaining({ code: "UNSUPPORTED_IN_WORKER_MODE" }),
+    ]);
+    expect(told).not.toHaveBeenCalled();
+  });
 });
 
 describe("Dispatcher: token.create | token.list | token.revoke", () => {
@@ -559,6 +659,63 @@ describe("Dispatcher: token.create | token.list | token.revoke", () => {
     const revoked = await dispatcher.dispatch("token.revoke", { id: created.token.id }, admin);
     expect(revoked.revoked).toBe(true);
     expect((await tokens.list()).length).toBe(0);
+  });
+
+  it("token.create with expiresInMs stores expiresAt as now plus the lifetime, token.list shows it, and a lifetime outside 1 minute to 3650 days or on a worker token is refused", async () => {
+    const { dispatcher, tokens } = await buildDispatcher();
+    const admin = session({ role: "admin" });
+    const DAY_MS = 86_400_000;
+
+    const plain = await dispatcher.dispatch("token.create", { role: "agent" }, admin);
+    expect(plain.token).not.toHaveProperty("expiresAt");
+
+    const week = await dispatcher.dispatch(
+      "token.create",
+      { expiresInMs: 7 * DAY_MS, role: "agent" },
+      admin,
+    );
+    expect(week.token.expiresAt).toBe(1_000 + 7 * DAY_MS);
+    const viewer = await dispatcher.dispatch(
+      "token.create",
+      { expiresInMs: DAY_MS, role: "viewer" },
+      admin,
+    );
+    expect(viewer.token.expiresAt).toBe(1_000 + DAY_MS);
+    const edges = [60_000, 3650 * DAY_MS];
+    for (const expiresInMs of edges) {
+      const edge = await dispatcher.dispatch(
+        "token.create",
+        { expiresInMs, label: `edge-${expiresInMs}`, role: "operator" },
+        admin,
+      );
+      expect(edge.token.expiresAt).toBe(1_000 + expiresInMs);
+    }
+
+    const listed = await dispatcher.dispatch("token.list", {}, admin);
+    expect(listed.tokens.map((token) => token.expiresAt)).toEqual([
+      undefined,
+      1_000 + 7 * DAY_MS,
+      1_000 + DAY_MS,
+      1_000 + 60_000,
+      1_000 + 3650 * DAY_MS,
+    ]);
+
+    const rangeMessage = "expiresInMs must be between 1 minute and 3650 days";
+    for (const expiresInMs of [0, 59_999, 3650 * DAY_MS + 1]) {
+      await expect(
+        dispatcher.dispatch("token.create", { expiresInMs, role: "agent" }, admin),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: rangeMessage,
+      });
+    }
+    await expect(
+      dispatcher.dispatch("token.create", { expiresInMs: DAY_MS, role: "worker" }, admin),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("A worker join token cannot expire"),
+    });
+    expect(await tokens.list()).toHaveLength(5);
   });
 
   it("revoking an unknown token id returns revoked: false rather than throwing", async () => {
@@ -593,18 +750,18 @@ describe("Dispatcher: identity.get", () => {
 });
 
 describe("Dispatcher: role rejection", () => {
-  it("rejects an admin-only operation from an agent session with FORBIDDEN", async () => {
+  it.each([
+    ["an agent", "agent", "FORBIDDEN"],
+    ["an admin", "admin", "admitted"],
+  ] as const)("an admin-only operation from %s session is %s", async (_who, role, outcome) => {
     const { dispatcher } = await buildDispatcher();
-    await expect(
-      dispatcher.dispatch("list.get", { kind: "devices" }, session({ role: "agent" })),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-  });
+    const call = dispatcher.dispatch("list.get", { kind: "devices" }, session({ role }));
 
-  it("admits the same admin-only operation for an admin session", async () => {
-    const { dispatcher } = await buildDispatcher();
-    await expect(
-      dispatcher.dispatch("list.get", { kind: "devices" }, session({ role: "admin" })),
-    ).resolves.toEqual([]);
+    if (outcome === "FORBIDDEN") {
+      await expect(call).rejects.toMatchObject({ code: "FORBIDDEN" });
+    } else {
+      await expect(call).resolves.toEqual([]);
+    }
   });
 
   it("doctor.run forwards purgeOrphans to the Doctor, distinctly from fix, and always asks for prerequisites", async () => {
@@ -737,7 +894,7 @@ describe("Dispatcher: lease.release of a virtual device", () => {
 });
 
 describe("Dispatcher: nuke.run", () => {
-  it("rejects an agent session with FORBIDDEN, without deleting anything", async () => {
+  it("rejects an agent session with FORBIDDEN, without releasing its lease", async () => {
     const { dispatcher, registry } = await buildDispatcher({ includeNuke: true });
     await dispatcher.dispatch(
       "lease.request",
@@ -751,7 +908,7 @@ describe("Dispatcher: nuke.run", () => {
     expect(registry.snapshot.leases).toHaveLength(1);
   });
 
-  it("admin can run it, releasing every lease and reporting the deleteDevices flag it ran with", async () => {
+  it("admin can run it, releasing every lease", async () => {
     const { dispatcher, registry } = await buildDispatcher({ includeNuke: true });
     await dispatcher.dispatch(
       "lease.request",
@@ -860,6 +1017,9 @@ describe("Dispatcher: warm.forget", () => {
 describe("Dispatcher: #parseOutput", () => {
   it("fails closed with an opaque Internal error when a handler's output violates its contract schema, instead of leaking the malformed payload", async () => {
     const badCatalog: CatalogReader = {
+      backends: () => [],
+      hasBackends: () => false,
+      backendTakesImageTags: () => true,
       listCatalog: async () => [{ notAValidCatalogEntry: true } as never],
     };
     const { dispatcher } = await buildDispatcher({ catalog: badCatalog });
@@ -887,5 +1047,62 @@ describe("Dispatcher: error codes", () => {
         session(),
       ),
     ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+  });
+});
+
+describe("Dispatcher: viewer role", () => {
+  it("reads fleet-wide state and redacted config, and refuses secrets, held-lease lookups and every write", async () => {
+    const { dispatcher } = await buildDispatcher();
+    const granted = await dispatcher.dispatch(
+      "lease.request",
+      { model: "iPhone 17 Pro", platform: "ios" },
+      session({ principal: "agent-a", role: "agent" }),
+    );
+    const viewer = session({ principal: "tok_viewer", role: "viewer" });
+
+    await expect(dispatcher.dispatch("identity.get", {}, viewer)).resolves.toMatchObject({
+      principal: "tok_viewer",
+      role: "viewer",
+    });
+    await expect(dispatcher.dispatch("lease.list", {}, viewer)).resolves.toMatchObject({
+      leases: [expect.objectContaining({ id: granted.lease.id })],
+    });
+    await expect(
+      dispatcher.dispatch("lease.get", { leaseId: granted.lease.id }, viewer),
+    ).resolves.toMatchObject({ lease: expect.objectContaining({ id: granted.lease.id }) });
+    await expect(dispatcher.dispatch("status.get", {}, viewer)).resolves.toMatchObject({
+      leases: [expect.objectContaining({ id: granted.lease.id })],
+    });
+    await expect(dispatcher.dispatch("worker.list", {}, viewer)).resolves.toMatchObject({
+      workers: [expect.objectContaining({ connection: "connected" })],
+    });
+    await expect(dispatcher.dispatch("list.get", { kind: "devices" }, viewer)).resolves.toEqual(
+      expect.any(Array),
+    );
+    await expect(dispatcher.dispatch("config.get", {}, viewer)).resolves.toBeDefined();
+    await expect(dispatcher.dispatch("token.list", {}, viewer)).resolves.toEqual({ tokens: [] });
+
+    const refused: ReadonlyArray<readonly [OperationName, unknown]> = [
+      ["config.get", { showSecrets: true }],
+      ["lease.request", { model: "iPhone 17 Pro", platform: "ios" }],
+      ["lease.cancel", {}],
+      ["lease.renew", { leaseId: granted.lease.id }],
+      ["lease.release", { leaseId: granted.lease.id }],
+      ["lease.release-run", { runId: "nightly-1" }],
+      ["lease.release-all", {}],
+      ["device.exec", { args: ["list"], leaseId: granted.lease.id, tool: "simctl" }],
+      ["device.rotate", { leaseId: granted.lease.id, orientation: "portrait" }],
+      ["driver.passthrough", { args: ["list"], tool: "simctl" }],
+      ["doctor.run", {}],
+      ["cleanup.run", { dryRun: true }],
+      ["nuke.run", {}],
+      ["token.create", { role: "agent" }],
+      ["token.revoke", { id: "tok_1" }],
+    ];
+    for (const [operation, input] of refused) {
+      await expect(dispatcher.dispatch(operation, input, viewer), operation).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
   });
 });

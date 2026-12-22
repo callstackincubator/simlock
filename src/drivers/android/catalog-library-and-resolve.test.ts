@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ScriptedProcessRunner } from "../../ports/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 
 import type { DeviceProfileSourceDiagnostic } from "./device-profile-source.js";
 import { binaries, androidFilesystem, createPart, fitHarness } from "./test-catalog.js";
@@ -228,6 +228,7 @@ describe("Catalog", () => {
       }
       const spec = await resolve(row.model, row.os, row.tag);
       expect(spec).toEqual({
+        backend: "avd",
         ...(row.resolvedTag === undefined ? {} : { imageTag: row.resolvedTag }),
         model: row.model,
         osVersion: row.resolves,
@@ -447,6 +448,77 @@ describe("Catalog", () => {
 
       expect(await resolve("Capped", undefined, "google_apis_playstore")).toMatchObject({
         osVersion: "34",
+      });
+    });
+  });
+
+  describe("an automated test device image beside others", () => {
+    const atdOnly = "only automated test device images (aosp_atd) do; name one with --image-tag";
+
+    it("resolves a request naming no image tag as if no automated test device image were installed, and a request naming one unchanged", async () => {
+      const beside = await fitHarness([
+        ["35", "google_apis", "arm64-v8a"],
+        ["36", "aosp_atd", "arm64-v8a"],
+      ]);
+      const alone = await fitHarness([["36", "aosp_atd", "arm64-v8a"]]);
+
+      expect(await beside.resolve("Pixel 9")).toMatchObject({ osVersion: "35" });
+      expect(await beside.refusal("Pixel 9", "36")).toMatchObject({
+        component: "36",
+        downloadable: true,
+        message: `No installed system image fits Pixel 9 at Android 36: ${atdOnly}`,
+      });
+      expect(await alone.refusal("Pixel 9")).toMatchObject({
+        component: undefined,
+        downloadable: false,
+        message: `No installed system image fits Pixel 9: ${atdOnly}`,
+      });
+      expect(await beside.resolve("Pixel 9", "36", "aosp_atd")).toMatchObject({
+        imageTag: "aosp_atd",
+        osVersion: "36",
+      });
+    });
+
+    it("names every fitting automated test device tag once, keeps another image at the level, and takes a tag that only has atd inside a word", async () => {
+      const arm = "arm64-v8a";
+      const atdTags = await fitHarness([
+        ["36", "google_atd", arm],
+        ["36", "aosp_atd", arm],
+        ["36", "aosp_atd", "x86_64"],
+      ]);
+      const withGoogleApis = await fitHarness([
+        ["36", "google_apis", arm],
+        ["36", "aosp_atd", arm],
+      ]);
+      const withPlay = await fitHarness([
+        ["36", "google_apis_playstore", arm],
+        ["36", "aosp_atd", arm],
+      ]);
+      const oldAndAtd = await fitHarness([
+        ["33", "google_apis", arm],
+        ["36", "aosp_atd", arm],
+      ]);
+      const wordInside = await fitHarness([["36", "atdx_foo", arm]]);
+      const atdForTelevision = await fitHarness([["36", "aosp_atd", arm]]);
+
+      expect(await atdTags.refusal("Pixel 9")).toMatchObject({
+        message:
+          "No installed system image fits Pixel 9: only automated test device images (aosp_atd, google_atd) do; name one with --image-tag",
+      });
+      expect(await withGoogleApis.resolve("Pixel 9", "36")).toMatchObject({ osVersion: "36" });
+      expect(await withPlay.resolve("Pixel 9", "36")).toMatchObject({ osVersion: "36" });
+      expect(await withPlay.refusal("Pixel 6", "36")).toMatchObject({
+        downloadable: false,
+        message: `No installed system image fits Pixel 6 at Android 36: ${atdOnly}`,
+      });
+      expect(await oldAndAtd.refusal("Pixel 9")).toMatchObject({
+        downloadable: false,
+        message: `No installed system image fits Pixel 9: ${atdOnly}`,
+      });
+      expect(await wordInside.resolve("Pixel 9")).toMatchObject({ osVersion: "36" });
+      expect(await atdForTelevision.refusal("Television (1080p)")).toMatchObject({
+        downloadable: false,
+        message: expect.not.stringContaining("automated test device"),
       });
     });
   });

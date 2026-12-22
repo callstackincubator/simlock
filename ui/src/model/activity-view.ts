@@ -1,6 +1,6 @@
 import { eventTone } from "./activity";
 import { eventRow, type EventRow, eventsChart, type EventsChart, rowMatches } from "./event-list";
-import { type ConsoleEvent, workerIdOf } from "./events";
+import { type ConsoleEvent, eventWorkerId } from "./events";
 import { writeQuery } from "./paging";
 import { type ConsoleRange, writeRange } from "./range";
 import type { WorkerView } from "./workers";
@@ -194,7 +194,7 @@ export function activityView(input: {
       kind: kindOf(event.event),
       problem: eventTone(event.event) !== undefined,
       row,
-      worker: workerIdOf(event) ?? OTHER_WORKER,
+      worker: eventWorkerId(event) ?? OTHER_WORKER,
     });
   }
   const names = new Map(workers.map((worker) => [worker.id, workerName(worker)]));

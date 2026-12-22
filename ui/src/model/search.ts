@@ -1,5 +1,7 @@
 import {
+  deviceActions,
   type DaemonModeName,
+  enrolActions,
   type ItemAction,
   leaseActions,
   requestActions,
@@ -106,6 +108,23 @@ function actionResults(input: SearchInput): readonly SearchResult[] {
         input.mode,
       ).map((action) => actionResult(action, workerName(worker))),
     ),
+    ...input.workers.flatMap((worker) => [
+      ...enrolActions({ id: worker.id, name: workerName(worker) }, input.mode).map((action) =>
+        actionResult(action, workerName(worker)),
+      ),
+      ...(worker.devices ?? []).flatMap((device) =>
+        deviceActions(
+          {
+            key: `${worker.id}/${device.id}`,
+            model: device.spec.model,
+            physical: device.physical,
+            state: device.state,
+            udid: device.physical ? device.driverDeviceId : undefined,
+          },
+          input.mode,
+        ).map((action) => actionResult(action, `${device.spec.model} · ${workerName(worker)}`)),
+      ),
+    ]),
     ...input.leases.flatMap((lease) =>
       leaseActions(lease).map((action) => actionResult(action, `${lease.holder} · ${lease.model}`)),
     ),

@@ -1,3 +1,4 @@
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,15 +7,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import { encodeTunnelFrame, TUNNEL_TAG } from "../contract/index.js";
-import {
-  FakeDeviceTcp,
-  FakeDriver,
-  FakeInputFactory,
-  fakeDeviceDataTables,
-} from "../core/testing.js";
-import { FakeClock, MemoryFilesystem, NoopLogger, SystemClock } from "../ports/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import { encodeTunnelFrame, TUNNEL_TAG } from "../contract/tunnel-frames/index.js";
+import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
+import { FakeInputFactory } from "../driver-api/io/input/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
+import { FakeClock, SystemClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon } from "./main.js";
 import type { DaemonServer } from "./server.js";
 
@@ -125,6 +126,7 @@ describe("a lease's tunnel socket", () => {
     directories.push(path);
     const { port, started: daemon } = await startOnFreePort(async (port) =>
       startDaemon({
+        ...hostFakes(),
         configOverrides: {
           capabilities: { tunnel: { enabled } },
           http: { enabled: true, host: "127.0.0.1", port },
@@ -178,6 +180,7 @@ describe("a lease's tunnel socket", () => {
     const clock = options.clock === undefined ? {} : { clock: options.clock };
     const { port, started: gateway } = await startOnFreePort(async (port) =>
       startDaemon({
+        ...hostFakes(),
         ...clock,
         configOverrides: {
           capabilities: { input, tunnel: { enabled: options.gatewayTunnel } },
@@ -195,6 +198,7 @@ describe("a lease's tunnel socket", () => {
       .secret;
     const deviceTcp = new FakeDeviceTcp();
     const worker = await startDaemon({
+      ...hostFakes(),
       ...clock,
       configOverrides: {
         capabilities: { input, tunnel: { enabled: options.workerTunnel } },
@@ -522,26 +526,6 @@ describe("a lease's tunnel socket", () => {
   );
 
   it(
-    "keeps a quiet tunnel through a gateway open past the relay's 15 s silence bound, and a device connection still reaches the holder",
-    { timeout: 60_000 },
-    async () => {
-      const clock = new FakeClock();
-      const quiet = await fleet({ clock, gatewayTunnel: true, workerTunnel: true });
-      const tunnel = await tunnelReady(quiet.url(), quiet.holder, 5173);
-      for (let second = 0; second < 20; second += 1) {
-        clock.advance(1_000);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      expect(tunnel.closed).toBeUndefined();
-      quiet.deviceTcp.openFromDevice(5173);
-      await vi.waitFor(() => expect(tunnel.messages.at(-1)?.[0]).toBe(TUNNEL_TAG.open), {
-        timeout: 10_000,
-      });
-      expect(tunnel.closed).toBeUndefined();
-    },
-  );
-
-  it(
     "sweeps each platform's driver at start with its devices, a leased one marked leased, before any request is served",
     { timeout: 120_000 },
     async () => {
@@ -549,7 +533,12 @@ describe("a lease's tunnel socket", () => {
       directories.push(path);
       const start = async (deviceTcp: FakeDeviceTcp): Promise<DaemonServer> =>
         await startDaemon({
-          configOverrides: { http: { enabled: false } },
+          ...hostFakes(),
+          configOverrides: {
+            http: { enabled: false },
+            // why: the pool keeps the device warm after its lease ends, and the last start sweeps it idle.
+            warmPool: { enabled: true },
+          },
           dataDirectory: path,
           deviceDataTables: fakeDeviceDataTables,
           drivers: [

@@ -1,14 +1,21 @@
-import { type Clock, type Logger, NoopLogger } from "../ports/index.js";
-import { stableError } from "./stable-error.js";
+import type { Clock } from "../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 import type { CapacityReservation } from "./capacity/index.js";
 import type { ComponentInstaller } from "./component-installer.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
-import type { LeaseProgress, VirtualDevice, VirtualSpec } from "./domain.js";
-import { UnknownBaselineError, type CurrentBaseline } from "./baselines.js";
-import { BootTimeoutError, type DriverDevice } from "./driver.js";
+import type { LeaseProgress } from "./domain/index.js";
+import {
+  type VirtualDevice,
+  type VirtualSpec,
+  BootTimeoutError,
+  type DriverDevice,
+} from "../driver-api/index.js";
+import { type CurrentBaseline } from "./baselines.js";
+import { UnknownBaselineError } from "./errors/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle, type ReadyDeviceHandoff } from "./managed-device-lifecycle.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 
 export type ProvisionProgress = Extract<
   LeaseProgress,
@@ -27,6 +34,7 @@ export interface DeviceProvisionerRegistry {
 export interface DeviceProvisionerOptions {
   readonly baselines: () => {
     current(name: string): CurrentBaseline | undefined;
+    doom(deviceId: string): void;
     hold(name: string, version: number): () => void;
   };
   readonly catalog: DriverCatalog;
@@ -51,10 +59,14 @@ export interface ProvisionDeviceOptions {
   readonly claim?: { readonly kind: "boot"; readonly owner?: string };
   /** why: the categories a slim lease keeps running, handed to the driver at the boot before the grant (ADR 0066 §2). */
   readonly except?: readonly string[];
+  /** why: the slim features a lease needs, handed to the driver at the boot before the grant (ADR 0105 §1). */
+  readonly needs?: readonly string[];
   /** why: the lease's label, handed to the driver at the boot before the grant so the device carries it from its first boot. */
   readonly label?: string;
   readonly onProgress?: (progress: ProvisionProgress) => void;
   readonly reservation: CapacityReservation;
+  /** why: the warm pool's stop cancels a creation still inside the driver; a lease request passes none. */
+  readonly signal?: AbortSignal;
 }
 
 /** Provisions a new driver device, registers it, and makes it ready. */
@@ -90,6 +102,7 @@ export class DeviceProvisioner {
     startedAt: number,
     options: ProvisionDeviceOptions,
     releaseClaim: () => void,
+    source: string | undefined,
   ): Promise<{ device: VirtualDevice; bootClaim: DeviceOperationClaim | undefined }> {
     return this.options.decisions.run(async () => {
       try {
@@ -99,6 +112,11 @@ export class DeviceProvisioner {
           provisionDuration: this.options.clock.now() - startedAt,
           spec,
         });
+        // why: the source this copy was made from is no longer the name's current one, so a save of the name that follows must not make the copy its version (#2607).
+        if (spec.baseline !== undefined && source !== undefined) {
+          const current = this.options.baselines().current(spec.baseline.name);
+          if (current?.sourceId !== source) this.options.baselines().doom(device.id);
+        }
         const bootClaim =
           options.claim === undefined
             ? undefined
@@ -136,7 +154,10 @@ export class DeviceProvisioner {
         stage: "provisioning",
         etaMs: driver.estimate({ operation: "provision" }, spec),
       });
-      driverDevice = await driver.provision(spec, source === undefined ? undefined : { source });
+      driverDevice = await driver.provision(spec, {
+        ...(source === undefined ? {} : { source }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      });
     } catch (error: unknown) {
       releaseClaim();
       made.hold();
@@ -146,10 +167,17 @@ export class DeviceProvisioner {
 
     let registered: { device: VirtualDevice; bootClaim: DeviceOperationClaim | undefined };
     try {
-      registered = await this.#register(driverDevice, spec, startedAt, options, () => {
-        releaseClaim();
-        made.hold();
-      });
+      registered = await this.#register(
+        driverDevice,
+        spec,
+        startedAt,
+        options,
+        () => {
+          releaseClaim();
+          made.hold();
+        },
+        source,
+      );
     } catch (error: unknown) {
       options.reservation.release();
       throw error;
@@ -177,6 +205,7 @@ export class DeviceProvisioner {
         bootClaim,
         options.except,
         options.label,
+        options.needs,
       );
       if (ready === undefined)
         throw new Error(`Registered device could not be made ready: ${device.id}`);

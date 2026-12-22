@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { GatewayRelay, type GatewayWorkerClient, type WorkerDirectory } from "../gateway/index.js";
+import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import { linkPair, TYPE } from "../link/testing.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
@@ -81,7 +82,13 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     const directory: WorkerDirectory = {
       target: (workerId) =>
         workerId === WORKER_ID
-          ? { client: () => client, reachable: true, refresh: async () => undefined, workerId }
+          ? {
+              client: () => client,
+              reachable: true,
+              refresh: async () => undefined,
+              tellDrained: async () => undefined,
+              workerId,
+            }
           : undefined,
     };
     const makeRelay = (
@@ -89,6 +96,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     ) =>
       new GatewayRelay({
         directory,
+        uplinkSession: gatewayUplinkSession,
         ...(relayOptions.deadlineMs === undefined ? {} : { deadlineMs: relayOptions.deadlineMs }),
         ...(relayOptions.idleMs === undefined ? {} : { idleMs: relayOptions.idleMs }),
       });
@@ -101,7 +109,6 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     const { relay } = await startPair();
 
     const outcome = await settleWithin(relay.relay("wrk_nobody", buildCall({})));
-    await sleep(100);
 
     expect(outcome).toMatchObject({ code: "WORKER_UNREACHABLE", state: "rejected" });
     expect(targetCalls).toEqual([]);
@@ -202,7 +209,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       state: "rejected",
     });
     expect(targetCalls).toHaveLength(64);
-  }, 60_000);
+  });
 
   it("a 65th relay whose caller aborts while it waits for a channel fails at once with the abort reason", async () => {
     const release = gate();
@@ -229,7 +236,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
 
     expect(outcome).toMatchObject({ message: "caller left while waiting", state: "rejected" });
     expect(targetCalls).toHaveLength(64);
-  }, 60_000);
+  });
 
   const leaving: readonly {
     readonly name: string;
@@ -302,7 +309,6 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
 
       expect(channels).toBe(65);
     },
-    60_000,
   );
 
   it("with the worker's transport held so the {} answer overtakes a 20 MiB response, the caller still gets every byte, and its body ends only at the channel's end", async () => {

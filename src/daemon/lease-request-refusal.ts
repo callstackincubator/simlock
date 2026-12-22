@@ -1,7 +1,15 @@
-import { isSimlockError } from "../contract/index.js";
-import { BaselineMismatchError, BaselineStaleError, UnknownBaselineError } from "../core/index.js";
-import { LeaseIdTakenError, ModeUnavailableError } from "../leasing/index.js";
-import { DispatchError } from "./dispatch.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import {
+  BaselineMismatchError,
+  BaselineStaleError,
+  UnknownBaselineError,
+} from "../core/errors/index.js";
+import {
+  LeaseIdTakenError,
+  ModeUnavailableError,
+  PhysicalCapabilityMissingError,
+} from "../leasing/errors/index.js";
+import { DispatchError } from "../dispatch/index.js";
 
 /** why: the refusals of a `lease.request` that carry their own details on the wire, in one place so the dispatcher's catch stays short. */
 export function leaseRequestRefusal(error: unknown): DispatchError | undefined {
@@ -16,6 +24,11 @@ export function leaseRequestRefusal(error: unknown): DispatchError | undefined {
       mode: error.mode,
       platform: "ios",
       served: error.served,
+    });
+  }
+  if (error instanceof PhysicalCapabilityMissingError) {
+    return new DispatchError("CAPABILITY_MISSING", error.message, {
+      capabilities: error.capabilities,
     });
   }
   if (error instanceof UnknownBaselineError) {

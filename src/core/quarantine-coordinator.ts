@@ -1,19 +1,23 @@
+import type { DeviceDeletedInitiator } from "../bus/index.js";
 import type { EventBus } from "../bus/index.js";
 import { quarantineCauseMessage } from "../contract/index.js";
-import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
 import {
+  BackendNotRunningError,
   type DeviceRecord,
   type DeviceState,
   type PhysicalDevice,
   type Platform,
   type QuarantineCause,
   type VirtualDevice,
-} from "./domain.js";
-import { type Driver, toDriverDevice } from "./driver.js";
-import { readPhysicalPresence } from "./physical-presence.js";
-import type { SerializedDecision } from "./serialized-decision.js";
-import { stableError } from "./stable-error.js";
+  type Driver,
+  toDriverDevice,
+} from "../driver-api/index.js";
+import { readPhysicalPresence } from "./presence/index.js";
+import type { SerializedDecision } from "./domain/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface QuarantineDriverCatalog {
   get(platform: Platform): Driver;
@@ -33,7 +37,7 @@ export interface QuarantineRegistry {
   ): Promise<DeviceRecord>;
   recoverFromQuarantine(deviceId: string, to: "ready" | "shutdown"): Promise<DeviceRecord>;
   strandQuarantine(deviceId: string, attempts: number): Promise<DeviceRecord>;
-  deleteQuarantined(deviceId: string, initiator: string): Promise<DeviceRecord>;
+  deleteQuarantined(deviceId: string, initiator: DeviceDeletedInitiator): Promise<DeviceRecord>;
 }
 
 export interface QuarantinePurgeFailure {
@@ -221,7 +225,7 @@ export class QuarantineCoordinator {
    */
   async #retryClaimed(device: DeviceRecord, claim: DeviceOperationClaim): Promise<void> {
     if (device.physical && !(await this.#presentForRetry(device))) {
-      await this.#waitForPresence(device);
+      await this.#waitUncounted(device);
       return;
     }
     const attempts = (device.quarantineAttempts ?? 0) + 1;
@@ -288,7 +292,7 @@ export class QuarantineCoordinator {
   }
 
   /** why: the attempt count stays as it was; only the due time moves on, so `status` never shows one that has passed. */
-  async #waitForPresence(device: PhysicalDevice): Promise<void> {
+  async #waitUncounted(device: DeviceRecord): Promise<void> {
     const nextRetryAt =
       this.options.clock.now() +
       (this.options.probeIntervalMs ?? this.options.config.retryBackoffMs);
@@ -312,6 +316,11 @@ export class QuarantineCoordinator {
     try {
       await driver.destroy(toDriverDevice(device));
     } catch (error: unknown) {
+      if (error instanceof BackendNotRunningError) {
+        // why: a stopped backend is no failure of the device: waiting uncounted keeps retries from stranding it.
+        await this.#waitUncounted(device);
+        return;
+      }
       this.#logRetryFailure("quarantine delete retry failed", device, "delete", attempts, error);
       await this.#retryFailed(device, attempts, claim);
       return;
@@ -366,6 +375,11 @@ export class QuarantineCoordinator {
     try {
       await driver.destroy(toDriverDevice(device));
     } catch (error: unknown) {
+      if (error instanceof BackendNotRunningError) {
+        // why: the last retry's give-up destroy meeting a stopped backend waits uncounted too, so the engine's outage never strands the device.
+        await this.#waitUncounted(device);
+        return;
+      }
       // Leave it quarantined and counted against capacity: reusing a dirty device or losing
       // track of one is worse. No retry is scheduled; only an operator leaves this state.
       await this.options.decisions.run(() =>

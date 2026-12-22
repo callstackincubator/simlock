@@ -5,6 +5,8 @@ export class AcquisitionGates {
   #updateHold = false;
   // why: set only by a stop (`settleAcquisitions`), never cleared; unlike maintenance, which a nuke ends, nothing reopens planning after it.
   #stopPlanning = false;
+  // why: set by a stop just before the warm pool drains and never cleared: no request then starts a creation or an eviction, while a grant or a boot of a ready or shut-down device goes on.
+  #stopCreations = false;
   #maintenanceDepth = 0;
 
   get admissionClosed(): boolean {
@@ -18,6 +20,15 @@ export class AcquisitionGates {
   // fallow-ignore-next-line unused-class-member -- AcquisitionWorkflow reads it through its options' gates.
   get stopPlanning(): boolean {
     return this.#stopPlanning;
+  }
+
+  // fallow-ignore-next-line unused-class-member -- AcquisitionWorkflow reads it through its options' gates.
+  get stopCreations(): boolean {
+    return this.#stopCreations;
+  }
+
+  stopCreationsForGood(): void {
+    this.#stopCreations = true;
   }
 
   enterMaintenance(): void {

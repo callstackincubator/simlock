@@ -16,6 +16,8 @@ Stages:
 - Workers are walked in id order, and the pick is the first one left.
 - A physical request skips every stage with `appliesToPhysical: false`. That leaves it one rank,
   `warm-hit`: with no pickable device nothing is picked, and the request waits.
+- `boots-under-way` (ADR 0121): a boot is a device made or started and not yet ready. The gateway's
+  own count of them ends with the wait on the request, not with the lease.
 - `explain` decides nothing: it gives, per view, the reason `select` would pass it over.
 
 Serviceability (`assess`):
@@ -32,5 +34,5 @@ Serviceability (`assess`):
   `can-serve` gives is the code the table would reject with. `has-baseline` and `assess` share
   `baselineEntry` and `withBaseline`; no field of a baseline is compared in the gateway.
 - A request with `except` (ADR 0066 §5) is checked after the model and runtime rows and before the capacity row.
-- Downloads never make a worker able to serve: only installed runtimes count.
+- Downloads never make a worker able to serve: routing counts installed runtimes only. The gateway may install one before routing.
 - `matchRequest` gives the model name the gateway forwards, so the worker resolves what routing matched.

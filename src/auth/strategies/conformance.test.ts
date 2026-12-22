@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { OPERATIONS } from "../../contract/index.js";
-import { FakeClock, FakeKeySetFetcher, NoopLogger } from "../../ports/index.js";
+import { OPERATIONS } from "../../contract/operations/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeKeySetFetcher } from "../../ports/keys/index.js";
+import { NoopLogger } from "../../ports/logging/index.js";
 import type { AuthDeps } from "../strategy.js";
 import {
   authConfigWith,
@@ -12,6 +14,7 @@ import {
   proxyRequest,
 } from "../testing.js";
 import { authStrategies } from "./index.js";
+import { handoverFixture } from "./handover/testing.js";
 import { tokenFixture } from "./token/testing.js";
 
 interface Fixture {
@@ -28,7 +31,9 @@ const proxyFixture: Fixture = {
     keySetFetcher.answer({ status: 200, body: keySetBody(proxyKey) });
     return {
       config: authConfigWith(),
-      tokens: { verify: async () => undefined },
+      tokens: { verify: async () => undefined, byId: async () => undefined },
+      handovers: { verify: async () => undefined, remove: async () => undefined },
+      liveLeases: { liveLease: () => ({ state: "unknown" }) },
       clock: new FakeClock(PROXY_NOW),
       logger: new NoopLogger(),
       keySetFetcher,
@@ -37,7 +42,11 @@ const proxyFixture: Fixture = {
   goodRequest: () => ({ headers: proxyRequest(proxyJwt) }),
 };
 
-const fixtures: Record<string, Fixture> = { token: tokenFixture, proxy: proxyFixture };
+const fixtures: Record<string, Fixture> = {
+  handover: handoverFixture,
+  token: tokenFixture,
+  proxy: proxyFixture,
+};
 
 describe.each(authStrategies.map((definition) => ({ definition })))(
   "the $definition.name strategy",

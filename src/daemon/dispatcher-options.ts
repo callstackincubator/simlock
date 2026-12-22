@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { TokenOperations } from "../auth/index.js";
+import type { HandoverOperations, TokenOperations } from "../auth/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import type {
@@ -9,11 +9,8 @@ import type {
   CatalogReader,
   CleanupReaper,
   ComponentInstaller,
-  Config,
   Doctor,
-  Driver,
   HostFacts,
-  LatestPresence,
   Nuke,
   PassthroughResolver,
   PhysicalEnrollment,
@@ -22,18 +19,21 @@ import type {
   WarmKindForgetter,
   WarmPoolReader,
 } from "../core/index.js";
+import type { Config } from "../core/config/index.js";
+import type { DeviceCpuFigures } from "../core/device-cpu/index.js";
+import type { LatestPresence } from "../core/presence/index.js";
+import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { DeviceModeReader, LeaseCommands, QueueControl } from "../leasing/index.js";
 import type { LeaseFiles } from "../lease-files/index.js";
 import type { ModuleInputs } from "../modules/index.js";
-import type { Clock, Logger, ProcessRunner } from "../ports/index.js";
-import type {
-  OPERATIONS,
-  OperationName,
-  StatusLoad,
-  StatusMemoryPressure,
-} from "../contract/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { StatusLoad, StatusMemoryPressure } from "../contract/index.js";
+import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { SeedMaking } from "./dispatcher-seed.js";
+import type { Settings } from "./settings.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
 
 export interface CapabilitySource {
@@ -47,6 +47,8 @@ export interface DispatcherOptions {
   readonly capacity: CapacityReader;
   readonly warmPool: WarmPoolReader;
   readonly catalog: CatalogReader;
+  /** why: the ids of every backend the registry defines, running or not, so a configured tag equal to one names that backend (ADR 0102 §5). */
+  readonly backendIds?: readonly string[];
   readonly clock: Clock;
   readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
   readonly config: Config;
@@ -62,10 +64,19 @@ export interface DispatcherOptions {
   /** why: `warm.forget`'s one way into the warm pool's learned record; optional so tests that never forget need no pool. */
   readonly warmKinds?: WarmKindForgetter;
   /** why: the baselines' one way in; optional so tests that never save need none. */
-  readonly baselines?: Pick<BaselineService, "list" | "remove" | "save">;
+  readonly baselines?: Pick<BaselineService, "current" | "list" | "remove" | "save">;
   /** why: `seed.make`'s one way in: the settler and the lease's resolution; optional so tests that never make a seed need none. */
   readonly seeds?: SeedMaking;
-  readonly enrollment?: Pick<PhysicalEnrollment, "add" | "remove">;
+  readonly enrollment?: {
+    add(
+      platform: Platform,
+      id: string,
+      options?: { readonly initiator: "operator"; readonly tags?: readonly string[] },
+    ): Promise<{ readonly device: PhysicalDevice; readonly reenrolled: boolean }>;
+    attached: PhysicalEnrollment["attached"];
+    remove: PhysicalEnrollment["remove"];
+    setTags: PhysicalEnrollment["setTags"];
+  };
   readonly passthrough?: PassthroughResolver;
   /** why: the lease's device input, which `device.rotate` writes to; optional so tests that never rotate need none. */
   readonly inputs?: ModuleInputs;
@@ -81,6 +92,8 @@ export interface DispatcherOptions {
   readonly execEnv?: NodeJS.ProcessEnv;
   readonly queue: QueueControl;
   readonly presence?: (driverDeviceId: string) => LatestPresence | undefined;
+  /** why: the CPU figures of a running virtual device, absent when it has none; a worker without a process table passes none. */
+  readonly deviceCpu?: (deviceId: string) => DeviceCpuFigures | undefined;
   readonly reaper: CleanupReaper;
   readonly registry: Registry;
   readonly stalls?: {
@@ -94,6 +107,8 @@ export interface DispatcherOptions {
    * clear `DispatchError` when it is missing rather than crashing on `undefined.create(...)`.
    */
   readonly tokens?: TokenOperations;
+  // why: the store of handover credentials; absent in tests that make none.
+  readonly handovers?: HandoverOperations;
   // why: ADR 0081 §2: a revoked token's open sessions close at once; the daemon server holds them, and is built after the dispatcher.
   readonly closeSessionsForToken?: (tokenId: string) => void;
   readonly health: () => "starting" | "running" | "failed";
@@ -105,6 +120,8 @@ export interface DispatcherOptions {
   readonly version: string;
   readonly eventBus?: Pick<EventBus, "subscribe">;
   readonly update?: UpdateCoordinator;
+  // why: ADR 0099 §2; optional so a test that reads no settings builds none, and `settings.get` then answers `INTERNAL`.
+  readonly settings?: Settings;
 }
 
 /**

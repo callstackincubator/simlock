@@ -1,18 +1,19 @@
 import type { EventBus, WorkerRejectedReason } from "../bus/index.js";
 import type {
   AcceptedUplink,
-  Clock,
-  Logger,
-  TimerHandle,
   UplinkAuthResult,
   UplinkListener,
   UplinkListenerFactory,
-} from "../ports/index.js";
-import { WORKER_VIEW_REFRESH_INTERVAL_MS } from "../contract/index.js";
-import { NoopLogger, uplinkOutcome } from "../ports/index.js";
+} from "../ports/link/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { WORKER_VIEW_REFRESH_INTERVAL_MS } from "../contract/worker-view/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { uplinkOutcome } from "../ports/link/index.js";
 import type { DrainStore } from "./drain-store.js";
-import { createLink } from "../link/index.js";
-import { WorkerLink, type WorkerClientFactory } from "./worker-link.js";
+import type { RelayCursors } from "./relay-cursors.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
+import { WorkerLink, workerClientFactory, type WorkerClientFactory } from "./worker-link.js";
 import { WorkerRegistry } from "./worker-registry.js";
 
 /**
@@ -65,9 +66,12 @@ export interface GatewayServiceOptions {
   readonly retentionMs: number;
   readonly leaseMaxTtlMs: number;
   readonly drainStore?: DrainStore;
+  readonly relayCursors?: RelayCursors;
   readonly principal: string;
   readonly logger?: Logger;
   readonly refreshIntervalMs?: number;
+  /** why: the host builds the link and the client over an uplink (ADR 0106 §2). */
+  readonly uplinkSession: Pick<GatewayUplinkSession, "link" | "client">;
   readonly connect?: WorkerClientFactory;
 }
 
@@ -76,6 +80,7 @@ export class GatewayService {
   readonly #links = new Map<string, WorkerLink>();
   readonly #logger: Logger;
   readonly #refreshIntervalMs: number;
+  readonly #connect: WorkerClientFactory;
   #listener: UplinkListener | undefined;
   #tick: TimerHandle | undefined;
   #stopped = false;
@@ -87,6 +92,7 @@ export class GatewayService {
   constructor(private readonly options: GatewayServiceOptions) {
     this.#logger = options.logger ?? new NoopLogger();
     this.#refreshIntervalMs = options.refreshIntervalMs ?? DEFAULT_WORKER_REFRESH_INTERVAL_MS;
+    this.#connect = options.connect ?? workerClientFactory(options.uplinkSession.client);
     this.#registry = new WorkerRegistry({
       clock: options.clock,
       eventBus: options.eventBus,
@@ -95,6 +101,10 @@ export class GatewayService {
       logger: this.#logger,
       retentionMs: options.retentionMs,
       ...(options.drainStore === undefined ? {} : { drainStore: options.drainStore }),
+    });
+    // why: ADR 0122 §3: a worker is told its drain at every connect and at every change, and a call that failed is sent again at the next view refresh.
+    this.#registry.onViewsChanged(() => {
+      for (const link of this.#links.values()) void link.tellDrained();
     });
   }
 
@@ -209,13 +219,16 @@ export class GatewayService {
       registry: this.#registry,
       uplink: {
         ...uplink,
-        connection: createLink(uplink.connection, {
+        connection: this.options.uplinkSession.link(uplink.connection, {
           clock: this.options.clock,
           end: "gateway",
           logger: this.#logger,
         }),
       },
-      ...(this.options.connect === undefined ? {} : { connect: this.options.connect }),
+      connect: this.#connect,
+      ...(this.options.relayCursors === undefined
+        ? {}
+        : { relayCursors: this.options.relayCursors }),
     });
     this.#links.set(uplink.workerId, link);
     void link.start();

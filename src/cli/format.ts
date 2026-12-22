@@ -1,6 +1,6 @@
 // why: only command modules import this -- the router never does, so `--help` and a usage
 // error never load the human renderers.
-import { isNewerVersion } from "../contract/index.js";
+import { isNewerVersion } from "../contract/grammar/index.js";
 import type {
   BaselineRemoveOutput,
   BaselineSaveOutput,
@@ -8,8 +8,9 @@ import type {
   WorkerView,
 } from "../admin/index.js";
 import type { BaselineEntry } from "../contract/index.js";
-import type { ServiceManagerName, ServiceState } from "../ports/index.js";
+import type { ServiceManagerName, ServiceState } from "../ports/service/index.js";
 import { escapeControl as esc } from "./escape.js";
+import { formatWaitingRequests } from "./waiting-requests.js";
 
 export function formatWorkers(
   workers: WorkerView[],
@@ -35,7 +36,7 @@ export function formatWorkers(
       const skew =
         worker.protocol === undefined
           ? ""
-          : ` protocol ${worker.protocol.worker.min}-${worker.protocol.worker.max}` +
+          : ` -- protocol ${worker.protocol.worker.min}-${worker.protocol.worker.max}` +
             ` vs gateway ${worker.protocol.gateway.min}-${worker.protocol.gateway.max}`;
       const host = worker.host === undefined ? "" : ` -- ${formatHost(worker.host)}`;
       const capabilities = (worker.capabilities ?? [])
@@ -264,6 +265,18 @@ function daemonLines(daemon: StatusGetOutput["daemon"], cliVersion: string | und
   ];
 }
 
+/** why: a running device's CPU now and first minute, each only when it has the figure. */
+function cpuMarkers(
+  cpu: NonNullable<StatusGetOutput["devices"]>[number]["cpu"],
+): (string | undefined)[] {
+  return [
+    cpu?.cores === undefined ? undefined : `CPU ${cpu.cores.toFixed(1)} cores`,
+    cpu?.firstMinuteSeconds === undefined
+      ? undefined
+      : `first minute ${Math.round(cpu.firstMinuteSeconds)} CPU-seconds`,
+  ];
+}
+
 // fallow-ignore-next-line complexity -- stable human status rendering is intentionally a single formatter.
 export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: string): string {
   const { capacity, daemon, devices, host, installs, leases, queueDepth, workers } = status;
@@ -311,15 +324,26 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
         ? undefined
         : `mid-transition ${device.transitionAgeMs}ms`,
       device.stalled === true ? "stalled" : undefined,
+      ...cpuMarkers(device.cpu),
     ].filter((marker) => marker !== undefined);
     const suffix = markers.length === 0 ? "" : ` (${markers.join(", ")})`;
     const where = device.workerId === undefined ? "" : ` on ${esc(device.workerId)}`;
-    return `Device ${esc(device.id)}${where}: ${stateLabel(device)}, ${deviceKind(device)}${suffix}`;
+    return `Device ${esc(device.id)}${where}: ${stateLabel(device)}, ${deviceKind(device)}${tagsOf(device.tags)}${suffix}`;
   });
   const leaseLines = leases.map(
     (lease) =>
-      `Lease ${esc(lease.id)}: ${esc(lease.requesterId)}${lease.workerId === undefined ? "" : ` on ${esc(lease.workerId)}`}${lease.runId === undefined ? "" : `, run ${esc(lease.runId)}`}${lease.label === undefined ? "" : `, label ${esc(lease.label)}`} since ${lease.grantedAt}, last renewed ${lease.lastRenewedAt}`,
+      `Lease ${esc(lease.id)}: ${esc(lease.requesterId)}${lease.workerId === undefined ? "" : ` on ${esc(lease.workerId)}`}${lease.runId === undefined ? "" : `, run ${esc(lease.runId)}`}${lease.label === undefined ? "" : `, label ${esc(lease.label)}`} since ${lease.grantedAt}, last renewed ${lease.lastRenewedAt}${lease.lastUsedAt === undefined ? "" : `, last used ${lease.lastUsedAt}`}${lease.inUse === true ? ", in use" : ""}${lease.idleDeadline === undefined ? "" : `, idle end ${lease.idleDeadline}`}`,
   );
+  const waitingLines =
+    status.waiting === undefined || status.waiting.length === 0
+      ? []
+      : [
+          formatWaitingRequests(
+            status.waiting,
+            now,
+            new Map((workers ?? []).map((worker) => [worker.id, worker.label])),
+          ),
+        ];
   return [
     ...daemonLines(daemon, cliVersion),
     `Host: ${formatHost(host)}`,
@@ -330,18 +354,33 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
     ...capacityLines,
     ...ramLines,
     ...warmPoolLines,
+    ...capabilityLines(status.capabilities),
     ...workerLines,
     ...deviceLines,
     ...leaseLines,
     ...(installs ?? []).map((install) => formatInstall(install, now)),
     `Queue depth: ${queueDepth}`,
+    ...waitingLines,
   ].join("\n");
+}
+
+/** why: a worker's optional modules and tags, one line each with its state, as `configuration.mdx` says `simlock status` lists them. */
+function capabilityLines(capabilities: StatusGetOutput["capabilities"]): string[] {
+  return (capabilities ?? []).map(
+    (entry) =>
+      `Capability ${esc(entry.name)}: ${entry.state}${entry.state === "unavailable" ? ` (${esc(entry.reason ?? "unknown")})` : ""}`,
+  );
 }
 
 function stateLabel(device: NonNullable<StatusGetOutput["devices"]>[number]): string {
   return device.state === "absent" && device.absentReason !== undefined
     ? `absent (${esc(device.absentReason)})`
     : device.state;
+}
+
+/** why: ADR 0092 §1: a phone's tags follow its kind on every line that names it; none prints nothing. */
+function tagsOf(tags: readonly string[] | undefined): string {
+  return tags === undefined || tags.length === 0 ? "" : `, tags ${tags.map(esc).join(", ")}`;
 }
 
 function deviceKind(device: NonNullable<StatusGetOutput["devices"]>[number]): string {

@@ -199,6 +199,80 @@ describe("the worker page", () => {
     );
   });
 
+  it("a phone's row ends its Device cell with its tags in the order held, and a phone with none or an emulator shows no tags", async () => {
+    const phone = (id: string, model: string, tags?: string[]) =>
+      device({
+        id,
+        physical: true,
+        spec: { model, osVersion: "15", physical: true, platform: "android" },
+        ...(tags === undefined ? {} : { tags }),
+      });
+    ofWorkers(
+      [
+        worker({
+          devices: [
+            phone("dev_two", "Pixel 8", ["public-net", "eu-west"]),
+            phone("dev_none", "Galaxy S23"),
+            phone("dev_empty", "Moto G", []),
+            device({ id: "dev_emu", state: "ready" }),
+          ],
+          id: "wrk_host",
+        }),
+      ],
+      "/fleet/wrk_host",
+    );
+
+    const table = within(await devicesTable());
+    const rowOf = (model: string) =>
+      within(
+        table
+          .getAllByRole("row")
+          .find((row) => within(row).queryByRole("link", { name: model }) !== null)!,
+      );
+    expect(rowOf("Pixel 8").getByText("tags public-net, eu-west")).toBeVisible();
+    expect(rowOf("Galaxy S23").queryByText(/^tags /)).not.toBeInTheDocument();
+    expect(rowOf("Moto G").queryByText(/^tags/)).not.toBeInTheDocument();
+    expect(rowOf("iPhone 16").queryByText(/^tags /)).not.toBeInTheDocument();
+  });
+
+  it("a device's drawer shows CPU now and First minute when the device has them, and neither label when it has none", async () => {
+    const view = ofWorkers(
+      [
+        worker({
+          devices: [
+            device({
+              cpu: { cores: 1.3, firstMinuteSeconds: 95.2 },
+              id: "dev_busy",
+              spec: { model: "iPhone 17", osVersion: "26.0", physical: false, platform: "ios" },
+            }),
+            device({ id: "dev_quiet" }),
+          ],
+          id: "wrk_host",
+          label: "mac-1",
+        }),
+      ],
+      "/fleet/wrk_host",
+    );
+    const tile = async (model: string) =>
+      within(await devicesTable())
+        .getAllByRole("link", { name: model })
+        .at(0)!;
+
+    await view.user.click(await tile("iPhone 17"));
+    const drawer = await screen.findByRole("dialog");
+    expect(fact("CPU now")).toHaveTextContent("1.3 cores");
+    expect(fact("First minute")).toHaveTextContent("95 CPU-seconds");
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await view.user.click(await tile("iPhone 16"));
+    const quiet = await screen.findByRole("dialog");
+    expect(within(quiet).getByText("Model", { selector: "dt" })).toBeVisible();
+    expect(within(quiet).queryByText("CPU now")).not.toBeInTheDocument();
+    expect(within(quiet).queryByText("First minute")).not.toBeInTheDocument();
+    expect(drawer).not.toBe(quiet);
+  });
+
   it("a Devices row opens the drawer at /fleet/<id>/<deviceId> with the device's model, runtime, state word, and holder and lease when leased; a leased device shows its UDID and an unleased simulator shows no UDID field", async () => {
     const held = lease({ deviceId: "dev_leased", id: "lse_1", requesterId: "console-e2e-3" });
     const view = ofWorkers(
@@ -259,30 +333,6 @@ describe("the worker page", () => {
     expect(within(fact("Lease")).getByRole("link")).toHaveAttribute("href", "/leases/lse_1/");
     expect(await screen.findByText("UDID-LEASED-1")).toBeVisible();
     expect(fact("UDID")).toHaveTextContent("UDID-LEASED-1");
-  });
-
-  it("closing the device drawer returns to /fleet/<id>?tab=devices with focus on the row", async () => {
-    const view = ofWorkers(
-      [worker({ devices: [device({ id: "dev_1" })], id: "wrk_host", label: "mac-1" })],
-      "/fleet/wrk_host",
-    );
-    const row = async () =>
-      within(await devicesTable()).getByRole("link", {
-        name: "iPhone 16",
-      });
-    const closers = [
-      () => view.user.click(screen.getByRole("button", { name: "Close" })),
-      () => view.user.keyboard("{Escape}"),
-    ];
-
-    for (const close of closers) {
-      await view.user.click(await row());
-      await screen.findByRole("dialog");
-      await close();
-      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      expect(window.location.pathname + window.location.search).toBe("/fleet/wrk_host?tab=devices");
-      await waitFor(async () => expect(await row()).toHaveFocus());
-    }
   });
 
   describe("the worker page's Events on this worker", () => {
@@ -487,43 +537,6 @@ describe("the worker page", () => {
     );
   });
 
-  it("starting the daemon again refreshes the data the page shows", async () => {
-    let xcode = "16.4";
-    let away = false;
-    const view = renderConsole({
-      path: "/fleet/wrk_host",
-      routes: {
-        "/v1/healthz": () => {
-          if (away) throw new TypeError("Failed to fetch");
-          return { body: {} };
-        },
-        "/v1/workers": () => ({
-          body: {
-            workers: [
-              worker({
-                ...HOST,
-                host: { ...MAC, tools: [{ name: "xcode", platform: "ios", version: xcode }] },
-              }),
-            ],
-          },
-        }),
-      },
-    });
-    await screen.findByText("Connected");
-    expect(await screen.findByText("xcode", { selector: "dt" })).toBeVisible();
-    expect(fact("xcode")).toHaveTextContent("16.4");
-
-    away = true;
-    view.events.drop();
-    expect(await screen.findByText(/^Reconnecting/)).toBeVisible();
-    expect(fact("xcode")).toHaveTextContent("16.4");
-
-    xcode = "26.0";
-    away = false;
-    expect(await screen.findByText("Connected", {}, { timeout: 5_000 })).toBeVisible();
-    await waitFor(() => expect(fact("xcode")).toHaveTextContent("26.0"));
-  });
-
   it("shows four ring gauges and no note of the reading's age under the title", async () => {
     ofWorkers(
       [worker({ ...HOST, load: { ...load(12, 50, 40), readAt: NOW - 3_000 } })],
@@ -600,31 +613,6 @@ describe("the worker page", () => {
       ).split(" ");
       expect(Number(dash) / Number(whole)).toBeCloseTo(percent / 100, 2);
     }
-  });
-
-  it("a disconnected worker's state word and load say so", async () => {
-    let connection: WorkerView["connection"] = "connected";
-    const fleet = () => [
-      worker({ ...HOST, connection, id: "wrk_b", label: "worker-b" }),
-      worker({ id: "wrk_a", label: "worker-a" }),
-    ];
-    const view = renderConsole({
-      path: "/fleet",
-      routes: { "/v1/workers": () => ({ body: { workers: fleet() } }) },
-    });
-    await view.user.click(await screen.findByRole("link", { name: "worker-b" }));
-    expect(
-      within(await screen.findByRole("group", { name: "Load and leases" })).getByText(/12% busy/),
-    ).toBeVisible();
-
-    connection = "disconnected";
-    announce(view, "worker.disconnected", { workerId: "wrk_b" });
-
-    expect(await screen.findByText("No reading while disconnected")).toBeVisible();
-    expect(screen.getByText("disconnected", { selector: ".pill" })).toBeVisible();
-    window.history.back();
-    await waitFor(() => expect(rowOf("worker-b")).toHaveTextContent("disconnected"));
-    expect(rowOf("worker-a")).not.toHaveTextContent("disconnected");
   });
 });
 

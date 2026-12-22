@@ -1,12 +1,16 @@
 import {
+  AVD_BACKEND,
   DriverCrashError,
-  type DeviceClass,
   type DriverCatalogEntry,
   type DriverCatalogImage,
+  type DriverModelDetail,
   type ExactDeviceRequest,
+  type DeviceClass,
   type VirtualSpec,
-} from "../../core/index.js";
-import { type Filesystem, type ProcessRunner } from "../../ports/index.js";
+} from "../../driver-api/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
 import type { SystemImage } from "./data.js";
 import {
   AvdmanagerDeviceList,
@@ -19,8 +23,9 @@ import {
   type DeviceProfileSourceDiagnostic,
   type HiddenUserProfile,
 } from "./device-profile-source.js";
-import { fits } from "./image-fit.js";
+import { fits, isAtdImage } from "./image-fit.js";
 import { LibraryDeviceProfileSource } from "./profiles/index.js";
+import { SdkDeviceDefinitions } from "./sdk-device-definitions.js";
 import {
   AndroidImageTagMissingError,
   compareApiLevels,
@@ -50,6 +55,7 @@ export interface ProfileSourceInputs {
 
 export interface CatalogOptions extends ProfileSourceInputs {
   readonly avdmanager: string;
+  readonly clock: Clock;
   /** why: the environment every scoped call carries; an unscoped `avdmanager` would read the user's `~/.android`. */
   readonly avdmanagerEnv: () => NodeJS.ProcessEnv;
   readonly deviceProfileSources?: readonly DeviceProfileSource[] | undefined;
@@ -63,6 +69,7 @@ export interface CatalogOptions extends ProfileSourceInputs {
 export class Catalog {
   readonly #avdmanager: string;
   readonly #avdmanagerDevices: AvdmanagerDeviceList;
+  readonly #sdkDefinitions: SdkDeviceDefinitions;
   readonly #deviceProfiles: DeviceProfileRegistry;
   readonly #profileSources: ReturnType<typeof defaultDeviceProfileSources> | undefined;
   readonly #resolvedProfiles = new Map<string, DeviceProfile>();
@@ -70,6 +77,11 @@ export class Catalog {
 
   constructor(options: CatalogOptions) {
     this.#avdmanager = options.avdmanager;
+    this.#sdkDefinitions = new SdkDeviceDefinitions(
+      options.filesystem,
+      options.clock,
+      options.avdmanager,
+    );
     this.#systemImages = options.systemImages;
     this.#avdmanagerDevices = new AvdmanagerDeviceList({
       avdmanager: options.avdmanager,
@@ -104,6 +116,7 @@ export class Catalog {
       );
       this.#resolvedProfiles.set(profile.name.toLocaleLowerCase(), profile);
       return {
+        backend: AVD_BACKEND,
         imageTag: request.imageTag,
         model: profile.name,
         osVersion: apiLevel,
@@ -112,23 +125,40 @@ export class Catalog {
       };
     }
 
-    const levels = fittingApiLevels(profile, images);
-    const apiLevel = request.osVersion ?? levels.at(-1);
+    const levels = fittingApiLevels(
+      profile,
+      images.filter((image) => !isAtdImage(image)),
+    );
+    const apiLevel = zeroMinorFallback(request.osVersion, levels) ?? levels.at(-1);
     if (apiLevel === undefined || !levels.includes(apiLevel)) {
       throw this.#systemImages.noFittingImage(profile, images, request.osVersion);
     }
 
     this.#resolvedProfiles.set(profile.name.toLocaleLowerCase(), profile);
-    return { model: profile.name, osVersion: apiLevel, physical: false, platform: "android" };
+    return {
+      backend: AVD_BACKEND,
+      model: profile.name,
+      osVersion: apiLevel,
+      physical: false,
+      platform: "android",
+    };
   }
 
   async listCatalog(): Promise<DriverCatalogEntry> {
-    const [{ catalog, modelProfiles }, images] = await Promise.all([
+    const [{ catalog, modelProfiles }, images, deprecation] = await Promise.all([
       this.#deviceProfiles.catalogWithProfiles(),
       this.#systemImages.installedImages(),
+      this.#sdkDefinitions.deprecation(),
     ]);
     const { customModels, modelAliases, modelClasses, models } = catalog;
     const runtimes = installedApiLevels(images);
+    const tagOnlyRuntimes = Object.fromEntries(
+      models.flatMap((model) => {
+        const profile = modelProfiles.get(model);
+        const levels = profile === undefined ? [] : tagOnlyApiLevels(profile, images);
+        return levels.length === 0 ? [] : [[model, levels]];
+      }),
+    );
     return {
       ...(customModels.length === 0 ? {} : { customModels: [...customModels] }),
       defaultRuntime: runtimes.at(-1),
@@ -137,6 +167,13 @@ export class Catalog {
         .sort(compareCatalogImages),
       modelAliases,
       modelClasses,
+      modelDetails: Object.fromEntries(
+        models.flatMap((model) => {
+          const profile = modelProfiles.get(model);
+          const detail = profile === undefined ? undefined : modelDetail(profile, deprecation);
+          return detail === undefined ? [] : [[model, detail]];
+        }),
+      ),
       modelRuntimes: Object.fromEntries(
         models.map((model) => {
           const profile = modelProfiles.get(model);
@@ -145,6 +182,7 @@ export class Catalog {
       ),
       models: [...models],
       runtimes,
+      ...(Object.keys(tagOnlyRuntimes).length === 0 ? {} : { tagOnlyRuntimes }),
     };
   }
 
@@ -177,15 +215,17 @@ export class Catalog {
     imageTag: string,
     requested: string | undefined,
   ): string {
-    const tagged = images.filter(
-      (image) =>
-        image.tag === imageTag && (requested === undefined || image.apiLevel === requested),
+    const ofTag = images.filter((image) => image.tag === imageTag);
+    const wanted = zeroMinorFallback(
+      requested,
+      ofTag.map((image) => image.apiLevel),
     );
+    const tagged = ofTag.filter((image) => wanted === undefined || image.apiLevel === wanted);
     if (tagged.length === 0) {
       throw new AndroidImageTagMissingError(requested ?? "default", imageTag);
     }
     const levels = fittingApiLevels(profile, tagged);
-    const apiLevel = requested ?? levels.at(-1);
+    const apiLevel = wanted ?? levels.at(-1);
     if (apiLevel === undefined || !levels.includes(apiLevel)) {
       throw this.#systemImages.noFittingImage(profile, images, requested, imageTag);
     }
@@ -193,8 +233,44 @@ export class Catalog {
   }
 }
 
+/**
+ * why: a library profile is a copy of the SDK definition with its id, and a built-in one is that
+ * definition, so both take `legacy` from the definition's `deprecated` attribute. A custom profile
+ * keeps the id `avdmanager` lists for it but has no SDK definition, so no `legacy`; a devices.xml
+ * profile `avdmanager` never listed has no id at all, so no entry.
+ */
+function modelDetail(
+  profile: DeviceProfile,
+  deprecation: ReadonlyMap<string, boolean> | undefined,
+): DriverModelDetail | undefined {
+  if (profile.kind === "properties") return undefined;
+  const id = profile.kind === "library" ? profile.id : profile.avdmanagerId;
+  const legacy = profile.kind === "builtin" && profile.custom ? undefined : deprecation?.get(id);
+  return legacy === undefined ? { id } : { id, legacy };
+}
+
+/** why: ADR 0015 §2 (#2489): a driver cannot import the contract, so this is a copy of `zeroMinorSpelling` that `zero-minor-parity.test.ts` holds equal. The SDK lists API 37 as `37.0`; a bare level no installed level spells literally selects its zero-minor spelling, and never `37.1`. */
+export function zeroMinorFallback(
+  requested: string | undefined,
+  levels: readonly string[],
+): string | undefined {
+  if (requested === undefined || levels.includes(requested) || !/^\d+$/.test(requested)) {
+    return requested;
+  }
+  const zeroMinor = `${requested}.0`;
+  return levels.includes(zeroMinor) ? zeroMinor : requested;
+}
+
 function fittingApiLevels(profile: DeviceProfile, images: readonly SystemImage[]): string[] {
   return installedApiLevels(images.filter((image) => fits(profile, image)));
+}
+
+/** why: the levels where every image that fits the profile is an automated test device image, which a lease naming no tag never takes (ADR 0118). */
+function tagOnlyApiLevels(profile: DeviceProfile, images: readonly SystemImage[]): string[] {
+  const fitting = images.filter((image) => fits(profile, image));
+  return installedApiLevels(fitting).filter((level) =>
+    fitting.filter((image) => image.apiLevel === level).every(isAtdImage),
+  );
 }
 
 function compareCatalogImages(left: DriverCatalogImage, right: DriverCatalogImage): number {

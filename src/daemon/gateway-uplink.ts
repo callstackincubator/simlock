@@ -1,7 +1,10 @@
 import { createLink, type LinkConnection } from "../link/index.js";
-import type { Clock, Logger, TimerHandle, UplinkConnector } from "../ports/index.js";
-import { NoopLogger, UplinkError } from "../ports/index.js";
-import { errorMessage } from "../shared/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { UplinkConnector } from "../ports/link/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { UplinkError } from "../ports/link/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface UplinkBackoff {
   readonly initialMs: number;
@@ -141,7 +144,7 @@ export class GatewayUplink {
     } catch (error: unknown) {
       const delayMs = this.#nextDelayMs();
       // why: `warn`, not `error`: a gateway that is down is an expected state for a worker, which
-      // goes on serving its local agents throughout. The `reason` is what tells an operator a
+      // goes on serving its local agents throughout (unless `gateway.localLeases` is `deny`, which refuses new local leases even then). The `reason` is what tells an operator a
       // revoked token apart from an unreachable gateway -- both retry, only one is fixable by
       // waiting.
       this.#logger.warn("Uplink to gateway failed; retrying", {

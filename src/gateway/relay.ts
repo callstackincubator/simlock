@@ -2,20 +2,18 @@
 // channel wait and the wait for the head (a file upload's counts from its body's end, and its body is bounded by silence),
 // and an idle bound covers the response body, which may be a live stream that runs as long as someone reads it; the link bounds the channels open to a worker (ADR 0028).
 
-import {
-  isRelayFramingHeader,
-  isSimlockError,
-  relayHeaderPairs,
-  type AnySimlockError,
-} from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
-import { LinkChannelError, type LinkChannel } from "../link/index.js";
-import { type Clock, SystemClock, type TimerHandle } from "../ports/index.js";
+import { isRelayFramingHeader, relayHeaderPairs } from "../contract/relay/index.js";
+import { isSimlockError, type AnySimlockError } from "../contract/errors/index.js";
+import { DispatchError } from "../dispatch/index.js";
+import type { LinkChannel } from "../link/index.js";
+import { type Clock, SystemClock, type TimerHandle } from "../ports/clock/index.js";
 import { isUplinkLost, liveClient, type WorkerDirectory } from "./fleet-ports.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 
 export interface GatewayRelayOptions {
   readonly directory: WorkerDirectory;
+  readonly uplinkSession: Pick<GatewayUplinkSession, "channelErrorReason">;
   readonly deadlineMs?: number;
   readonly idleMs?: number;
   readonly clock?: Clock;
@@ -51,10 +49,6 @@ const TWO_WAY_SILENCE_MS = 15_000;
 const TWO_WAY_READ_AHEAD_BYTES = 64 * 1024;
 const NO_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 
-function isStopped(error: unknown): boolean {
-  return error instanceof LinkChannelError && error.reason === "stopped";
-}
-
 export class GatewayRelay {
   constructor(private readonly options: GatewayRelayOptions) {}
 
@@ -75,6 +69,7 @@ export class GatewayRelay {
     return new Promise<Response | TwoWayRelay>((resolve, reject) => {
       const exchange = new Exchange({
         call,
+        channelErrorReason: this.options.uplinkSession.channelErrorReason,
         client: () => liveClient(this.options.directory.target(workerId)),
         deadlineMs: this.options.deadlineMs ?? DEFAULT_DEADLINE_MS,
         clock: this.options.clock ?? new SystemClock(),
@@ -94,6 +89,7 @@ export class GatewayRelay {
 
 interface ExchangeInit {
   readonly call: GatewayRelayCall;
+  readonly channelErrorReason: GatewayUplinkSession["channelErrorReason"];
   readonly client: () => GatewayWorkerClient | undefined;
   readonly deadlineMs: number;
   readonly idleMs: number;
@@ -284,9 +280,10 @@ class Exchange {
 
   #uploadFailed(error: unknown, reader: ReadableStreamDefaultReader<Uint8Array>): void {
     if (this.#done) return;
-    if (error instanceof LinkChannelError) {
+    const reason = this.init.channelErrorReason(error);
+    if (reason !== undefined) {
       // why: the worker stopped reading this direction, so the caller's body is no longer read.
-      if (error.reason === "stopped") {
+      if (reason === "stopped") {
         reader.cancel().catch(() => undefined);
         // why: no timer is left running once the body is no longer read, and the worker may never send a head.
         this.#armHeadDeadline();
@@ -393,8 +390,8 @@ class Exchange {
             () => undefined,
             (reason: unknown) => reason,
           );
-          const reason = stored instanceof LinkChannelError ? stored : error;
-          if (!isStopped(reason)) {
+          const reason = this.init.channelErrorReason(stored) === undefined ? error : stored;
+          if (!this.#isStopped(reason)) {
             this.#onChannelError(reason);
             throw reason;
           }
@@ -410,7 +407,7 @@ class Exchange {
           await writer.write(chunk);
         } catch (error: unknown) {
           // why: a worker that stopped reading ended the gateway's direction only; the worker's direction goes on, and the module's writable errors alone.
-          if (isStopped(error)) {
+          if (this.#isStopped(error)) {
             this.#writeEnded = true;
             this.#maybeComplete();
           } else this.#onChannelError(error);
@@ -519,14 +516,19 @@ class Exchange {
     );
   }
 
+  #isStopped(error: unknown): boolean {
+    return this.init.channelErrorReason(error) === "stopped";
+  }
+
   #onChannelError(error: unknown): void {
     if (this.#done) return;
     const { workerId } = this.init;
-    if (!(error instanceof LinkChannelError)) {
+    const reason = this.init.channelErrorReason(error);
+    if (reason === undefined) {
       this.#fail(error);
       return;
     }
-    switch (error.reason) {
+    switch (reason) {
       case "aborted":
         // why: the worker's `relay.request` answer says why it aborted; when none comes, the deadline ends the wait,
         // or after the head the idle bound does.

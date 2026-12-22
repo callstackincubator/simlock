@@ -1,14 +1,17 @@
-import { type Logger, NoopLogger } from "../ports/index.js";
-import { mayBeGranted, type DeviceRecord, type Platform, type VirtualDevice } from "./domain.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import { mayBeGranted } from "./domain/index.js";
 import {
+  type DeviceRecord,
+  type Platform,
+  type VirtualDevice,
   type Driver,
   type DriverCatalogEntry,
   type DriverReality,
   type DriverSource,
   type MissingPrerequisite,
   type ObservedDevice,
-  virtualDriverDevice,
-} from "./driver.js";
+} from "../driver-api/index.js";
+import { virtualDriverDevice } from "./driver-devices.js";
 import {
   type DoctorFinding,
   type DoctorOptions,
@@ -21,6 +24,7 @@ import {
 } from "./doctor-types.js";
 import { isDrift, registryDriftFindings } from "./doctor-drift.js";
 import {
+  absentBackendTagFindings,
   driverUnavailableFindings,
   expiredLeaseFindings,
   orphanFindings,
@@ -35,7 +39,7 @@ import {
   type WarmTargetFigures,
 } from "./warm-pool/index.js";
 import type { StartupRead } from "./startup-read.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type {
   DoctorConfig,
@@ -85,6 +89,11 @@ export class Doctor {
         reality.devices.map((device) => [key(driver.platform, device.deviceId), device] as const),
       ),
     );
+    const unreadableBackends = new Set(
+      realities.flatMap(({ driver, reality }) =>
+        (reality.unreadableBackends ?? []).map((backend) => key(driver.platform, backend)),
+      ),
+    );
     const registryDeviceKeys = new Set(
       snapshot.devices.map((device) => key(device.spec.platform, device.driverDeviceId)),
     );
@@ -99,9 +108,12 @@ export class Doctor {
         observedDevices,
         observedPlatforms,
         realDeviceKeys,
+        unreadableBackends,
       })),
     );
-    findings.push(...this.#stalledFindings(snapshot.devices, driversByPlatform));
+    findings.push(
+      ...this.#stalledFindings(snapshot.devices, driversByPlatform, unreadableBackends),
+    );
     findings.push(...driverUnavailableFindings(this.options.driverRejections ?? []));
     findings.push(...orphanFindings(realities, registryDeviceKeys));
     findings.push(...expiredLeaseFindings(snapshot.leases, this.options.clock.now()));
@@ -118,6 +130,7 @@ export class Doctor {
       ...(await this.#collectPrerequisites(prerequisites)),
       ...(await this.#serviceFindings()),
       ...(await this.#warmPoolFindings()),
+      ...this.#backendTagFindings(),
       ...(await this.#optionalModuleFindings()),
     ];
 
@@ -243,7 +256,7 @@ export class Doctor {
         await driver.destroy(virtualDriverDevice(orphan.device));
       } catch (error: unknown) {
         this.#logger.error("Could not purge orphan device", {
-          deviceId: orphan.device.deviceId,
+          driverDeviceId: orphan.device.deviceId,
           platform: orphan.platform,
           reason: errorMessage(error),
         });
@@ -321,11 +334,14 @@ export class Doctor {
       readonly observedDevices: ReadonlyMap<string, ObservedDevice>;
       readonly observedPlatforms: ReadonlySet<Platform>;
       readonly realDeviceKeys: ReadonlySet<string>;
+      readonly unreadableBackends: ReadonlySet<string>;
     },
   ): Promise<DoctorFinding[]> {
     const findings: DoctorFinding[] = [];
     for (const device of devices) {
       if (!reality.observedPlatforms.has(device.spec.platform)) continue;
+      // why: a backend whose devices could not be listed says nothing of them, as an unobserved platform.
+      if (inUnreadableBackend(device, reality.unreadableBackends)) continue;
       const deviceFindings = await this.#withLegacyDevice(
         device,
         registryDriftFindings(
@@ -354,8 +370,11 @@ export class Doctor {
   #stalledFindings(
     devices: readonly DeviceRecord[],
     driversByPlatform: ReadonlyMap<Platform, Driver>,
+    unreadableBackends: ReadonlySet<string>,
   ): DoctorFinding[] {
     return devices.flatMap((device) => {
+      // why: a device waiting in `reclaiming` on a backend that could not be listed is waiting, not stalled (ADR 0102 §7).
+      if (inUnreadableBackend(device, unreadableBackends)) return [];
       const stalled = stalledTransitionFinding(
         device,
         driversByPlatform,
@@ -525,6 +544,14 @@ export class Doctor {
     return catalogs;
   }
 
+  /** why: ADR 0102 §5: a configured tag equal to a backend id this worker does not run is a finding, read and never acted on. */
+  #backendTagFindings(): DoctorFinding[] {
+    const { backendTags } = this.options;
+    if (backendTags === undefined) return [];
+    const android = this.options.drivers.find((driver) => driver.platform === "android");
+    return absentBackendTagFindings(backendTags, android?.backends?.() ?? []);
+  }
+
   /**
    * why: the warm pool's configured targets (a learned kind is never a finding) that cannot be met: those the last pass found a runtime
    * or a model missing for, and the platforms (or the machine) whose targets add up to more than
@@ -544,7 +571,7 @@ export class Doctor {
       unreachableTarget(
         target,
         catalogs.get(target.platform),
-        this.options.config[target.platform].virtualDevices,
+        this.options.config[target.platform].virtualDevices !== false,
         ios.modes,
       ),
     );
@@ -797,4 +824,14 @@ export class Doctor {
     }
     await this.options.quarantine.enterFromStalledTransition(finding.deviceId, finding.state);
   }
+}
+
+function inUnreadableBackend(
+  device: Pick<DeviceRecord, "spec">,
+  unreadableBackends: ReadonlySet<string>,
+): boolean {
+  return (
+    device.spec.backend !== undefined &&
+    unreadableBackends.has(key(device.spec.platform, device.spec.backend))
+  );
 }

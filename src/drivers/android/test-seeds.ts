@@ -1,23 +1,23 @@
 import { join } from "node:path";
-import {
-  FakeClock,
-  FakeTcpProbe,
-  MemoryFilesystem,
-  type Logger,
-  type ProcessRunner,
-  type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 
 import { AdbTools } from "./adb-tools.js";
 import { AvdConfig } from "./avd-config.js";
 import { Catalog } from "./catalog.js";
 import { ConsolePorts, portAllocatorFor } from "./console-ports.js";
-import type { AndroidEmulatorLaunchOptions } from "./definition.js";
+import { androidDriverConfig, type AndroidEmulatorLaunchOptions } from "./definition.js";
 import type { DeviceProfileSource } from "./device-profile-source.js";
 import { DeviceTable } from "./device-table.js";
 import { Emulator } from "./emulator.js";
+import { HostGpu } from "./host-gpu.js";
 import { Ownership } from "./ownership.js";
 import { Seeds } from "./seeds.js";
+import { AndroidHostGpuTable } from "./source-data.js";
 import { SystemImages } from "./system-images.js";
 import {
   ANDROID_HOME_DIRECTORY as home,
@@ -50,7 +50,6 @@ export function createPart(
     readonly hostAbi?: string;
     readonly ids?: readonly string[];
     readonly logger?: Logger;
-    readonly seedLaunchInputs?: readonly string[];
     readonly seedOnlyInputs?: readonly string[];
   },
 ) {
@@ -68,12 +67,23 @@ export function createPart(
   });
   const idGenerator = { generate: () => options.ids?.[nextId++] ?? `device-${nextId}` };
   const ownership = new Ownership({ adb: binaries.adb, adbTools, filesystem });
+  const graphics = {
+    headless: options.emulator?.headless ?? androidDriverConfig.defaults.emulator.headless,
+    gpu: options.emulator?.gpu ?? "auto",
+  };
+  const hostGpu = new HostGpu({
+    clock,
+    configured: graphics,
+    emulatorVersion: () => adbTools.emulatorVersion(),
+    onChecked: undefined,
+    table: new AndroidHostGpuTable(options.database),
+  });
   const avdConfig = new AvdConfig({
     adb: binaries.adb,
     adbTools,
     filesystem,
     idGenerator,
-    seedLaunchInputs: options.seedLaunchInputs ?? [],
+    graphics,
     cores: options.emulator?.cores,
     seedOnlyInputs: options.seedOnlyInputs ?? [],
   });
@@ -86,9 +96,11 @@ export function createPart(
     emulator: binaries.emulator,
     emulatorLaunch: undefined,
     filesystem,
+    hostGpu,
     onDiagnostic: undefined,
     ownership,
     processRunner,
+    processTable: undefined,
     bootTimeoutMs: options.bootTimeoutMs ?? 300_000,
     tcpProbe: new FakeTcpProbe([adbServerPort]),
   });
@@ -110,6 +122,7 @@ export function createPart(
   const catalog = new Catalog({
     avdmanager: binaries.avdmanager,
     avdmanagerEnv: () => adbTools.env(),
+    clock,
     deviceProfileSources: options.deviceProfileSources,
     env,
     filesystem,
@@ -147,13 +160,14 @@ export function createPart(
     }),
     emulator,
     filesystem,
+    hostGpu,
     idGenerator,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     ownership,
     processRunner,
     systemImages,
   });
-  return { catalog, seeds };
+  return { catalog, emulator, seeds };
 }
 
 export const buildPart: BuildProvisioner = async (filesystem, processRunner, options) => {
@@ -181,6 +195,7 @@ export async function seedHarness(
     readonly bootTimeoutMs?: number;
     readonly clock?: FakeClock;
     readonly config?: string;
+    readonly emulator?: AndroidEmulatorLaunchOptions;
     readonly filesystem?: MemoryFilesystem;
     readonly ids?: readonly string[];
     readonly logger?: Logger;
@@ -197,6 +212,7 @@ export async function seedHarness(
     ...(options.bootTimeoutMs === undefined ? {} : { bootTimeoutMs: options.bootTimeoutMs }),
     ...(options.clock === undefined ? {} : { clock: options.clock }),
     database,
+    ...(options.emulator === undefined ? {} : { emulator: options.emulator }),
     ids: options.ids ?? ["one", "two", "three"],
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });

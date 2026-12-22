@@ -92,9 +92,11 @@ describe("the Usage view", () => {
     ]);
   });
 
-  it("shows slots peak, mean to one decimal and max, queue peak and mean, and RAM through formatBytes only when present, with — for a null figure", () => {
+  it("shows slots peak, mean to one decimal and max, queue peak and mean, and RAM through formatBytes only when present, with — for a null figure, and Declined and Probes only above zero", () => {
     const smallRam = usageStatsFullOf({
       totals: usageFiguresOf({
+        declined: 0,
+        probes: 0,
         utilisation: {
           ram: { limitBytes: 16 * 2 ** 30, meanBytes: 900 * 2 ** 20, peakBytes: 300 * 2 ** 20 },
           slots: { max: null, mean: null, peak: null },
@@ -109,14 +111,20 @@ describe("the Usage view", () => {
       }),
     });
 
+    const counts = [
+      { label: "Declined", text: "777" },
+      { label: "Probes", text: "888" },
+    ];
     expect(view().use).toEqual([
       { label: "Slots", text: "peak 8, mean 5.2, of 9" },
       { label: "RAM", text: "peak 12.0 GiB, mean 900 MiB, of 16.0 GiB" },
       { label: "Queue", text: "peak 3, mean 0.4" },
+      ...counts,
     ]);
     expect(view(noRam).use).toEqual([
       { label: "Slots", text: "peak 8, mean 5.2, of 9" },
       { label: "Queue", text: "peak 3, mean 0.5" },
+      ...counts,
     ]);
     expect(view(smallRam).use).toEqual([
       { label: "Slots", text: "peak —, mean —, of —" },

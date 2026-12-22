@@ -1,0 +1,15 @@
+Active jobs:
+  N/A
+
+Idle contexts (16):
+  ID=5324371: inactive since -6s482ms, stopped because: cancel() called by app, callingUid=10157 uid=10157 jobId=9
+  ID=79064642: inactive since -12s395ms, stopped because: app called jobFinished
+  ID=81361188: inactive since -16s386ms, stopped because: app called jobFinished
+  ID=82594794: inactive since -16s381ms, stopped because: app called jobFinished
+  ID=94826565: inactive since -1m25s567ms, stopped because: app called jobFinished
+  ID=121322678: inactive since -1m17s502ms, stopped because: app called jobFinished
+  ID=146394843: inactive since -1m9s473ms, stopped because: app called jobFinished
+  ID=146877582: inactive since -1m11s836ms, stopped because: app called jobFinished
+  ID=156875917: inactive since -1m25s926ms, stopped because: app called jobFinished
+  ID=161967279: inactive since -1m29s461ms, stopped because: last work dequeued
+  ID=180814736: inactive since -1m32s424ms, stopped because: app called jobFinished

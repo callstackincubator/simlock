@@ -1,30 +1,26 @@
 import { z } from "zod";
-import { redactConfig } from "../core/index.js";
-import {
-  type IpcConnection,
-  type Logger,
-  NoopLogger,
-  type SessionConnection,
-} from "../ports/index.js";
+import { redactConfig } from "../core/config/index.js";
+import type { IpcConnection, SessionConnection } from "../ports/link/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { parseRequestFrame, type RequestFrame } from "../daemon-protocol/index.js";
+import { type Role } from "../contract/index.js";
+import { type OperationName, type OPERATIONS } from "../contract/operations/index.js";
 import {
   normalizeProtocolVersion,
   PROTOCOL_VERSION_RANGE,
-  type OperationName,
-  type OPERATIONS,
   type ProtocolRange,
-  type Role,
-} from "../contract/index.js";
+} from "../contract/protocol/index.js";
 import { type LinkConnection } from "../link/index.js";
 import { DaemonAlreadyRunningError } from "./connection-host.js";
 import { resolveAgentRole } from "../auth/index.js";
+import { Dispatcher } from "./dispatcher.js";
 import {
-  Dispatcher,
-  DispatchError,
   type ContractDispatcher,
+  DispatchError,
   type DispatchSession,
-} from "./dispatcher.js";
-import { OwnerRoutedFactBus, type OwnerRoutedFacts } from "./owner-routed-facts.js";
+  OwnerRoutedFactBus,
+  type OwnerRoutedFacts,
+} from "../dispatch/index.js";
 import { StartupFailedError } from "./error-code.js";
 import { RelayConnection } from "./relay.js";
 import {
@@ -43,7 +39,7 @@ import {
   type DaemonServerOptions,
 } from "./server-options.js";
 import { acceptRelayChannel, ConnectionRequests } from "./server-requests.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 export type { DaemonServerOptions } from "./server-options.js";
 
 export class DaemonServer {
@@ -146,6 +142,11 @@ export class DaemonServer {
     return this.#health;
   }
 
+  /** why: `startDaemon` resolves for a daemon stopped on the way (a stop during the startup read, a refused history), so only this says the daemon runs; `stop()` sets it before it answers. */
+  get stopping(): boolean {
+    return this.#stopping;
+  }
+
   /** why: Shared with the HTTP gateway (`worker-composition.ts`, `main.ts`) so its `LeaseNoticeBuffer` consumes the same
    * owner-routed facts this class's own socket pushes do, instead of subscribing to the raw
    * event bus a second time -- see `owner-routed-facts.ts`'s module doc. */
@@ -188,6 +189,14 @@ export class DaemonServer {
     } catch (error: unknown) {
       this.#beforeReady.reject(error);
       throw error;
+    }
+  }
+
+  /** why: after `daemon.started`, because these are facts about the daemon that just started and a subscriber reading the buffer in order should see it come up first. No assertion: each rejection pairs its event name with that event's own payload, so the contract is checked where the refusal is built. */
+  #emitRejections(): void {
+    const { backendRejections = [], driverRejections = [], eventBus } = this.options;
+    for (const rejection of [...driverRejections, ...backendRejections]) {
+      eventBus.emit(rejection.event, rejection.payload, "daemon");
     }
   }
 
@@ -287,10 +296,21 @@ export class DaemonServer {
       this.#ownerRoutedFacts.subscribe((fact) => {
         switch (fact.type) {
           case "lease-lost":
-            this.#pushes.notifyLeaseLost(fact.leaseId, fact.deviceId, fact.reason, fact.ownerId);
+            this.#pushes.notifyLeaseLost(
+              fact.leaseId,
+              fact.deviceId,
+              fact.reason,
+              fact.ownerId,
+              fact.grantedAt,
+            );
             return;
           case "device-unhealthy":
-            this.#pushes.notifyDeviceUnhealthy(fact.leaseId, fact.deviceId, fact.ownerId);
+            this.#pushes.notifyDeviceUnhealthy(
+              fact.leaseId,
+              fact.deviceId,
+              fact.ownerId,
+              fact.grantedAt,
+            );
             return;
           case "device-recovered":
             this.#pushes.notifyDeviceRecovered(
@@ -298,6 +318,7 @@ export class DaemonServer {
               fact.deviceId,
               fact.attempts,
               fact.ownerId,
+              fact.grantedAt,
             );
             return;
         }
@@ -305,20 +326,13 @@ export class DaemonServer {
     );
 
     // why: redacted because the payload lands in the ring and `history.db`, and the log line in `daemon.log`, none of which is as guarded as `config.json`; `this.options.config` stays whole for `config.get`.
-    const configSnapshot = redactConfig(this.options.config);
+    const configSnapshot = structuredClone(redactConfig(this.options.config));
     this.options.eventBus.emit(
       "daemon.started",
       { configSnapshot, version: this.options.version },
       "daemon",
     );
-    // why: After `daemon.started`, because these are facts about the daemon that just started
-    // and a subscriber reading the buffer in order should see it come up first.
-    for (const rejection of this.options.driverRejections ?? []) {
-      // why: No assertion: `DriverRejection` pairs each event name with that event's own
-      // payload, so the contract is checked where the driver module builds the refusal
-      // rather than being taken on trust here, one step from the ring buffer.
-      this.options.eventBus.emit(rejection.event, rejection.payload, "daemon");
-    }
+    this.#emitRejections();
     this.#logger.info("Daemon started", {
       config: configSnapshot,
       protocolVersion: this.#protocolRange.max,
@@ -489,7 +503,8 @@ export class DaemonServer {
       identity: {
         close: (code, reason) => socket.closeWith(code, reason),
         name: session.name ?? session.principal,
-        via: session.via === "proxy" ? "proxy" : "token",
+        via: session.via === "proxy" || session.via === "handover" ? session.via : "token",
+        ...(session.scope === undefined ? {} : { scope: session.scope }),
         ...(session.signOutUrl === undefined ? {} : { signOutUrl: session.signOutUrl }),
       },
       principal: session.principal,
@@ -502,8 +517,11 @@ export class DaemonServer {
    */
   closeSessionsForToken(tokenId: string): void {
     for (const connection of this.#connections) {
-      if (connection.session?.via === "token" && connection.principal === tokenId) {
-        connection.session.close(4003, "token revoked");
+      // why: a handover session carries its owner's principal, so it ends with the owner's token.
+      const session = connection.session;
+      const ofToken = session?.via === "token" || session?.via === "handover";
+      if (session !== undefined && ofToken && connection.principal === tokenId) {
+        session.close(4003, "token revoked");
       }
     }
   }
@@ -522,6 +540,7 @@ export class DaemonServer {
     const connection: Connection = {
       buffer: "",
       closed: false,
+      closedSignal: new AbortController(),
       forcedRole,
       helloReceived: false,
       isGatewayUplink: link !== undefined,
@@ -688,6 +707,10 @@ export class DaemonServer {
         this.#requests.describeError(error),
         error instanceof DispatchError ? error.details : undefined,
       );
+      // why: a handover session whose lease ended is refused with the unknown-token words and then closed, as its credential is now unknown (ADR 0098 §3).
+      if (code === "UNAUTHENTICATED" && connection.session?.via === "handover") {
+        connection.session.close(4003, "lease ended");
+      }
     }
   }
 
@@ -696,6 +719,7 @@ export class DaemonServer {
       return;
     }
     connection.closed = true;
+    connection.closedSignal.abort();
     if (connection.helloReceived) {
       // why: ADR 0004 §3: closing a connection is not a lease event. Whatever this principal held
       // is still granted, still counting down its TTL, and still renewable by whatever

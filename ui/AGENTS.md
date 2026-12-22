@@ -13,7 +13,7 @@ Layers:
 - A screen never fetches, never reads a route, never decides what a state means. It gets a view model from a `src/state/` hook and draws it with `src/ds/` components.
 - `src/model/` has no React and no network, so every rule is a plain unit test. A rule two pages share lives there once.
 - `src/ds/` knows nothing of Simlock's data: its props are plain values. `Link` navigates through `NavigationProvider`, which `App` feeds.
-- The contract is imported for types only. Its `src/contract/version-order.ts` and `src/contract/inbox.ts` (at the repo root) are the two files imported as values, each by its own path: the index would pull zod's `eval` into the bundle and break the page's Content-Security-Policy. Both exemptions in `.dependency-cruiser.mjs` are maintainer-authorized (#825 Decisions, ADR 0044 §3).
+- The contract index is imported for types only: its schemas pull zod's `eval` into the bundle and break the page's Content-Security-Policy. The values the console imports come from the family indexes `src/contract/grammar/index.ts` and `src/contract/inbox/index.ts` (at the repo root), which import no zod at run time (ADR 0044 §3).
 
 Session:
 
@@ -21,7 +21,7 @@ Session:
 - The API client reports a 401, or an answer that is not Simlock's, to the session. In a proxy session that starts the one shared check in `src/data/identity-check.ts`; in a token session a 401 forgets the token and asks for it.
 - The live connection asks `session.lost()` when it loses the stream. In a proxy session that is the same check, and its answer is to reconnect at once, back off as for an unreachable daemon, or stop while the session ends.
 - `src/data/mode.ts` reads the daemon's mode and versions once the live connection starts and again after each reconnect. It repeats the read on a timer (`RE_READ_MS`) because the daily update check emits no event. A failed repeat keeps the last values, and the timer stops with the live connection.
-- The worker actions are offered only when `useDaemonMode` says `gateway`; while the mode is unknown the console never guesses it.
+- Worker actions need gateway mode. Device and enrol actions need worker mode. `useActions` and search offer writes only to admins once known. Viewers see `Read-only` in the sidebar.
 
 Reads:
 
@@ -31,13 +31,14 @@ Reads:
 - `connection.read` (`src/data/live/connection.ts`) classifies every read: a refusal is the route's own answer, a timeout while the daemon starts is asked again, and any other failure is the connection lost (`ConnectionLost`), which a page never shows as an error.
 - A read sends back the ETag of the route's last answer. A `304` keeps the cached data object, so nothing re-renders; one that finds its data dropped is read again without a tag.
 - A `lease.renewed` event moves the lease's deadline in `['leases']` and `['workers']` in place (`src/model/renewal.ts`) with no read of those lists, and the moved deadline is kept for a while (`RENEWAL_KEPT_MS`) against an older answer.
-- The Inbox is the daemon's: `GET /v1/inbox` answers the items, by the rules in the repo root's `src/contract/inbox.ts`. `['inbox']` is the only key the sidebar's count reads, and events that mark workers, leases or requests stale mark it too. `src/model/inbox.ts` only draws the items.
-- The Inbox drawer and the lease drawer share one list of recent events per tab (`src/data/recent-feed.ts`, held by `LiveProvider`); it is dropped a while after its last user closes (ADR 0044 §1).
+- The Inbox is the daemon's: `GET /v1/inbox` answers the items, by the rules in the repo root's `src/contract/inbox/inbox.ts`. `['inbox']` is the only key the sidebar's count reads, and events that mark workers, leases or requests stale mark it too. `src/model/inbox.ts` only draws the items.
+- The Inbox drawer and lease drawer share one recent-events list per tab (`src/data/recent-feed.ts`, held by `LiveProvider`); it drops a while after its last user closes (ADR 0044 §1).
 
 Actions and search:
 
 - An action is described once per kind of item in `src/model/actions.ts` (ADR 0037 §3). A screen never builds one.
-- `useActions().run` (`src/state/actions.ts`) is the one runner: it confirms, writes and notifies, and keeps an in-flight flag per item key, shared by the row, the drawer, the Inbox and the search, so a second click sends nothing.
+- `useActions().run` (`src/state/actions.ts`) is the one runner: it confirms, writes, notifies, and keeps an in-flight flag per item key across row, drawer, Inbox and search, blocking double clicks.
+- The Enrol dialog's host sits inside `LiveProvider`, because it reads the phone list.
 - A write goes through the same path as a read, but a network error or a timeout on a write throws without asking whether the session ended.
 - The search keeps each read as it stood the first time it settled, so a group fills in once and then never changes while the dialog is open.
 - The palette keeps its highlight by result id. Base UI's Autocomplete keeps an index it resets when the items change, so the listbox is written in `src/ds/`; do not swap it back.
@@ -51,19 +52,19 @@ Look:
 - Text that can grow (hostname, holder, device, baseline) is cut on one line with the whole value in `title`; a holder id is shortened in the middle by one helper in `src/model/` and nowhere else. A status pill never shares a line with such text.
 - Counts live in the page header or a group header, never on a filter or a tab. A tab never duplicates a section already on the page.
 - Nothing sets a `<style>` element (CSP `style-src 'self'`); a level arrives as a CSS custom property through React's `style` prop, as `Meter` does.
-- Motion is short, never loops, and stops under `prefers-reduced-motion`. Every page works at the narrowest phone width with no sideways page scroll. DESIGN.md holds both figures.
+- Motion is short, never loops, and stops under `prefers-reduced-motion`. Every page works at the narrowest phone width without sideways scroll; DESIGN.md holds the figures.
 
 Tests:
 
-- Unit tests run in Node with no DOM: test `src/model/` and `src/data/` directly, and a screen or a `ds` component with `renderToStaticMarkup`.
+- Unit tests run in Node with no DOM: `src/model/` and `src/data/` directly, a screen or `ds` component with `renderToStaticMarkup`.
 - What a page does is a DOM test (`*.dom.test.tsx`): the whole `App` through `src/test/console.tsx`, a route table for the daemon, `events` for its stream, a fixed `Date`, answers from `src/test/fixtures.ts`. Assert roles, names, text, the URL.
-- happy-dom lays nothing out: geometry, overflow, colour, Base UI focus, CSP, axe and the virtual feed stay in the browser lane (`e2e/console/` at the repo root), which keeps only what needs a real daemon or browser engine. `pnpm console:screenshots` writes pictures; it is not a test.
+- happy-dom lays nothing out: geometry, overflow, colour, Base UI focus, CSP, axe and the virtual feed stay in the browser lane (`e2e/console/` at the repo root), which keeps only what needs a real daemon or browser engine.
 - Console browser stubs fetch through the repo root's `e2e/console/full-fetch.ts`, which drops `If-None-Match`: a stub that edits the daemon's answer would otherwise be handed a `304` with no body to edit.
 
 ## Adding a page
 
 1. Model: a pure builder in `src/model/` turns route data into the page's view model.
-2. State: a hook in `src/state/` reads routes with `useRouteQuery`, turns each into a `LoadView` (`src/state/resource.ts`) and maps it through the builder. It re-exports the view-model types the screen needs, since a screen may not import `src/model/`.
+2. State: a hook in `src/state/` reads routes with `useRouteQuery`, turns each into a `LoadView` (`src/state/resource.ts`) and maps it through the builder. It re-exports the view-model types the screen needs.
 3. Screen: a folder in `src/screens/` exports the screen, wraps its content in `Loaded` and composes `ds` components.
 4. Route: an entry in `src/app/routes.ts`; its `group` puts it in a sidebar group.
 

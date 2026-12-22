@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { type LeaseGrant, DriverCrashError } from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
+import { type LeaseGrant } from "../core/domain/index.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { type EventMap } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { request, config, createHarness, flush, settledOrPending } from "./test-create-leasing.js";
-import { NoCapacityError, ProvisionFailedError, QueueTimeoutError } from "./index.js";
+import { NoCapacityError, ProvisionFailedError, QueueTimeoutError } from "./errors/index.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("createLeasing: a gateway dispatch is a probe (ADR 0021)", () => {
   type Harness = Awaited<ReturnType<typeof createHarness>>;
@@ -166,7 +168,11 @@ describe("createLeasing: a gateway dispatch is a probe (ADR 0021)", () => {
         return {
           check: () => expect(stages.length).toBeGreaterThan(0),
           harness,
-          payload: expect.objectContaining({ fleetRequestId: "req_gw1", reason: "boot-timeout" }),
+          payload: expect.objectContaining({
+            fleetRequestId: "req_gw1",
+            reason: "boot-timeout",
+            message: expect.stringContaining("boot failed"),
+          }),
         };
       },
     ],
@@ -296,30 +302,43 @@ describe("createLeasing: a gateway dispatch is a probe (ADR 0021)", () => {
   });
 
   describe("a provision that fails twice", () => {
-    function failingTwice() {
+    function failingTwice(message = "simulator exited again") {
       const driver = new FakeDriver({
         availableOsVersions: ["26.5"],
         clock: new FakeClock(1_000),
         platform: "ios",
       });
       driver.failOn("provision", 1, new DriverCrashError("simulator exited"));
-      driver.failOn("provision", 2, new DriverCrashError("simulator exited again"));
+      driver.failOn("provision", 2, new DriverCrashError(message));
       return driver;
     }
 
-    it("declines a probe with reason no-wait, answers PROVISION_FAILED with the driver's message, and emits no lease.queued", async () => {
-      const harness = await createHarness({ driver: failingTwice() });
+    it.each([
+      { message: "simulator exited again", recordedMessage: "simulator exited again" },
+      {
+        message: `emulator exited\n${"m".repeat(3_000)}\ncrash reason`,
+        recordedMessage: "emulator exited\n…\ncrash reason",
+      },
+    ])(
+      "declines a probe with a bounded failure message that keeps the newest lines, answers PROVISION_FAILED, and emits no lease.queued ($message.length characters)",
+      async ({ message, recordedMessage }) => {
+        const harness = await createHarness({ driver: failingTwice(message) });
 
-      const outcome = await settledOrPending(harness.engine.request(request, probeOf("gw:one")));
+        const outcome = await settledOrPending(harness.engine.request(request, probeOf("gw:one")));
 
-      expect(outcome).toBeInstanceOf(ProvisionFailedError);
-      expect(outcome).toMatchObject({ message: "simulator exited again" });
-      expect(payloads(harness, "lease.declined")).toEqual([
-        expect.objectContaining({ fleetRequestId: "req_gw1", reason: "no-wait" }),
-      ]);
-      expect(payloads(harness, "lease.queued")).toEqual([]);
-      expect(payloads(harness, "lease.rejected")).toEqual([]);
-    });
+        expect(outcome).toBeInstanceOf(ProvisionFailedError);
+        expect(outcome).toMatchObject({ message });
+        expect(payloads(harness, "lease.declined")).toEqual([
+          expect.objectContaining({
+            fleetRequestId: "req_gw1",
+            reason: "no-wait",
+            message: recordedMessage,
+          }),
+        ]);
+        expect(payloads(harness, "lease.queued")).toEqual([]);
+        expect(payloads(harness, "lease.rejected")).toEqual([]);
+      },
+    );
 
     it("rejects a local request in the same case with PROVISION_FAILED, lists nothing and emits no lease.queued", async () => {
       const harness = await createHarness({ driver: failingTwice() });
@@ -331,6 +350,9 @@ describe("createLeasing: a gateway dispatch is a probe (ADR 0021)", () => {
       expect(outcome).toBeInstanceOf(ProvisionFailedError);
       expect(outcome).toMatchObject({ message: "simulator exited again" });
       expect(harness.engine.waitingRequests()).toEqual([]);
+      expect(payloads(harness, "lease.rejected")).toEqual([
+        expect.objectContaining({ message: "simulator exited again" }),
+      ]);
       expect(payloads(harness, "lease.queued")).toEqual([]);
       expect(payloads(harness, "lease.declined")).toEqual([]);
     });
@@ -371,7 +393,11 @@ describe("createLeasing after a quarantine retry (ADR 0022 §2)", () => {
       warmPool: { targets: [{ count: 1, model: "iPhone 16", osVersion: "26.5", platform: "ios" }] },
     });
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await harness.engine.settle();
     const first = await harness.engine.request(request, { ownerId: "first", requesterId: "first" });
     await harness.engine.release(first.lease.id, "explicit");

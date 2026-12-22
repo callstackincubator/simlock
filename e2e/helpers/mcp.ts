@@ -119,7 +119,16 @@ export async function mcpClient(
         const timer = setTimeout(() => {
           const index = waiters.findIndex((waiter) => waiter.resolve === resolve);
           if (index >= 0) waiters.splice(index, 1);
-          reject(new Error(`Timed out after ${timeout}ms waiting for a matching MCP notification`));
+          reject(
+            new Error(
+              `Timed out after ${timeout}ms waiting for a matching MCP notification; received: ${JSON.stringify(
+                [
+                  ...progress.map((params) => ({ kind: "progress", params })),
+                  ...logging.map((params) => ({ kind: "logging", params })),
+                ],
+              )}; stderr: ${stderrOutput.trim() || "(empty)"}`,
+            ),
+          );
         }, timeout);
         waiters.push({
           predicate: (notification) => predicate(notification as never),

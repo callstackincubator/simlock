@@ -1,5 +1,13 @@
 import type { Identity } from "../../auth/index.js";
-import { failure, frontReply, leaseEndedByHost, notAvailable, refusal } from "../shared/replies.js";
+import { RESTORE_HEADER } from "../shared/paths.js";
+import {
+  failure,
+  frontReply,
+  leaseEndedByHost,
+  leaseNotOpen,
+  notAvailable,
+  refusal,
+} from "../shared/replies.js";
 import {
   leaseCallFields,
   leaseGoneReason,
@@ -17,12 +25,14 @@ import {
   releaseAgentDevice,
   releaseSimlock,
   relay,
+  simlockIdOf,
   unreachableReply,
   scopeOf,
   type Exchange,
   type FrontContext,
 } from "./context.js";
 import { BACKEND_OF_PLATFORM } from "./allocate.js";
+import type { ScopedView } from "./attached-map.js";
 import type { HeldView } from "./front-map.js";
 import { renewLease } from "./renewals.js";
 import { chosenTtl } from "./ttl.js";
@@ -109,6 +119,7 @@ const RESTORE_TIMEOUT_MS = 10_000;
 type Restore =
   | { readonly kind: "restored"; readonly reply: Exchange }
   | { readonly kind: "ended" }
+  | { readonly kind: "not-open" }
   | { readonly kind: "retry" }
   | { readonly kind: "relay"; readonly reply: Exchange };
 
@@ -143,15 +154,18 @@ async function allocateAgain(
       { once: true },
     );
   });
+  const reallocate = leaseCall(
+    request,
+    "agent_device.lease.allocate",
+    params,
+    call.id,
+    abort.signal,
+  );
+  // why: the host takes an allocate of a handed-over lease for an open unless the front marks it as the re-allocate of the open it holds.
+  if (identity.scope !== undefined) reallocate.headers.set(RESTORE_HEADER, "1");
   try {
     return await Promise.race([
-      exchange(
-        context,
-        leaseCall(request, "agent_device.lease.allocate", params, call.id, abort.signal),
-        identity,
-        "allocate",
-        leaseId,
-      ),
+      exchange(context, reallocate, identity, "allocate", leaseId),
       silent,
     ]);
   } finally {
@@ -166,14 +180,22 @@ async function stillHeld(
   deadline: number,
 ): Promise<boolean | undefined> {
   try {
-    const listed = (await listLeases(context, identity)).some((lease) => lease.id === leaseId);
+    const simlockId = simlockIdOf(context, leaseId);
+    const listed = (await listLeases(context, identity)).some((lease) => lease.id === simlockId);
     if (listed) return true;
     // why: a gateway's list trails a worker that is still starting, so a lease its index holds is not gone; one past its deadline is, whatever the index still says.
-    const indexed = context.link.stillHeld?.(leaseId) === true;
+    const indexed = context.link.stillHeld?.(simlockId) === true;
     return indexed && deadline > context.clock.now() ? undefined : false;
   } catch {
     return undefined;
   }
+}
+
+function notOpen(
+  identity: HeartbeatArguments["identity"],
+  reading: Parameters<typeof leaseGoneReason>[0],
+): boolean {
+  return identity.scope !== undefined && leaseGoneReason(reading) === "LEASE_NOT_FOUND";
 }
 
 // why: agent-device keeps its leases in memory, so after its restart the front allocates the lease again, on the device simlock still holds for it, before it answers the heartbeat.
@@ -194,7 +216,10 @@ async function restoreLease(
     { ...entry, platform: entry.platform },
     leaseId,
   );
-  if (allocated.reading.kind !== "success") return { kind: "retry" };
+  if (allocated.reading.kind !== "success") {
+    // why: the host answers LEASE_NOT_FOUND to a re-allocate it holds no open for, which a retry would never change.
+    return notOpen(identity, allocated.reading) ? { kind: "not-open" } : { kind: "retry" };
+  }
   context.map.markRestored(leaseId);
   const again = await exchange(
     context,
@@ -207,6 +232,43 @@ async function restoreLease(
   return leaseGoneReason(again.reading) === undefined
     ? { kind: "relay", reply: again }
     : { kind: "retry" };
+}
+
+// why: a command agent-device refuses for a lease it forgot restores it as the heartbeat the CLI did not send would have, from the scope the allocate carried.
+export async function restoreForCommand(
+  context: FrontContext,
+  found: {
+    readonly request: Request;
+    readonly identity: Identity;
+    readonly read: Call;
+    readonly leaseMaxTtlMs: number | undefined;
+  },
+  entry: HeldView,
+  leaseId: string,
+): Promise<boolean> {
+  const { request, identity, read, leaseMaxTtlMs } = found;
+  const params = {
+    ...entry.scope,
+    ...(entry.deviceKey === undefined ? {} : { deviceKey: entry.deviceKey }),
+    leaseId,
+  };
+  const method = "agent_device.lease.heartbeat";
+  const body = { id: read.id, jsonrpc: "2.0", method, params };
+  const call: Call = {
+    body,
+    id: read.id,
+    kind: "request",
+    method,
+    params,
+    text: JSON.stringify(body),
+  };
+  const outcome = await sharedRestore(
+    context,
+    { call, identity, leaseMaxTtlMs, request },
+    entry,
+    leaseId,
+  );
+  return outcome.kind === "restored";
 }
 
 const restoring = new WeakMap<FrontContext, Map<string, Promise<Restore>>>();
@@ -244,6 +306,12 @@ async function restored(
     return renewHeld(context, call, entry, leaseId, outcome.reply);
   }
   if (outcome.kind === "relay") return relay(outcome.reply);
+  if (outcome.kind === "not-open") {
+    if (identity.scope !== undefined) {
+      context.attached.drop(identity.scope, context.scoped as ScopedView);
+    }
+    return frontReply(leaseNotOpen(), call);
+  }
   if (outcome.kind === "retry") return frontReply(notAvailable(RESTORING), call);
   return releaseOurs(context, identity, leaseId, call, true);
 }

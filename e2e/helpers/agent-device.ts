@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach } from "vitest";
+import { afterEach, expect } from "vitest";
 
 import { cli, cliBackground, type CliBackgroundHandle } from "./cli.js";
 import type { SharedTestEnv } from "./env.js";
@@ -48,7 +48,11 @@ const made: MadeAgent[] = [];
 
 function agentDeviceEntry(): string {
   const entry = process.env.SIMLOCK_E2E_AGENT_DEVICE;
-  if (entry === undefined || entry === "") throw new Error("SIMLOCK_E2E_AGENT_DEVICE is not set");
+  if (entry === undefined || entry === "") {
+    throw new Error(
+      "SIMLOCK_E2E_AGENT_DEVICE is not set: run the test through scripts/slow-e2e.sh, which installs agent-device and sets it",
+    );
+  }
   return entry;
 }
 
@@ -105,6 +109,21 @@ export async function newAgentToken(env: SharedTestEnv): Promise<{ secret: strin
   if (created.code !== 0) throw new Error(`simlock token create failed: ${created.stderr}`);
   const body = created.json as { token: { id: string }; secret: string };
   return { secret: body.secret, id: body.token.id };
+}
+
+// why: an owner leases a device with the CLI and hands it over, so the agent holds only the secret, which is what a handed-over lease's agent-device tests start from.
+export async function handOverLease(
+  env: SharedTestEnv,
+  platform: "ios" | "android",
+): Promise<{ readonly leaseId: string; readonly secret: string }> {
+  const leased = await env.cli(["lease", "--platform", platform, "--detach"], { timeout: 330_000 });
+  if (leased.code !== 0) throw new Error(`simlock lease failed: ${leased.stderr}`);
+  const listed = await env.cli(["list", "--leases"], { timeout: 60_000 });
+  const [lease] = listed.json as { id: string }[];
+  if (lease === undefined) throw new Error(`simlock lease made no lease: ${leased.stdout}`);
+  const handed = await env.cli(["lease", "handover", lease.id], { timeout: 60_000 });
+  if (handed.code !== 0) throw new Error(`simlock lease handover failed: ${handed.stderr}`);
+  return { leaseId: lease.id, secret: (handed.json as { secret: string }).secret };
 }
 
 function parseResult(code: number | null, stdout: string, stderr: string): AgentDeviceResult {
@@ -311,10 +330,8 @@ export async function waitForAgentDevice(env: SharedTestEnv, token: string): Pro
           headers: { authorization: `Bearer ${token}` },
         });
         const text = await response.text();
-        if (response.status < 200 || response.status > 299) {
-          last = `HTTP ${response.status}: ${text}`;
-          return false;
-        }
+        last = `HTTP ${response.status}: ${text}`;
+        if (response.status < 200 || response.status > 299) return false;
         return (JSON.parse(text) as { ok?: unknown }).ok === true;
       } catch {
         return false;
@@ -326,4 +343,74 @@ export async function waitForAgentDevice(env: SharedTestEnv, token: string): Pro
       label: () => `the agent-device daemon answers /health (last reply: ${last})`,
     },
   );
+}
+
+const RUNNER_BUILT = [
+  "agent-device: built the iOS runner in ",
+  "agent-device: the iOS runner is already built",
+];
+
+/** why: a runner that was built again differs in its products folder or in the digest. */
+export interface BuiltRunner {
+  readonly xctestrunDigest?: string;
+  readonly xctestrunPath?: string;
+}
+
+interface RunnerCache {
+  readonly artifacts?: BuiltRunner;
+  readonly packageVersion?: string;
+  readonly xcodeVersion?: string;
+}
+
+/** why: the build at start (#2268) is background work with no reply to wait on, so it is read from the worker's log, from the runner cache agent-device keeps in the user's home, and from the build folder, which must hold no simulator set. */
+export async function assertRunnerPrebuilt(
+  env: Pick<SharedTestEnv, "home" | "logPath">,
+  entry: string,
+): Promise<readonly BuiltRunner[]> {
+  await waitFor(
+    async () => {
+      const log = await readFile(env.logPath, "utf8");
+      return RUNNER_BUILT.some((line) => log.includes(line));
+    },
+    { interval: 2_000, label: "the worker's log says the iOS runner is built", timeout: 600_000 },
+  );
+  const folder = await readdir(join(env.home, "agent-device-runner-build"));
+  expect(folder.sort(), "the build folder holds no simulator set").toEqual([
+    "config.json",
+    "state",
+  ]);
+  return builtRunners(entry);
+}
+
+/** why: the runners cached for this agent-device and the selected Xcode, of which an `open` uses one; an `open` that builds changes this list. */
+export async function builtRunners(entry: string): Promise<readonly BuiltRunner[]> {
+  const agentDevice = execFileSync(process.execPath, [entry, "--version"], {
+    encoding: "utf8",
+    timeout: 60_000,
+  }).trim();
+  const xcode = /^Xcode (\S+)/.exec(
+    execFileSync("xcodebuild", ["-version"], { encoding: "utf8", timeout: 60_000 }),
+  )?.[1];
+  const derived = join(homedir(), ".agent-device", "apple-runner", "derived", "ios-simulator");
+  const caches: readonly RunnerCache[] = await Promise.all(
+    (await readdir(derived)).map(async (name) => {
+      try {
+        return JSON.parse(
+          await readFile(join(derived, name, ".agent-device-runner-cache.json"), "utf8"),
+        ) as RunnerCache;
+      } catch {
+        return {};
+      }
+    }),
+  );
+  const found = caches.flatMap(({ artifacts, packageVersion, xcodeVersion }) =>
+    artifacts !== undefined && packageVersion === agentDevice && xcodeVersion === xcode
+      ? [artifacts]
+      : [],
+  );
+  expect(
+    found,
+    `a runner cache for agent-device ${agentDevice} and Xcode ${String(xcode)}`,
+  ).not.toEqual([]);
+  return found;
 }

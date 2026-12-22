@@ -1,17 +1,31 @@
 import type { EventBus } from "../bus/index.js";
 import type { BaselineEntry } from "../contract/index.js";
-import type { Clock, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { StateDatabase } from "../state/index.js";
-import { assertVirtual, type Platform, type VirtualDevice } from "./domain.js";
-import type { Driver, DriverSource } from "./driver.js";
-import { NoDriverError } from "./driver-catalog.js";
+import { assertVirtual } from "./domain/index.js";
+import {
+  BackendNotRunningError,
+  BadDeviceRequestError,
+  toDriverDevice,
+  type Platform,
+  type VirtualDevice,
+  type Driver,
+  type DriverSource,
+} from "../driver-api/index.js";
+import { NoDriverError } from "./errors/index.js";
 import type { ReclaimCoordinator, SavedSource } from "./reclaim-coordinator.js";
 import type { Registry, ReleasedLease } from "./registry.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
-import { DeviceBusyError } from "./physical-enrollment.js";
+import { DeviceBusyError } from "./errors/index.js";
 import type { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
-import type { SerializedDecision } from "./serialized-decision.js";
-import { errorMessage } from "../shared/index.js";
+import type { SerializedDecision } from "./domain/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import {
+  BaselineInUseError,
+  BaselineSaveFailedError,
+  UnknownBaselineError,
+} from "./errors/index.js";
 
 export interface BaselineSaveRequest {
   readonly leaseId: string;
@@ -23,26 +37,6 @@ export interface BaselineSaveRequest {
 export interface BaselineSaveResult {
   readonly baseline: BaselineEntry;
   readonly leaseId: string;
-}
-
-/** why: the lease has ended and no baseline was kept, which the caller must be told apart from a refusal. */
-export class BaselineSaveFailedError extends Error {
-  constructor(
-    readonly baselineName: string,
-    readonly leaseId: string,
-    readonly reason: string,
-  ) {
-    super(`baseline ${baselineName} was not saved: ${reason}. Lease ${leaseId} has ended.`);
-    this.name = "BaselineSaveFailedError";
-  }
-}
-
-/** why: a remove names a baseline the worker does not hold. */
-export class UnknownBaselineError extends Error {
-  constructor(readonly baselineName: string) {
-    super(`no baseline named "${baselineName}" on this worker`);
-    this.name = "UnknownBaselineError";
-  }
 }
 
 function savedPayload(entry: BaselineEntry) {
@@ -58,19 +52,10 @@ function savedPayload(entry: BaselineEntry) {
   };
 }
 
-/** why: a remove would delete a device a lease holds, which no operation may do. */
-export class BaselineInUseError extends Error {
-  constructor(
-    readonly baselineName: string,
-    readonly leaseId: string,
-  ) {
-    super(`baseline ${baselineName} is in use by lease ${leaseId}`);
-    this.name = "BaselineInUseError";
-  }
-}
-
 /** why: one baseline version as a lease request reads it: the spec a copy has and the source it is copied from. */
 export interface CurrentBaseline {
+  /** why: the backend that saved the baseline's source, which a lease from it runs on; absent on iOS. */
+  readonly backend?: string;
   readonly imageTag?: string;
   readonly mode: "slim" | "full";
   readonly model: string;
@@ -95,14 +80,16 @@ export interface BaselineRemoveResult {
 
 export interface BaselineServiceOptions {
   readonly clock: Clock;
-  readonly drivers: { get(platform: Platform): Pick<Driver, "destroySource" | "listSources"> };
+  readonly drivers: {
+    get(platform: Platform): Pick<Driver, "destroySource" | "listSources" | "saveRefusal">;
+  };
   readonly leaseSave: () => {
     releaseToSave<Result>(
       leaseId: string,
       save: (released: ReleasedLease) => Promise<Result>,
     ): Promise<Result>;
   };
-  readonly claims: Pick<DeviceOperationClaims, "tryClaim">;
+  readonly claims: Pick<DeviceOperationClaims, "operationFor" | "tryClaim">;
   readonly decisions: SerializedDecision;
   readonly eventBus: Pick<EventBus, "emit">;
   readonly lifecycle: Pick<ManagedDeviceLifecycle, "dispose">;
@@ -122,6 +109,10 @@ export class BaselineService {
   #staleQueue: Promise<unknown> = Promise.resolve();
   /** why: a provision reads a version's source in one gate section and registers its copy in a later one; the count keeps a replace from deleting the source in between. */
   readonly #holds = new Map<string, number>();
+  /** why: a name whose remove is running counts as gone, so no pass or lease starts a copy of it before its rows go. */
+  readonly #removing = new Set<string>();
+  /** why: a copy of a source a remove deleted, which a save of the same name must not make current: the new version 1 is another source's, and the version alone cannot tell them apart. */
+  readonly #doomed = new Set<string>();
 
   constructor(private readonly options: BaselineServiceOptions) {}
 
@@ -132,12 +123,24 @@ export class BaselineService {
     return result;
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the dispatcher, doctor and core wiring hold.
   save(request: BaselineSaveRequest): Promise<BaselineSaveResult> {
     return this.#serial(() => this.#save(request));
   }
 
+  /** why: ADR 0061 §4: a device whose driver keeps no sources is refused before its lease ends, so the lease goes on. */
+  #refuseUnsavable(leaseId: string): void {
+    const { leases, virtualDevices } = this.options.registry.snapshot;
+    const lease = leases.find((held) => held.id === leaseId);
+    const device = virtualDevices.find((candidate) => candidate.id === lease?.deviceId);
+    if (device === undefined) return;
+    const refusal = this.options.drivers
+      .get(device.spec.platform)
+      .saveRefusal?.(toDriverDevice(device));
+    if (refusal !== undefined) throw new BadDeviceRequestError(refusal);
+  }
+
   async #save(request: BaselineSaveRequest): Promise<BaselineSaveResult> {
+    this.#refuseUnsavable(request.leaseId);
     const baseline = await this.options
       .leaseSave()
       .releaseToSave(request.leaseId, async (released) => {
@@ -218,9 +221,23 @@ export class BaselineService {
     }
   }
 
+  /** why: a copy of a baseline version a save replaced, or of a source a remove deleted, is never granted and nothing else deletes it soon: its maker checks this when the copy is ready (#2607, #2611). */
+  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the provisioner holds.
+  isSuperseded(device: VirtualDevice): boolean {
+    const made = device.spec.baseline;
+    if (made === undefined) return false;
+    return this.#doomed.has(device.id) || this.current(made.name)?.version !== made.version;
+  }
+
+  /** why: a copy was made from a source that is no longer the name's current one, so it is of no baseline that exists now, whatever version a later save of the name has. */
+  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the provisioner holds.
+  doom(deviceId: string): void {
+    this.#doomed.add(deviceId);
+  }
+
   /** why: the newest version of a name, with the source a copy is made from; the coordinator and the provisioner read it, each in their own step, so a save between them is seen. */
-  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the coordinator, provisioner and warm pool hold.
   current(name: string): CurrentBaseline | undefined {
+    if (this.#removing.has(name)) return undefined;
     const row = this.options.state.database
       .prepare("SELECT * FROM baselines WHERE name = ? ORDER BY version DESC LIMIT 1")
       .get(name);
@@ -233,13 +250,13 @@ export class BaselineService {
       platform: String(row.platform) as Platform,
       sourceId: String(row.source_id),
       version: Number(row.version),
+      ...(row.backend === null ? {} : { backend: String(row.backend) }),
       ...(row.image_tag === null ? {} : { imageTag: String(row.image_tag) }),
       ...(row.stale_reason === null ? {} : { staleReason: String(row.stale_reason) }),
     };
   }
 
   /** why: the newest version of each name, by name; the size is the source's, read from its driver. */
-  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the dispatcher, doctor and core wiring hold.
   async list(): Promise<readonly BaselineEntry[]> {
     await this.checkStale();
     const rows = this.options.state.database
@@ -254,7 +271,7 @@ export class BaselineService {
       const sizeBytes = sources.get(String(row.source_id))?.sizeBytes;
       const platform = String(row.platform) as Platform;
       const staleReason = unavailable.has(platform)
-        ? `the ${platform} driver is not available on this worker`
+        ? unavailable.get(platform)
         : row.stale_reason === null
           ? undefined
           : String(row.stale_reason);
@@ -327,25 +344,27 @@ export class BaselineService {
   /** why: a platform with no driver on this worker cannot be read, which is not the same as its sources being gone. */
   async #readSources(rows: readonly Record<string, unknown>[]): Promise<{
     readonly sources: ReadonlyMap<string, DriverSource>;
-    readonly unavailable: ReadonlySet<Platform>;
+    readonly unavailable: ReadonlyMap<Platform, string>;
   }> {
     const sources = new Map<string, DriverSource>();
-    const unavailable = new Set<Platform>();
+    const unavailable = new Map<Platform, string>();
     for (const platform of new Set(rows.map((row) => String(row.platform) as Platform))) {
       try {
         for (const source of await this.options.drivers.get(platform).listSources()) {
           sources.set(source.id, source);
         }
       } catch (error: unknown) {
-        if (!(error instanceof NoDriverError)) throw error;
-        unavailable.add(platform);
+        if (error instanceof BackendNotRunningError) {
+          unavailable.set(platform, `the ${error.backend} backend of ${platform} is not running`);
+        } else if (error instanceof NoDriverError) {
+          unavailable.set(platform, `the ${platform} driver is not available on this worker`);
+        } else throw error;
       }
     }
     return { sources, unavailable };
   }
 
   /** why: removes every version of a name, oldest first; the row goes only after its source is destroyed, so a failed destroy leaves the row for the next try. */
-  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the dispatcher, doctor and core wiring hold.
   remove(request: {
     readonly name: string;
     readonly requesterId: string;
@@ -364,7 +383,21 @@ export class BaselineService {
       )
       .all(request.name);
     if (rows.length === 0) throw new UnknownBaselineError(request.name);
-    const claimed = await this.options.decisions.run(() => this.#claimIdleDevices(request.name));
+    this.#removing.add(request.name);
+    try {
+      return await this.#removeRows(request, rows);
+    } finally {
+      this.#removing.delete(request.name);
+    }
+  }
+
+  async #removeRows(
+    request: { readonly name: string; readonly requesterId: string },
+    rows: readonly Record<string, unknown>[],
+  ): Promise<BaselineRemoveResult> {
+    const { booting, claimed } = await this.options.decisions.run(() =>
+      this.#claimIdleDevices(request.name),
+    );
     const deletedDevices: string[] = [];
     let failure: unknown;
     for (const { claim, device } of claimed) {
@@ -385,6 +418,7 @@ export class BaselineService {
     }
     if (failure !== undefined) throw failure;
     for (const row of rows) await this.#deleteVersion(row, "operator", request.requesterId);
+    for (const deviceId of booting) this.#doomed.add(deviceId);
     return {
       deletedDevices,
       name: request.name,
@@ -397,9 +431,12 @@ export class BaselineService {
    * will not delete is an orphan `doctor` lists and not a baseline that points at nothing. Every
    * source is tried; the names whose rows went are answered with the first failure, if any.
    */
-  async removeAll(
-    platform?: Platform,
-  ): Promise<{ readonly failure?: unknown; readonly names: readonly string[] }> {
+  async removeAll(platform?: Platform): Promise<{
+    readonly failure?: unknown;
+    /** why: the sources whose delete failed, which nuke names; they stay on disk for `doctor` to list. */
+    readonly left?: readonly string[];
+    readonly names: readonly string[];
+  }> {
     const { database } = this.options.state;
     const [where, key] = platform === undefined ? ["", []] : [" WHERE platform = ?", [platform]];
     const rows = database
@@ -409,6 +446,7 @@ export class BaselineService {
       .all(...key);
     database.prepare(`DELETE FROM baselines${where}`).run(...key);
     let failure: unknown;
+    const left: string[] = [];
     for (const row of rows) {
       this.options.eventBus.emit(
         "baseline.removed",
@@ -421,14 +459,18 @@ export class BaselineService {
           .destroySource(String(row.source_id));
       } catch (error: unknown) {
         failure ??= error;
+        left.push(String(row.source_id));
       }
     }
     const names = [...new Set(rows.map((row) => String(row.name)))];
-    return failure === undefined ? { names } : { failure, names };
+    return failure === undefined ? { names } : { failure, left, names };
   }
 
   /** why: the in-use check and the claim on each idle device run in one decision-gate section, so a lease cannot be granted on a device in between. */
-  #claimIdleDevices(name: string): { claim: DeviceOperationClaim; device: VirtualDevice }[] {
+  #claimIdleDevices(name: string): {
+    booting: string[];
+    claimed: { claim: DeviceOperationClaim; device: VirtualDevice }[];
+  } {
     const { leases, virtualDevices } = this.options.registry.snapshot;
     const made = virtualDevices.filter(
       (device) => device.spec.baseline?.name === name && device.state !== "deleted",
@@ -438,7 +480,13 @@ export class BaselineService {
       if (lease !== undefined) throw new BaselineInUseError(name, lease.id);
     }
     const claimed: { claim: DeviceOperationClaim; device: VirtualDevice }[] = [];
+    const booting: string[] = [];
     for (const device of made) {
+      // why: a copy being made or booted holds no lease, and whoever boots it deletes it when it is ready and `isSuperseded` says so (#2607).
+      if (this.options.claims.operationFor(device.id) === "boot") {
+        booting.push(device.id);
+        continue;
+      }
       const claim = this.options.claims.tryClaim(device.id, "cleanup");
       if (claim === undefined) {
         for (const held of claimed) held.claim.release();
@@ -446,7 +494,7 @@ export class BaselineService {
       }
       claimed.push({ claim, device });
     }
-    return claimed;
+    return { booting, claimed };
   }
 
   async #dropReplaced(requesterId?: string): Promise<void> {
@@ -457,6 +505,10 @@ export class BaselineService {
       )
       .all();
     const { virtualDevices } = this.options.registry.snapshot;
+    for (const deviceId of this.#doomed) {
+      if (!virtualDevices.some((device) => device.id === deviceId && device.state !== "deleted"))
+        this.#doomed.delete(deviceId);
+    }
     for (const row of rows) {
       const name = String(row.name);
       const version = Number(row.version);
@@ -508,8 +560,8 @@ export class BaselineService {
     database
       .prepare(
         `INSERT INTO baselines
-           (name, version, platform, model, os_version, mode, image_tag, note, saved_at, source_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (name, version, platform, model, os_version, mode, image_tag, note, saved_at, source_id, backend)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         request.name,
@@ -522,6 +574,7 @@ export class BaselineService {
         request.note ?? null,
         savedAt,
         saved.sourceId,
+        device.spec.backend ?? null,
       );
     return {
       mode: device.mode,

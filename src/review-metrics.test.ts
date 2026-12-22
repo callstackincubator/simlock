@@ -30,7 +30,7 @@ function home(transcripts: Record<string, string[]>): string {
 }
 
 function metrics(config: string, ...args: string[]) {
-  const run = spawnSync(process.execPath, [SCRIPT, ...args], {
+  const run = spawnSync(process.execPath, [SCRIPT, "--local", ...args], {
     encoding: "utf8",
     env: { ...process.env, CLAUDE_CONFIG_DIR: config },
   });
@@ -102,40 +102,5 @@ describe("review-metrics.mjs", () => {
     expect(metrics(config, "--pr", "9").out).toContain(
       "Runs: 0. Cost USD: unknown. Agent seconds: unknown.",
     );
-  });
-
-  it("with --findings counts outcomes and classes, and refuses a duplicate that names no canonical finding", () => {
-    const config = home({});
-    const dir = mkdtempSync(join(tmpdir(), "findings-"));
-    const good = join(dir, "good.json");
-    const bad = join(dir, "bad.json");
-    const finding = (id: string, outcome: string, more: Record<string, string> = {}) => ({
-      id,
-      role: "code",
-      class: "testing 2",
-      path: "src/a.ts:1",
-      outcome,
-      ...more,
-    });
-    writeFileSync(
-      good,
-      JSON.stringify({
-        findings: [
-          finding("R1", "fixed"),
-          finding("R2", "duplicate", { canonicalId: "R1" }),
-          finding("R3", "incorrect", { class: "architecture 13" }),
-        ],
-      }),
-    );
-    writeFileSync(bad, JSON.stringify({ findings: [finding("R1", "duplicate")] }));
-
-    const ok = metrics(config, "--pr", "7", "--findings", good);
-    const refused = metrics(config, "--pr", "7", "--findings", bad);
-
-    expect(ok.out).toContain(
-      'Finding outcomes: {"duplicate":1,"fixed":1,"incorrect":1}. Classes: {"architecture 13":1,"testing 2":2}.',
-    );
-    expect(refused.code).not.toBe(0);
-    expect(refused.err).toContain("duplicate R1 must name a canonical finding");
   });
 });

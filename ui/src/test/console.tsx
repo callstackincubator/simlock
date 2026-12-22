@@ -22,6 +22,7 @@ export interface Call {
 
 export interface Answer {
   readonly status?: number;
+  // why: bytes are sent as they are, as a screen stream's frames are; anything else is JSON.
   readonly body?: unknown;
   readonly etag?: string;
 }
@@ -50,6 +51,7 @@ export interface ConsoleOptions {
   readonly routes?: Routes;
   // why: the token the browser already holds; `null` is a visitor who must sign in.
   readonly token?: string | null;
+  readonly role?: "admin" | "viewer";
   readonly mode?: "gateway" | "worker";
   readonly daemon?: Readonly<Record<string, unknown>>;
   // why: a test that lets minutes pass (a poll, an idle window) fakes the timers too; every other
@@ -129,7 +131,7 @@ export function renderConsole(options: ConsoleOptions = {}) {
     "/v1/identity":
       options.token === null
         ? { body: { error: { code: "UNAUTHENTICATED", message: "Sign in" } }, status: 401 }
-        : { body: { name: "operator" } },
+        : { body: { name: "operator", role: options.role ?? "admin" } },
     "/v1/status": {
       body: { daemon: { mode: options.mode ?? "gateway", version: "0.6.0", ...options.daemon } },
     },
@@ -139,10 +141,14 @@ export function renderConsole(options: ConsoleOptions = {}) {
   const unanswered: string[] = [];
   const encoder = new TextEncoder();
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+  let streamsOpened = 0;
 
   const fetch: Fetch = async (input, init) => {
     const url = new URL(input, "http://console.test");
-    if (url.pathname === STREAM) return openStream(streams, init.signal);
+    if (url.pathname === STREAM) {
+      streamsOpened += 1;
+      return openStream(streams, init.signal);
+    }
     const call = callOf(url, init);
     calls.push(call);
     const handler = find(routes, call.method, call.path);
@@ -153,6 +159,8 @@ export function renderConsole(options: ConsoleOptions = {}) {
     const answer = typeof handler === "function" ? await handler(call) : handler;
     const tag = new Headers(init.headers).get("If-None-Match");
     if (answer.etag !== undefined && tag === answer.etag) return json(304, undefined, answer.etag);
+    if (answer.body instanceof Uint8Array)
+      return new Response(new Uint8Array(answer.body), { status: answer.status ?? 200 });
     return json(answer.status ?? 200, answer.body, answer.etag);
   };
 
@@ -174,6 +182,8 @@ export function renderConsole(options: ConsoleOptions = {}) {
   return {
     ...view,
     calls,
+    // why: a test that the console kept its live connection counts the streams it opened.
+    streamsOpened: () => streamsOpened,
     callsTo: (method: string, path: string) =>
       calls.filter((call) => call.method === method && call.path === path),
     // why: the stream the console follows, so a test says what the daemon announces.

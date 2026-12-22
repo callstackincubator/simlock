@@ -135,11 +135,11 @@ describe("leaseGrantSchema's device projection", () => {
 });
 
 /**
- * Regression coverage for S4 of the ADR 0003 adversarial review: `status.get` is `role:
+ * why: Regression coverage for S4 of the ADR 0003 adversarial review: `status.get` is `role:
  * "agent"` (ADR §3), with no ownership check -- it reports on every device in the registry, not
  * just ones the caller leases. It must not hand `driverData` (an opaque, driver-defined blob)
  * or reclamation/recovery bookkeeping to every agent for every device. `statusDeviceSchema` is
- * what `src/contract/operations.ts`'s `status.get` output declares in place of
+ * what `src/contract/operations/operations.ts`'s `status.get` output declares in place of
  * `deviceRecordSchema`, and what `DaemonDispatcher#dispatch`'s `#parseOutput` runs each device
  * through before it reaches any transport.
  */
@@ -338,7 +338,7 @@ describe("statusDeviceSchema's device projection", () => {
     expect(deviceRecordSchema.parse(device).spec).not.toHaveProperty("mode");
   });
 
-  it("shows a device spec's image tag and baseline in a grant, a status device, and a list.get record, and refuses a baseline version below 1 or a name the name rule refuses", () => {
+  it("shows a device spec's image tag, backend and baseline in a grant, a status device, and a list.get record, and refuses a baseline version below 1, a name the name rule refuses, and a backend that is not 1 to 32 lower-case letters, digits and dashes starting with a letter", () => {
     const device = {
       ...fullCoreShapedDevice(),
       spec: {
@@ -347,6 +347,7 @@ describe("statusDeviceSchema's device projection", () => {
         model: "Pixel 8",
         osVersion: "34",
         imageTag: "google_apis_playstore",
+        backend: "avd",
         baseline: { name: "checkout", version: 2 },
       },
     };
@@ -366,6 +367,16 @@ describe("statusDeviceSchema's device projection", () => {
     expect(grantedDeviceSchema.parse(device).spec.imageTag).toBe("google_apis_playstore");
     expect(statusDeviceSchema.parse(device).spec.imageTag).toBe("google_apis_playstore");
     expect(deviceRecordSchema.parse(device).spec.imageTag).toBe("google_apis_playstore");
+    expect(grantedDeviceSchema.parse(device).spec.backend).toBe("avd");
+    expect(statusDeviceSchema.parse(device).spec.backend).toBe("avd");
+    expect(deviceRecordSchema.parse(device).spec.backend).toBe("avd");
+    const withBackend = (backend: string) => ({ ...device, spec: { ...device.spec, backend } });
+    for (const backend of ["a", "redroid-2", `a${"b".repeat(31)}`]) {
+      expect(grantedDeviceSchema.safeParse(withBackend(backend)).success, backend).toBe(true);
+    }
+    for (const backend of ["", "AVD", "1avd", "-avd", "av d", "avd_x", `a${"b".repeat(32)}`]) {
+      expect(grantedDeviceSchema.safeParse(withBackend(backend)).success, backend).toBe(false);
+    }
     for (const baseline of [
       { name: "checkout", version: 0 },
       { name: "Not A Name", version: 1 },

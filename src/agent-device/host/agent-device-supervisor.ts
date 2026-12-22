@@ -1,16 +1,15 @@
+import { delimiter } from "node:path";
+
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import {
-  type Clock,
   type Filesystem,
   isMissingPathError,
-  type Logger,
   type PathDetails,
-  type ProcessHandle,
-  type ProcessResult,
-  type ProcessRunner,
-  type ProcessSupervisor,
-  type TcpProbe,
-  type TimerHandle,
-} from "../../ports/index.js";
+} from "../../ports/filesystem/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessSupervisor } from "../../ports/supervision/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
 import {
   AGENT_DEVICE_RPC_PROTOCOL_VERSION,
   isVersionAtLeast,
@@ -25,7 +24,7 @@ import {
 } from "../shared/daemon-environment.js";
 import type { AgentDeviceHealthProbe } from "./health.js";
 import { findAgentDevice, pathVariableOf } from "./install.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export type AgentDevicePlatform = "ios" | "android";
 
@@ -84,6 +83,8 @@ const ADB_SELECTION_KEYS = new Set([
 ]);
 
 export interface AgentDeviceSupervisorOptions {
+  /** why: agent-device's own folder, where it finds its plugins; config is its only way in (ADR 0043). */
+  readonly agentDeviceHome?: string;
   readonly baseEnvironment: NodeJS.ProcessEnv;
   readonly clock: Clock;
   readonly config: { readonly command: string };
@@ -93,6 +94,7 @@ export interface AgentDeviceSupervisorOptions {
   readonly home: string;
   readonly hostPlatform: NodeJS.Platform;
   readonly ios?: AgentDeviceIosSigning;
+  readonly iosRunnerIdleStopMs?: number;
   readonly leaseMaxTtlMs: number;
   readonly logger: Logger;
   readonly nodePath: string;
@@ -579,9 +581,21 @@ export class AgentDeviceSupervisor {
         stateDir: this.#stateDir,
       }),
     );
+    if (o.agentDeviceHome !== undefined) env["AGENT_DEVICE_HOME"] = o.agentDeviceHome;
     if (phones) Object.assign(env, this.#phoneEnvironment());
+    else if (o.iosRunnerIdleStopMs !== undefined) {
+      env["AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS"] = String(o.iosRunnerIdleStopMs);
+    }
+    this.#putXcrunFirst(env);
     await this.#hideUnusedPlatforms(env);
     return env;
+  }
+
+  /** why: I17: a sandboxed worker's simulator daemon finds simlock's `xcrun` before the real one; the phone daemon takes no driver key. */
+  #putXcrunFirst(env: NodeJS.ProcessEnv): void {
+    const folder = this.#o.driverEnvironment["SIMLOCK_IOS_XCRUN_DIR"];
+    if (this.#o.role === "phones" || folder === undefined) return;
+    env["PATH"] = env["PATH"] === undefined ? folder : `${folder}${delimiter}${env["PATH"]}`;
   }
 
   #phoneEnvironment(): Record<string, string> {

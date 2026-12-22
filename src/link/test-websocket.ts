@@ -1,8 +1,11 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { UplinkTransportConnection } from "../ports/index.js";
-import { WebSocketUplinkConnector, WebSocketUplinkListenerFactory } from "../ports/testing.js";
+import type { UplinkTransportConnection } from "../ports/link/index.js";
+import {
+  WebSocketUplinkConnector,
+  WebSocketUplinkListenerFactory,
+} from "../ports/ws-uplink/index.js";
 
 export async function startWebSocketPair(): Promise<{
   worker: UplinkTransportConnection;

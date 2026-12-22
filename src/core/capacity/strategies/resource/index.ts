@@ -1,5 +1,9 @@
-import type { SystemStats } from "../../../../ports/index.js";
-import { nonNegativeNumber, objectValidator, positiveInteger } from "../../../validation.js";
+import type { SystemStats } from "../../../../ports/stats/index.js";
+import {
+  nonNegativeNumber,
+  objectValidator,
+  positiveInteger,
+} from "../../../../shared/validation/index.js";
 import {
   activeDevices,
   canReserveRunning,
@@ -31,6 +35,8 @@ export interface ResourceStrategyOptions {
     readonly androidBytesPerDevice: number;
     readonly androidSlimBytesPerDevice?: number;
   };
+  /** why: the RAM of a device of a backend that has its own figure, never an operator key; a backend with none counts the platform's. */
+  readonly backendBytesPerDevice?: Readonly<Record<string, number>>;
 }
 
 class ResourceCapacityStrategy implements CapacityStrategy {
@@ -99,7 +105,9 @@ class ResourceCapacityStrategy implements CapacityStrategy {
       .reduce((total, device) => total + this.#bytesPerDevice(device), 0);
   }
 
-  #bytesPerDevice({ platform, mode }: PlannedCapacityDevice): number {
+  #bytesPerDevice({ backend, platform, mode }: PlannedCapacityDevice): number {
+    const own = backend === undefined ? undefined : this.options.backendBytesPerDevice?.[backend];
+    if (own !== undefined) return own;
     const budget = this.options.ramBudget;
     const full = platform === "ios" ? budget.iosBytesPerDevice : budget.androidBytesPerDevice;
     if (mode === "full") return full;
@@ -122,7 +130,7 @@ const ramBudgetValidator = objectValidator({
   androidSlimBytesPerDevice: nonNegativeNumber,
 });
 
-export const resourceOptionValidators = {
+const resourceOptionValidators = {
   limits: limitsValidator,
   ramBudget: ramBudgetValidator,
 };

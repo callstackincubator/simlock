@@ -16,6 +16,8 @@ function services() {
     confirm: () => Promise.resolve(),
     fetch,
     notify: () => undefined,
+    enrol: () => Promise.resolve(),
+    setting: () => Promise.resolve(),
     preferences: createPreferences(() => storage),
     session,
   };
@@ -30,7 +32,7 @@ describe("the sign-in screen", () => {
     );
 
     expect(html).toContain('<h1 id="');
-    expect(html).toMatch(/<label for="token">Operator token<\/label>/);
+    expect(html).toMatch(/<label for="token">Operator or viewer token<\/label>/);
     expect(html).toContain('aria-describedby="token-hint"');
     expect(html).toContain("simlock token create --role operator");
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*>Sign in<\/button>/);

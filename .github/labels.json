@@ -2,7 +2,7 @@
   {
     "name": "request:new",
     "color": "bfdadc",
-    "description": "Inbox. Never picked up, body never edited."
+    "description": "Inbox. Body never edited. Picked up only with fast-track (rule 19)."
   },
   {
     "name": "bug:new",
@@ -97,7 +97,12 @@
   {
     "name": "fast-track",
     "color": "0e8a16",
-    "description": "Bug set ready by the fast-track check, not the maintainer (rule 17)."
+    "description": "Taken by the fast track, not the maintainer: a bug (rule 17) or a small change (rule 19)."
+  },
+  {
+    "name": "fast-track-review",
+    "color": "0e8a16",
+    "description": "Fast-tracked bug an outsider reported: an agent fixes it, the maintainer merges (rule 17)."
   },
   {
     "name": "auto-refactor",
@@ -108,5 +113,15 @@
     "name": "upstream",
     "color": "fbca04",
     "description": "Blocked on a dependency's issue, linked in a ## Waiting on upstream comment. Checked weekly."
+  },
+  {
+    "name": "queued",
+    "color": "1d76db",
+    "description": "The maintainer queued this for the next free machine: the inbox lists it first under run."
+  },
+  {
+    "name": "needs-owner",
+    "color": "fbca04",
+    "description": "Waits on the maintainer: its newest Ask comment holds the question (rule 21)."
   }
 ]

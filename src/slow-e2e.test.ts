@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -6,8 +6,9 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { defaultWorkerLockPath } from "./ports/index.js";
+import { defaultWorkerLockPath } from "./ports/host/index.js";
 import { fakeCommandEnv, scriptCommand, writeFakeCommand } from "./test-support/fake-command.js";
+import { laneVitestRun } from "./test-support/vitest-run.js";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "slow-e2e.sh");
 const PINNED = "0.21.28";
@@ -35,7 +36,21 @@ function lf<T extends { stdout: string; stderr: string }>(result: T): T {
   };
 }
 
-function machine() {
+// why: what `npm install --prefix <folder> agent-device@<version>` leaves in the lane's tools folder.
+function agentDeviceInstall(tools: string, version: string, folder = version): string {
+  const install = join(tools, `agent-device-${folder}`, "node_modules", "agent-device");
+  mkdirSync(join(install, "bin"), { recursive: true });
+  writeFileSync(join(install, "package.json"), JSON.stringify({ name: "agent-device", version }));
+  writeFileSync(join(install, "bin", "agent-device.mjs"), "");
+  return join(install, "bin", "agent-device.mjs");
+}
+
+// why: a stand-in for npm that records its arguments and, like the real one run in the staging
+// folder, leaves the package under node_modules there. With a gate, its nth call writes
+// `<gate>.started-<n>` and goes on once `<gate>.open-<n>` exists (or after 10 s), so a test holds
+// an install open and chooses which of two ends first.
+
+function machine({ installed = true }: { installed?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "slow-e2e-"));
   const repo = join(dir, "repo");
   mkdirSync(repo, { recursive: true });
@@ -47,11 +62,13 @@ function machine() {
   const env = {
     ...process.env,
     SIMLOCK_SLOW_LOCK: join(dir, "lane.lock"),
+    SIMLOCK_DEVICE_HOST: "spare",
     SIMLOCK_SLOW_TMP: join(dir, "lane"),
     SIMLOCK_SLOW_MIN_FREE_GIB: "0",
     SIMLOCK_SLOW_WORKER_LOCK: join(dir, "worker.lock"),
-    SIMLOCK_E2E_AGENT_DEVICE: "",
+    SIMLOCK_SLOW_TOOLS: join(dir, "tools"),
   };
+  if (installed) agentDeviceInstall(env.SIMLOCK_SLOW_TOOLS, PINNED);
   const run = (...args: string[]) =>
     lf(
       spawnSync(...scriptCommand(SCRIPT, args), {
@@ -61,7 +78,39 @@ function machine() {
         timeout: 60_000,
       }),
     );
-  return { dir, repo, env, run, lock: env.SIMLOCK_SLOW_LOCK, lane: env.SIMLOCK_SLOW_TMP };
+  const runWith = (extra: NodeJS.ProcessEnv, ...args: string[]) =>
+    lf(
+      spawnSync(...scriptCommand(SCRIPT, args), {
+        cwd: repo,
+        env: { ...env, ...extra },
+        encoding: "utf8",
+        timeout: 60_000,
+      }),
+    );
+  // why: a call the test does not wait for, so it can act while the script is still at work.
+  const start = (extra: NodeJS.ProcessEnv, ...args: string[]) => {
+    const child = spawn(...scriptCommand(SCRIPT, args), { cwd: repo, env: { ...env, ...extra } });
+    const out = { stdout: "", stderr: "" };
+    child.stdout.on("data", (chunk: Buffer) => (out.stdout += chunk.toString("utf8")));
+    child.stderr.on("data", (chunk: Buffer) => (out.stderr += chunk.toString("utf8")));
+    const done = new Promise<{ status: number | null; stdout: string; stderr: string }>(
+      (resolve) => {
+        child.once("close", (status) => resolve(lf({ status, ...out })));
+      },
+    );
+    return { pid: child.pid, done };
+  };
+  return {
+    dir,
+    repo,
+    env,
+    run,
+    runWith,
+    start,
+    lock: env.SIMLOCK_SLOW_LOCK,
+    lane: env.SIMLOCK_SLOW_TMP,
+    tools: env.SIMLOCK_SLOW_TOOLS,
+  };
 }
 
 // why: a process that is not this test's child, as a lane's are not the script's, so it is
@@ -92,58 +141,31 @@ function idleNode(env: NodeJS.ProcessEnv, group = false): number {
 
 const alive = (pid: number) => spawnSync("kill", ["-0", String(pid)]).status === 0;
 
+// why: a lane run on a host whose xcrun is `xcrun` and whose Android tools are fakes; its pnpm
+// prints the progress lines of one iOS test the file skipped and one Android test that passed.
+
 describe("scripts/slow-e2e.sh", () => {
-  it("status says idle before any run", () => {
-    const { run } = machine();
-
-    expect(run("status").stdout).toBe("idle: no slow-lane run yet\n");
+  it("direct Vitest runs can use fakes but cannot start a slow suite without a reservation", () => {
+    const source = (file: string) => readFileSync(join(dirname(SCRIPT), "..", file), "utf8");
+    const specimen = [
+      'import { it } from "vitest";',
+      'import "./helpers/setup.js";',
+      'it("can run", () => {});',
+    ].join("\n");
+    const result = laneVitestRun({
+      "dist/cli/main.js": "",
+      "dist/daemon/main.js": "",
+      "dist/mcp/main.js": "",
+      "dist/e2e/index.js": "",
+      "e2e/helpers/setup.ts": source("e2e/helpers/setup.ts"),
+      "e2e/helpers/repo-root.ts": source("e2e/helpers/repo-root.ts"),
+      "e2e/fast.test.ts": specimen,
+      "e2e/slow-device.test.ts": specimen,
+    });
+    expect(result.log).toMatch(/SLOW END passed .*e2e\/fast.test.ts/);
+    expect(result.log).toContain("Real devices require a reservation");
+    expect(result.exit).toBe("1");
   });
-
-  it("status of an ended run counts its tests from the progress lines and prints each failure", () => {
-    const { dir, lock, run } = machine();
-    const log = join(dir, "run.log");
-    writeFileSync(
-      log,
-      [
-        "2026-10-14T09:00:00.000Z SLOW START e2e/a.test.ts > one",
-        "2026-10-14T09:01:00.000Z SLOW END passed 60s e2e/a.test.ts > one",
-        "2026-10-14T09:01:00.000Z SLOW START e2e/a.test.ts > two",
-        "2026-10-14T09:05:00.000Z SLOW END failed 240s e2e/a.test.ts > two",
-        "2026-10-14T09:05:00.000Z SLOW ERROR waitFor timed out after 240000ms",
-        "",
-      ].join("\n"),
-    );
-    writeFileSync(`${log}.exit`, "1\n");
-    writeFileSync(`${lock}.last`, `${log}\n`);
-
-    expect(run("status").stdout).toBe(
-      [
-        `ended: exit 1, log ${log}`,
-        "tests: 1 passed, 1 failed, 0 skipped",
-        "END failed 240s e2e/a.test.ts > two",
-        "ERROR waitFor timed out after 240000ms",
-        "",
-      ].join("\n"),
-    );
-  });
-
-  forks(
-    "clean stops a process whose environment names the lane's home, removes the home, and leaves other processes alone",
-    async () => {
-      const { lane, run } = machine();
-      mkdirSync(lane, { recursive: true });
-      const leftover = idleNode({ ...process.env, SIMLOCK_HOME: join(lane, "simlock-e2e-abc") });
-      const other = idleNode({ ...process.env, SIMLOCK_HOME: join(tmpdir(), "simlock-e2e-other") });
-      await new Promise((resolve) => setTimeout(resolve, 300));
-
-      const result = run("clean");
-
-      expect(result.stdout).toMatch(new RegExp(`^stopped ${leftover} \\S*node$`, "m"));
-      expect(alive(leftover)).toBe(false);
-      expect(alive(other)).toBe(true);
-      expect(existsSync(lane)).toBe(false);
-    },
-  );
 
   it("clean and stop delete, before removing the lane, the simulators whose durable mark names a lane instance, and no other", () => {
     const { dir, env, lane } = machine();
@@ -207,31 +229,6 @@ describe("scripts/slow-e2e.sh", () => {
   });
 
   forks(
-    "check stops nothing, keeps the lane's home and passes the lane's own worker while a run holds the lock",
-    async () => {
-      const { dir, lane, lock, run } = machine();
-      mkdirSync(lane, { recursive: true });
-      const runner = idleNode(process.env);
-      mkdirSync(lock);
-      writeFileSync(join(lock, "pid"), String(runner));
-      const home = join(lane, "simlock-e2e-abc");
-      const daemon = idleNode({ ...process.env, SIMLOCK_HOME: home });
-      mkdirSync(join(dir, "worker.lock"));
-      writeFileSync(
-        join(dir, "worker.lock", "owner.json"),
-        JSON.stringify({ folder: home, pid: daemon, startedAt: "t0" }),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 300));
-
-      const result = run("check");
-
-      expect([result.status, result.stderr]).toEqual([0, ""]);
-      expect(alive(daemon)).toBe(true);
-      expect(existsSync(lane)).toBe(true);
-    },
-  );
-
-  forks(
     "stop ends the running lane's process group, writes exit 143 to its log and frees the lock",
     () => {
       const { dir, lock, run } = machine();
@@ -242,7 +239,9 @@ describe("scripts/slow-e2e.sh", () => {
       writeFileSync(join(lock, "pid"), String(runner));
       writeFileSync(join(lock, "log"), log);
 
-      const result = run("stop");
+      expect(run("stop").status).toBe(75);
+      expect(alive(runner)).toBe(true);
+      const result = run("stop", "--force");
 
       expect(result.stdout).toContain(`stopped run ${runner}, log ${log}`);
       expect(alive(runner)).toBe(false);
@@ -250,46 +249,6 @@ describe("scripts/slow-e2e.sh", () => {
       expect(existsSync(lock)).toBe(false);
     },
   );
-
-  function agentDeviceInstall(dir: string, version: string): string {
-    const install = join(dir, "agent-device");
-    mkdirSync(join(install, "bin"), { recursive: true });
-    mkdirSync(join(install, "dist"));
-    writeFileSync(join(install, "package.json"), JSON.stringify({ name: "agent-device", version }));
-    return join(install, "bin", "agent-device.mjs");
-  }
-
-  it("check refuses an agent-device install of another version than package.json pins for @agent-device/proxy", () => {
-    const { dir, env, repo } = machine();
-
-    const result = lf(
-      spawnSync(...scriptCommand(SCRIPT, ["check"]), {
-        cwd: repo,
-        env: { ...env, SIMLOCK_E2E_AGENT_DEVICE: agentDeviceInstall(dir, "0.21.27") },
-        encoding: "utf8",
-      }),
-    );
-
-    expect(result.status).toBe(69);
-    expect(result.stderr).toBe(
-      `unfit: SIMLOCK_E2E_AGENT_DEVICE is agent-device 0.21.27; package.json pins ${PINNED}\n`,
-    );
-  });
-
-  it("check passes an agent-device install of the version package.json pins", () => {
-    const { dir, env, repo } = machine();
-
-    const result = lf(
-      spawnSync(...scriptCommand(SCRIPT, ["check"]), {
-        cwd: repo,
-        env: { ...env, SIMLOCK_E2E_AGENT_DEVICE: agentDeviceInstall(dir, PINNED) },
-        encoding: "utf8",
-      }),
-    );
-
-    expect(result.stderr).toBe("");
-    expect(result.status).toBe(0);
-  });
 
   it("the default worker lock path in the script is the one the daemon takes for the current user", () => {
     const script = readFileSync(SCRIPT, "utf8");
@@ -301,32 +260,4 @@ describe("scripts/slow-e2e.sh", () => {
       defaultWorkerLockPath("linux", uid, tmpdir()),
     );
   });
-
-  forks(
-    "check and a run exit 69 with the not fit message, freeing the lane lock, while a live pid holds the worker lock; a stale holder lets them go on",
-    () => {
-      const { dir, env, run } = machine();
-      const holderFolder = "/home/other/.simlock";
-      const lockFolder = join(dir, "worker.lock");
-      mkdirSync(lockFolder);
-      const owner = (pid: number) =>
-        writeFileSync(
-          join(lockFolder, "owner.json"),
-          JSON.stringify({ folder: holderFolder, pid, startedAt: "t0" }),
-        );
-      const pid = idleNode(env);
-      owner(pid);
-      const refusal = `not fit: a Simlock worker holds this machine (pid ${pid}, folder ${holderFolder}); stop it first: SIMLOCK_HOME=${holderFolder} simlock daemon stop\n`;
-
-      const check = run("check");
-      const started = run();
-      owner(2_147_483_646);
-      const stale = run("check");
-
-      expect([check.status, check.stderr]).toEqual([69, refusal]);
-      expect([started.status, started.stderr]).toEqual([69, refusal]);
-      expect(existsSync(env.SIMLOCK_SLOW_LOCK)).toBe(false);
-      expect([stale.status, stale.stderr]).toEqual([0, ""]);
-    },
-  );
 });

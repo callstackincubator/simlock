@@ -1,10 +1,25 @@
 import type { EventBus, EventEnvelope } from "../bus/index.js";
-import { PUSH_SCHEMAS, type ComponentProgress, type SeedProgress } from "../contract/index.js";
-import type { LeaseProgress } from "../core/index.js";
+import {
+  PUSH_SCHEMAS,
+  type ComponentProgress,
+  type SeedProgress,
+} from "../contract/relay/index.js";
+import type { LeaseProgress } from "../core/domain/index.js";
 import type { RequestId } from "../daemon-protocol/index.js";
-import type { IpcConnection, Logger } from "../ports/index.js";
-import type { SeedKind } from "./dispatch.js";
+import type { IpcConnection } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { SeedKind } from "../dispatch/index.js";
 import { type Connection, parseOutput, writeFrame } from "./server-connection.js";
+
+// why: a handover session shares its owner's principal but is held to one lease (ADR 0098 §2), named by its id and grant time, so a push about another lease, or a later lease with the same id, never reaches it.
+function reachesLease(
+  connection: Connection,
+  leaseId: string,
+  grantedAt: number | undefined,
+): boolean {
+  const scope = connection.session?.scope;
+  return scope === undefined || (scope.leaseId === leaseId && scope.grantedAt === grantedAt);
+}
 
 interface ConnectionPushesOptions {
   readonly connections: ReadonlySet<Connection>;
@@ -101,14 +116,16 @@ export class ConnectionPushes {
     socket: IpcConnection,
     requestId: RequestId,
     stream: "stdout" | "stderr",
-    chunk: string,
+    chunk: string | Uint8Array,
   ): Promise<void> {
     return writeFrame(socket, {
       push: "output",
       payload: parseOutput(
         this.options.logger,
         PUSH_SCHEMAS.output,
-        { chunk, requestId, stream },
+        typeof chunk === "string"
+          ? { chunk, requestId, stream }
+          : { chunk: Buffer.from(chunk).toString("base64"), encoding: "base64", requestId, stream },
         "push:output",
       ),
     });
@@ -172,13 +189,20 @@ export class ConnectionPushes {
    * transaction waits on this). `ownerId` comes from the event payload, not a registry lookup:
    * by the time this fires the lease has already been removed from the registry.
    */
-  notifyLeaseLost(leaseId: string, deviceId: string, reason: string, ownerId: string): void {
+  notifyLeaseLost(
+    leaseId: string,
+    deviceId: string,
+    reason: string,
+    ownerId: string,
+    grantedAt?: number,
+  ): void {
     for (const connection of this.options.connections) {
       // why: Suppresses the push for exactly the connection that asked for this release itself
       // (see `selfInitiatedReleases`'s comment) -- every other connection sharing the owner
       // still gets pushed, which is the owner-routed fan-out this PR adds.
       if (connection.selfInitiatedReleases.delete(leaseId)) continue;
-      if (connection.principal !== ownerId) continue;
+      if (connection.principal !== ownerId || !reachesLease(connection, leaseId, grantedAt))
+        continue;
       void this.#pushLeaseLost(connection.socket, { deviceId, leaseId, reason });
     }
   }
@@ -198,9 +222,15 @@ export class ConnectionPushes {
     });
   }
 
-  notifyDeviceUnhealthy(leaseId: string, deviceId: string, ownerId: string): void {
+  notifyDeviceUnhealthy(
+    leaseId: string,
+    deviceId: string,
+    ownerId: string,
+    grantedAt?: number,
+  ): void {
     for (const connection of this.options.connections) {
-      if (connection.principal !== ownerId) continue;
+      if (connection.principal !== ownerId || !reachesLease(connection, leaseId, grantedAt))
+        continue;
       void this.#pushDeviceUnhealthy(connection.socket, { deviceId, leaseId, reason: "crashed" });
     }
   }
@@ -225,9 +255,11 @@ export class ConnectionPushes {
     deviceId: string,
     attempts: number,
     ownerId: string,
+    grantedAt?: number,
   ): void {
     for (const connection of this.options.connections) {
-      if (connection.principal !== ownerId) continue;
+      if (connection.principal !== ownerId || !reachesLease(connection, leaseId, grantedAt))
+        continue;
       void this.#pushDeviceRecovered(connection.socket, { attempts, deviceId, leaseId });
     }
   }

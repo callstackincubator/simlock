@@ -57,7 +57,7 @@ seed and when; the driver does the work:
 - A settle holds a creation reservation and a component claim for its
   whole run, as a provision does. A lease that arrives during a settle
   does not stop it.
-- A daemon stop and a nuke abort a running settle. The quick seed stays.
+- A daemon stop aborts a running settle; a nuke aborts one of the platform it clears (any, when it names none) and leaves the other platform's settle running. The quick seed stays.
 
 ```mermaid
 sequenceDiagram

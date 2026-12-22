@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { VirtualDevice, VirtualState, LeaseRecord, Platform } from "./domain.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import type { ObservedDevice, VirtualDevice, VirtualState, Platform } from "../driver-api/index.js";
+import type { LeaseRecord } from "./domain/index.js";
+import { SerializedDecision } from "./domain/index.js";
 import { StartupConverger } from "./startup-converger.js";
 import { StartupRead } from "./startup-read.js";
 
@@ -10,6 +11,7 @@ function device(
   platform: Platform,
   state: VirtualState,
   lastLeaseEndedAt: number,
+  backend?: string,
 ): VirtualDevice {
   return {
     physical: false,
@@ -18,7 +20,13 @@ function device(
     driverDeviceId: `driver-${id}`,
     id,
     lastLeaseEndedAt,
-    spec: { physical: false, model: "test", osVersion: "1", platform },
+    spec: {
+      physical: false,
+      model: "test",
+      osVersion: "1",
+      platform,
+      ...(backend === undefined ? {} : { backend }),
+    },
     mode: "full",
     state,
   };
@@ -28,6 +36,12 @@ function createHarness(
   devices: VirtualDevice[],
   leases: LeaseRecord[] = [],
   darkPlatforms: ReadonlySet<Platform> = new Set(),
+  observed: readonly ObservedDevice[] = [],
+  extra: {
+    readonly drainedBackends?: readonly string[];
+    readonly idlePlatforms?: readonly Platform[];
+    readonly unreadableBackends?: readonly string[];
+  } = {},
 ) {
   const order: string[] = [];
   const claimed = new Set<string>();
@@ -53,10 +67,23 @@ function createHarness(
       updateState(target.id, "deleted");
     }),
   };
+  const unsandboxedDeletion = {
+    deleteUnsandboxed: vi.fn(async (target: VirtualDevice) => {
+      order.push(`delete-unsandboxed:${target.id}`);
+      updateState(target.id, "deleted");
+    }),
+  };
+  const idleDeletion = {
+    backends: extra.drainedBackends ?? [],
+    deleteIdle: vi.fn(async (target: VirtualDevice) => {
+      order.push(`delete-idle:${target.id}`);
+    }),
+    platforms: extra.idlePlatforms ?? [],
+  };
   const converger = new StartupConverger({
     claims: { isClaimed: (deviceId) => claimed.has(deviceId) },
     decisions: new SerializedDecision(),
-    idleDeletion: { deleteIdle: async () => undefined, platforms: [] },
+    idleDeletion,
     interruptedReclaimRecovery: recovery,
     quarantineRestore,
     registry: {
@@ -65,6 +92,7 @@ function createHarness(
       },
     },
     spentDeviceDeletion,
+    unsandboxedDeletion,
   });
 
   function updateState(deviceId: string, state: VirtualState): void {
@@ -77,7 +105,19 @@ function createHarness(
     new Map(
       (["ios", "android"] as const)
         .filter((platform) => !darkPlatforms.has(platform))
-        .map((platform) => [platform, { devices: [], processes: [] }] as const),
+        .map(
+          (platform) =>
+            [
+              platform,
+              {
+                devices: observed,
+                processes: [],
+                ...(extra.unreadableBackends === undefined
+                  ? {}
+                  : { unreadableBackends: extra.unreadableBackends }),
+              },
+            ] as const,
+        ),
     ),
   );
 
@@ -93,6 +133,7 @@ function createHarness(
     recovery,
     restored,
     spentDeviceDeletion,
+    unsandboxedDeletion,
   };
 }
 
@@ -110,6 +151,46 @@ describe("StartupConverger", () => {
     ]);
     expect(harness.recovery.recoverInterruptedReclaim).not.toHaveBeenCalled();
     expect(harness.spentDeviceDeletion.deleteSpent).not.toHaveBeenCalled();
+  });
+
+  it("deletes an unleased ready device its startup listing marked unsandboxed, and no other: sandboxed, unmarked, leased, claimed and shutdown ones stay", async () => {
+    const mark = (id: string, sandboxed?: boolean): ObservedDevice => ({
+      address: `driver-${id}`,
+      deviceId: `driver-${id}`,
+      driverData: {},
+      runState: "running",
+      ...(sandboxed === undefined ? {} : { sandboxed }),
+    });
+    const bare = device("bare", "ios", "ready", 1);
+    const leased = device("leased", "ios", "leased", 2);
+    const claimedBare = device("claimed", "ios", "ready", 3);
+    const harness = createHarness(
+      [
+        bare,
+        device("sandboxed", "ios", "ready", 4),
+        device("unmarked", "ios", "ready", 5),
+        leased,
+        claimedBare,
+        device("stopped", "ios", "shutdown", 6),
+      ],
+      [{ deviceId: leased.id } as LeaseRecord],
+      new Set(),
+      [
+        mark("bare", false),
+        mark("sandboxed", true),
+        mark("unmarked"),
+        mark("leased", false),
+        mark("claimed", false),
+      ],
+    );
+    harness.claimed.add(claimedBare.id);
+
+    await harness.converger.converge(harness.read);
+
+    expect(
+      harness.unsandboxedDeletion.deleteUnsandboxed.mock.calls.map(([target]) => target.id),
+    ).toEqual(["bare"]);
+    expect(harness.devices.find((target) => target.id === "bare")?.state).toBe("deleted");
   });
 
   it("leaves every leased device leased at startup", async () => {
@@ -180,6 +261,102 @@ describe("StartupConverger", () => {
     await harness.converger.converge(harness.read);
 
     expect(harness.restored).toEqual(["android-quarantined"]);
+  });
+
+  it.each([
+    [
+      "a backend the listing reports unreadable",
+      ["redroid"],
+      [
+        "quarantine-restore",
+        "recover:avd-reclaiming",
+        "delete-spent:avd-reclaiming",
+        "delete-spent:avd-shutdown",
+        "delete-idle:avd-ready",
+        "delete-unsandboxed:avd-ready",
+      ],
+      ["avd-quarantined"],
+    ],
+    [
+      "no backend unreadable",
+      [],
+      [
+        "quarantine-restore",
+        "recover:redroid-reclaiming",
+        "recover:avd-reclaiming",
+        "delete-spent:redroid-reclaiming",
+        "delete-spent:avd-reclaiming",
+        "delete-spent:redroid-shutdown",
+        "delete-spent:avd-shutdown",
+        "delete-idle:redroid-ready",
+        "delete-idle:avd-ready",
+        "delete-unsandboxed:redroid-ready",
+        "delete-unsandboxed:avd-ready",
+      ],
+      ["redroid-quarantined", "avd-quarantined"],
+    ],
+  ] as const)(
+    "starts none of its four steps and no quarantine re-arm for a device of an unreadable backend: %s",
+    async (_name, unreadableBackends, order, restored) => {
+      const devices = (["reclaiming", "shutdown", "ready", "quarantined"] as const).flatMap(
+        (state, index) =>
+          (["redroid", "avd"] as const).map((backend) =>
+            device(`${backend}-${state}`, "android", state, index + 1, backend),
+          ),
+      );
+      const bare = devices
+        .filter((item) => item.state === "ready")
+        .map((item): ObservedDevice => ({
+          address: item.driverDeviceId,
+          deviceId: item.driverDeviceId,
+          driverData: {},
+          runState: "running",
+          sandboxed: false,
+        }));
+      const harness = createHarness(devices, [], new Set(), bare, {
+        idlePlatforms: ["android"],
+        unreadableBackends,
+      });
+      for (const item of devices)
+        if (item.state === "quarantined") harness.quarantined.add(item.id);
+
+      await harness.converger.converge(harness.read);
+
+      expect(harness.order).toEqual(order);
+      expect(harness.restored).toEqual(restored);
+    },
+  );
+
+  it("deletes the idle devices of a drained backend and keeps its leased and claimed ones, deletes a leased one once its lease ended, and leaves the devices of every other backend and platform", async () => {
+    const devices = [
+      device("drained-ready", "android", "ready", 1, "redroid"),
+      device("drained-leased", "android", "ready", 3, "redroid"),
+      device("drained-claimed", "android", "ready", 4, "redroid"),
+      device("drained-quarantined", "android", "quarantined", 5, "redroid"),
+      device("listed-ready", "android", "ready", 6, "avd"),
+      device("ios-ready", "ios", "ready", 7),
+    ];
+    const leases = [{ deviceId: "drained-leased" } as LeaseRecord];
+    const harness = createHarness(devices, leases, new Set(), [], {
+      drainedBackends: ["redroid"],
+    });
+    harness.claimed.add("drained-claimed");
+
+    await harness.converger.converge(harness.read);
+
+    expect(harness.order.filter((step) => step.startsWith("delete-idle:"))).toEqual([
+      "delete-idle:drained-ready",
+    ]);
+
+    expect(harness.order).not.toContain("delete-spent:drained-leased");
+
+    // why: B35: the leased device is served to its end, and the next convergence finds it spent and deletes it.
+    harness.leases.splice(0);
+    const ended = harness.devices.findIndex((item) => item.id === "drained-leased");
+    harness.devices[ended] = { ...harness.devices[ended]!, state: "shutdown" };
+    await harness.converger.converge(harness.read);
+
+    expect(harness.order).toContain("delete-spent:drained-leased");
   });
 
   it("is idempotent after recovery", async () => {

@@ -1,16 +1,18 @@
 import type { EventBus } from "../bus/index.js";
-import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import { type Config } from "../core/config/index.js";
+import { type LeaseRecord, type SerializedDecision } from "../core/domain/index.js";
+import { type DriverCatalog } from "../core/index.js";
 import {
-  type Config,
+  BackendNotRunningError,
   type DeviceRecord,
-  type LeaseRecord,
+  type DriverReality,
   type Platform,
-  type DriverCatalog,
+  type VirtualDevice,
   type ObservedDevice,
   type ObservedMark,
-  type SerializedDecision,
-  type VirtualDevice,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 
 export interface HealthMonitorRegistry {
   readonly snapshot: {
@@ -19,6 +21,7 @@ export interface HealthMonitorRegistry {
   };
   markRecoveryAttempt(deviceId: string, at: number): Promise<DeviceRecord>;
   clearRecovery(deviceId: string): Promise<DeviceRecord>;
+  forgetRecoveryAttempt(deviceId: string): Promise<DeviceRecord>;
 }
 
 export interface HealthMonitorLifecycle {
@@ -42,7 +45,7 @@ export interface LeaseHealthMonitorOptions {
   readonly releaser: DeviceLostReleaser;
 }
 
-type GiveUpReason = "attempts-exhausted" | "device-missing" | "provenance-drift";
+type GiveUpReason = "attempts-exhausted" | "device-missing" | "provenance-drift" | "unsandboxed";
 
 interface CrashCounters {
   missing: number;
@@ -150,12 +153,19 @@ export class LeaseHealthMonitor {
         this.#counters.delete(device.id);
         continue;
       }
-      const observedDevices = observedByPlatform.get(device.spec.platform);
-      if (observedDevices === undefined) {
+      const reality = observedByPlatform.get(device.spec.platform);
+      if (reality === undefined) {
         // why: This platform's listManaged() failed this tick; skip rather than misread it as a crash.
         continue;
       }
-      const observed = observedDevices.find(
+      if (
+        device.spec.backend !== undefined &&
+        reality.unreadableBackends?.includes(device.spec.backend)
+      ) {
+        // why: The listing could not read this device's backend (its engine is down): not a crash.
+        continue;
+      }
+      const observed = reality.devices.find(
         (candidate) => candidate.deviceId === device.driverDeviceId,
       );
       try {
@@ -186,13 +196,13 @@ export class LeaseHealthMonitor {
 
   async #pollDrivers(
     leased: readonly VirtualDevice[],
-  ): Promise<ReadonlyMap<Platform, readonly ObservedDevice[]>> {
-    const observedByPlatform = new Map<Platform, readonly ObservedDevice[]>();
+  ): Promise<ReadonlyMap<Platform, DriverReality>> {
+    const observedByPlatform = new Map<Platform, DriverReality>();
     const platforms = new Set(leased.map((device) => device.spec.platform));
     for (const platform of platforms) {
       try {
         const reality = await this.options.drivers.get(platform).listManaged();
-        observedByPlatform.set(platform, reality.devices);
+        observedByPlatform.set(platform, reality);
       } catch (error: unknown) {
         // why: One bad shell-out must never be read as evidence of a crash.
         this.#logger.warn("listManaged failed; skipping platform for this tick", {
@@ -246,6 +256,11 @@ export class LeaseHealthMonitor {
   ): Promise<boolean> {
     counters.missing = 0;
     counters.stopped = 0;
+    if (observed.sandboxed === false) {
+      // why: ADR 0103 §3: a booted simulator without its sandbox is never recovered, because a boot would not make the app inside it safe; the lease is lost and the device destroyed.
+      await this.#giveUp(device, lease, "unsandboxed", device.recoveryAttempts ?? 0, undefined);
+      return false;
+    }
     if (device.recoveringSince !== undefined || device.recoveryAttempts !== undefined) {
       await this.options.decisions.run(() => this.options.registry.clearRecovery(device.id));
     }
@@ -287,16 +302,26 @@ export class LeaseHealthMonitor {
   }
 
   async #recover(device: VirtualDevice, lease: LeaseRecord): Promise<void> {
-    const attemptsSoFar = device.recoveryAttempts ?? 0;
-    if (attemptsSoFar >= this.options.config.health.maxRecoveryAttempts) {
-      await this.#giveUp(device, lease, "attempts-exhausted", attemptsSoFar, undefined);
+    // why: The attempt count is read from the registry inside the lock, never from the tick's snapshot, which a wait's `forgetRecoveryAttempt` may have outdated while the tick was listing.
+    const decided = await this.options.decisions.run(async () => {
+      const attemptsSoFar =
+        this.options.registry.snapshot.virtualDevices.find(
+          (candidate) => candidate.id === device.id,
+        )?.recoveryAttempts ?? 0;
+      if (attemptsSoFar >= this.options.config.health.maxRecoveryAttempts) {
+        return { attemptsSoFar, exhausted: true as const };
+      }
+      const recorded = await this.options.registry.markRecoveryAttempt(
+        device.id,
+        this.options.clock.now(),
+      );
+      return { attempt: recorded.recoveryAttempts ?? attemptsSoFar + 1, exhausted: false as const };
+    });
+    if (decided.exhausted) {
+      await this.#giveUp(device, lease, "attempts-exhausted", decided.attemptsSoFar, undefined);
       return;
     }
-
-    const recorded = await this.options.decisions.run(() =>
-      this.options.registry.markRecoveryAttempt(device.id, this.options.clock.now()),
-    );
-    const attempt = recorded.recoveryAttempts ?? attemptsSoFar + 1;
+    const attempt = decided.attempt;
 
     if (attempt === 1) {
       // why: A fact about the crash itself, not about each retry -- fired once per crash.
@@ -326,6 +351,17 @@ export class LeaseHealthMonitor {
     try {
       recovered = await this.options.lifecycle.recoverLeased(device, lease.id);
     } catch (error: unknown) {
+      if (error instanceof BackendNotRunningError) {
+        // why: ADR 0102 §7: a backend whose engine stopped answering after the listing is a wait, not a failed reboot: the lease runs on, and the attempt is taken back so it is not counted while earlier failed ones stay.
+        this.#logger.warn("recovery waits: the device's backend is not running", {
+          attempt,
+          deviceId: device.id,
+        });
+        await this.options.decisions.run(() =>
+          this.options.registry.forgetRecoveryAttempt(device.id),
+        );
+        return;
+      }
       this.#logger.warn("recovery reboot attempt failed", {
         attempt,
         deviceId: device.id,

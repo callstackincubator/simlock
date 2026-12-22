@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem } from "../../src/ports/index.js";
+import { MemoryFilesystem } from "../../src/ports/filesystem/index.js";
 import { findAndroidSdk, runSdkTool } from "./test-android-sdk.js";
 
 const SDK = "/Local/Android/Sdk";

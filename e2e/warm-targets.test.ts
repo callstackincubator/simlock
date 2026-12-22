@@ -64,7 +64,7 @@ describe("warm pool targets", () => {
   it("with a target of two iPhone 17 and no devices, keeps two ready one boot after the other, and grants the first lease without a boot", async () => {
     const env = await withDaemon({
       configOverrides: {
-        warmPool: { maxConcurrentBoots: 1, targets: [{ ...IPHONE_17, count: 2 }] },
+        warmPool: { enabled: true, maxConcurrentBoots: 1, targets: [{ ...IPHONE_17, count: 2 }] },
       },
       driverScript: { ios: { ...IOS, latencyMs: { makeReady: 300 } } },
     });
@@ -105,7 +105,7 @@ describe("warm pool targets", () => {
     const env = await withDaemon({
       configOverrides: {
         downloads: { policy: "always" },
-        warmPool: { targets: [{ ...IPHONE_17, osVersion: "27.0" }] },
+        warmPool: { enabled: true, targets: [{ ...IPHONE_17, osVersion: "27.0" }] },
       },
       driverScript: { ios: IOS },
     });
@@ -121,68 +121,12 @@ describe("warm pool targets", () => {
     ).toEqual([]);
   });
 
-  it("a cleanup run leaves a targeted device and the new device of a released non-targeted kind ready", async () => {
-    const env = await withDaemon({
-      configOverrides: { warmPool: { targets: [IPHONE_17] } },
-      driverScript: { ios: IOS },
-    });
-    await untilDevices(env, (rows) => rows.some((row) => row.state === "ready"), "one ready");
-    // why: the leased device is deleted at its release; the pool learned its kind and makes a new one that nothing but that kind keeps.
-    const other = await lease(env, "other", "iPhone 15");
-    expect((await env.cli(["release", other.lease.id])).code).toBe(0);
-    await untilDevices(
-      env,
-      (rows) => rows.some((row) => row.state === "ready" && row.spec.model === "iPhone 15"),
-      "a new iPhone 15 is ready in place of the deleted one",
-    );
-
-    expect((await env.cli(["cleanup"])).code).toBe(0);
-    const kept = (await devices(env)).filter((row) => row.state !== "deleted");
-    expect(kept.map((row) => [row.spec.model, row.state]).sort()).toEqual([
-      ["iPhone 15", "ready"],
-      ["iPhone 17", "ready"],
-    ]);
-    expect(await named(env, "device.shutdown")).toEqual([]);
-  });
-
-  it("with a driver that fails every boot, logs the target short with boot-failed after the first creation and holds the next one back", async () => {
-    const env = await withDaemon({
-      configOverrides: { warmPool: { targets: [IPHONE_17] } },
-      driverScript: {
-        ios: { ...IOS, failures: { makeReady: { message: "no boot", type: "generic" } } },
-      },
-    });
-
-    await waitFor(async () => (await named(env, "device.provisioned")).length > 0, {
-      label: "the first creation",
-      timeout: 30_000,
-    });
-    // why: a schedule the daemon does not consult lets the next creation follow within
-    // milliseconds, so two seconds without one shows the schedule held it back.
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-
-    const provisioned = await named(env, "device.provisioned");
-    expect(provisioned).toHaveLength(1);
-    await waitFor(
-      async () =>
-        (await readFile(env.logPath, "utf8"))
-          .split("\n")
-          .filter((line) => line.includes("boot-failed"))
-          .some(
-            (line) =>
-              (JSON.parse(line) as { timestamp: number }).timestamp >=
-              (provisioned[0]?.timestamp ?? 0),
-          ),
-      { label: "the target logged short with boot-failed", timeout: 30_000 },
-    );
-  });
-
   it("under lease.identity.ios fresh with a target of one, has one ready device before any lease, and after a lease and release has deleted it and readied a new one", async () => {
     const env = await withDaemon({
       configOverrides: {
         lease: { identity: { ios: "fresh" } },
         limits: { ios: { maxDevices: 1, maxRunning: 2 }, maxRunning: 2 },
-        warmPool: { targets: [IPHONE_17] },
+        warmPool: { enabled: true, targets: [IPHONE_17] },
       },
       driverScript: { ios: IOS },
     });

@@ -5,11 +5,18 @@
 #
 # A PR in a stack (a feature's task PRs, delivery rule 15) is merged with every PR below it, so
 # every one of them must pass the gates; `gh stack merge` then merges them bottom to top, all or
-# nothing. Gates, in order, for each: the PR is open and not a draft; it carries no needs-hardware label; from a
-# `bug/<n>` branch, fast-track.mjs's exit check passes (delivery rule 17); its body
-# passes pr-body-check.mjs (a `## Review` section with its counts line, no "spec needs" line,
-# the agent footer); every CI check passed or was skipped; from a `refactor/<n>` branch,
-# refactor-check.mjs passes (delivery rule 18); and GitHub calls it mergeable. Waits up to 30 minutes for pending checks. Prints the first gate
+# nothing. Gates, in order, for each: the PR is open and not a draft; it carries no needs-hardware label;
+# fast-track.mjs's exit check passes for every bug it fixes, the one its `bug/<n>` branch names and
+# each its body closes (delivery rule 17); its body
+# passes pr-body-check.mjs (a `## Review` section with current proof, no "spec needs" line,
+# the agent footer, routed quality checks and feature integration on the top PR); external-findings.mjs counts no CodeRabbit finding nobody answered, as its
+# review threads stand at that moment (the gate waits for no review; a read of the threads that
+# GitHub refuses stops nothing and prints `merge-pr: #<pr> review threads not read, ...` on
+# stderr); every CI check passed or was skipped; from a `refactor/<n>` branch,
+# refactor-check.mjs passes (delivery rule 18); and GitHub calls it mergeable. The gates before CI,
+# and whether agents are paused (paused.mjs), are read again right before the merge; a PR whose
+# head is not the commit its checks were read on is not merged. A single PR's merge names that
+# SHA; `gh stack merge` takes none, so a stack's merge is unpinned after that last comparison. Waits up to 30 minutes for pending checks. Prints the first gate
 # that fails and exits 1, or exits 2 when checks are still pending at the deadline. While it
 # waits it prints one line per poll to stderr, `merge-pr: #<pr> pending <n> check(s) (<up to 3
 # names>), <m> min waited`, and `merge-pr: #<pr> re-running the failed jobs of run <id>: <jobs>`
@@ -35,7 +42,8 @@ fail() {
 }
 
 # why: a cloud session's GitHub proxy refuses GraphQL, which `gh pr`, `gh issue` and
-# `gh repo view` use, so this script calls repo-scoped REST only.
+# `gh repo view` use, so this script calls repo-scoped REST only. The one exception is the read
+# of the review threads (external-findings.mjs), which REST cannot answer and may fail.
 nwo=${GH_REPO:-$(git remote get-url origin | sed -E 's#\\#/#g; s#\.git$##; s#.*[/:]([^/:]+/[^/]+)$#\1#')}
 api() {
   at=$1
@@ -58,10 +66,14 @@ paged() {
 
 poll=${MERGE_PR_POLL_SECONDS:-30}
 
+unpaused() { paused=$(GH_REPO=$nwo node "$(dirname "$0")/paused.mjs") || fail "$paused"; }
+unpaused
+closing='(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]+#[0-9]+'
+
 # why: each line is `<bucket> <link> <name>` in the buckets `gh pr checks` printed, so a red
 # check reads as it did before the port to REST; `-` stands for a missing link.
+# Reads the checks of $sha, which the caller sets.
 checks() {
-  sha=$(pull .head.sha)
   paged "commits/$sha/check-runs" '.check_runs[] | (if .status != "completed" then "pending"
     elif .conclusion == "success" or .conclusion == "neutral" then "pass"
     elif .conclusion == "skipped" then "skipping" elif .conclusion == "cancelled" then "cancel"
@@ -76,6 +88,7 @@ red_checks() {
   started=$(date +%s)
   deadline=$((started + 1800))
   while :; do
+    sha=$(pull .head.sha)
     all=$(checks)
     checks=$(printf '%s' "$all" | sed 's/^\([^ ]*\) [^ ]* /\1 /')
     [ -n "$checks" ] || fail "PR #$pr has no CI checks"
@@ -118,14 +131,37 @@ rerunnable_runs() {
     done | sort -u
 }
 
-gates() {
+# why: the gates a person or the fast track can change while CI runs (a label, the day's merges, the
+# body); they run before the CI wait and again right before the merge.
+holds() {
   [ "$(pull .state)" = open ] || fail "PR #$pr is not open"
   [ "$(pull '.draft | tostring')" = false ] || fail "PR #$pr is still a draft"
   pull '.labels[].name' | grep -qx needs-hardware && fail "PR #$pr is labelled needs-hardware"
-  bug=$(pull .head.ref | sed -n 's#^bug/\([0-9][0-9]*\)$#\1#p')
-  [ -z "$bug" ] || node "$(dirname "$0")/fast-track.mjs" "$bug" --pr "$pr" ||
-    fail "PR #$pr is held by the fast track (above)"
-  node "$(dirname "$0")/pr-body-check.mjs" "$pr" || fail "PR #$pr body fails pr-body-check.mjs (above)"
+  fixes=$({
+    pull .head.ref | sed -n 's#^bug/\([0-9][0-9]*\)$#\1#p'
+    pull '.body // ""' | grep -oiE "$closing" | grep -oE '[0-9]+$' || true
+  } | sort -u)
+  for bug in $fixes; do
+    node "$(dirname "$0")/fast-track.mjs" "$bug" --pr "$pr" ||
+      fail "PR #$pr is held by the fast track (above)"
+  done
+  position=--merge-member
+  if [ "$pr" = "$target" ]; then position=--merge-target; fi
+  node "$(dirname "$0")/pr-body-check.mjs" "$pr" "$position" || fail "PR #$pr body fails pr-body-check.mjs (above)"
+  # why: nothing else makes anyone read what the review bot found. A read GitHub refuses (a cloud
+  # session's proxy refuses GraphQL) must not leave every PR unmergeable, so it only says so.
+  if unanswered=$(GH_REPO=$nwo node "$(dirname "$0")/external-findings.mjs" "$pr" --count 2>&1); then
+    [ "$unanswered" -eq 0 ] || fail "PR #$pr has $unanswered CodeRabbit finding(s) nobody answered:" \
+      'reply to each thread with "fixed in <sha>", "filed #<n>" or "not so: <evidence>" and resolve it' \
+      "(list: node .agents/scripts/external-findings.mjs $pr)"
+  else
+    echo "merge-pr: #$pr review threads not read, so unanswered CodeRabbit findings are not checked:" \
+      "$(echo "$unanswered" | sed -n '1s/^.*review threads not read: //p')" >&2
+  fi
+}
+
+gates() {
+  holds
 
   red_checks
   if [ -n "$bad" ]; then
@@ -136,13 +172,14 @@ gates() {
         jobs=$(echo "$all" | grep -e '^fail ' -e '^cancel ' | grep "/actions/runs/$run/" |
           sed 's/^[^ ]* [^ ]* //' | paste -sd , - | sed 's/,/, /g')
         echo "merge-pr: #$pr re-running the failed jobs of run $run: $jobs" >&2
-        gh run rerun "$run" --failed
+        gh run rerun "$run" --failed || fail "could not re-run the failed jobs of run $run (above); run the gate again"
       done
       sleep "$poll"
       red_checks
     fi
   fi
   [ -z "$bad" ] || fail "CI not green on PR #$pr: $(echo "$bad" | tr '\n' ';')"
+  green="$green $pr=$sha"
 
   # why: last of the PR's own gates, since it prepares two worktrees and runs the mutants.
   if pull .head.ref | grep -qE '^refactor/[0-9]+$'; then
@@ -166,7 +203,6 @@ gates() {
 # why: a feature's ADRs flip to Accepted when it closes (delivery rule 10), and the stack that
 # closes its last open sub-issue is the last chance to see that they did.
 adr_status() {
-  closing='(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]+#[0-9]+'
   closed=$(for p in $members; do api "pulls/$p" -q '.body // ""' | grep -oiE "$closing" || true; done |
     grep -oE '[0-9]+$' | sort -u)
   issue=$(api "pulls/$target" -q '.body // ""' | grep -oiE "$closing" | grep -oE '[0-9]+$' | head -n 1 || true)
@@ -195,10 +231,20 @@ stack=$(api "stacks?pull_request=$target" \
 members=$(echo "$stack" | sed "/^$target\$/q")
 [ -n "$members" ] || members=$target
 adr_status
+# why: a commit pushed after CI passed would merge unchecked; the merge names the SHA CI passed.
+checked() { echo "$green" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+green=
 for pr in $members; do gates; done
+for pr in $members; do
+  holds
+  [ "$(pull .head.sha)" = "$(checked "$pr")" ] ||
+    fail "PR #$pr got a new commit while the gate ran; run the gate again"
+done
+unpaused
 
 if [ "$members" = "$target" ]; then
-  if ! out=$(gh api -X PUT "repos/$nwo/pulls/$target/merge" -f merge_method=squash 2>&1); then
+  if ! out=$(gh api -X PUT "repos/$nwo/pulls/$target/merge" -f merge_method=squash \
+    -f sha="$(checked "$target")" 2>&1); then
     # why: the last open PR of a stack whose lower PRs merged is still stacked, and GitHub
     # refuses a plain merge of a stacked PR.
     case $out in

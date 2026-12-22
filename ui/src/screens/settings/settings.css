@@ -30,3 +30,14 @@
 
 @media (max-width: 480px) {
 }
+
+.settings-sub {
+  display: block;
+  font-size: var(--text-sm);
+}
+
+.settings-problem {
+  margin: 0 0 var(--space-3);
+  color: var(--status-error);
+  font-size: var(--text-sm);
+}

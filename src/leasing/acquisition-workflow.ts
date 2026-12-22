@@ -1,25 +1,18 @@
-import {
-  BootTimeoutError,
-  type CapacityReservation,
-  ComponentBeingRemovedError,
-  type DeviceOperationClaim,
-  exactRequirement,
-  fitsPhysical,
-  type PhysicalDevice,
-  type PhysicalRequest,
-  readPhysicalPresence,
-  type ReadyDeviceHandoff,
-  UnknownBaselineError,
-  type VirtualDevice,
-} from "../core/index.js";
-import { type Logger } from "../ports/index.js";
+import { BootTimeoutError, type PhysicalDevice, type VirtualDevice } from "../driver-api/index.js";
+import { type CapacityReservation } from "../core/capacity/index.js";
+import { type DeviceOperationClaim, type ReadyDeviceHandoff } from "../core/index.js";
+import { ComponentBeingRemovedError, UnknownBaselineError } from "../core/errors/index.js";
+import { exactRequirement, fitsPhysical, type PhysicalRequest } from "../core/domain/index.js";
+import { readPhysicalPresence } from "../core/presence/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { type AcquisitionAdmission } from "./acquisition-admission.js";
 import {
   DaemonUpdatingError,
   NukeCancelledError,
+  PhysicalCapabilityMissingError,
   PhysicalUnknownModelError,
   ProvisionFailedError,
-} from "./acquisition-errors.js";
+} from "./errors/index.js";
 import { type AcquisitionGates } from "./acquisition-gates.js";
 import {
   type AcquisitionPlan,
@@ -34,11 +27,12 @@ import {
   type AcquisitionWaiter,
   blockedReason,
   exceptOption,
+  needsOption,
   labelOption,
   type GrantingPlanKind,
   type OperationPlan,
   operationPlan,
-  rebootsBeforeGrant,
+  bootKeepsServices,
   releasePlanResources,
 } from "./acquisition-waiter.js";
 import { lineOf } from "./wait-queue.js";
@@ -56,12 +50,27 @@ export type AcquisitionWorkflowOptions = Pick<
   | "queue"
   | "quarantine"
   | "registry"
+  | "warmPoolEnabled"
 > & {
   readonly admission: AcquisitionAdmission;
   readonly gates: AcquisitionGates;
   readonly log: Logger;
   readonly outcomes: WaiterOutcomes;
 };
+
+/** why: the log text, step names and grant kind of the two ways a ready device is prepared under a `boot` claim, so `rebootReady` picks one set once. */
+const REBOOT_STEP = {
+  noun: "Reboot",
+  logMessage: "rebooting a warm device for a waiter failed",
+  failedStep: "reboot",
+  grantStep: "reboot-ready",
+} as const satisfies Record<string, string> & { grantStep: GrantingPlanKind };
+const CONFIRM_STEP = {
+  noun: "Confirmation",
+  logMessage: "confirming a warm device for a waiter failed",
+  failedStep: "confirm",
+  grantStep: "confirm-ready",
+} as const satisfies Record<string, string> & { grantStep: GrantingPlanKind };
 
 /** why: the lease workflows that drive a waiter from plan to grant, one claimed device step at a time; they reach the outcomes, gates and admission through the options, and own only the in-flight sets. */
 export class AcquisitionWorkflow {
@@ -118,16 +127,26 @@ export class AcquisitionWorkflow {
     waiter: AcquisitionWaiter,
     absent: ReadonlySet<string>,
   ): Extract<AcquisitionPlan, { readonly kind: "grant-physical" }> | undefined {
-    const request = physicalRequestOf(waiter.request);
+    const { deviceTags = [] } = waiter.options;
+    const request = physicalRequestOf(waiter.request, deviceTags);
     const enrolled = this.options.registry.snapshot.devices;
-    if (
-      !enrolled.some(
-        (device) => device.physical && device.state !== "deleted" && fitsPhysical(device, request),
-      )
-    ) {
+    const fits = (candidate: PhysicalRequest) =>
+      enrolled.some(
+        (device) =>
+          device.physical && device.state !== "deleted" && fitsPhysical(device, candidate),
+      );
+    if (!fits(physicalRequestOf(waiter.request))) {
       this.options.outcomes.reject(
         waiter,
         new PhysicalUnknownModelError(request),
+        "unresolvable-spec",
+      );
+      return undefined;
+    }
+    if (!fits(request)) {
+      this.options.outcomes.reject(
+        waiter,
+        new PhysicalCapabilityMissingError(deviceTags),
         "unresolvable-spec",
       );
       return undefined;
@@ -156,7 +175,7 @@ export class AcquisitionWorkflow {
     for (const other of this.options.queue.pending()) {
       if (other === waiter) break;
       if (lineOf(other.request) === "physical" && other.state === "queued") {
-        older.push(physicalRequestOf(other.request));
+        older.push(physicalRequestOf(other.request, other.options.deviceTags));
       }
     }
     return (device: PhysicalDevice) => older.some((request) => fitsPhysical(device, request));
@@ -184,6 +203,7 @@ export class AcquisitionWorkflow {
       );
     }
     let replan = false;
+    let retagged = false;
     await this.options.decisions.run(async () => {
       try {
         if (!this.options.queue.markProcessing(waiter)) return;
@@ -193,6 +213,12 @@ export class AcquisitionWorkflow {
         if (!present || !this.options.claims.isActive(claim) || current?.state !== "ready") {
           absent.add(device.id);
           replan = true;
+          return;
+        }
+        // why: a changed tag set is not an absent phone; it stays a candidate for this waiter's replan, and the others it was held from plan again once the claim is released.
+        if (!fitsPhysical(current, physicalRequestOf(waiter.request, waiter.options.deviceTags))) {
+          replan = true;
+          retagged = true;
           return;
         }
         await this.options.outcomes.grant(waiter, current, plan.kind);
@@ -209,7 +235,7 @@ export class AcquisitionWorkflow {
         claim.release();
       }
     });
-    if (!replan) this.wakeQueue();
+    if (!replan || retagged) this.wakeQueue();
     return replan;
   }
 
@@ -238,7 +264,23 @@ export class AcquisitionWorkflow {
         this.options.drivers.get(action.device.spec.platform),
         action.device,
       );
-      await this.rebootReady(waiter, action.device, action.claim);
+      await this.rebootReady(waiter, action.device, action.claim, true);
+      return;
+    }
+    if (action.kind === "confirm-ready") {
+      waiter.timing = grantReadyTiming(
+        this.options.drivers.get(action.device.spec.platform),
+        action.device.spec,
+      );
+      await this.rebootReady(waiter, action.device, action.claim, false);
+      return;
+    }
+    if (action.kind === "name-ready") {
+      waiter.timing = grantReadyTiming(
+        this.options.drivers.get(action.device.spec.platform),
+        action.device.spec,
+      );
+      await this.nameReady(waiter, action.device, action.claim);
       return;
     }
     if (action.kind === "evict-running") {
@@ -259,12 +301,16 @@ export class AcquisitionWorkflow {
       handoff = await this.options.provisioner.provision(spec, {
         claim: { kind: "boot", owner: waiter.id },
         ...exceptOption(waiter),
+        ...needsOption(waiter),
         ...labelOption(waiter),
         onProgress: (progress) => this.options.queue.notifyProgress(waiter, progress),
         reservation,
       });
     } catch (error: unknown) {
-      if (error instanceof BootTimeoutError && exceptOption(waiter).except === undefined) {
+      if (
+        error instanceof BootTimeoutError &&
+        !bootKeepsServices(waiter, this.options.drivers.get(spec.platform))
+      ) {
         await this.options.decisions.run(async () => {
           if (waiter.state !== "rejected")
             this.options.outcomes.reject(waiter, error, "boot-timeout");
@@ -301,6 +347,10 @@ export class AcquisitionWorkflow {
       this.options.outcomes.defer(waiter, blockedReason(plan));
       return undefined;
     }
+    if (this.refusedByStop(operation)) {
+      releasePlanResources(operation);
+      return undefined;
+    }
     // why: a refusal means the queue has just rejected this waiter at its deadline, so the device
     // work this plan stands for would run for a requester who was already answered. The plan holds
     // a capacity reservation or a device claim, so it gives those back here rather than at a
@@ -310,6 +360,16 @@ export class AcquisitionWorkflow {
       return undefined;
     }
     return operation;
+  }
+
+  /** why: after the stop closes creations, a plan that makes or evicts a device starts nothing, and the plan gives its reservation or claim back. */
+  private refusedByStop(operation: { readonly kind: string }): boolean {
+    return (
+      this.options.gates.stopCreations &&
+      (operation.kind === "provision" ||
+        operation.kind === "evict-running" ||
+        operation.kind === "evict-managed")
+    );
   }
 
   async decideGrantReady(
@@ -350,8 +410,7 @@ export class AcquisitionWorkflow {
 
     if (this.refuseUnderHold(waiter)) return undefined;
     this.followBaseline(waiter);
-    const head = this.options.queue.head;
-    if (head !== undefined && head !== waiter) {
+    if (this.isBehindLine(waiter)) {
       const reason = "behind-earlier-request";
       return waiter.options.noWait ? { kind: "no-capacity", reason } : { kind: "wait", reason };
     }
@@ -362,8 +421,20 @@ export class AcquisitionWorkflow {
       spec: waiter.spec,
       requirement: waiter.requirement,
       classOf: waiter.classOf,
-      rebootReady: rebootsBeforeGrant(waiter, this.options.drivers.get(waiter.spec.platform)),
+      isSuperseded: (device) => this.isSuperseded(device),
+      rebootReady: bootKeepsServices(waiter, this.options.drivers.get(waiter.spec.platform)),
+      confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
+      nameReady:
+        waiter.options.label !== undefined &&
+        this.options.drivers.get(waiter.spec.platform).nameForLease !== undefined,
     });
+  }
+
+  /** why: with the pool on a request behind the head waits; a `noWait` request never overtakes a waiting one, pool or not, so a gateway's dispatch does not jump a worker's local line (ADR 0101 §3). */
+  isBehindLine(waiter: AcquisitionWaiter): boolean {
+    const head = this.options.queue.head;
+    if (head === undefined || head === waiter) return false;
+    return this.options.warmPoolEnabled || waiter.options.noWait === true;
   }
 
   /** why: a save between two decisions makes the baseline's newest version the one a waiting request gets (ADR 0061 §5), so each decision plans against the version current at that moment. */
@@ -455,49 +526,87 @@ export class AcquisitionWorkflow {
     waiter: AcquisitionWaiter,
     device: VirtualDevice,
     claim: DeviceOperationClaim,
+    restart: boolean,
   ): Promise<void> {
     let handoff: ReadyDeviceHandoff;
+    const step = restart ? REBOOT_STEP : CONFIRM_STEP;
     try {
-      this.options.queue.notifyProgress(waiter, {
-        stage: "booting",
-        etaMs: waiter.timing.estimatedBootMs,
-      });
+      // why: a confirmation only probes the emulator and starts nothing, so only a restart is a boot the caller waits on.
+      if (restart) {
+        this.options.queue.notifyProgress(waiter, {
+          stage: "booting",
+          etaMs: waiter.timing.estimatedBootMs,
+        });
+      }
       const except = exceptOption(waiter).except ?? [];
       const ready = await this.options.lifecycle.rebootForLease(
         device,
         claim,
         except,
         waiter.options.label,
+        restart,
+        needsOption(waiter).needs,
       );
-      if (ready === undefined) throw new Error(`Reboot target is no longer safe: ${device.id}`);
+      if (ready === undefined) {
+        throw new Error(`${step.noun} target is no longer safe: ${device.id}`);
+      }
       handoff = ready;
     } catch (error: unknown) {
-      this.options.outcomes.logFailure(
-        "rebooting a warm device for a waiter failed",
+      this.options.outcomes.logFailure(step.logMessage, waiter, device, step.failedStep, error);
+      const retired = await this.destroyFailedBoot(
         waiter,
         device,
-        "reboot",
-        error,
+        "shutdown",
+        restart ? "boot" : "be confirmed",
       );
-      await this.destroyFailedBoot(waiter, device, "shutdown");
-      await this.countFailure(waiter, error);
+      // why: a confirmation that fails provisioned nothing for the request, and each failure that retires its device ends the plans, so it does not count toward `PROVISION_FAILED`; a reboot counts (ADR 0066 §3), and so does a confirmation whose device stayed `ready` (a failed registry write), which would be confirmed again forever.
+      await (restart || !retired ? this.countFailure(waiter, error) : this.planAgain(waiter));
       return;
     }
-    await this.grantHandoff(waiter, handoff, "reboot-ready");
+    await this.grantHandoff(waiter, handoff, step.grantStep);
   }
 
-  /** why: a device that failed to boot is destroyed, or quarantined when the destroy fails too, before the waiter's slot is freed (see below). */
+  /** why: a rename is cosmetic, so a failure of it is logged and the lease is granted as it is. */
+  async nameReady(
+    waiter: AcquisitionWaiter,
+    device: VirtualDevice,
+    claim: DeviceOperationClaim,
+  ): Promise<void> {
+    const named = await this.options.lifecycle.nameForLease(device, claim, waiter.options.label!);
+    if (named === undefined) {
+      await this.planAgain(waiter);
+      return;
+    }
+    if (named.failure !== undefined) {
+      this.options.outcomes.logFailure(
+        "naming a warm device for a waiter failed",
+        waiter,
+        device,
+        "name",
+        named.failure,
+      );
+    }
+    await this.grantHandoff(waiter, named.handoff, "name-ready");
+  }
+
+  /**
+   * why: a device that failed to boot is destroyed, or quarantined when the destroy fails too, before the waiter's slot is freed (see below).
+   * `false` when it was neither: `destroy` answers `undefined` for a record that is no longer in a destroyable state.
+   */
   async destroyFailedBoot(
     waiter: AcquisitionWaiter,
     device: VirtualDevice,
     state: VirtualDevice["state"],
-  ): Promise<void> {
+    failedAt: "boot" | "be confirmed" = "boot",
+  ): Promise<boolean> {
     let destroyed = true;
+    let retired = false;
     try {
-      await this.options.lifecycle.destroy(device, "lease-engine", "cleanup");
+      retired =
+        (await this.options.lifecycle.destroy(device, "lease-engine", "cleanup")) !== undefined;
     } catch (destroyError: unknown) {
       this.options.outcomes.logFailure(
-        "destroying a device that failed to boot failed",
+        `destroying a device that failed to ${failedAt} failed`,
         waiter,
         device,
         "destroy",
@@ -515,6 +624,7 @@ export class AcquisitionWorkflow {
           device.id,
           state,
         );
+        retired = quarantined;
         if (!quarantined) {
           this.options.log.warn(
             "a device that failed to be destroyed was not quarantined: something else owns it now",
@@ -523,13 +633,28 @@ export class AcquisitionWorkflow {
         }
       } catch (quarantineError: unknown) {
         this.options.outcomes.logFailure(
-          "quarantining a device that failed to boot and to be destroyed failed",
+          `quarantining a device that failed to ${failedAt} and to be destroyed failed`,
           waiter,
           device,
           "quarantine",
           quarantineError,
         );
       }
+    }
+    return retired;
+  }
+
+  async planAgain(waiter: AcquisitionWaiter): Promise<void> {
+    const retry = await this.options.decisions.run(async () => {
+      if (waiter.state === "rejected") return false;
+      this.options.queue.markNew(waiter);
+      return true;
+    });
+    if (retry) {
+      this.#driving.delete(waiter);
+      await this.drive(waiter);
+    } else {
+      this.wakeQueue();
     }
   }
 
@@ -578,6 +703,7 @@ export class AcquisitionWorkflow {
         claim,
         exceptOption(waiter).except,
         waiter.options.label,
+        needsOption(waiter).needs,
       );
       if (ready === undefined) throw new Error(`Boot target is no longer safe: ${device.id}`);
       handoff = ready;
@@ -590,7 +716,7 @@ export class AcquisitionWorkflow {
         error,
       );
       await this.destroyFailedBoot(waiter, device, device.state);
-      if (exceptOption(waiter).except !== undefined) {
+      if (bootKeepsServices(waiter, this.options.drivers.get(device.spec.platform))) {
         await this.options.decisions.run(() => capacityReservation.release());
         await this.countFailure(waiter, error);
         return;
@@ -658,9 +784,7 @@ export class AcquisitionWorkflow {
 
   /** why: a copy of a version that a save replaced while it was being made is never granted. */
   isSuperseded(device: VirtualDevice): boolean {
-    const made = device.spec.baseline;
-    if (made === undefined) return false;
-    return this.options.baselines.current(made.name)?.version !== made.version;
+    return this.options.baselines.isSuperseded(device);
   }
 
   /** why: the superseded copy is deleted outside the gate, and its waiter plans again against the newest version. */
@@ -682,10 +806,20 @@ export class AcquisitionWorkflow {
     this.#planAgain.add(waiter);
   }
 
+  /** why: with the pool on only the head of the virtual line plans; with it off every queued virtual request does, in line order, and `decisions.run` serves the drives in the order made (ADR 0101 §3). */
+  nextToPlan(): readonly AcquisitionWaiter[] {
+    if (this.options.warmPoolEnabled) {
+      const head = this.options.queue.head as AcquisitionWaiter | undefined;
+      return head !== undefined && head.state === "queued" ? [head] : [];
+    }
+    return (this.options.queue.pending() as readonly AcquisitionWaiter[]).filter(
+      (waiter) => lineOf(waiter.request) === "virtual" && waiter.state === "queued",
+    );
+  }
+
   wakeQueue(): void {
     void this.options.decisions.run(async () => {
-      const next = this.options.queue.head as AcquisitionWaiter | undefined;
-      if (next !== undefined && next.state === "queued") this.track(this.drive(next));
+      for (const next of this.nextToPlan()) this.track(this.drive(next));
       for (const waiter of this.options.queue.pending() as readonly AcquisitionWaiter[]) {
         if (lineOf(waiter.request) === "physical") {
           this.track(this.drive(waiter));

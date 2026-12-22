@@ -1,22 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { type Logger, MemoryFilesystem } from "../ports/index.js";
+import { describe, expect, it, vi } from "vitest";
+import type { Logger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { ComponentInstaller, type ComponentInstallerProgress } from "./component-installer.js";
+import { ComponentBeingRemovedError, ComponentInstallerClosedError } from "./errors/index.js";
 import {
-  ComponentBeingRemovedError,
-  ComponentInstaller,
-  ComponentInstallerClosedError,
-  type ComponentInstallerProgress,
-} from "./component-installer.js";
-import {
-  ComponentBusyError,
   ComponentInUseError,
   ComponentNotOwnedError,
   DiskSpaceGuard,
   DriverCrashError,
-} from "./driver.js";
+  type DeviceRecord,
+} from "../driver-api/index.js";
+import { ComponentBusyError } from "./errors/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { FakeDriver } from "./fake-driver.js";
-import type { DeviceRecord } from "./domain.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { SerializedDecision } from "./domain/index.js";
 import {
   timeoutMs,
   createHarness,
@@ -254,12 +251,90 @@ describe("ComponentInstaller.remove", () => {
   it("refuses, and never calls removeComponent, when the driver's listing rejects", async () => {
     const harness = await withSimlockInstall();
     harness.ios.failOn("listComponents", 1, new DriverCrashError("default set unreadable"));
+    const listing = vi.spyOn(harness.ios, "listComponents");
 
     await expect(harness.installer.remove(removeIos("27.0"))).rejects.toThrow(
       "default set unreadable",
     );
+    expect(listing).toHaveBeenCalledWith({ component: "27.0" });
     expect(removals(harness.ios)).toEqual([]);
     expect(harness.registry.snapshot.components).toHaveLength(1);
+  });
+
+  it("matches a component's in-use count and its removal's block on new devices by the backend and API level it serves, not by its version string, and installs a component with no footprint without reserving disk", async () => {
+    const serves = {
+      "34": { backend: "avd", osVersion: "34" },
+      "redroid-34": { backend: "redroid", osVersion: "34" },
+    };
+    const androidHarness = async () => {
+      const harness = await createHarness({
+        drivers: (clock) => [
+          new FakeDriver({
+            availableOsVersions: [],
+            clock,
+            componentServes: serves,
+            componentsWithoutFootprint: ["redroid-34"],
+            platform: "android",
+          }),
+        ],
+      });
+      await harness.installer.install({ component: "34", platform: "android" });
+      await harness.installer.install({ component: "redroid-34", platform: "android" });
+      return harness;
+    };
+    const removeAndroid = (version: string) => ({
+      platform: "android" as const,
+      requesterId: "tok_admin",
+      version,
+    });
+    const deviceOn = async (
+      harness: Awaited<ReturnType<typeof androidHarness>>,
+      backend: string,
+      osVersion = "34",
+    ) =>
+      harness.registry.registerDevice({
+        driverData: { fakeDeviceId: `fk-${backend}` },
+        driverDeviceId: `drv-${backend}`,
+        provisionDuration: 0,
+        spec: { backend, model: "Pixel 8", osVersion, physical: false, platform: "android" },
+      });
+
+    const cases = [
+      ["redroid-34", "redroid", "refused"],
+      ["redroid-34", "avd", "removed"],
+      ["34", "redroid", "removed"],
+      ["34", "avd", "refused"],
+      ["34", "avd", "removed", "35"],
+    ] as const;
+    for (const [version, deviceBackend, outcome, deviceOs] of cases) {
+      const harness = await androidHarness();
+      await deviceOn(harness, deviceBackend, deviceOs);
+      const removed = harness.installer.remove(removeAndroid(version));
+      const name = `${version} with a ${deviceBackend} device on API ${deviceOs ?? "34"}`;
+      if (outcome === "refused") {
+        await expect(removed, name).rejects.toMatchObject({
+          devices: 1,
+          name: "ComponentInUseError",
+        });
+      } else {
+        await expect(removed, name).resolves.toMatchObject({ outcome: "removed" });
+      }
+    }
+
+    const during = await androidHarness();
+    const android = during.drivers[0] as FakeDriver;
+    android.holdRemovals();
+    const removal = track(during.installer.remove(removeAndroid("redroid-34")));
+    await flush();
+    const claim = (backend: string) =>
+      during.installer.claimProvision({ backend, osVersion: "34", platform: "android" });
+    expect(() => claim("redroid")).toThrow(ComponentBeingRemovedError);
+    expect(() => claim("avd")).not.toThrow();
+    android.releaseRemovals();
+    await flush();
+    expect(removal.settled()).toBe(true);
+
+    expect(during.reservations).toHaveLength(1);
   });
 
   it("refuses with ComponentInUseError while a device is being provisioned on it and has no record yet", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeSystemStats } from "../../../../ports/index.js";
+import { FakeSystemStats } from "../../../../ports/stats/index.js";
 import type { CapacityDevice, CapacityStrategy } from "../../strategy.js";
 import { resourceStrategy, type ResourceStrategyOptions } from "./index.js";
 
@@ -46,6 +46,55 @@ describe("resource strategy defaults", () => {
 
     expect(defaults.limits.ios.maxDevices).toBe(1);
     expect(defaults.limits.android.maxDevices).toBe(1);
+  });
+});
+
+describe("resource strategy backend RAM figures", () => {
+  const withBackends = (backendBytesPerDevice: Readonly<Record<string, number>>) =>
+    resourceStrategy.create(
+      {
+        ...options,
+        backendBytesPerDevice,
+        ramBudget: { ...options.ramBudget, iosSlimBytesPerDevice: 0.5 * gibibyte },
+      },
+      new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+    );
+
+  it("counts a device of a backend with its own figure at that figure, and every other device at its platform's", () => {
+    const strategy = withBackends({ redroid: 6 * gibibyte });
+    const used = (device: CapacityDevice) => strategy.ramBudget([device])?.usedBytes;
+
+    const cases: readonly [string, CapacityDevice, number][] = [
+      [
+        "a backend in the map",
+        { backend: "redroid", mode: "full", platform: "android", state: "ready" },
+        6 * gibibyte,
+      ],
+      [
+        "a backend not in the map",
+        { backend: "avd", mode: "full", platform: "android", state: "ready" },
+        4 * gibibyte,
+      ],
+      ["no backend", { mode: "full", platform: "android", state: "ready" }, 4 * gibibyte],
+      ["a slim iOS device", { mode: "slim", platform: "ios", state: "ready" }, 0.5 * gibibyte],
+    ];
+    for (const [name, device, bytes] of cases) expect(used(device), name).toBe(bytes);
+
+    const full: CapacityDevice[] = [
+      { mode: "full", platform: "android", state: "ready" },
+      { mode: "full", platform: "android", state: "ready" },
+    ];
+    const tight = resourceStrategy.create(
+      { ...options, backendBytesPerDevice: { redroid: 6 * gibibyte } },
+      new FakeSystemStats({ cpuCount: 8, totalRamBytes: 16 * gibibyte }),
+    );
+    expect(tight.canProvision({ mode: "full", platform: "android" }, full)).toEqual({ ok: true });
+    expect(tight.canProvision({ backend: "avd", mode: "full", platform: "android" }, full)).toEqual(
+      { ok: true },
+    );
+    expect(
+      tight.canProvision({ backend: "redroid", mode: "full", platform: "android" }, full),
+    ).toEqual({ ok: false, reason: "ram-budget" });
   });
 });
 

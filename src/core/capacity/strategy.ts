@@ -1,5 +1,5 @@
-import type { SystemStats } from "../../ports/index.js";
-import type { Validator } from "../validation.js";
+import type { SystemStats } from "../../ports/stats/index.js";
+import type { Validator } from "../../shared/validation/index.js";
 
 export type CapacityPlatform = "ios" | "android";
 
@@ -7,6 +7,8 @@ export type CapacityMode = "slim" | "full";
 
 export interface PlannedCapacityDevice {
   readonly platform: CapacityPlatform;
+  /** why: the backend that made the device, so a backend with its own RAM figure counts at it; absent on iOS. */
+  readonly backend?: string | undefined;
   readonly mode: CapacityMode;
 }
 

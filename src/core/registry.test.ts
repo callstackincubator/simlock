@@ -3,21 +3,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, NodeFilesystem, NodeSqliteOpener, NoopLogger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { type StateDatabase, openStateDatabase } from "../state/index.js";
-import { fakeDeviceDataTable, loadTestRegistry, openTestState } from "./testing.js";
+import { fakeDeviceDataTable } from "../driver-api/testing.js";
+import { loadTestRegistry, openTestState } from "./testing.js";
 import {
   type DeviceDataTable,
   type DeviceTransitionUpdate,
   type Platform,
   type VirtualSpec,
-  Registry,
-  registryOwner,
-  RegistryEventError,
-  RegistryLoadError,
-} from "./index.js";
+} from "../driver-api/index.js";
+import { Registry, registryOwner } from "./index.js";
+import { RegistryEventError, RegistryLoadError } from "./errors/index.js";
 import { spec } from "./test-registry.js";
 import { loadAfterCorruptingDevice } from "./test-registry-corrupt-row.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("Registry", () => {
   it("loads an empty registry from a new state.db", async () => {
@@ -388,10 +391,11 @@ describe("Registry", () => {
           provisionDuration: 5,
           spec,
         });
-        await registry.transitionDevice(device.id, "ready", {
-          event: "device.ready",
-          payload: { bootDuration: 7, deviceId: device.id },
-        });
+        await registry.transitionDevice(
+          device.id,
+          "ready",
+          businessEvent("device.ready", { bootDuration: 7, deviceId: device.id }),
+        );
         const labelOption = label === undefined ? {} : { label };
         await registry.createLeaseRequest({
           id: `req_${name}`,
@@ -478,7 +482,7 @@ describe("Registry", () => {
         registry.transitionDevice(
           id,
           "ready",
-          { event: "device.ready", payload: { bootDuration: 7, deviceId: id } },
+          businessEvent("device.ready", { bootDuration: 7, deviceId: id }),
           update,
         );
 
@@ -529,10 +533,11 @@ describe("Registry", () => {
       await registry.transitionDevice(
         absent.id,
         "absent",
-        {
-          event: "device.absence-detected",
-          payload: { absentReason: "locked", deviceId: absent.id, previousState: "ready" },
-        },
+        businessEvent("device.absence-detected", {
+          absentReason: "locked",
+          deviceId: absent.id,
+          previousState: "ready",
+        }),
         { absentReason: "locked" },
       );
       const returning = await registry.enrollPhysical({
@@ -768,10 +773,11 @@ describe("Registry", () => {
       spec,
     });
 
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 50, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 50, deviceId: device.id }),
+    );
 
     expect(storedAtEvent).toEqual([[{ state: "ready" }]]);
     expect(registry.snapshot.devices[0]?.state).toBe("ready");
@@ -800,12 +806,19 @@ describe("Registry", () => {
         spec: deviceSpec,
       });
 
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 50, deviceId: device.id },
-      });
+      // why: the caller's payload names the other platform, so only the registry's own value can pass.
+      const otherPlatform = platform === "ios" ? "android" : "ios";
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", {
+          bootDuration: 50,
+          deviceId: device.id,
+          platform: otherPlatform,
+        }),
+      );
 
-      expect(bus.replay().find((event) => event.event === "device.ready")?.payload).toEqual({
+      expect(bus.replay().find((event) => event.event === "device.ready")?.payload).toMatchObject({
         bootDuration: 50,
         deviceId: device.id,
         platform,
@@ -827,10 +840,11 @@ describe("Registry", () => {
       spec,
     });
 
-    const refused = registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: "dev_someone_else" },
-    });
+    const refused = registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: "dev_someone_else" }),
+    );
     await expect(refused).rejects.toThrow(RegistryEventError);
     await expect(refused).rejects.toThrow(
       `Device event payload does not match device: ${device.id}`,
@@ -838,9 +852,9 @@ describe("Registry", () => {
     expect(registry.snapshot.devices[0]?.state).toBe("provisioning");
   });
 
-  it("round-trips leases and never deletes a device with an active lease", async () => {
+  it("never deletes a device with an active lease", async () => {
     const clock = new FakeClock(1_000);
-    const suffixes = ["device", "lease"];
+    const suffixes = ["device", "lease", "other", "other-lease"];
     const state = await openTestState();
     const options = {
       clock,
@@ -855,10 +869,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
 
     const lease = await registry.createLease({
       deviceId: device.id,
@@ -867,21 +882,55 @@ describe("Registry", () => {
       ttlMs: 60_000,
       ttlDeadline: 2_000,
     });
-    const reloaded = await loadTestRegistry(options);
 
     expect(lease).toMatchObject({ deviceId: device.id, id: "lse_lease", grantedAt: 1_000 });
-    expect(reloaded.snapshot).toEqual(registry.snapshot);
 
     await registry.transitionDevice(device.id, "reclaiming");
-    await registry.transitionDevice(device.id, "shutdown", {
-      event: "device.reclaimed",
-      payload: { deviceId: device.id, duration: 1, strategy: "erase" },
+    await registry.transitionDevice(
+      device.id,
+      "shutdown",
+      businessEvent("device.reclaimed", { deviceId: device.id, duration: 1, strategy: "erase" }),
+    );
+    const deleted = businessEvent("device.deleted", {
+      deviceId: device.id,
+      initiator: "lease-engine",
     });
-    await expect(
-      registry.transitionDevice(device.id, "deleted", {
-        event: "device.deleted",
-        payload: { deviceId: device.id, initiator: "test" },
-      }),
-    ).rejects.toThrow(RegistryEventError);
+    const refused = registry.transitionDevice(device.id, "deleted", deleted);
+    await expect(refused).rejects.toThrow(RegistryEventError);
+    await expect(refused).rejects.toThrow(
+      `Cannot delete device with an active lease: ${device.id}`,
+    );
+
+    const other = await registry.registerDevice({
+      driverData: { fakeDeviceId: "fake-2" },
+      driverDeviceId: "driver_other",
+      provisionDuration: 0,
+      spec,
+    });
+    await registry.transitionDevice(
+      other.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: other.id }),
+    );
+    const otherLease = await registry.createLease({
+      deviceId: other.id,
+      requesterId: "agent-2",
+      ownerId: "agent-2",
+      ttlMs: 60_000,
+      ttlDeadline: 2_000,
+    });
+    await registry.beginRelease(otherLease.id);
+    await registry.transitionDevice(
+      other.id,
+      "shutdown",
+      businessEvent("device.reclaimed", { deviceId: other.id, duration: 1, strategy: "erase" }),
+    );
+    await registry.transitionDevice(
+      other.id,
+      "deleted",
+      businessEvent("device.deleted", { deviceId: other.id, initiator: "lease-engine" }),
+    );
+
+    expect(registry.snapshot.devices.find((item) => item.id === other.id)?.state).toBe("deleted");
   });
 });

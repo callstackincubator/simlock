@@ -1,4 +1,4 @@
-import type { SqliteDatabase, SqliteStatement } from "../../../ports/index.js";
+import type { SqliteDatabase, SqliteStatement } from "../../../ports/storage/index.js";
 
 /**
  * why: prepared on first use and not at create, because a table that fails the check must not

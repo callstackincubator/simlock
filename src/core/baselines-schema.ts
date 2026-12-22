@@ -1,4 +1,4 @@
-import type { SqliteSchemaOwner } from "../ports/index.js";
+import type { SqliteSchemaOwner } from "../ports/storage/index.js";
 
 const BASELINES_V1 = `
 CREATE TABLE baselines (
@@ -17,8 +17,13 @@ CREATE TABLE baselines (
 ) STRICT;
 `;
 
+const BASELINES_V2 = `
+ALTER TABLE baselines ADD COLUMN backend TEXT;
+UPDATE baselines SET backend = 'avd' WHERE platform = 'android';
+`;
+
 export const baselinesOwner: SqliteSchemaOwner = {
-  migrations: [BASELINES_V1],
+  migrations: [BASELINES_V1, BASELINES_V2],
   name: "baselines",
-  version: 1,
+  version: 2,
 };

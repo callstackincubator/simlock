@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
-import { IOS, withDaemon } from "./helpers/index.js";
+import { IOS, withDaemon, withinBudget } from "./helpers/index.js";
 import {
   iosDeviceSet,
   setDevices,
@@ -85,7 +85,7 @@ describe.skipIf(process.platform !== "darwin")(
   { tags: ["slow", "ios"] },
   () => {
     it(
-      "catalog agrees with simctl, a cold lease boots a real Booted simulator inside Simlock's own device set with matching provenance, release deletes it from the set, and nuke empties the set",
+      "[journey:ios-lease] catalog agrees with simctl, a cold lease boots a real Booted simulator inside Simlock's own device set with matching provenance, release deletes it from the set, and nuke empties the set",
       { timeout: 300_000 },
       async () => {
         await sweepStaleDeviceSets();
@@ -160,7 +160,7 @@ describe.skipIf(process.platform !== "darwin")(
           "a Simlock simulator must be invisible in the machine's default device set",
         ).toBe(false);
 
-        // why: a copy of the seed keeps no LaunchServices database naming the seed's folder, so a system app's data lives under the lease's own UDID.
+        // why: a copy of the seed has its app database rewritten for its own UDID (or deleted, when it cannot be kept), so a system app's data lives under the lease's own UDID.
         const safariData = await env.cli([
           "simctl",
           "get_app_container",
@@ -304,10 +304,11 @@ describe.skipIf(process.platform !== "darwin")(
             entry.event === "device.ready" &&
             (entry.payload as { deviceId?: string }).deviceId === secondGrant.device.id,
         );
-        expect(
-          (ready?.payload as { bootDuration?: number } | undefined)?.bootDuration,
-          "the second device is a copy of the seed, booted in under 30 s",
-        ).toBeLessThan(30_000);
+        withinBudget(
+          "the boot of the second device, a copy of the seed",
+          (ready?.payload as { bootDuration?: number } | undefined)?.bootDuration ?? Infinity,
+          30_000,
+        );
 
         await env.cli(["release", secondGrant.lease.id]);
         const nuke = await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 60_000 });

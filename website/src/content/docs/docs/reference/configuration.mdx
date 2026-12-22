@@ -1,393 +1,278 @@
 ---
 title: Configuration
-description: Every configuration key a worker or a gateway reads, with its type, default and meaning, and where the file lives.
+description: User settings for Simlock workers and gateways.
 sidebar:
   order: 2
   label: "Configuration keys"
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
-## Where the file lives
-
-| Daemon  | File                                                                  |
-| ------- | --------------------------------------------------------------------- |
-| Worker  | `~/.simlock/config.json`                                              |
-| Gateway | `~/.simlock/gateway/config.json`                                      |
-
-With `SIMLOCK_HOME` set, the worker's file is `$SIMLOCK_HOME/config.json` and the gateway's is
-`$SIMLOCK_HOME/gateway/config.json`. A missing file means every key has its default.
-
-## Read and change it
-
-```sh
-simlock config                          # the worker's effective config, as JSON
-simlock config get lease.maxTtlMs       # one key
-simlock config set lease.maxTtlMs 7200000
-```
-
-```text
-Updated lease.maxTtlMs in /Users/alex/.simlock/config.json; takes effect on daemon restart.
-```
-
-How to change a setting, with examples: [Change a setting](/simlock/docs/worker/change-a-setting). Add `--gateway` to work on the gateway's file: `simlock --gateway config set gateway.routing warm-then-free`.
-
-- **Changes take effect on the next daemon restart.** Run `simlock daemon stop`, then
-  `simlock daemon start` (or `simlock --gateway daemon stop` and `simlock --gateway daemon start`).
-- `config set` parses the value as JSON when it can (`true`, `4`, `["iPhone 16"]`, an object) and
-  stores it as a string otherwise.
-- `config set` checks the whole file with the new value in it. A bad value, or any unknown key
-  anywhere in the file, is refused and nothing is written:
-
-  ```text
-  Invalid config after setting lease.defaultTtlMs: Invalid config value for "lease.defaultTtlMs": expected at most lease.maxTtlMs
-  ```
-
-- `config set` writes the file readable and writable by your user only (mode `0600`), because it
-  can hold `gateway.token` and alert secrets. A file you write by hand keeps the mode you give it
-  until the next `config set`.
-- You can edit the file by hand. When the daemon starts, an unknown key is logged as a warning in
-  `daemon.log` and ignored. A bad value stops the daemon from starting; the CLI command that tried
-  to start it prints the error, which names the key.
-
-Durations are in milliseconds and sizes in bytes unless a row says otherwise.
-
-The **Applies to** column says which daemon reads the key. A gateway warns about a worker-only key
-in its file (`Ignoring "idle": it configures a worker, and this daemon runs in gateway mode.`) and
-ignores it, so you can copy one file between a worker and a gateway.
+Durations are in milliseconds and sizes in bytes unless noted. See [Change a setting](/simlock/docs/worker/change-a-setting) for how to edit settings. Worker settings live in `~/.simlock/config.json`; gateway settings live in `~/.simlock/gateway/config.json`. With `SIMLOCK_HOME`, use `$SIMLOCK_HOME/config.json` and `$SIMLOCK_HOME/gateway/config.json`.
 
 ## Leases
 
-| Key                        | Type                                   | Default            | Meaning                                                                                                                                                             | Applies to |
-| -------------------------- | -------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `lease.defaultTtlMs`       | positive number, at most `lease.maxTtlMs` | `900000` (15 min) | Lease length for a request that names no TTL. A renew with no TTL reuses the lease's own length, not this.                                                         | Both       |
-| `lease.maxTtlMs`           | positive number                        | `14400000` (4 h)   | Longest TTL a request or renew may ask for. More is refused with `BAD_REQUEST`, never shortened. Lowering it does not shorten leases that already exist.           | Both       |
-| `lease.maxPerRequester`    | positive integer, or `{"ios": n, "android": n}` | `1`                | Leases one agent identity may hold at once. A number counts leases of both platforms together; an object limits each platform on its own, and a platform it leaves out is `1`. A request that would go over the limit, or that repeats a request already waiting on its platform, fails with `REQUESTER_ALREADY_LEASED`. On a gateway it counts leases across the fleet. Above `1`, agents that lease one device after another can block each other. | Both       |
-| `lease.identity.ios`       | `reusable` or `fresh`                  | `reusable`         | No longer changes anything: every simulator and emulator serves one lease and is deleted when it ends. Still accepted and stored. | Worker     |
-| `lease.identity.android`   | `reusable` or `fresh`                  | `reusable`         | The same for Android emulators.                                                                                                                                     | Worker     |
-| `lease.requestRetentionMs` | positive number                        | `600000` (10 min)  | How long a finished lease request is kept, so a client that repeats it with the same idempotency key gets the same answer.                                           | Both       |
-| `lease.endedIdRetentionMs`              | positive number                        | `86400000` (24 h)  | How long a lease ID a caller chose is refused with `LEASE_ENDED` after its lease ended, counted from the end. A worker keeps its own leases' IDs, a gateway those its workers reported. A gateway forgets an end it never saw. | Both       |
-| `lease.maxRequestRecords`  | positive integer                       | `10000`            | Most lease-request records kept. Over it, the oldest finished record is dropped; a waiting request never is.                                                        | Both       |
-| `lease.endWaitMs`          | positive number, at most `2147483647`  | `600000` (10 min)  | How long the clean-up after a lease waits for add-ons (such as agent-device) to finish with the device. Stopping the daemon and `simlock nuke` do not wait.             | Worker     |
+| Key | Default | Meaning | Applies to |
+| --- | --- | --- | --- |
+| `lease.defaultTtlMs` | `900000` (15 min) | Default lease length when a request gives no TTL. Renewals without a TTL keep the lease's original length. | Both |
+| `lease.maxTtlMs` | `14400000` (4 h) | Maximum requested lease length; lowering it does not shorten active leases. | Both |
+| `lease.maxPerRequester` | `1` | Maximum active or waiting leases per requester. Set a number for both platforms or an `{ "ios": n, "android": n }` object; gateways count across the fleet. | Both |
+| `lease.endWaitMs` | `600000` (10 min) | How long lease cleanup waits for optional modules to finish using the device. | Worker |
+| `lease.idleAfterMs` | `0` (off) | End a lease after its device has been unused for this long, regardless of renewals. | Worker |
+| `lease.requestRetentionMs` | `600000` (10 min) | How long a finished request is kept, so a retry with the same idempotency key gets the same answer. On a worker, no longer than `devices.deletedRetentionMs`. | Both |
+| `lease.maxRequestRecords` | `10000` | Maximum lease requests kept; the oldest finished ones are dropped first. | Both |
+| `lease.endedIdRetentionMs` | `86400000` (24 h) | How long a lease ID you chose is refused with `LEASE_ENDED` after its lease ends. | Both |
+| `lease.identity.ios`, `lease.identity.android` | `reusable` | No effect; accepted for older config files. | Worker |
 
-On a fleet lease the gateway's `lease.defaultTtlMs` and `lease.maxTtlMs` decide the length, and the
-worker's own cap still applies. Keep the gateway's `lease.maxTtlMs` at or below every worker's; the
-gateway logs a warning when a worker's cap is lower.
+For fleet leases, the gateway sets the lease length and each worker's own maximum still applies.
 
 ## Capacity
 
-`capacity.strategy` picks how Simlock decides how many devices may exist and run. The keys under
-`capacity.config` depend on the strategy.
-
-| Key                 | Type                    | Default    | Meaning                                                                                       | Applies to |
-| ------------------- | ----------------------- | ---------- | --------------------------------------------------------------------------------------------- | ---------- |
-| `capacity.strategy` | `resource` or `fixed`   | `resource` | `resource` sets the limits from the machine's CPU and RAM, and never creates a device the remaining RAM cannot hold. `fixed` uses the numbers you write. | Worker     |
+| Key | Default | Meaning | Applies to |
+| --- | --- | --- | --- |
+| `capacity.strategy` | `resource` | `resource` derives limits from CPU and RAM; `fixed` uses configured limits. | Worker |
 
 ### `resource` strategy
 
-| Key                                                   | Type                 | Default                                    | Meaning                                                                                   | Applies to |
-| ----------------------------------------------------- | -------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------- | ---------- |
-| `capacity.config.limits.maxRunning`                   | positive integer     | iOS default plus Android default below     | Devices running at once, both platforms together.                                         | Worker     |
-| `capacity.config.limits.ios.maxDevices`               | positive integer     | CPU count ÷ 2, rounded down, at least 1    | iOS simulators that may exist at once.                                                    | Worker     |
-| `capacity.config.limits.ios.maxRunning`               | positive integer     | same number as the `ios.maxDevices` default | iOS simulators running at once.                                                          | Worker     |
-| `capacity.config.limits.android.maxDevices`           | positive integer     | the smaller of CPU count ÷ 4 and RAM in GiB ÷ 8, rounded down, at least 1 | Android emulators that may exist at once.                  | Worker     |
-| `capacity.config.limits.android.maxRunning`           | positive integer     | same number as the `android.maxDevices` default | Android emulators running at once.                                                  | Worker     |
-| `capacity.config.ramBudget.iosBytesPerDevice`         | non-negative number  | `1610612736` (1.5 GiB)                     | RAM counted for each full iOS simulator.                                                  | Worker     |
-| `capacity.config.ramBudget.iosSlimBytesPerDevice`     | non-negative number  | not set (uses `iosBytesPerDevice`)         | RAM counted for each slim iOS simulator once it has booted.                               | Worker     |
-| `capacity.config.ramBudget.androidBytesPerDevice`     | non-negative number  | `4294967296` (4 GiB)                       | RAM counted for each Android emulator.                                                    | Worker     |
-| `capacity.config.ramBudget.androidSlimBytesPerDevice` | non-negative number  | not set (uses `androidBytesPerDevice`)     | Accepted, but has no effect: Android devices are always full.                             | Worker     |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `capacity.config.limits.maxRunning` | Sum of platform defaults | Maximum devices running across both platforms. |
+| `capacity.config.limits.ios.maxDevices` | Half the CPU count, rounded down, minimum 1 | Maximum iOS simulators that may exist. |
+| `capacity.config.limits.ios.maxRunning` | Same as iOS `maxDevices` default | Maximum running iOS simulators. |
+| `capacity.config.limits.android.maxDevices` | Lower of CPU count ÷ 4 or RAM GiB ÷ 8, minimum 1 | Maximum Android emulators that may exist. |
+| `capacity.config.limits.android.maxRunning` | Same as Android `maxDevices` default | Maximum running Android emulators. |
+| `capacity.config.ramBudget.iosBytesPerDevice` | `1610612736` (1.5 GiB) | RAM budget counted for each full iOS simulator. |
+| `capacity.config.ramBudget.iosSlimBytesPerDevice` | Uses `iosBytesPerDevice` | RAM budget counted for each slim iOS simulator. |
+| `capacity.config.ramBudget.androidBytesPerDevice` | `4294967296` (4 GiB) | RAM budget counted for each Android emulator. |
+| `capacity.config.ramBudget.androidSlimBytesPerDevice` | Uses `androidBytesPerDevice` | No effect; Android devices are always full. |
 
-The RAM budget is the machine's total RAM minus 4 GiB. A device is created only if its RAM still
-fits under it.
-
-A `maxRunning` you leave out keeps its machine-derived default; it does not follow a `maxDevices`
-you set. If you raise `ios.maxDevices`, raise `ios.maxRunning` and `limits.maxRunning` with it.
+The resource strategy reserves 4 GiB of host RAM. Set related `maxRunning` limits explicitly when you raise `maxDevices`.
 
 ### `fixed` strategy
 
-| Key                                   | Type             | Default                                | Meaning                                         | Applies to |
-| ------------------------------------- | ---------------- | -------------------------------------- | ----------------------------------------------- | ---------- |
-| `capacity.config.maxRunning`          | positive integer | `2`                                    | Devices running at once, both platforms together. | Worker     |
-| `capacity.config.ios.maxRunning`      | positive integer | `capacity.config.maxRunning`           | iOS simulators running at once.                 | Worker     |
-| `capacity.config.ios.maxDevices`      | positive integer | `capacity.config.ios.maxRunning`       | iOS simulators that may exist at once.          | Worker     |
-| `capacity.config.android.maxRunning`  | positive integer | `capacity.config.maxRunning`           | Android emulators running at once.              | Worker     |
-| `capacity.config.android.maxDevices`  | positive integer | `capacity.config.android.maxRunning`   | Android emulators that may exist at once.       | Worker     |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `capacity.config.maxRunning` | `2` | Maximum devices running across both platforms. |
+| `capacity.config.ios.maxRunning` | `capacity.config.maxRunning` | Maximum running iOS simulators. |
+| `capacity.config.ios.maxDevices` | `capacity.config.ios.maxRunning` | Maximum iOS simulators that may exist. |
+| `capacity.config.android.maxRunning` | `capacity.config.maxRunning` | Maximum running Android emulators. |
+| `capacity.config.android.maxDevices` | `capacity.config.android.maxRunning` | Maximum Android emulators that may exist. |
 
-`fixed` has no RAM budget.
+Fixed capacity has no RAM budget.
 
 ## Warm pool
 
-| Key                                          | Type                    | Default                                  | Meaning                                                                                                                       | Applies to |
-| -------------------------------------------- | ----------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `warmPool.enabled`                           | boolean                 | `true`                                   | Keep ready as many of each kind leased in the last 24 hours as were leased at once. `false` keeps nothing warm and shuts every idle running device down. | Worker     |
-| `warmPool.learn`                             | boolean                 | `true`                                   | Keep the kinds leased in the last 24 hours warm, beside `targets`. `false` keeps only `targets` warm. | Worker     |
-| `warmPool.baselineLearnAfter`                | positive integer        | `3`                                      | Leases of a baseline within 24 hours before the warm pool learns it and keeps it booted. A baseline is warmed as its newest version. Other kinds are learned on their first lease. | Worker     |
-| `warmPool.targets`                           | list of targets (below) | `[]`                                     | Kinds of device kept booted, clean and unleased ahead of demand. At most 256 entries.                                          | Worker     |
-| `warmPool.reserveRunning.ios`                | non-negative integer    | `0`                                      | iOS running slots idle warm devices may not fill, so an unexpected request boots at once.                                    | Worker     |
-| `warmPool.reserveRunning.android`            | non-negative integer    | `0`                                      | The same for Android.                                                                                                         | Worker     |
-| `warmPool.maxConcurrentBoots`                | positive integer        | CPU count ÷ 4, rounded down, at least 1  | Most device boots and creations in flight at once, for queued requests and targets together.                                 | Worker     |
-| `warmPool.refillDelayMs`                     | non-negative number     | `60000` (60 s)                           | Wait after a simulator or emulator lease is granted, counted from the latest grant, before the warm pool boots or creates a warm device. A request waiting for a device is never held. `0` refills at once. | Worker     |
-| `warmPool.quarantine.maxRetries`             | positive integer        | `3`                                      | Cleanup retries for a quarantined device before Simlock gives up: it deletes a simulator or emulator, and unenrols a physical device. | Worker     |
-| `warmPool.quarantine.retryBackoffMs`         | non-negative number     | `30000` (30 s)                           | Wait before the first retry.                                                                                                  | Worker     |
-| `warmPool.quarantine.retryBackoffMultiplier` | number, at least 1      | `2`                                      | Factor the wait grows by after each failed retry.                                                                             | Worker     |
-| `warmPool.quarantine.maxRetryBackoffMs`      | non-negative number     | `300000` (5 min)                         | Longest wait between retries.                                                                                                 | Worker     |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `warmPool.enabled` | `false` | Turn the warm pool on. Deprecated: a later release removes it. |
+| `warmPool.learn` | `true` | Keep device kinds leased in the last 24 hours warm, in addition to configured targets. |
+| `warmPool.baselineLearnAfter` | `3` | Leases of a baseline needed within 24 hours before the pool keeps it warm. |
+| `warmPool.targets` | `[]` | Device kinds to keep booted, clean and unleased ahead of demand. Targets do not download runtimes. |
+| `warmPool.reserveRunning.ios` | `0` | iOS running slots reserved for unexpected requests. |
+| `warmPool.reserveRunning.android` | `0` | Android running slots reserved for unexpected requests. |
+| `warmPool.maxConcurrentBoots` | CPU count ÷ 4, minimum 1 | Maximum device boots and creations at once. |
+| `warmPool.refillDelayMs` | `60000` (60 s) | Delay after a lease is granted before replacing a warm device; `0` refills immediately. |
+| `warmPool.quarantine.maxRetries` | `3` | Cleanup retries for a quarantined device before Simlock deletes it, or unenrolls a phone. |
+| `warmPool.quarantine.retryBackoffMs` | `30000` (30 s) | Delay before the first retry. |
+| `warmPool.quarantine.retryBackoffMultiplier` | `2` | Factor the delay grows by after each failed retry. |
+| `warmPool.quarantine.maxRetryBackoffMs` | `300000` (5 min) | Longest delay between retries. |
 
-Each entry in `warmPool.targets`:
-
-| Field       | Required | Type                                   | Meaning                                                              |
-| ----------- | -------- | -------------------------------------- | -------------------------------------------------------------------- |
-| `platform`  | yes      | `ios` or `android`                     | The platform.                                                        |
-| `model`     | yes      | string, at most 256 characters         | An exact model name, such as `iPhone 16`. A class is not accepted.   |
-| `count`     | yes      | positive integer                       | How many to keep ready.                                              |
-| `osVersion` | no       | version or range, at most 256 characters | Such as `18.4` or `>=18`. Left out, the newest installed runtime.  |
-| `mode`      | no       | `slim` or `full`                       | Left out, the worker's default mode.                                 |
-
-Any other field in a target stops the daemon from starting. A target never downloads a runtime.
-
-```json title="~/.simlock/config.json"
-{
-  "warmPool": {
-    "targets": [
-      { "platform": "ios", "model": "iPhone 16", "osVersion": ">=18", "count": 2 },
-      { "platform": "android", "model": "Pixel 8", "count": 1 }
-    ]
-  }
-}
-```
+Each target uses `platform` (`ios` or `android`), `model`, and positive `count`; optional fields are `osVersion` and `mode` (`slim` or `full`).
 
 ## Cleanup and health
 
-| Key                                     | Type                | Default            | Meaning                                                                                                    | Applies to |
-| --------------------------------------- | ------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------- |
-| `idle.shutdownAfterMs`                  | non-negative number | `600000` (10 min)  | How long an unused running device stays up before it is shut down. Devices the warm pool keeps are exempt.  | Worker     |
-| `idle.deleteAfterMs`                    | non-negative number | `3600000` (1 h)    | How long a shut-down device stays on disk before it is deleted.                                             | Worker     |
-| `devices.deletedRetentionMs`            | positive number, at least `lease.requestRetentionMs` | `3600000` (1 h) | How long a deleted device stays in `simlock status`, `GET /v1/status` and the console, counted from its deletion. After that the worker forgets it. A value below `lease.requestRetentionMs` stops the daemon from starting. | Worker     |
-| `devices.autoEnroll`                     | boolean | `false` | Enrol every phone plugged into the worker by USB that `simlock device add` would accept, within one `health.probeIntervalMs`, with no command. A phone you remove while it stays plugged in is not enrolled again until it has been unplugged for `health.stableObservations` runs. Needs a restart. Only turn it on for a worker whose plugged-in phones are all test phones: a lease's end uninstalls every app that was not on the phone when it was enrolled. See [Enrol a phone](/simlock/docs/worker/enrol-phones). | Worker     |
-| `diskPressure.freeBytesThreshold`       | non-negative number | `10737418240` (10 GiB) | Free disk space below which the machine is under disk pressure: idle devices are deleted sooner.      | Worker     |
-| `memoryPressure.enabled`                | boolean             | `true`             | Work out a memory pressure step from the host's memory. Off, a worker is never paused for memory.            | Worker     |
-| `memoryPressure.pauseWarming.level`     | `normal`, `warn`, `critical` or `off` | `warn` | The macOS memory pressure level at which the worker is at the `warming-paused` step. Other systems report no level. `off` ignores the level. | Worker     |
-| `memoryPressure.pauseWarming.minAvailablePercent` | number 0 to 100 | `20`          | Available memory, as a percent of total, below which the worker is at the `warming-paused` step. `0` ignores the floor. | Worker     |
-| `memoryPressure.pauseNewDevices.level`  | `normal`, `warn`, `critical` or `off` | `critical` | The level at which the worker is at the `new-devices-paused` step.                                    | Worker     |
-| `memoryPressure.pauseNewDevices.minAvailablePercent` | number 0 to 100 | `10`      | Available memory percent below which the worker is at the `new-devices-paused` step.                         | Worker     |
-| `memoryPressure.clearAfterMs`           | non-negative number | `60000` (1 min)    | How long a step stays on after the first reading that no longer meets it. A reading that meets it again restarts the wait. | Worker     |
-| `health.enabled`                        | boolean             | `true`             | Watch leased simulators and emulators for crashes and reboot them under their lease. Physical devices are watched either way. | Worker     |
-| `health.probeIntervalMs`                | positive number     | `30000` (30 s)     | How often leased devices are checked, and how often enrolled physical devices are checked for presence.     | Worker     |
-| `health.stableObservations`             | positive integer    | `2`                | Bad readings in a row before a device counts as crashed, or a physical device as absent.                    | Worker     |
-| `health.maxRecoveryAttempts`            | positive integer    | `3`                | Reboot attempts for one lease before the lease is ended as `device-lost`.                                   | Worker     |
-| `health.recoveryBackoffMs`              | positive number     | `5000` (5 s)       | Base wait between reboot attempts; it grows with each attempt.                                              | Worker     |
-| `health.maxConcurrentRecoveries`        | positive integer    | `1`                | Most crash reboots at once.                                                                                | Worker     |
-| `stalledTransition.thresholdMultiplier` | number, at least 1  | `3`                | A device creating or cleaning up for longer than this times the expected time counts as stalled; `simlock doctor` reports it. | Worker     |
-| `stalledTransition.minimumThresholdMs`  | non-negative number | `60000` (1 min)    | The stall threshold is never shorter than this.                                                             | Worker     |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `idle.shutdownAfterMs` | `600000` (10 min) | Shut down an unused running device after this long; warm devices are exempt. |
+| `idle.deleteAfterMs` | `3600000` (1 h) | Delete a shut-down device after this long. |
+| `devices.deletedRetentionMs` | `3600000` (1 h) | How long a deleted device stays in `simlock status` and the console. At least `lease.requestRetentionMs`: to go below it, lower that key first. |
+| `devices.autoEnroll` | `false` | Automatically enroll connected USB phones. Lease cleanup removes apps that were not present at enrollment; use only with test phones. |
+| `diskPressure.freeBytesThreshold` | `10737418240` (10 GiB) | Below this free disk space, idle devices are deleted sooner. Applies immediately. |
+| `memoryPressure.enabled` | `true` | Pause warming or new devices in response to host memory pressure. |
+| `memoryPressure.pauseWarming.level` | `warn` | Memory pressure level that pauses warming; `off` ignores the level. |
+| `memoryPressure.pauseWarming.minAvailablePercent` | `20` | Available-memory percentage below which warming pauses; `0` disables this threshold. |
+| `memoryPressure.pauseNewDevices.level` | `critical` | Memory pressure level that pauses new devices; `off` ignores the level. |
+| `memoryPressure.pauseNewDevices.minAvailablePercent` | `10` | Available-memory percentage below which new devices pause. |
+| `memoryPressure.clearAfterMs` | `60000` (1 min) | Time pressure must remain clear before a pause ends. |
+| `health.enabled` | `true` | Monitor leased simulators and emulators for crashes and recover them. Physical devices are monitored regardless. |
+| `health.probeIntervalMs` | `30000` (30 s) | Interval for device and enrolled-phone checks. |
+| `health.stableObservations` | `2` | Consecutive bad readings required to mark a device crashed or a phone absent. |
+| `health.maxRecoveryAttempts` | `3` | Reboot attempts before ending a lease as `device-lost`. |
+| `health.recoveryBackoffMs` | `5000` (5 s) | Base delay between recovery attempts; it grows after each attempt. |
+| `health.maxConcurrentRecoveries` | `1` | Maximum simultaneous crash recoveries. |
+| `stalledTransition.thresholdMultiplier` | `3` | Multiplier of expected transition time before `simlock doctor` reports a stall. |
+| `stalledTransition.minimumThresholdMs` | `60000` (1 min) | Minimum time before a transition counts as stalled. |
 
 ## Updates
 
-| Key                               | Type                                | Default              | Meaning                                                                                                             | Applies to |
-| --------------------------------- | ----------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `update.check`                          | boolean             | `true`             | Read npm's latest Simlock version at start and every 24 hours, so `simlock status` can say when a newer one exists. `false` makes no npm request. | Both       |
+| Key | Default | Meaning | Applies to |
+| --- | --- | --- | --- |
+| `update.check` | `true` | Check npm for a Simlock version at startup and every 24 hours. | Both |
 
 ## Downloads
 
-| Key                               | Type                                | Default              | Meaning                                                                                                             | Applies to |
-| --------------------------------- | ----------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `downloads.policy`                | `never`, `on-request` or `always`   | `on-request`         | Who may start a download of a missing iOS runtime or Android system image (table below).                            | Worker     |
-| `downloads.acceptAndroidLicenses` | boolean                             | `false`              | Accept the Android SDK licences an image install asks for. While `false`, an Android image install fails with `LICENSE_NOT_ACCEPTED`. | Worker     |
-| `downloads.timeoutMs`             | positive number                     | `1200000` (20 min)   | Time one request for a missing component has, counted from when it arrives, waiting behind another download included. Past it the request fails with `DOWNLOAD_TIMEOUT`. | Worker     |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `downloads.policy` | `on-request` | Controls whether missing runtimes or images can be installed. |
+| `downloads.acceptAndroidLicenses` | `false` | Accept Android SDK licenses needed for an install. |
+| `downloads.timeoutMs` | `1200000` (20 min) | Maximum time a component request may wait, including behind another download. |
 
-| `downloads.policy` | Lease without `--allow-download` | Lease with `--allow-download` | `simlock component install` |
-| ------------------ | -------------------------------- | ----------------------------- | --------------------------- |
-| `never`            | refused                          | refused                       | refused (`DOWNLOADS_DISABLED`) |
-| `on-request`       | refused                          | allowed                       | allowed                     |
-| `always`           | allowed                          | allowed                       | allowed                     |
+| Policy | Lease without `--allow-download` | Lease with `--allow-download` | `component install` |
+| --- | --- | --- | --- |
+| `never` | Refused | Refused | Refused |
+| `on-request` | Refused | Allowed | Allowed |
+| `always` | Allowed | Allowed | Allowed |
 
-The warm pool never downloads. A gateway never asks a worker to download for a lease, so
-`--allow-download` has no effect through a gateway.
+Warm targets and class requests do not download. A gateway also applies its own download policy.
 
 ## Devices and drivers
 
-| Key                                | Type                               | Default                          | Meaning                                                                                                   | Applies to |
-| ---------------------------------- | ---------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------- |
-| `ios.defaultMode`                  | `slim` or `full`                   | `full`, or the one mode `ios.modes` lists when this is not set | Device mode for an iOS request that names none. It must be a mode `ios.modes` lists, or the config fails to load. | Worker     |
-| `ios.modes`                        | list of `slim` and `full`, each once | `["slim","full"]`              | The iOS device modes this worker serves. A lease, warm target or learned kind of another mode is refused at once with `MODE_UNAVAILABLE`, and a slim request on iOS below 18.5 is refused too when `full` is not listed. Needs a daemon restart. See [Slim iOS simulators](/simlock/docs/concepts/slim-simulators). | Worker     |
-| `ios.slim.categories`              | list of strings                    | every category                   | Which groups of simulator services a slim device has turned off: `widgets`, `siri`, `search`, `icloud`, `store`, `pim`, `web`, `family`, `health`, `photos`, `apps`, `messaging`, `connectivity`, `telemetry`, `mdm`, `other`. Narrowing the list turns the dropped services back on the next time a device is prepared. `categories` and `exclude` turn services off; `include` keeps them running. | Worker     |
-| `ios.slim.include`                 | list of strings                    | none                             | Launchd service names, such as `com.apple.apsd`, that a slim device keeps running even when a category turns them off. A name that is no service does nothing, and Simlock does not warn. A name in `exclude` too fails the config load. | Worker     |
-| `ios.slim.exclude`                 | list of strings                    | none                             | Launchd service names, such as `com.apple.diagnosticd`, that a slim device turns off beside its categories. This includes services no category holds and the three that slim never turns off (`assistantd`, `gamed`, `sharingd`). A lease's `--except` category still keeps its own services running. With `categories` set to `[]`, a list here alone makes a device slim. Removing a name turns the service back on the next time a device is prepared, except in a saved baseline made before this key existed; put the name in `include` for those. | Worker     |
-| `ios.slim.bootTimeoutMs`           | positive number                    | `600000` (10 min)                | Boot deadline for a slim iOS device, which boots once.                                                   | Worker     |
-| `ios.full.bootTimeoutMs`           | positive number                    | `300000` (5 min)                 | Boot deadline for a full iOS device: a new device, a recovery boot and the boot that makes a seed. Counted from before `simctl boot`: the boot and `bootstatus` share it.                                                   | Worker     |
-| `ios.defaultModels.<class>`        | model name, or non-empty list      | not set                          | iOS models to try first for a class (`phone`, `tablet`, `watch`, `tv`, `vision`, `auto`, `desktop`), most preferred first, before Simlock's own list. A key that is not a class stops the daemon from starting. | Worker     |
-| `android.defaultModels.<class>`    | model name, or non-empty list      | not set                          | The same for Android models.                                                                              | Worker     |
-| `android.defaultImageTag`          | image tag: 1 to 64 letters, digits, `_`, `.` or `-` | not set                | Image tag for an Android request that names none, such as `google_apis_playstore`. The worker tries an image of that tag built for its own CPU first, never downloading, and falls back to what the request gets without the setting when none fits. See [Lease a specific model or OS](/simlock/docs/using-devices/lease-a-specific-device). | Worker     |
-| `ios.virtualDevices`               | `true` or `false`                  | `true`                           | `false` makes the worker serve only enrolled physical iOS devices. A lease without `--physical` is refused at once with `UNKNOWN_MODEL`, the warm pool boots no simulator, and idle simulators are deleted at start. See [Enrol a phone](/simlock/docs/worker/enrol-phones). | Worker     |
-| `android.virtualDevices`           | `true` or `false`                  | `true`                           | The same for Android emulators.                                                                           | Worker     |
-| `android.bootTimeoutMs`            | positive number                    | `300000` (5 min)                 | Boot deadline for an Android emulator, counted from its start. A new seed boots twice, each within this time. Waiting for an emulator to exit stays at 3 minutes.                          | Worker     |
-| `android.networkDevices`           | boolean                            | `false`                          | `true` lets `simlock device add --platform android` enrol a phone the worker's adb server reaches over the network (`host:port` or a wireless-debugging name), and makes the worker run `adb connect` for an enrolled `host:port` phone adb no longer lists. With `devices.autoEnroll` on too, every network phone connected on the worker is enrolled. See [Enrol a phone](/simlock/docs/worker/enrol-phones). | Worker     |
-| `android.emulator.headless`        | boolean                            | `false`                          | Start emulators without a window. Needed on a machine with no display.                                    | Worker     |
-| `android.emulator.gpu`             | non-empty string                   | `auto`                           | Emulator GPU mode, such as `host` or `swiftshader_indirect`. `auto` leaves the emulator's own choice. A mode the emulator rejects fails the next boot, not the config load. | Worker     |
-| `ios.simulator.audio`              | boolean                            | `true`                           | `false` sets each simulator's volume to 0 after every boot; apps still play, unheard. A Mac still counts audio as playing while an app plays. On a busy Mac the volume can take up to 2 minutes after boot to reach 0. | Worker     |
-| `ios.simulator.createTimeoutMs`    | positive number                    | `30000`                          | How long Simlock waits for `simctl clone` or `simctl create` to make a whole simulator (a new device, a seed or a baseline). A copy that answers after this limit is deleted. Raise it on a Mac under heavy load. | Worker     |
-| `ios.simulator.headless`           | boolean                            | `true`                           | `false` shows each simulator Simlock boots in DeviceHub's main window, or in Simulator.app when DeviceHub is not installed. Needs `drivers.ios.deviceSet: default`; with Simlock's own set, iOS is turned off and `simlock doctor` says why. | Worker     |
-| `android.emulator.audio`           | boolean                            | `true`                           | `false` starts emulators without audio.                                                                   | Worker     |
-| `android.emulator.bootAnimation`   | boolean                            | `true`                           | `false` skips the boot animation.                                                                         | Worker     |
-| `android.emulator.cores`           | positive integer                   | unset (the profile's own count)         | CPU cores of each new Android emulator. Only new devices get the count; existing devices keep theirs. Baselines made before the change are listed stale and refused for new leases. | Worker     |
-| `drivers.ios.deviceRoot`           | absolute path                      | `~/.simlock/devices/ios`         | Folder that holds Simlock's simulators. A relative path turns iOS off; `simlock doctor` says why.          | Worker     |
-| `drivers.ios.deviceSet`            | `simlock` or `default`             | `simlock`                        | Where iOS simulators live. `simlock` keeps them in `drivers.ios.deviceRoot`; `default` keeps them in Xcode's own device set, `~/Library/Developer/CoreSimulator/Devices`. Case-sensitive. Any other value, `default` together with `drivers.ios.deviceRoot`, `ios.simulator.headless: false` with `simlock`, or a switch with simulators left from the other setting turns iOS off; `simlock doctor` says why. See [iOS device sets](/simlock/docs/concepts/ios-device-sets). | Worker     |
-| `drivers.ios.screenCaptureCommand` | path                               | the program installed with Simlock | Program that captures a simulator's screen for streaming. Leave it unset unless you replace that program. | Worker     |
-| `drivers.ios.deviceCaptureCommand` | path                               | the program installed with Simlock | Program that captures a physical iPhone's screen for streaming. Leave it unset unless you replace that program. | Worker     |
-| `drivers.android.deviceRoot`       | absolute path                      | `~/.simlock/devices/android`     | Folder that holds Simlock's emulators. A relative path turns Android off; `simlock doctor` says why.       | Worker     |
-| `drivers.android.adbServerPort`    | TCP port number                    | `5038`                           | Port of the adb server Simlock runs for its emulators, kept apart from your own adb on `5037`. Not `5037`. If something else holds the port, Android does not start. | Worker     |
-| `exec.timeoutMs`                   | positive number                    | `600000` (10 min)                | How long one command run on a device through `simlock simctl` or `simlock adb` from a gateway or over HTTP may take before it is stopped with `EXEC_TIMEOUT`. | Worker     |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `ios.defaultMode` | `full` | Default iOS mode; must be listed in `ios.modes`. |
+| `ios.modes` | `["slim","full"]` | iOS modes this worker serves. Slim mode requires iOS 18.5 or later. |
+| `ios.slim.categories` | All categories | Services disabled on slim devices. |
+| `ios.slim.include` | None | Launchd services to keep running on slim devices. |
+| `ios.slim.exclude` | None | Additional launchd services to disable on slim devices. |
+| `ios.slim.bootTimeoutMs` | `600000` (10 min) | Boot deadline for a slim iOS device. |
+| `ios.full.bootTimeoutMs` | `300000` (5 min) | Boot deadline for a full iOS device. |
+| `ios.sandbox.enabled` | `false` | Boot iOS simulators inside the supported macOS sandbox. Requires supported Apple silicon, macOS and Xcode. |
+| `ios.sandbox.reversePorts` | Common development ports | Ports a sandboxed simulator may reach through a reverse tunnel. |
+| `ios.defaultModels.<class>` | Not set | Preferred iOS models for a device class, in order. |
+| `android.defaultModels.<class>` | Not set | Preferred Android models for a device class, in order. |
+| `android.defaultImageTag` | Not set | Preferred Android image tag; Simlock does not download it automatically. |
+| `ios.virtualDevices` | `true` | Set `false` to serve only enrolled physical iOS devices. |
+| `android.virtualDevices` | `true` (`avd`) | Set `false` for physical devices only, or list Android backends to serve. |
+| `ios.virtualTags` | `[]` | Tags applied to every iOS simulator on this worker. |
+| `android.virtualTags` | `[]` | Tags applied to every Android emulator on this worker. |
+| `android.bootTimeoutMs` | `300000` (5 min) | Boot deadline for an Android emulator. |
+| `android.networkDevices` | `false` | Allow enrollment and connection of Android devices reachable over the network. |
+| `android.dnsServers` | Backend default | Comma-separated DNS server addresses for Android devices. |
+| `android.emulator.headless` | `true` | Start Android emulators without a window. |
+| `android.emulator.gpu` | `host-if-usable` | GPU mode for new Android emulators. |
+| `ios.simulator.audio` | `true` | Set simulator volume to zero after boot when `false`. |
+| `ios.simulator.createTimeoutMs` | `30000` | Time allowed to create or clone an iOS simulator. |
+| `ios.simulator.maxConcurrentBoots` | `1` | Maximum simultaneous iOS simulator boots. |
+| `ios.simulator.headless` | `true` | Set `false` to show simulators in DeviceHub or Simulator.app. |
+| `android.emulator.audio` | `true` | Set `false` to start Android emulators without audio. |
+| `android.emulator.bootAnimation` | `true` | Set `false` to skip the Android boot animation. |
+| `android.emulator.cores` | Emulator profile default | CPU cores assigned to new Android emulators. |
+| `android.redroid.context` | Not set | Docker context for the Redroid backend; do not set with `android.redroid.host`. |
+| `android.redroid.host` | Not set | Docker engine URL for Redroid; do not set with `android.redroid.context`. |
+| `android.redroid.cpus` | No limit | CPU limit per Redroid container. |
+| `android.redroid.memoryMiB` | No limit | Memory limit per Redroid container in MiB. |
+| `android.redroid.bytesPerDevice` | `1073741824` (1 GiB) | RAM counted per Redroid device for capacity. |
+| `drivers.ios.deviceRoot` | `~/.simlock/devices/ios` | Folder for Simlock's iOS simulators. |
+| `drivers.ios.deviceSet` | `simlock` | Use Simlock's device folder or Xcode's default device set. |
+| `drivers.android.deviceRoot` | `~/.simlock/devices/android` | Folder for Simlock's Android emulators. |
+| `drivers.android.adbServerPort` | `5038` | ADB server port used for Simlock emulators. |
+| `exec.timeoutMs` | `600000` (10 min) | Maximum time for a device command sent through a gateway or HTTP. |
 
-Changes to `android.emulator.*` keys other than `cores` apply at each emulator's next boot. `cores` applies only to
-new devices; existing devices keep their count. After you change `headless`, `gpu` or `cores`, the first lease of each
-kind of emulator takes longer once, while Simlock makes the seed again to make devices from. Baselines made before the
-change are listed stale and refused.
+Android emulator audio, boot-animation and timeout changes take effect at the next boot. GPU, headless and core settings apply to newly created devices.
 
 ## HTTP and sign-in
 
-| Key                          | Type                     | Default                               | Meaning                                                                                                    | Applies to |
-| ---------------------------- | ------------------------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------- |
-| `http.enabled`               | boolean                  | `true` on a gateway and on a standalone worker, `false` on a worker with `gateway.url` set | Serve the HTTP API and the web console. A gateway with `false` does not start; a worker with `gateway.url` set must be `false`.                        | Both       |
-| `http.host`                  | string                   | `127.0.0.1`                           | Address to listen on. Simlock does no TLS: put a reverse proxy in front for HTTPS.                          | Both       |
-| `http.port`                  | integer `1`–`65535`      | `4701` on a worker, `4700` on a gateway | Port to listen on.                                                                                       | Both       |
-| `http.proxyAuth`             | object                   | not set (proxy sign-in off)           | Treat a person your sign-in proxy (Cloudflare Access, for example) has signed in as an operator, with no Simlock token. Set `header`, `jwksUrl`, `issuer` and `audience` together, as one object. | Both       |
-| `http.proxyAuth.header`      | 1–64 letters, digits or `-` | —                                   | Request header carrying the proxy's signed token, such as `cf-access-jwt-assertion`. Case does not matter. | Both       |
-| `http.proxyAuth.jwksUrl`     | URL                      | —                                     | Where the proxy publishes its public keys. `https://`, or `http://` on `localhost`, `127.0.0.1` or `::1`.  | Both       |
-| `http.proxyAuth.issuer`      | string, 1–128 characters | —                                     | The `iss` the token must carry.                                                                            | Both       |
-| `http.proxyAuth.audience`    | string, 1–512 characters | —                                     | The `aud` the token must carry.                                                                            | Both       |
-| `http.proxyAuth.signOutUrl`  | `http://` or `https://` URL | not set                            | Where the console sends a person to sign out.                                                              | Both       |
-| `http.proxyAuth.signInUrl`   | `http://` or `https://` URL, at most 2048 characters | not set | The proxy's login address. `{path}` becomes the current page, URL-encoded. Adds **Sign in with SSO** next to the token form and on the session-ended screen. Only `GET /v1/identity` returns it, in its `401`. | Both |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `http.enabled` | `true` on standalone workers and gateways; `false` on joined workers | Serve the HTTP API and web console. A joined worker must keep this off. |
+| `http.host` | `127.0.0.1` | Address for the HTTP listener. Use a reverse proxy for HTTPS. |
+| `http.port` | `4701` worker; `4700` gateway | HTTP listener port. |
+| `http.proxyAuth` | Not set | Verify sign-in proxy tokens and treat signed-in people as operators. Configure all child fields together. |
+| `http.proxyAuth.header` | — | Request header carrying the proxy-signed token. |
+| `http.proxyAuth.jwksUrl` | — | HTTPS URL for the proxy's public signing keys. |
+| `http.proxyAuth.issuer` | — | Expected token issuer (`iss`). |
+| `http.proxyAuth.audience` | — | Expected token audience (`aud`). |
+| `http.proxyAuth.signOutUrl` | Not set | URL to open when a person signs out of the console. |
+| `http.proxyAuth.signInUrl` | Not set | Proxy login URL; `{path}` is replaced with the encoded current page. |
 
-```sh
-simlock --gateway config set http.proxyAuth '{"header":"cf-access-jwt-assertion","jwksUrl":"https://acme.cloudflareaccess.com/cdn-cgi/access/certs","issuer":"https://acme.cloudflareaccess.com","audience":"4f1c9a7e2b"}'
-```
-
-Setting one `http.proxyAuth` key on its own is refused with
-`expected set with the other http.proxyAuth keys`. Steps and failure reasons: [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy).
+See [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy) for setup.
 
 ## Joining a gateway
 
-These keys go in a **worker's** file. A gateway ignores them with a warning. Steps: [Add a worker to a gateway](/simlock/docs/gateway/add-a-worker).
+These settings belong in a worker's configuration.
 
-| Key             | Type                         | Default                  | Meaning                                                                                                    | Applies to |
-| --------------- | ---------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------- | ---------- |
-| `gateway.url`   | `ws://` or `wss://` URL      | not set (no gateway)     | The gateway's base URL, such as `wss://simlock-gw.example.com`. Set it together with `gateway.token`.       | Worker     |
-| `gateway.token` | string                       | not set                  | Join token made on the gateway with `simlock --gateway token create --role worker`. Set it together with `gateway.url`. | Worker     |
-| `gateway.label` | string                       | not set (the worker's id is shown) | Name shown for this worker in the gateway's lists and console. Display only.                      | Worker     |
-| `gateway.headers` | object of header names to text values | not set | Extra headers the worker sends on its connection to the gateway, such as a sign-in proxy's service credentials: `{"CF-Access-Client-Id":"abc.access","CF-Access-Client-Secret":"s3cr3t"}`. Needs `gateway.url`. Every value reads `[redacted]` in `simlock config` unless `--show-secrets` is given. | Worker |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `gateway.url` | Not set | Gateway `ws://` or `wss://` URL. Set with `gateway.token`. |
+| `gateway.token` | Not set | Worker join token created on the gateway. Set with `gateway.url`. |
+| `gateway.label` | Worker ID | Display name in gateway lists and console. |
+| `gateway.localLeases` | `allow` | Set `deny` to require local lease requests to go through the gateway. |
+| `gateway.headers` | Not set | Extra request headers sent when the worker connects to the gateway; values are redacted in config output. |
 
-`gateway.headers` takes at most 16 headers and 8192 characters of names and values in all. A name is 1 to 100 letters, digits and the symbols ``!#$%&'*+-.^_`|~``, and each name appears once, whatever its case. A value is at most 4096 plain ASCII characters (tab and space to `~`). Simlock refuses the names it sets itself: `authorization`, `x-simlock-worker-id`, `x-simlock-worker-label`, `host`, `connection`, `upgrade`, `origin` and any name starting `sec-websocket-`. `{}` is the same as not set. A bad value stops the worker from starting, with a message naming `gateway.headers`. A change takes effect on restart.
-
-<Aside type="caution">
-Joining a gateway gives that gateway admin rights on this worker. The token travels on the
-connection, so use `wss://`, or `ws://` only on loopback or inside your own tunnel.
-</Aside>
-
-Setting only one of `gateway.url` and `gateway.token` stops the worker from starting, naming the
-missing key. An `http://` or `https://` URL is refused too. A worker with `gateway.url` set also refuses `http.enabled: true`: a joined worker is reached through the gateway.
+Joining gives the gateway admin rights on the worker. Use `wss://`, or `ws://` only on loopback or through your own tunnel. See [Add a worker to a gateway](/simlock/docs/gateway/add-a-worker).
 
 ## Gateway
 
-These keys go in a **gateway's** file. Steps: [Set up a gateway](/simlock/docs/gateway/setup).
+These settings belong in a gateway's configuration.
 
-| Key                               | Type                          | Default            | Meaning                                                                                                     | Applies to |
-| --------------------------------- | ----------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------- | ---------- |
-| `gateway.routing`                 | `warm-then-free`              | `warm-then-free`   | How a request is placed on a worker: a worker with a ready matching device first, then the one with the most free running room. | Gateway    |
-| `gateway.disconnectedRetentionMs` | positive number               | `86400000` (24 h)  | How long a disconnected worker stays listed before the gateway forgets it. The clock waits while leases on it are still live. | Gateway    |
-| `gateway.execTimeoutMs`           | positive number               | `660000` (11 min)  | How long the gateway waits on a device command it passed to a worker. Keep it above the worker's `exec.timeoutMs`. | Gateway    |
-| `gateway.leaseRequestTimeoutMs`   | positive number               | `300000` (5 min)   | How long the gateway waits on one worker for a lease before it fails the request with `WORKER_UNREACHABLE`. | Gateway    |
-| `gateway.admission.command` | list of 1 to 64 strings of 1 to 4096 characters | not set | The program the gateway runs once for every new lease request, as an argv list such as `["bun","/etc/simlock/policy.ts"]`. It reads the request on stdin and prints a priority or a refusal. With none set, requests wait oldest first. See [Rank or refuse requests with an admission command](/simlock/docs/gateway/admission). | Gateway    |
-| `gateway.admission.timeoutMs` | integer from 1 to 60000 | `5000` | How long the admission command may run, counted from its start. A command that runs longer is killed and the request is refused with `ADMISSION_FAILED`. | Gateway    |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `gateway.routing` | `warm-then-free` | Prefer a worker with a ready matching device, then one starting fewer devices, then one with more free running capacity. |
+| `gateway.disconnectedRetentionMs` | `86400000` (24 h) | How long to list a disconnected worker after its leases end. |
+| `gateway.execTimeoutMs` | `660000` (11 min) | Gateway wait limit for worker commands; keep it above the worker's `exec.timeoutMs`. |
+| `gateway.leaseRequestTimeoutMs` | `300000` (5 min) | How long the gateway waits for a worker to fulfill a lease request. |
+| `gateway.admission.command` | Not set | Program run for each lease request to prioritize or refuse it. See [Admission commands](/simlock/docs/gateway/admission). |
+| `gateway.admission.timeoutMs` | `5000` | Maximum run time for the admission command. |
+| `gateway.downloads.policy` | `never` | Gateway policy for installs requested with `--allow-download`: `never`, `allowlist` or `workers`. |
+| `gateway.downloads.allow.ios` | Not set | iOS version constraint permitted by the `allowlist` policy. |
+| `gateway.downloads.allow.android` | Not set | Android API-level constraint permitted by the `allowlist` policy. |
 
 ## Alerts
 
-| Key                           | Type                              | Default | Meaning                                                                                                              | Applies to |
-| ----------------------------- | --------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `gateway.alerts.destinations` | list of at most 16 destinations   | `[]`    | Webhooks the gateway posts chosen fleet events to. A bad entry stops the daemon from starting, on a worker as well; a worker sends nothing. | Gateway    |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `gateway.alerts.destinations` | `[]` | Gateway webhooks for selected fleet events. |
 
-Each destination:
-
-| Field    | Required                          | Rule                                                                                                          |
-| -------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `name`   | yes                               | Lowercase letters, digits and dashes, starting with a letter, at most 32 characters. Unique.                  |
-| `format` | yes                               | `generic` (signed JSON) or `slack` (a message for a Slack incoming webhook).                                  |
-| `url`    | yes                               | `https://`, or `http://` to `localhost`, `127.0.0.1` or `[::1]`. No user name or password in it.              |
-| `events` | yes                               | Non-empty list, each event once, from: `worker.connected`, `worker.disconnected`, `worker.rejected`, `worker.drain-started`, `worker.drain-ended`, `device.quarantine-abandoned`, `device.quarantine-stranded`, `device.recovery-failed`, `device.stalled-transition-detected`, `disk.pressure-detected`, `memory.pressure-changed`, `component.install-failed`. |
-| `secret` | `generic`: yes; `slack`: not allowed | The key the gateway signs each `generic` message with.                                                     |
-
-```json title="~/.simlock/gateway/config.json"
-{
-  "gateway": {
-    "alerts": {
-      "destinations": [
-        {
-          "name": "on-call",
-          "format": "slack",
-          "url": "https://hooks.slack.com/services/YOUR/WEBHOOK/PATH",
-          "events": ["worker.disconnected", "device.quarantine-stranded", "disk.pressure-detected"]
-        }
-      ]
-    }
-  }
-}
-```
-
-`simlock config` shows alert URLs and secrets as `[redacted]`, as do the daemon log and the
-`daemon.started` event. `simlock config --show-secrets` prints them as written. See [Send alerts](/simlock/docs/gateway/alerts) for the message format
-and delivery.
+Each destination has a unique `name`, `format` (`generic` or `slack`), HTTPS `url` (or localhost HTTP), `events`, and, for `generic`, a signing `secret`. See [Send alerts](/simlock/docs/gateway/alerts).
 
 ## Optional modules
 
-Each optional module has a block under `capabilities.<name>`. A module is off until you turn it on, except agent-device on a standalone worker and fseventsd on a macOS worker, which are on until you turn them off.
-A name Simlock does not know is warned about and ignored.
+Each module is controlled by `capabilities.<name>.enabled`. Modules are off by default, except agent-device on a standalone worker and fseventsd on macOS workers.
 
-| Key                                         | Type                                 | Default          | Meaning                                                                                                     | Applies to |
-| ------------------------------------------- | ------------------------------------ | ---------------- | ----------------------------------------------------------------------------------------------------------- | ---------- |
-| `capabilities.agent-device.enabled`         | boolean                              | `true` on a standalone worker, `false` on a worker with `gateway.url` set and on a gateway | On a worker: run an agent-device daemon that sees Simlock's devices, and a phone daemon beside it. On a gateway: serve agent-device and send each agent to a worker that has it. On a standalone worker where you never set it and `agent-device` is not installed, the capability reads `off` and `simlock doctor` says nothing. | Both       |
-| `capabilities.agent-device.command`         | non-empty string                     | `agent-device`   | The agent-device program: a name looked up on `PATH`, or a path.                                             | Worker     |
-| `capabilities.agent-device.leaseTtlCapMs`   | integer from `5000` to `lease.maxTtlMs` | not set (no cap) | Longest TTL for leases agent-device takes through Simlock. A longer TTL is lowered to it; a lease with none gets it. | Both       |
-| `capabilities.agent-device.ios.teamId`      | non-empty string                     | not set          | Apple developer team ID agent-device signs its iPhone runner with. Passed to the phone daemon.               | Worker     |
-| `capabilities.agent-device.ios.bundleId`    | non-empty string                     | not set          | Bundle ID of agent-device's iPhone runner. Passed to the phone daemon.                                       | Worker     |
-| `capabilities.agent-device.ios.provisioningProfile` | non-empty string             | not set          | Provisioning profile for manual signing of the iPhone runner. Setting it switches agent-device to manual signing. Passed to the phone daemon. | Worker     |
-| `capabilities.agent-device.ios.signingIdentity` | non-empty string                 | not set          | Code-signing identity for manual signing of the iPhone runner. Passed to the phone daemon.                  | Worker     |
-| `capabilities.fseventsd.enabled` | boolean | `true` on a macOS worker, joined to a gateway or not; `false` on any other OS and on a gateway | When `simlock doctor` runs, read the memory the macOS service `fseventsd` uses, and warn when it is over 2 GB. Turned on for another OS, the capability reads `unavailable` and doctor says so. | Worker     |
-| `capabilities.input.enabled`                | boolean                              | `false`          | Let a lease's holder send taps and keys to its device over `WS /v1/leases/{id}/input`. On a gateway: pass each input socket through to the lease's worker, which needs it on too. | Both       |
-| `capabilities.tunnel.enabled` | boolean | `false` | Let a lease's holder open `WS /v1/leases/{id}/tunnel` and reverse device ports to its own machine. A gateway relays the socket to the lease's worker, so turn it on at both. The worker reserves loopback ports 47000-47999 for tunnels on Android, and a rule that `adb reverse` points into that range is removed when the worker starts, or, on a device that is leased then, when its lease ends, so keep your own rules out of it. A phone's rules are never removed that way; see [Use your own tools through a tunnel](/simlock/docs/using-devices/tunnels) for what a tunnel's port is open to. | Both |
-| `capabilities.stream.enabled`               | boolean                              | `false`          | Let people watch a running device's screen. On a gateway: pass each stream through from the worker.           | Both       |
-| `capabilities.stream.fps`                   | integer `1`–`60`                     | `30`             | Highest frame rate. A still screen sends far fewer frames.                                                   | Worker     |
-| `capabilities.stream.maxDimension`          | integer `96`–`4096`                  | `720`            | Longest side of the picture, in pixels. The setting that changes bandwidth most.                             | Worker     |
-| `capabilities.stream.bitrateKbps`           | integer `100`–`40000`                | `1500`           | Average bitrate in kilobits per second.                                                                      | Worker     |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `capabilities.agent-device.enabled` | `true` standalone worker; otherwise `false` | Run agent-device on a worker or relay it through a gateway. |
+| `capabilities.agent-device.command` | `agent-device` | Executable name or path. |
+| `capabilities.agent-device.leaseTtlCapMs` | No cap | Maximum lease TTL for agent-device requests. |
+| `capabilities.agent-device.home` | agent-device default | agent-device data and plugin folder. |
+| `capabilities.agent-device.ios.teamId` | Not set | Apple developer team ID for signing the iPhone runner. |
+| `capabilities.agent-device.ios.bundleId` | Not set | Bundle ID for the iPhone runner. |
+| `capabilities.agent-device.ios.provisioningProfile` | Not set | Provisioning profile for manual runner signing. |
+| `capabilities.agent-device.ios.signingIdentity` | Not set | Code-signing identity for manual runner signing. |
+| `capabilities.agent-device.iosRunnerIdleStopMs` | agent-device default (5 min) | Idle time before stopping an iOS simulator runner; `0` keeps it running. |
+| `capabilities.fseventsd.enabled` | `true` on macOS workers | Monitor fseventsd memory use in `simlock doctor`. |
+| `capabilities.input.enabled` | `false` | Allow lease holders to send taps and keys to devices. Enable on gateway and worker. |
+| `capabilities.tunnel.enabled` | `false` | Allow lease holders to tunnel device ports to their machine. Enable on gateway and worker. |
+| `capabilities.stream.enabled` | `false` | Allow people to watch a running device's screen. |
+| `capabilities.stream.fps` | `30` | Maximum stream frame rate. |
+| `capabilities.stream.maxDimension` | `720` | Maximum image dimension in pixels. |
+| `capabilities.stream.bitrateKbps` | `1500` | Average stream bitrate in kilobits per second. |
 
 ### Tags
 
-A worker's file may also hold a top-level `tags` list. Each tag is a capability name that is always available, so a lease that names it in `requires` is placed only on a worker that has it. Use it to say what sets a worker apart, such as `["bank-network"]`. Tags are read at start, so restart the worker after a change. A gateway ignores the key with a warning.
+Worker configuration can define tags that describe capabilities available on all worker devices. Use `ios.virtualTags` or `android.virtualTags` for virtual devices only; use `simlock device tag` for an enrolled phone.
 
-| Key    | Type                    | Default | Meaning                                                                                                                                                                                                          | Applies to |
-| ------ | ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `tags` | list of up to 8 names   | `[]`    | Each name is 1 to 32 lowercase letters, digits and hyphens, starts with a letter, is listed once, and is not the name of an optional module. `simlock status` lists each tag as `available` after the modules. | Worker     |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `tags` | `[]` | Capability names always available on this worker. Gateways ignore this setting. |
 
 ## Logging and history
 
-| Key                  | Type             | Default                                         | Meaning                                                                                                                     | Applies to |
-| -------------------- | ---------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `log.level`          | `debug`, `info`, `warn` or `error` | `info`                        | Lowest level written to `daemon.log`. `debug` also logs every read-only request and every device command Simlock runs.     | Both       |
-| `log.rotateBytes`    | positive integer | `5242880` (5 MiB)                               | Size at which `daemon.log` is rotated.                                                                                      | Both       |
-| `eventBuffer.capacity` | positive integer | `1000`                                        | Recent events kept in memory, which `simlock events` without `--since` shows.                                               | Both       |
-| `eventLog.retention` | positive integer | `604800000` (7 days)                            | How long events are kept in `history.db`, which `simlock events --since` reads.                                             | Both       |
-| `eventLog.maxBytes`  | positive integer, at least 16 MiB | `268435456` (256 MiB)          | Cap on the stored size of events in `history.db`. Over it, the oldest events go first.                                      | Both       |
-| `metrics.retention`  | positive integer, at least `eventLog.retention` | the larger of `7776000000` (90 days) and `eventLog.retention` | How long the usage figures behind `simlock stats` are kept.                                  | Both       |
+| Key | Default | Meaning | Applies to |
+| --- | --- | --- | --- |
+| `log.level` | `info` | Lowest severity written to `daemon.log`; `debug` includes requests and device commands. | Both |
+| `log.rotateBytes` | `5242880` (5 MiB) | Size at which `daemon.log` rotates. | Both |
+| `eventBuffer.capacity` | `1000` | Recent in-memory events shown by `simlock events` without `--since`. | Both |
+| `eventLog.retention` | `604800000` (7 days) | How long events remain available to `simlock events --since`. | Both |
+| `eventLog.maxBytes` | `268435456` (256 MiB) | Maximum event history size; oldest events are removed first. | Both |
+| `metrics.retention` | At least 90 days | How long usage figures for `simlock stats` are kept. | Both |
 
-`daemon.log` and `history.db` sit next to `config.json`.
+## Older keys
 
-## Retired keys
+Simlock still reads these names at every start. Once the daemon runs it carries them over in `config.json`, and so does a settings change that comes first. An old name cannot be set or cleared: `simlock config set limits.maxRunning 4` is refused as an unknown key. Set the new name instead. When both names are set, the new one wins value by value and the old value is dropped.
 
-| Key                                               | What happens                                                                                              | Use instead                                                                     |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `mode`                                            | The daemon does not start: `"mode" is no longer a config key. A daemon started with --gateway is a gateway; any other is a worker. Remove "mode" from config.json.` | Remove it. Run a gateway with `simlock --gateway daemon start`; it lives in `~/.simlock/gateway`. |
-| `lease.detachedTtlMs`                             | Warned about and ignored; the value is not carried over.                                                  | `lease.defaultTtlMs`. Copy the value across yourself.                           |
-| `lease.heldTtlBackstopMs`                         | Warned about and ignored.                                                                                 | Nothing. A lease's TTL is its deadline.                                         |
-| `lease.heartbeatIntervalMs`                       | Warned about and ignored.                                                                                 | Nothing. Clients renew on their own.                                            |
-| `ios.slim.enabled`                                | Warned about and ignored; the default mode is `full`.                                                     | `ios.defaultMode: "slim"`.                                                      |
-| `eventLog.rotateBytes`                            | Warned about and ignored. The next `config set` removes it from the file.                                 | `eventLog.retention` and `eventLog.maxBytes`.                                   |
-| Top-level `limits` and `ramBudget`                | Still work, read as `capacity.config.limits` and `capacity.config.ramBudget`. With `capacity.strategy` `fixed` they are warned about and ignored. | `capacity.config.limits` and `capacity.config.ramBudget`.     |
+| Old name | Replaced by |
+| --- | --- |
+| `limits` | `capacity.config.limits`. Dropped when `capacity.strategy` is `fixed`. |
+| `ramBudget` | `capacity.config.ramBudget`. Dropped when `capacity.strategy` is `fixed`. |
+| `eventLog.rotateBytes` | Nothing; it is no longer used. |
 
-A warned-about key blocks `simlock config set` until you remove it from the file, because
-`config set` refuses a file with an unknown key.
+The first write that carries old names over keeps the file as it was in `config.json.before-<version>` beside it, readable only by its owner. A later write makes no second copy. A file Simlock may not write (a read-only mode, a lock or a deny rule, or a link to one) is left as it is by the rewrite after a start, and a write that fails leaves it as it was with the same warning. A settings change you ask for still replaces it when the write succeeds: see [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).

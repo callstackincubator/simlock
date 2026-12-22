@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { type BaselineEntry, SimlockError } from "../contract/index.js";
+import { type BaselineEntry } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import {
   catalogFixture,
   grantFixture,

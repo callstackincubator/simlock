@@ -1,1 +1,1 @@
-export { tunnelModule } from "./definition.js";
+export { tunnelModule } from "./module.js";

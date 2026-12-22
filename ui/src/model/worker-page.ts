@@ -12,7 +12,7 @@ import {
 import { agentKind, type AgentKind, shortHolder } from "./holder";
 import { formatBusyPercent, formatBytes, formatCores, loadGauges } from "./load";
 import { levelOf } from "./load-thresholds";
-import { holderOf, platformName, stateEnteredAt } from "../../../src/contract/inbox";
+import { holderOf, platformName, stateEnteredAt } from "../../../src/contract/inbox/index";
 import { leasePath, type TokenRecord } from "./leases";
 import { devicePath } from "./paths";
 import { formatAgo, formatDuration } from "./time";
@@ -388,6 +388,8 @@ function platformCards(worker: WorkerView): readonly PlatformCard[] {
 
 export interface DeviceRow {
   readonly id: string;
+  // why: the device's own state, which the daemon's refusal of Remove phone depends on; `status` is only its toned word.
+  readonly state: WorkerDevice["state"];
   // why: only a booted device has a screen to stream.
   readonly watchable: boolean;
   readonly to: string;
@@ -415,9 +417,14 @@ export interface DeviceRow {
   readonly timeNote?: string;
   readonly renewed?: string;
   readonly physical: boolean;
+  // why: ADR 0092: a phone's tags as the operator set them, shown after its OS; absent when it has none.
+  readonly tags?: string;
   readonly mode?: string;
   readonly imageTag?: string;
   readonly baseline?: string;
+  // why: the CPU the device's processes use now and used in its first minute, as the daemon measured them; absent when it has none.
+  readonly cpuNow?: string;
+  readonly firstMinute?: string;
 }
 
 // why: a worker names a lease by its own id, but a gateway lists it, and opens its page, as
@@ -426,6 +433,26 @@ export interface DeviceRow {
 function leaseIdOnPage(worker: WorkerView, id: string, listed: ReadonlySet<string>): string {
   const qualified = `${worker.id}.${id}`;
   return listed.has(qualified) ? qualified : id;
+}
+
+function tagsLine(device: WorkerDevice): string | undefined {
+  return device.tags === undefined || device.tags.length === 0
+    ? undefined
+    : `tags ${device.tags.join(", ")}`;
+}
+
+/** why: a running device's CPU now and first minute as the drawer prints them, each only when it has the figure. */
+function cpuFacts(device: WorkerDevice): {
+  cpuNow?: string | undefined;
+  firstMinute?: string | undefined;
+} {
+  return {
+    cpuNow: device.cpu?.cores === undefined ? undefined : formatCores(device.cpu.cores),
+    firstMinute:
+      device.cpu?.firstMinuteSeconds === undefined
+        ? undefined
+        : `${String(Math.round(device.cpu.firstMinuteSeconds))} CPU-seconds`,
+  };
 }
 
 function deviceRow(
@@ -442,6 +469,7 @@ function deviceRow(
   const virtual = !device.physical;
   return {
     id: device.id,
+    state: device.state,
     watchable: device.state === "ready" || device.state === "leased",
     model: device.spec.model,
     physical: device.physical,
@@ -453,12 +481,14 @@ function deviceRow(
     ...defined({
       timeNote: timeNoteOf(device, entered),
       udid: device.physical ? device.driverDeviceId : undefined,
+      tags: tagsLine(device),
       baseline:
         device.spec.baseline === undefined
           ? undefined
           : `${device.spec.baseline.name} v${String(device.spec.baseline.version)}`,
       imageTag: virtual ? device.spec.imageTag : undefined,
       mode: virtual && !device.servesDefaultMode ? device.mode : undefined,
+      ...cpuFacts(device),
       since: entered === undefined ? undefined : formatDuration(now - entered),
     }),
   };

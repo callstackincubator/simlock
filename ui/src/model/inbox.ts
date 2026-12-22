@@ -1,9 +1,14 @@
+import { inboxEndText } from "./ended";
 import type { z } from "zod";
 
-import { describeRequestedDevice, problemCount } from "../../../src/contract/inbox";
+import {
+  describeRequestedDevice,
+  leaseEndsAt,
+  problemCount,
+} from "../../../src/contract/inbox/index";
 import type { inboxItemSchema } from "../../../src/contract/index";
 import { eventSummary, eventTone } from "./activity";
-import { type ConsoleEvent, timeOfDay, workerIdOf } from "./events";
+import { type ConsoleEvent, eventWorkerId, timeOfDay } from "./events";
 import { eventsOfLease, leasePath } from "./leases";
 import { inboxPath, itemPath } from "./paths";
 import { formatAgo, formatDuration } from "./time";
@@ -90,6 +95,9 @@ export interface InboxPage {
   // with nothing in it, which has no item to show at all.
   readonly shown: InboxDetail | "resolved" | undefined;
   readonly named: boolean;
+  // why: how the item ended, read from the events the console holds, said before the words that it
+  // is no longer in the Inbox.
+  readonly ended?: string;
 }
 
 const HOUR = 60 * 60 * 1_000;
@@ -117,7 +125,7 @@ function waitedMs(item: Extract<InboxItem, { readonly request: unknown }>, now: 
 }
 
 function leftMs(item: Extract<InboxItem, { readonly lease: unknown }>, now: number): number {
-  return item.lease.ttlDeadline - now;
+  return leaseEndsAt(item.lease) - now;
 }
 
 function deviceWorkerName(device: {
@@ -305,7 +313,7 @@ function eventsOfItem(item: InboxItem, events: readonly ConsoleEvent[]): readonl
   }
   return events.filter(
     (event) =>
-      workerIdOf(event) === ("device" in item ? item.device.workerId : item.worker.id) ||
+      eventWorkerId(event) === ("device" in item ? item.device.workerId : item.worker.id) ||
       ("device" in item && payloadField(event, "deviceId") === item.device.id),
   );
 }
@@ -401,5 +409,12 @@ export function inboxPageOf(input: {
   if (chosen !== undefined) {
     return { named, problems, rows, shown: detailOf(chosen, input) };
   }
-  return { named, problems, rows, shown: named ? "resolved" : undefined };
+  const ended = named ? inboxEndText(input.key ?? "", input.events) : undefined;
+  return {
+    ...(ended === undefined ? {} : { ended }),
+    named,
+    problems,
+    rows,
+    shown: named ? "resolved" : undefined,
+  };
 }

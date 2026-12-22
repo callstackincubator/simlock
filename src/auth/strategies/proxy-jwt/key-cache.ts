@@ -1,6 +1,7 @@
 import { createLocalJWKSet } from "jose";
 
-import { type Clock, KEY_SET_MAX_BYTES, type KeySetFetcher } from "../../../ports/index.js";
+import type { Clock } from "../../../ports/clock/index.js";
+import { KEY_SET_MAX_BYTES, type KeySetFetcher } from "../../../ports/keys/index.js";
 
 export type KeySet = ReturnType<typeof createLocalJWKSet>;
 

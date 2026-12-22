@@ -1,16 +1,20 @@
+import type { BackendStartSink } from "./backend-start-sink.js";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EventBus } from "../bus/index.js";
+import { type Config } from "../core/config/index.js";
+import { OwnedRootError } from "../drivers/device-root/index.js";
 import {
-  type Config,
+  AVD_BACKEND,
+  type BackendRejection,
   type DeviceDataTable,
   type Driver,
   type DriverRejection,
-  type Platform,
   type PrerequisiteCheck,
-  OwnedRootError,
-} from "../core/index.js";
+  SandboxRejectedError,
+  type Platform,
+} from "../driver-api/index.js";
 import {
   AdbServerUnavailableError,
   AndroidDriver,
@@ -20,39 +24,53 @@ import {
   type AndroidDriverDiagnostic,
   type AndroidDriverConfig,
   androidDeviceDataTable,
+  androidBackendFactories,
   androidPrerequisites,
+  BackendSupervisor,
+  createAndroidPlatformDriver,
+  type AndroidBackendFactory,
+  type BackendStarter,
+  type RedroidPrerequisitesOptions,
+  type RedroidSettings,
 } from "../drivers/android/index.js";
 import {
   IOS_PASSTHROUGH_TOOLS,
   IosSimctlDriver,
   type IosDriverConfig,
+  type IosSimctlDriverOptions,
   type SlimmedFact,
+  defaultIosDeviceRoot,
   iosDeviceDataTable,
+  iosDriverConfig,
   iosPrerequisites,
 } from "../drivers/ios/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
-  type Clock,
-  type Filesystem,
-  type IdGenerator,
-  type Logger,
   NodeBytePipeLauncher,
-  NodeSqliteOpener,
-  NodeTcpListenerFactory,
-  NodeTcpStreamConnector,
-  type ProcessRunner,
   type ProcessTable,
   type ProcessSupervisor,
+} from "../ports/supervision/index.js";
+import { NodeSqliteOpener, type SqliteDatabase } from "../ports/storage/index.js";
+import {
+  NodeTcpListenerFactory,
+  NodeTcpStreamConnector,
   type TcpProbe,
-  type SqliteDatabase,
-} from "../ports/index.js";
-import { logSilenceFailure, logWindowFailure } from "./ios-driver-logging.js";
+} from "../ports/tcp/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import { deviceIdFields, registryIdOf, type RegistryDevices } from "./driver-device-id.js";
+import { logSilenceFailure, logSlimSkipped, logWindowFailure } from "./ios-driver-logging.js";
 
 // why: `pnpm build` puts both capture artifacts beside the compiled daemon (scripts/build-capture.mjs),
-// so a checkout that built finds them without configuration; `drivers.ios.screenCaptureCommand`
-// names another iOS simulator program and `drivers.ios.deviceCaptureCommand` another physical iPhone one.
+// so a checkout that built finds them without configuration, and no config key names another program (ADR 0099 §5).
 const PACKAGED_SCREEN_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-screen-capture", import.meta.url),
 );
+
+// why: the build puts the simulator jail's three files here (ADR 0103); a checkout that did not build them has none, and a sandboxed worker then refuses iOS (`missing-files`).
+const PACKAGED_JAIL = fileURLToPath(new URL("../jail", import.meta.url));
 
 const PACKAGED_DEVICE_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-device-capture", import.meta.url),
@@ -86,17 +104,33 @@ export interface DriverDiscoveryContext {
   /** why: the drivers' idle check reads the booted tree's CPU from it (ADR 0090). */
   readonly processTable?: ProcessTable;
   readonly processSupervisor: ProcessSupervisor;
+  /** why: the registry is loaded before the drivers are discovered; a driver's fact names its device by the driver's own id, which the bridge and the log lines translate into the registry's. */
+  readonly registry: RegistryDevices;
   readonly simlockHome: string;
   readonly tcpProbe: TcpProbe;
   readonly iosConfig?: IosDriverConfig;
   readonly slimByDefault?: boolean;
   readonly androidConfig?: AndroidDriverConfig;
+  /** why: the `android.redroid` section, which names the Docker engine the Redroid backend talks to. */
+  readonly redroidSettings?: RedroidSettings;
+  /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
+  readonly androidVirtualDevices?: boolean | readonly string[];
+  /** why: ADR 0102 §4: the backend ids the loaded records name, so a backend taken off the list while records name it is loaded for cleanup only (drained). */
+  readonly recordedBackends?: ReadonlyMap<Platform, readonly string[]>;
+  /** why: how each backend id starts; production lists `avd` and `redroid` (`androidBackendFactories`), and a test names a backend of its own. */
+  readonly androidBackendFactories?: readonly AndroidBackendFactory[];
+  /** why: ADR 0102 §7: where a backend that starts after the daemon began is reported, for core to take its devices up again. */
+  readonly backendStartSink?: BackendStartSink;
 }
 
 export interface DriverDiscovery {
   readonly drivers: readonly Driver[];
+  /** why: each listed backend that did not start, once; the platform and its other backends run. */
+  readonly backendRejections: readonly BackendRejection[];
   readonly prerequisiteChecks: readonly PrerequisiteCheck[];
   readonly rejections: readonly DriverRejection[];
+  /** why: nuke --delete-devices reaches the seeds and simulators of a set whose driver refused to start, so the operator need not switch the setting back first (#2118). */
+  readonly cleanupDrivers: readonly Driver[];
 }
 
 /** why: both tables whatever the host's platform, so a device whose driver was refused still loads. */
@@ -135,22 +169,43 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
   if (driversModule !== undefined) {
     // why: A substituted driver set owns whatever roots it wants, so there is nothing here to
     // refuse on its behalf.
-    return { ...(await loadDriversModule(driversModule, options, logger)), rejections: [] };
+    return {
+      ...(await loadDriversModule(driversModule, options, logger)),
+      backendRejections: [],
+      cleanupDrivers: [],
+      rejections: [],
+    };
   }
 
   const drivers: Driver[] = [];
   const rejections: DriverRejection[] = [];
+  const cleanupDrivers: Driver[] = [];
   if (options.hostPlatform === "darwin") {
     const ios = await discoverIosDriver(options, logger);
     if (ios.driver !== undefined) drivers.push(ios.driver);
     if (ios.rejection !== undefined) rejections.push(ios.rejection);
+    if (ios.cleanupDriver !== undefined) cleanupDrivers.push(ios.cleanupDriver);
   }
   const android = await discoverAndroidDriver(options, logger);
   if (android.driver !== undefined) drivers.push(android.driver);
   if (android.rejection !== undefined) rejections.push(android.rejection);
+  const backendRejections = android.backendRejections ?? [];
   return {
+    backendRejections,
     drivers,
     prerequisiteChecks: platformPrerequisiteChecks({
+      redroid: listedAndroidBackends(options.androidVirtualDevices).includes("redroid")
+        ? {
+            baseEnv: process.env,
+            docker: {
+              context: options.redroidSettings?.context,
+              host: options.redroidSettings?.host,
+            },
+            hostPlatform: options.hostPlatform,
+            processRunner: options.processRunner,
+          }
+        : undefined,
+      emulators: listedAndroidBackends(options.androidVirtualDevices).includes(AVD_BACKEND),
       env: process.env,
       filesystem: options.filesystem,
       homeDirectory: homedir(),
@@ -158,15 +213,18 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
       processRunner: options.processRunner,
     }),
     rejections,
+    cleanupDrivers,
   };
 }
 
 function platformPrerequisiteChecks(options: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly filesystem: Filesystem;
+  readonly emulators: boolean;
   readonly homeDirectory: string;
   readonly hostPlatform: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
+  readonly redroid: RedroidPrerequisitesOptions | undefined;
 }): readonly PrerequisiteCheck[] {
   const checks: PrerequisiteCheck[] = [];
   if (options.hostPlatform === "darwin") {
@@ -174,10 +232,12 @@ function platformPrerequisiteChecks(options: {
   }
   checks.push(
     androidPrerequisites({
+      emulators: options.emulators,
       env: options.env,
       filesystem: options.filesystem,
       homeDirectory: options.homeDirectory,
       processRunner: options.processRunner,
+      ...(options.redroid === undefined ? {} : { redroid: options.redroid }),
     }),
   );
   return checks;
@@ -192,52 +252,23 @@ function platformPrerequisiteChecks(options: {
 async function discoverIosDriver(
   options: DriverDiscoveryContext,
   logger: Logger,
-): Promise<{ readonly driver?: Driver; readonly rejection?: DriverRejection }> {
+): Promise<{
+  readonly cleanupDriver?: Driver;
+  readonly driver?: Driver;
+  readonly rejection?: DriverRejection;
+}> {
   try {
-    const driver = await IosSimctlDriver.create({
-      clock: options.clock,
-      coreSimulatorRoot: `${homedir()}/Library/Developer/CoreSimulator`,
-      database: options.database,
-      driverConfig: options.driversConfig["ios"] ?? {},
-      filesystem: options.filesystem,
-      idGenerator: options.idGenerator,
-      instanceId: options.instanceId,
-      logger: logger.child("ios"),
-      logsRoot: `${homedir()}/Library/Logs/CoreSimulator`,
-      onSilenceFailed: logSilenceFailure(logger),
-      onWindowFailed: logWindowFailure(logger),
-      onSlimmed: emitSlimDiagnostic(options.eventBus),
-      sqliteOpener: new NodeSqliteOpener(),
-      screenCapture: {
-        baseEnvironment: process.env,
-        command: PACKAGED_SCREEN_CAPTURE,
-        deviceCommand: PACKAGED_DEVICE_CAPTURE,
-        launcher: new NodeBytePipeLauncher(),
-        onLog: (line) => logger.debug("Screen capture", { line }),
-      },
-      onSlimSkipped: (fact) => {
-        logger.warn("Skipped iOS device slim", {
-          deviceId: fact.deviceId,
-          detail: fact.detail,
-          reason: fact.reason,
-        });
-      },
-      processRunner: options.processRunner,
-      ...(options.processTable === undefined ? {} : { processTable: options.processTable }),
-      simlockHome: options.simlockHome,
-      tcpListener: new NodeTcpListenerFactory(),
-      tcpProbe: options.tcpProbe,
-      tcpStreamConnector: new NodeTcpStreamConnector(),
-      ...(options.iosConfig === undefined ? {} : { config: options.iosConfig }),
-      ...(options.slimByDefault === undefined ? {} : { slimByDefault: options.slimByDefault }),
-      // why: Ambient like `homedir()` above, and read here rather than in the driver so the
-      // composition root stays the only place that touches process state.
-      ...(process.getuid === undefined ? {} : { uid: process.getuid() }),
-      pid: process.pid,
-    });
+    const driver = await IosSimctlDriver.create(iosOptions(options, logger));
     logger.info("Discovered driver", { platform: "ios" });
     return { driver };
   } catch (error: unknown) {
+    if (error instanceof SandboxRejectedError) {
+      logger.error("Skipped iOS driver: sandbox rejected", {
+        reason: error.reason,
+        summary: error.message,
+      });
+      return { rejection: sandboxRejection(error, IOS_PASSTHROUGH_TOOLS) };
+    }
     if (!(error instanceof OwnedRootError)) {
       throw error;
     }
@@ -247,16 +278,123 @@ async function discoverIosDriver(
       root: error.path,
       summary: error.message,
     });
-    return { rejection: rootRejection(error, IOS_PASSTHROUGH_TOOLS) };
+    const cleanupDriver = await iosCleanupDriver(options, logger, error);
+    return {
+      ...(cleanupDriver === undefined ? {} : { cleanupDriver }),
+      rejection: rootRejection(error, IOS_PASSTHROUGH_TOOLS),
+    };
   }
 }
 
-export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDiagnostic): void {
+/**
+ * why: #2118: a refusal over the device set (`device-set-changed`, `invalid-device-set`) can leave
+ * seeds and simulators in Simlock's own set that no setting reaches while the driver is down. This
+ * driver is the same one over that set alone, with the window setting off, so nuke can delete them;
+ * it exists only when the set is already on disk and this instance owns it, and it serves no lease.
+ */
+async function iosCleanupDriver(
+  options: DriverDiscoveryContext,
+  logger: Logger,
+  refusal: OwnedRootError,
+): Promise<Driver | undefined> {
+  if (refusal.reason !== "device-set-changed" && refusal.reason !== "invalid-device-set") {
+    return undefined;
+  }
+  const driverConfig = options.driversConfig["ios"] ?? {};
+  const root =
+    typeof driverConfig["deviceRoot"] === "string"
+      ? driverConfig["deviceRoot"]
+      : defaultIosDeviceRoot(options.simlockHome);
+  if (!(await options.filesystem.exists(root))) return undefined;
+  try {
+    return await IosSimctlDriver.create(
+      iosOptions(
+        {
+          ...options,
+          driversConfig: {
+            ...options.driversConfig,
+            ios: { ...driverConfig, deviceSet: "simlock" },
+          },
+          iosConfig: cleanupConfig(options.iosConfig),
+        },
+        logger,
+      ),
+    );
+  } catch (error: unknown) {
+    // why: a refusal costs one platform (safety rule 9): the sandbox check runs for this driver too,
+    // and its refusal leaves no cleanup driver, never a daemon that will not start.
+    if (error instanceof OwnedRootError || error instanceof SandboxRejectedError) return undefined;
+    throw error;
+  }
+}
+
+function cleanupConfig(config: IosDriverConfig | undefined): IosDriverConfig {
+  const base = config ?? iosDriverConfig.defaults;
+  return { ...base, simulator: { ...base.simulator, headless: true } };
+}
+
+function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlDriverOptions {
+  return {
+    clock: options.clock,
+    coreSimulatorRoot: `${homedir()}/Library/Developer/CoreSimulator`,
+    database: options.database,
+    driverConfig: options.driversConfig["ios"] ?? {},
+    filesystem: options.filesystem,
+    idGenerator: options.idGenerator,
+    instanceId: options.instanceId,
+    logger: logger.child("ios"),
+    jail: {
+      baseEnvironment: process.env,
+      directory: PACKAGED_JAIL,
+      home: homedir(),
+      leaseFilesRoot: join(options.simlockHome, "lease-files"),
+    },
+    logsRoot: `${homedir()}/Library/Logs/CoreSimulator`,
+    onSilenceFailed: logSilenceFailure(logger, options.registry),
+    onWindowFailed: logWindowFailure(logger, options.registry),
+    onSlimmed: emitSlimDiagnostic(options.eventBus, options.registry),
+    sqliteOpener: new NodeSqliteOpener(),
+    screenCapture: {
+      baseEnvironment: process.env,
+      command: PACKAGED_SCREEN_CAPTURE,
+      deviceCommand: PACKAGED_DEVICE_CAPTURE,
+      launcher: new NodeBytePipeLauncher(),
+      onLog: (line) => logger.debug("Screen capture", { line }),
+    },
+    onSlimSkipped: logSlimSkipped(logger, options.registry),
+    processRunner: options.processRunner,
+    processSupervisor: options.processSupervisor,
+    ...(options.processTable === undefined ? {} : { processTable: options.processTable }),
+    simlockHome: options.simlockHome,
+    tcpListener: new NodeTcpListenerFactory(),
+    tcpProbe: options.tcpProbe,
+    tcpStreamConnector: new NodeTcpStreamConnector(),
+    ...(options.iosConfig === undefined ? {} : { config: options.iosConfig }),
+    ...(options.slimByDefault === undefined ? {} : { slimByDefault: options.slimByDefault }),
+    // why: Ambient like `homedir()` above, and read here rather than in the driver so the
+    // composition root stays the only place that touches process state.
+    ...(process.getuid === undefined ? {} : { uid: process.getuid() }),
+    pid: process.pid,
+  };
+}
+
+export function logAndroidDiagnostic(
+  logger: Logger,
+  diagnostic: AndroidDriverDiagnostic,
+  registry: RegistryDevices,
+): void {
   if (diagnostic.kind === "snapshot-cold-boot") {
     logger.warn("Android snapshot boot fell back to a cold boot", {
-      deviceId: diagnostic.deviceId,
+      ...deviceIdFields(registry, "android", diagnostic.deviceId),
       readyAfterMs: diagnostic.readyAfterMs,
     });
+    return;
+  }
+  if (diagnostic.kind === "host-gpu-checked") {
+    const { detail, emulatorVersion, output, usable } = diagnostic;
+    const fields = { detail, emulatorVersion, usable, ...(output === undefined ? {} : { output }) };
+    if (usable) logger.info("Android host GPU check: usable", fields);
+    else logger.warn("Android host GPU check: not usable", fields);
     return;
   }
   logger.warn("Android device profile source could not be read", {
@@ -274,14 +412,19 @@ export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDi
 async function discoverAndroidDriver(
   options: DriverDiscoveryContext,
   logger: Logger,
-): Promise<{ readonly driver?: Driver; readonly rejection?: DriverRejection }> {
+): Promise<{
+  readonly driver?: Driver;
+  readonly rejection?: DriverRejection;
+  readonly backendRejections?: readonly BackendRejection[];
+}> {
   try {
-    const driver = await AndroidDriver.create({
+    const phones = await AndroidDriver.create({
       acceptAndroidLicenses: options.acceptAndroidLicenses ?? false,
       clock: options.clock,
       database: options.database,
       driverConfig: options.driversConfig["android"] ?? {},
       config: options.androidConfig,
+      redroid: options.redroidSettings,
       ...(options.androidDefaultImageTag === undefined
         ? {}
         : { defaultImageTag: options.androidDefaultImageTag }),
@@ -292,7 +435,7 @@ async function discoverAndroidDriver(
       idGenerator: options.idGenerator,
       instanceId: options.instanceId,
       logger: logger.child("android"),
-      onDiagnostic: (diagnostic) => logAndroidDiagnostic(logger, diagnostic),
+      onDiagnostic: (diagnostic) => logAndroidDiagnostic(logger, diagnostic, options.registry),
       processRunner: options.processRunner,
       processTable: options.processTable,
       processSupervisor: options.processSupervisor,
@@ -306,8 +449,18 @@ async function discoverAndroidDriver(
       ...(process.getuid === undefined ? {} : { uid: process.getuid() }),
       pid: process.pid,
     });
+    const started = await startAndroidBackends(phones, options, logger);
     logger.info("Discovered driver", { platform: "android" });
-    return { driver };
+    return {
+      backendRejections: started.rejections,
+      driver: createAndroidPlatformDriver({
+        backends: [],
+        drainedNotRunning: started.unknownDrained,
+        logger: logger.child("android"),
+        phones,
+        supervisor: started.supervisor,
+      }),
+    };
   } catch (error: unknown) {
     if (error instanceof SdkMissingError) {
       logger.warn("Skipped Android driver: SDK missing", { reason: error.message });
@@ -332,6 +485,91 @@ async function discoverAndroidDriver(
 
     throw error;
   }
+}
+
+/** why: `android.virtualDevices` as the ids it lists in routing order: `true` is `["avd"]`, `false` none. */
+export function listedAndroidBackends(
+  virtualDevices: boolean | readonly string[] = true,
+): readonly string[] {
+  if (typeof virtualDevices === "boolean") return virtualDevices ? [AVD_BACKEND] : [];
+  return virtualDevices;
+}
+
+/** why: ADR 0102 §1 and §7: each listed backend starts in list order under a supervisor, so one that cannot start (or whose engine stops) costs only itself, is tried again every 30 s, and says when it starts again (`driver.backend-started` and the sink core resumes from). */
+async function startAndroidBackends(
+  phones: AndroidDriver,
+  options: DriverDiscoveryContext,
+  logger: Logger,
+): Promise<{
+  readonly supervisor: BackendSupervisor;
+  readonly rejections: readonly BackendRejection[];
+  readonly unknownDrained: readonly string[];
+}> {
+  const factories = options.androidBackendFactories ?? androidBackendFactories;
+  const starters = listedAndroidBackends(options.androidVirtualDevices).map((id) => {
+    const factory = factories.find((candidate) => candidate.id === id);
+    if (factory === undefined) throw new Error(`No Android backend is registered as "${id}"`);
+    return {
+      id,
+      imageTags: factory.imageTags === true,
+      ...(factory.saveRefusal === undefined ? {} : { saveRefusal: factory.saveRefusal }),
+      start: async () => factory.start(phones),
+    };
+  });
+  const { starters: drainedStarters, unknown: unknownDrained } = drainedStartersOf(
+    factories,
+    phones,
+    listedAndroidBackends(options.androidVirtualDevices),
+    options.recordedBackends?.get("android") ?? [],
+  );
+  const supervisor = new BackendSupervisor({
+    clock: options.clock,
+    // why: ADR 0102 §4: a drained backend whose engine comes back finishes the cleanups it waited for, and is no event: it is not a backend the operator listed.
+    onDrainedStarted: (backend) => options.backendStartSink?.start("android", backend),
+    onRejected: (payload) =>
+      options.eventBus.emit("driver.backend-rejected", payload, "driver-diagnostics"),
+    onStarted: (backend) => {
+      options.eventBus.emit(
+        "driver.backend-started",
+        { backend, platform: "android" },
+        "driver-diagnostics",
+      );
+      options.backendStartSink?.start("android", backend);
+    },
+    starters: [...starters, ...drainedStarters],
+  });
+  const rejections = await supervisor.start();
+  for (const { payload } of rejections) {
+    logger.warn("Skipped Android backend", { backend: payload.backend, reason: payload.reason });
+  }
+  return { rejections, supervisor, unknownDrained };
+}
+
+/** why: ADR 0102 §4: a backend the records name and the list no longer does is loaded for cleanup only under the supervisor, so one whose engine is down is unreadable until it answers and says nothing; an id no backend is registered under is unreadable for good. */
+function drainedStartersOf(
+  factories: readonly AndroidBackendFactory[],
+  phones: AndroidDriver,
+  listed: readonly string[],
+  recorded: readonly string[],
+): { readonly starters: readonly BackendStarter[]; readonly unknown: readonly string[] } {
+  const starters: BackendStarter[] = [];
+  const unknown: string[] = [];
+  for (const id of recorded) {
+    if (listed.includes(id)) continue;
+    const factory = factories.find((candidate) => candidate.id === id);
+    if (factory === undefined) {
+      unknown.push(id);
+      continue;
+    }
+    starters.push({
+      drained: true,
+      id,
+      imageTags: false,
+      ...(factory.saveRefusal === undefined ? {} : { saveRefusal: factory.saveRefusal }),
+      start: async () => (factory.startDrained ?? factory.start).call(factory, phones),
+    });
+  }
+  return { starters, unknown };
 }
 
 function adbServerRejection(error: AdbServerUnavailableError): DriverRejection {
@@ -364,11 +602,26 @@ function rootRejection(
   };
 }
 
+/** why: the payload is the wire contract of `driver.sandbox-rejected`; `detail` is the summary `doctor` prints, bounded by the contract. */
+function sandboxRejection(
+  error: SandboxRejectedError,
+  passthroughTools: readonly string[],
+): DriverRejection {
+  return {
+    event: "driver.sandbox-rejected",
+    passthroughTools,
+    payload: { detail: error.message.slice(0, 200), platform: "ios", reason: error.reason },
+    platform: error.platform,
+    reason: error.reason,
+    summary: error.message,
+  };
+}
+
 async function loadDriversModule(
   modulePath: string,
   context: DriverDiscoveryContext,
   logger: Logger,
-): Promise<Omit<DriverDiscovery, "rejections">> {
+): Promise<Omit<DriverDiscovery, "backendRejections" | "cleanupDrivers" | "rejections">> {
   logger.info("Substituting driver discovery via SIMLOCK_DRIVERS_MODULE", {
     module: modulePath,
   });
@@ -394,12 +647,18 @@ async function loadDriversModule(
 }
 
 // why: the iOS driver never depends on the event bus directly (architecture rule 5); this is the one place that bridges its `onSlimmed` callback to a post-commit fact. A skipped slim is not bridged: `onSlimSkipped` in `discoverDrivers` logs it instead.
-export function emitSlimDiagnostic(eventBus: Pick<EventBus, "emit">): (fact: SlimmedFact) => void {
+export function emitSlimDiagnostic(
+  eventBus: Pick<EventBus, "emit">,
+  registry: RegistryDevices,
+): (fact: SlimmedFact) => void {
   return (fact) => {
+    // why: the driver slimmed a simulator it owns, and every simulator it boots is registered first (`DeviceProvisioner`); a fact with no record has no registry id to join the other device events by, so it is not announced.
+    const deviceId = registryIdOf(registry, "ios", fact.deviceId);
+    if (deviceId === undefined) return;
     eventBus.emit(
       "device.slimmed",
       {
-        deviceId: fact.deviceId,
+        deviceId,
         address: fact.address,
         platform: "ios",
         categories: fact.categories,

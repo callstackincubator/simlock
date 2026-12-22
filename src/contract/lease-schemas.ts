@@ -46,6 +46,12 @@ export const leaseRecordSchema = z.object({
   runId: z.string().max(128).optional(),
   label: z.string().max(64).optional(),
   worker: z.object({ id: z.string(), label: z.string().optional() }).optional(),
+  /** why: when a call last acted on the lease's device; absent while none has since the grant or the daemon's start (ADR 0094 §4). */
+  lastUsedAt: z.number().optional(),
+  /** why: when the idle clock ends the lease; absent while a command holds the device in use and when the worker's limit is off. */
+  idleDeadline: z.number().optional(),
+  /** why: a command that acts on the device is running now; absent when none is, and when the worker's limit is off. */
+  inUse: z.literal(true).optional(),
 });
 
 const leaseTimingSchema = z.object({
@@ -114,6 +120,7 @@ export const capacityReasonSchema = z.enum([
 const gatewayWaitingReasonSchema = z.enum([
   "disconnected",
   "incompatible",
+  "worker-too-old",
   "not-ready",
   "unhealthy",
   "drained",
@@ -138,7 +145,7 @@ const waitingRequestShape = z.object({
   requesterId: z.string(),
   spec: requestedDeviceSchema,
   createdAt: z.number(),
-  stage: z.enum(["queued", "starting"]),
+  stage: z.enum(["queued", "starting", "installing"]),
   queuePosition: z.number().int().positive().optional(),
   reason: waitingReasonSchema.optional(),
   workerId: z.string().optional(),

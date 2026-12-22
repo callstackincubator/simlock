@@ -16,22 +16,27 @@
  * admin, so the gateway may read it.
  */
 import type { EventBus, EventName } from "../bus/index.js";
+import { grantedDeviceSchema } from "../contract/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { LAST_RELEASE, PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import {
-  grantedDeviceSchema,
-  isSimlockError,
   WORKER_VIEW_BASELINE_EVENTS,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_UPDATE_EVENTS,
   workerViewFields,
-} from "../contract/index.js";
+} from "../contract/worker-view/index.js";
 import type { StatusGetOutput } from "../admin/index.js";
-import { connectSimlockClient } from "../simlock-client/client.js";
 import type { LinkConnection } from "../link/index.js";
-import type { AcceptedUplink, Clock, Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { AcceptedUplink } from "../ports/link/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { workerProtocolRange } from "./protocol-window.js";
+import type { RelayCursor, RelayCursors } from "./relay-cursors.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { WorkerGrantedDevice, WorkerRegistry } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 /**
  * why: How long the gateway waits for one round trip to a worker before giving up on it.
@@ -93,8 +98,9 @@ export interface WorkerLinkOptions {
   readonly clock: Clock;
   readonly principal: string;
   readonly logger?: Logger;
-  readonly connect?: WorkerClientFactory;
+  readonly connect: WorkerClientFactory;
   readonly onClosed?: (workerId: string) => void;
+  readonly relayCursors?: RelayCursors;
   /**
    * why: Whether the owning `GatewayService` still considers this link the current one for its
    * worker id. A worker's uplink is keyed by worker id, not by link, so a reconnect that
@@ -126,6 +132,12 @@ export class WorkerLink {
   #client: GatewayWorkerClient | undefined;
   #unsubscribeEvents: (() => Promise<void>) | undefined;
   #closed = false;
+  /** why: ADR 0109 §3: live pushes since the subscribe was sent, until the catch-up ends; `undefined` once it has. */
+  #held: RelayedEnvelope[] | undefined;
+  /** why: ADR 0109 §3: set when the held pushes passed `HELD_PUSH_LIMIT` and the hold ended early, so the catch-up in flight republishes nothing more. */
+  #holdOverflowed = false;
+  /** why: ADR 0109 §3: the ids the catch-up has republished so far, so held pushes released by an overflow between two batches skip them. */
+  #republished = new Set<string>();
   #refreshing = false;
   #queuedRefresh: QueuedRefresh | undefined;
   /** why: P1/C-1: consecutive `status.get` timeouts, reset to 0 the instant any `status.get` answers
@@ -134,6 +146,11 @@ export class WorkerLink {
   #consecutiveRefreshTimeouts = 0;
   // why: an incompatible worker is asked only the frozen `daemon.update` (ADR 0005 §31, ADR 0042 §1), so its refresh is that query.
   #incompatible = false;
+  /** why: ADR 0122 §1: the answer the worker last confirmed on this connection; a call that failed or was given up clears it, since the worker may still handle it late. */
+  #toldDrained: boolean | undefined;
+  /** why: ADR 0122 §1: a worker that refused the call is not asked again on this connection. */
+  #drainRefused = false;
+  #telling: Promise<void> | undefined;
 
   constructor(private readonly options: WorkerLinkOptions) {
     this.workerId = options.uplink.workerId;
@@ -165,7 +182,7 @@ export class WorkerLink {
    */
   async start(): Promise<void> {
     this.options.uplink.connection.onClose(() => this.#handleClosed());
-    const connect = this.options.connect ?? defaultConnect;
+    const connect = this.options.connect;
     let client: GatewayWorkerClient;
     try {
       // why: C3: bounded like every other call this class makes (see `WORKER_CALL_TIMEOUT_MS`) --
@@ -245,11 +262,22 @@ export class WorkerLink {
     // refresh is in flight then queues another one, instead of falling in a gap between the
     // two calls. It costs one extra `status.get` per connect, which is the cheapest call the
     // worker has.
+    this.#held = [];
+    this.#holdOverflowed = false;
     const subscription = client.subscribeEvents((push) => {
-      this.#onWorkerEvent(push.event);
+      if (this.#held === undefined) this.#onWorkerEvent(push.event);
+      else if (this.#held.length < HELD_PUSH_LIMIT) this.#held.push(push.event);
+      else {
+        // why: ADR 0109 §3: a worker that keeps pushing and never answers must not grow this list without bound; past the limit the hold ends and every push goes out in arrival order.
+        this.#holdOverflowed = true;
+        this.#releaseHeld();
+        if (!this.#superseded()) this.#onWorkerEvent(push.event);
+      }
     });
+    let subscribed = false;
     try {
       this.#unsubscribeEvents = await this.#withTimeout(subscription, "events.subscribe");
+      subscribed = true;
     } catch (error: unknown) {
       // why: H4: a `WorkerCallTimeoutError` here is not a refusal -- the worker was never asked and
       // said no, its answer just did not arrive within `WORKER_CALL_TIMEOUT_MS`. Logging it as
@@ -268,7 +296,7 @@ export class WorkerLink {
         void subscription.then(
           (unsubscribe) => {
             this.#unsubscribeEvents = unsubscribe;
-            void this.refresh();
+            void this.#catchUpAndRelease(client).then(() => this.refresh());
           },
           () => undefined,
         );
@@ -281,9 +309,124 @@ export class WorkerLink {
           workerId: this.workerId,
           message: errorMessage(error),
         });
+        this.#releaseHeld();
       }
     }
+    if (subscribed) await this.#catchUpAndRelease(client);
     await this.refresh({ includeCatalog: true });
+  }
+
+  /** why: ADR 0109 §3: the pushes held since the subscribe go out after the catch-up, so a newer fact never lands before an older one. */
+  async #catchUpAndRelease(client: GatewayWorkerClient): Promise<void> {
+    this.options.registry.setCatchingUp(this.workerId, true);
+    this.#republished = new Set();
+    try {
+      await this.#catchUp(client);
+      this.#releaseHeld();
+    } finally {
+      // why: a link a reconnect replaced must not end the catch-up of the link that replaced it.
+      if (!this.#superseded()) this.options.registry.setCatchingUp(this.workerId, false);
+    }
+  }
+
+  #releaseHeld(): void {
+    const caughtUp = this.#republished;
+    const held = this.#held ?? [];
+    this.#held = undefined;
+    if (this.#superseded()) return;
+    for (const envelope of held) {
+      if (!caughtUp.has(envelope.id)) this.#onWorkerEvent(envelope);
+    }
+  }
+
+  /**
+   * why: ADR 0109 §1: the events the worker emitted while this gateway was not listening are fetched
+   * from the worker's own history, back to the newest one this gateway relayed from it, and
+   * republished oldest first through the same relay as a live event.
+   */
+  async #catchUp(client: GatewayWorkerClient): Promise<void> {
+    const cursor = await this.options.relayCursors?.read(this.workerId);
+    if (cursor === undefined) return;
+    const { caughtUp, gap } = await this.#pageBack(client, cursor);
+    if (this.#superseded()) return;
+    if (this.#holdOverflowed) return this.#stopForOverflow();
+    for (let from = 0; from < caughtUp.length; from += CATCH_UP_BATCH) {
+      // why: ADR 0109 §7: a batch at a time, so a long catch-up does not stop the gateway; a link a reconnect or `stop()` replaced republishes nothing more.
+      if (from > 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      if (this.#superseded()) return;
+      if (this.#holdOverflowed) return this.#stopForOverflow();
+      for (const envelope of caughtUp.slice(from, from + CATCH_UP_BATCH)) {
+        this.#relay(envelope);
+        this.#republished.add(envelope.id);
+      }
+    }
+    this.#logCatchUp(caughtUp.length, gap);
+  }
+
+  /** why: a catch-up ends without paging or republishing more once its link is gone or its hold ended early. */
+  #catchUpStopped(): boolean {
+    return this.#holdOverflowed || this.#superseded();
+  }
+
+  /** why: the hold ended early, so the pushes already went out; the catch-up stops where it is and says it left a gap. */
+  #stopForOverflow(): void {
+    this.#logCatchUp(this.#republished.size, {
+      reason: "failed",
+      failure: new Error(HELD_PUSH_LIMIT_MESSAGE),
+    });
+  }
+
+  /** why: pages the worker's history newest first until a page holds the cursor, and answers what came after it, oldest first, with why it stopped early when it did. */
+  async #pageBack(
+    client: GatewayWorkerClient,
+    cursor: RelayCursor,
+  ): Promise<{ readonly caughtUp: RelayedEnvelope[]; readonly gap?: CatchUpGap }> {
+    const missed: RelayedEnvelope[][] = [];
+    let beforeId: string | undefined;
+    for (let calls = 0; ; calls += 1) {
+      if (this.#catchUpStopped()) return { caughtUp: [] };
+      if (calls === CATCH_UP_MAX_PAGES)
+        return { caughtUp: missed.flat(), gap: { reason: "page-cap" } };
+      let page: readonly RelayedEnvelope[];
+      try {
+        page = await this.#withTimeout(
+          client.replayEvents({
+            limit: CATCH_UP_PAGE_LIMIT,
+            ...(beforeId === undefined ? {} : { beforeId }),
+          }),
+          "events.replay",
+        );
+      } catch (error: unknown) {
+        return { caughtUp: missed.flat(), gap: { reason: "failed", failure: error } };
+      }
+      const { after, reached } = splitAtCursor(page, cursor);
+      missed.unshift(after);
+      if (reached) return { caughtUp: missed.flat() };
+      const oldest = page[0];
+      if (oldest === undefined || page.length < CATCH_UP_PAGE_LIMIT)
+        return { caughtUp: missed.flat(), gap: { reason: "history-start" } };
+      beforeId = oldest.id;
+    }
+  }
+
+  #logCatchUp(count: number, gap: CatchUpGap | undefined): void {
+    if (gap === undefined) {
+      if (count > 0)
+        this.#logger.info("Caught up events a worker emitted while away", {
+          workerId: this.workerId,
+          count,
+        });
+      return;
+    }
+    this.#logger.warn(
+      "Could not catch up every event a worker emitted while away; earlier ones are lost",
+      {
+        workerId: this.workerId,
+        reason: gap.reason,
+        caughtUp: count,
+        ...(gap.failure === undefined ? {} : { message: errorMessage(gap.failure) }),
+      },
+    );
   }
 
   /**
@@ -329,6 +472,52 @@ export class WorkerLink {
         if (this.#closed) queued.resolve();
         else void this.refresh(queued.options).then(queued.resolve);
       }
+    }
+  }
+
+  /**
+   * why: ADR 0122 §3: tells the worker the registry's current drain answer unless it confirmed that
+   * one on this connection. One call at a time; an answer that changes during a call is sent after
+   * it. Never rejects: it ends when the worker was told, refused or failed the call, or the
+   * connection closed.
+   */
+  tellDrained(): Promise<void> {
+    this.#telling ??= this.#tellUntilCurrent().finally(() => {
+      this.#telling = undefined;
+    });
+    return this.#telling;
+  }
+
+  async #tellUntilCurrent(): Promise<void> {
+    for (;;) {
+      const drained = this.#answerToTell();
+      if (drained === undefined || !(await this.#tell(drained))) return;
+    }
+  }
+
+  /** why: the registry's current answer when the worker still has to be told it, and `undefined` when it was, refused, or cannot be reached. */
+  #answerToTell(): boolean | undefined {
+    const view = this.options.registry.view(this.workerId);
+    if (this.#client === undefined || this.#superseded() || this.#drainRefused) return undefined;
+    if (view?.connection !== "connected" || view.drained === this.#toldDrained) return undefined;
+    return view.drained;
+  }
+
+  async #tell(drained: boolean): Promise<boolean> {
+    const client = this.#client;
+    if (client === undefined) return false;
+    const input = { workerId: this.workerId };
+    try {
+      await this.#withTimeout<unknown>(
+        drained ? client.drainWorker(input) : client.undrainWorker(input),
+        drained ? "worker.drain" : "worker.undrain",
+      );
+      this.#toldDrained = drained;
+      return true;
+    } catch (error: unknown) {
+      this.#toldDrained = undefined;
+      this.#drainRefused = isSimlockError(error) && error.code === "UNSUPPORTED_IN_WORKER_MODE";
+      return false;
     }
   }
 
@@ -526,19 +715,25 @@ export class WorkerLink {
    * event whose payload nests deeper than `MAX_RELAYED_PAYLOAD_DEPTH`, or cannot be serialized,
    * is dropped with one logged error.
    */
-  #onWorkerEvent(envelope: {
-    readonly id: string;
-    readonly timestamp: number;
-    readonly event: string;
-    readonly payload?: unknown;
-    readonly module: string;
-  }): void {
+  #onWorkerEvent(envelope: RelayedEnvelope): void {
+    if (!this.#relay(envelope)) return;
+    // why: ADR 0010 §7: an installed component is a new catalog entry, so that refresh re-reads it.
+    if (changesCapacityOrLeases(envelope.event))
+      void this.refresh({
+        includeCatalog:
+          (WORKER_VIEW_CATALOG_EVENTS as readonly string[]).includes(envelope.event) ||
+          (WORKER_VIEW_BASELINE_EVENTS as readonly string[]).includes(envelope.event),
+      });
+  }
+
+  /** why: whether the event crossed onto the bus; the one rule for a live push and a caught-up event alike. */
+  #relay(envelope: RelayedEnvelope): boolean {
     if (GATEWAY_OWN_EVENTS.has(envelope.event)) {
       this.#logger.warn("Worker sent an event name reserved for the gateway itself; dropping it", {
         workerId: this.workerId,
         event: envelope.event,
       });
-      return;
+      return false;
     }
     const payload = isRecord(envelope.payload)
       ? { ...envelope.payload, workerId: this.workerId }
@@ -568,16 +763,14 @@ export class WorkerLink {
         eventId: envelope.id,
         error: errorMessage(error),
       });
-      return;
+      return false;
     }
     this.options.eventBus.republish(stamped);
-    // why: ADR 0010 §7: an installed component is a new catalog entry, so that refresh re-reads it.
-    if (changesCapacityOrLeases(envelope.event))
-      void this.refresh({
-        includeCatalog:
-          (WORKER_VIEW_CATALOG_EVENTS as readonly string[]).includes(envelope.event) ||
-          (WORKER_VIEW_BASELINE_EVENTS as readonly string[]).includes(envelope.event),
-      });
+    this.options.relayCursors?.record(this.workerId, {
+      id: envelope.id,
+      timestamp: envelope.timestamp,
+    });
+    return true;
   }
 }
 
@@ -598,6 +791,11 @@ const GATEWAY_OWN_EVENTS: ReadonlySet<string> = new Set([
   "request.granted",
 ]);
 
+/** why: the one list of names only a gateway emits, read by the cursor fallback and the alert rule too. */
+export function isGatewayOwnEventName(name: string): boolean {
+  return GATEWAY_OWN_EVENTS.has(name);
+}
+
 /**
  * why: Which worker events make a view stale (ADR 0005 §7: "every worker event that changes capacity
  * or leases"). Matched by subject prefix rather than an explicit list of names: every event
@@ -614,6 +812,7 @@ function changesCapacityOrLeases(event: string): boolean {
     event.startsWith("device.") ||
     event === "memory.pressure-changed" ||
     INSTALL_EVENTS.has(event) ||
+    (WORKER_VIEW_CATALOG_EVENTS as readonly string[]).includes(event) ||
     (WORKER_VIEW_BASELINE_EVENTS as readonly string[]).includes(event) ||
     (WORKER_VIEW_UPDATE_EVENTS as readonly string[]).includes(event)
   );
@@ -624,6 +823,44 @@ const INSTALL_EVENTS: ReadonlySet<string> = new Set([
   "component.installed",
   "component.install-failed",
 ]);
+
+interface RelayedEnvelope {
+  readonly id: string;
+  readonly timestamp: number;
+  readonly event: string;
+  readonly payload?: unknown;
+  readonly module: string;
+}
+
+interface CatchUpGap {
+  readonly reason: "page-cap" | "history-start" | "failed";
+  readonly failure?: unknown;
+}
+
+/** why: a cursor whose id the worker no longer keeps is found by its time: the first event stamped at or after it. */
+function splitAtCursor(
+  page: readonly RelayedEnvelope[],
+  cursor: RelayCursor,
+): { readonly after: RelayedEnvelope[]; readonly reached: boolean } {
+  const idAt = page.findIndex((envelope) => envelope.id === cursor.id);
+  const reached = idAt >= 0 || page.some((envelope) => envelope.timestamp < cursor.timestamp);
+  const newerAt = page.findIndex((envelope) => envelope.timestamp >= cursor.timestamp);
+  const from = idAt >= 0 ? idAt + 1 : newerAt < 0 ? page.length : newerAt;
+  return { after: page.slice(from), reached };
+}
+
+/** why: ADR 0109 §7: at most 40 pages of 500 per connect, so a long outage cannot keep the gateway reading one worker. */
+const CATCH_UP_MAX_PAGES = 40;
+
+const CATCH_UP_BATCH = 100;
+
+/** why: the most one `events.replay` answers (`eventsPageQuery`'s bound). */
+const CATCH_UP_PAGE_LIMIT = 500;
+
+/** why: ADR 0109 §3: as many pushes as one catch-up can return (`CATCH_UP_MAX_PAGES` pages of `CATCH_UP_PAGE_LIMIT`); the push after that ends the hold. */
+const HELD_PUSH_LIMIT = CATCH_UP_MAX_PAGES * CATCH_UP_PAGE_LIMIT;
+
+const HELD_PUSH_LIMIT_MESSAGE = `a worker pushed more than ${HELD_PUSH_LIMIT} events before the catch-up ended`;
 
 interface RefreshOptions {
   readonly includeCatalog?: boolean;
@@ -650,12 +887,16 @@ function queueRefresh(queued: QueuedRefresh | undefined, next: RefreshOptions): 
 // why: the largest real worker reply is under 1 MB (an `events.replay` page, a `list.get` of the fleet maximum); this is the uplink's 8 MiB message cap, so a worker cannot feed the gateway an unbounded line.
 const WORKER_REPLY_MAX_LINE_CHARS = 8 * 1024 * 1024;
 
-const defaultConnect: WorkerClientFactory = async (connection, principal) =>
-  // why: the gateway's session is the one client that also makes relay calls, which `simlock/admin` does not export.
-  (await connectSimlockClient(
-    { connection, principal, maxLineChars: WORKER_REPLY_MAX_LINE_CHARS },
-    true,
-  )) as GatewayWorkerClient;
+/** why: the host opens the client (ADR 0106 §2); the reply cap that bounds a worker is still the gateway's to set. */
+export function workerClientFactory(open: GatewayUplinkSession["client"]): WorkerClientFactory {
+  return (connection, principal) =>
+    open({
+      connection,
+      principal,
+      maxLineChars: WORKER_REPLY_MAX_LINE_CHARS,
+      protocolRange: workerProtocolRange(LAST_RELEASE, PROTOCOL_VERSION_RANGE),
+    });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

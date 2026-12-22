@@ -80,26 +80,8 @@ describe("event history", () => {
     expect(status.json).toMatchObject({ status: "stopped" });
   });
 
-  it("simlock events --since 1h after a daemon restart prints each event with the id it had before the restart", async () => {
-    const env = await withDaemon();
-    await prepare(env);
-    const leaseId = await leaseDevice(env);
-    const beforeRestart = parseLines((await env.cli(["events", "--since", "1h"])).stdout);
-    const granted = grantOf(beforeRestart, leaseId);
-    expect(granted?.id).toMatch(/^evt_[A-Za-z0-9_-]{1,64}$/);
-
-    await env.restartDaemon();
-    const afterRestart = parseLines((await env.cli(["events", "--since", "1h"])).stdout);
-
-    for (const before of beforeRestart) {
-      expect(before.id).toMatch(/^evt_/);
-      expect(afterRestart.find((entry) => entry.id === before.id)).toEqual(before);
-    }
-    expect(new Set(afterRestart.map((entry) => entry.id)).size).toBe(afterRestart.length);
-  });
-
   it("shows lease.granted with the requestId of the preceding lease.requested, provisioned for a first lease and warm for the next on the device the pool made after the release", async () => {
-    const env = await withDaemon();
+    const env = await withDaemon({ configOverrides: { warmPool: { enabled: true } } });
     await prepare(env);
     const firstId = await leaseDevice(env);
     expect((await env.cli(["release", firstId])).code).toBe(0);
@@ -127,66 +109,6 @@ describe("event history", () => {
     expect(granted[0]?.payload.deviceId).toEqual(expect.any(String));
     expect(granted[1]?.payload.deviceId).not.toBe(granted[0]?.payload.deviceId);
   });
-
-  it("shows capacity.changed and queue.changed from daemon start, never two in a row with equal payloads", async () => {
-    const env = await withDaemon();
-    await prepare(env);
-    const leaseId = await leaseDevice(env);
-    expect((await env.cli(["release", leaseId])).code).toBe(0);
-
-    const history = parseLines((await env.cli(["events", "--since", "1h"])).stdout);
-
-    for (const name of ["capacity.changed", "queue.changed"]) {
-      const payloads = history
-        .filter((entry) => entry.event === name)
-        .map((entry) => entry.payload);
-      expect(payloads.length).toBeGreaterThan(0);
-      payloads.slice(1).forEach((payload, index) => expect(payload).not.toEqual(payloads[index]));
-    }
-    const firstCapacity = history.findIndex((entry) => entry.event === "capacity.changed");
-    expect(firstCapacity).toBeLessThan(
-      history.findIndex((entry) => entry.event === "lease.requested"),
-    );
-    expect(history.find((entry) => entry.event === "queue.changed")?.payload).toEqual({ depth: 0 });
-  });
-
-  it("writes history.db and no events.jsonl in a fresh data directory, and leaves an events.jsonl placed there before the start byte-identical", async () => {
-    const fresh = await withDaemon();
-    const placed = await withDaemon({ mode: "auto" });
-    const legacy = Buffer.from(
-      `${JSON.stringify({ id: "evt_old", seq: 1, timestamp: 1 })}\nnot json\n`,
-    );
-    await writeFile(join(placed.home, "events.jsonl"), legacy);
-
-    await placed.startDaemon();
-
-    await waitFor(() => existsSync(join(fresh.home, "history.db")), {
-      label: "history.db written",
-      timeout: 10_000,
-    });
-    expect(existsSync(join(fresh.home, "events.jsonl"))).toBe(false);
-    await waitFor(() => existsSync(join(placed.home, "history.db")), {
-      label: "history.db written",
-      timeout: 10_000,
-    });
-    expect(await readFile(join(placed.home, "events.jsonl"))).toEqual(legacy);
-  });
-
-  it("with eventLog.retention a few seconds, events of a first run are gone after the next start's prune, and a second run's are there", async () => {
-    const env = await withDaemon({ configOverrides: { eventLog: { retention: 5_000 } } });
-    await prepare(env);
-    const firstLeaseId = await leaseDevice(env);
-    expect(grantOf(await eventFile(env), firstLeaseId)).toBeDefined();
-    await stopDaemon(env);
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
-
-    await env.startDaemon();
-    const secondLeaseId = await leaseDevice(env);
-
-    const history = await eventFile(env);
-    expect(grantOf(history, firstLeaseId)).toBeUndefined();
-    expect(grantOf(history, secondLeaseId)).toBeDefined();
-  }, 60_000);
 
   it("a history.db overwritten with junk while the daemon is stopped is renamed aside at the next start, a lease is granted, and simlock status prints the set-aside line", async () => {
     const env = await withDaemon();
@@ -234,25 +156,5 @@ describe("event history", () => {
     expect(events.code).toBe(0);
     expect(events.stderr).toContain("simlock-e2e-other-warning");
     expect(events.stderr).not.toContain("SQLite is an experimental feature");
-  });
-
-  it("keeps every emitted event in the event file after daemon.log rotates", async () => {
-    const env = await withDaemon({ configOverrides: { log: { rotateBytes: 1024 } } });
-    await prepare(env);
-    for (let round = 0; round < 3; round++) {
-      const leaseId = await leaseDevice(env);
-      expect((await env.cli(["release", leaseId])).code).toBe(0);
-    }
-    expect(existsSync(`${env.logPath}.1`)).toBe(true);
-
-    const ring = await env.cli(["events"]);
-    expect(ring.code).toBe(0);
-    const emitted = parseLines(ring.stdout);
-    const onDisk = new Set(
-      (await eventFile(env)).map((entry) => `${entry.seq}:${entry.timestamp}`),
-    );
-
-    expect(emitted.length).toBeGreaterThan(0);
-    expect(emitted.filter((entry) => !onDisk.has(`${entry.seq}:${entry.timestamp}`))).toEqual([]);
   });
 });

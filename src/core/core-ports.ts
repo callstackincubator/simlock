@@ -1,12 +1,13 @@
 import type { CapacityPlatform, RamBudget, RunningCapacity } from "./capacity/index.js";
 import type { LearnedKindMatch, WarmPoolFigures } from "./warm-pool/index.js";
-import type { Platform, VirtualSpec } from "./domain.js";
 import type {
+  Platform,
+  VirtualSpec,
   PassthroughCommand,
   PassthroughContext,
   PhysicalDriverDevice,
   VirtualDriverDevice,
-} from "./driver.js";
+} from "../driver-api/index.js";
 import type { PlatformCatalog } from "./driver-catalog.js";
 
 export interface CapacityReader {
@@ -50,7 +51,15 @@ export interface LeaseExpirer {
 }
 
 export interface CatalogReader {
-  listCatalog(platform?: Platform): Promise<readonly PlatformCatalog[]>;
+  /** why: the running backends of a platform's driver in the operator's order; each one's id is a device tag (ADR 0102). */
+  backends(platform: Platform): readonly string[];
+  /** why: whether the platform's driver chooses among backends at all; one that does and runs none makes no virtual device. */
+  hasBackends(platform: Platform): boolean;
+  backendTakesImageTags(platform: Platform, backend: string): boolean;
+  listCatalog(
+    platform?: Platform,
+    options?: { readonly fresh?: boolean; readonly backend?: string },
+  ): Promise<readonly PlatformCatalog[]>;
 }
 
 /**
@@ -74,5 +83,6 @@ export interface NukeExecutor {
   ): Promise<{
     readonly releasedLeaseIds: readonly string[];
     readonly removedBaselines: readonly string[];
+    readonly deletedSeeds: readonly string[];
   }>;
 }

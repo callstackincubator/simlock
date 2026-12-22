@@ -1,9 +1,5 @@
-import {
-  isMissingPathError,
-  type Clock,
-  type Filesystem,
-  type TimerHandle,
-} from "../ports/index.js";
+import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { escapeControlLines } from "./escape.js";
 import type { Signals } from "./types.js";
 

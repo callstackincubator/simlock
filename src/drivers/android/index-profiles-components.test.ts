@@ -230,6 +230,7 @@ describe("AndroidDriver", () => {
 
       const spec = await harness.resolve("Custom A");
       expect(spec).toEqual({
+        backend: "avd",
         physical: false,
         model: "Custom A",
         osVersion: "35",
@@ -270,6 +271,7 @@ describe("AndroidDriver", () => {
         await harness.driver.provision(spec);
 
         expect(spec).toEqual({
+          backend: "avd",
           model: "Pixel 9",
           osVersion: "35",
           physical: false,
@@ -306,7 +308,7 @@ describe("AndroidDriver", () => {
     });
 
     it("writes android.emulator.cores into a new seed's config.ini over the profile's own count, from any profile source, and leaves the profile's count when unset", async () => {
-      const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: false };
+      const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: true };
       const cases = [
         { source: "built-in profile", model: "Pixel 9", cores: 2, expected: "2" },
         { source: "SDK profile", model: "Pixel 5", cores: 2, expected: "2" },
@@ -457,7 +459,7 @@ describe("AndroidDriver", () => {
       const filesystem = await androidFilesystem();
       const driver = await createDriver(filesystem, new EmulatorExitingRunner([]));
 
-      expect(driver.componentFootprint).toEqual({ bytes: 2 * 1024 ** 3, path: sdk });
+      expect(driver.componentFootprint()).toEqual({ bytes: 2 * 1024 ** 3, path: sdk });
     });
   });
 });
@@ -506,5 +508,47 @@ describe("AndroidDriver custom profile fit from devices.xml", () => {
       }),
     ).rejects.toMatchObject({ name: "RuntimeMissingError" });
     expect(createdPackage()).toBeUndefined();
+  });
+});
+
+describe("AndroidDriver installed API levels", () => {
+  it.each([
+    { installedTag: "aosp_atd", requestedTag: "aosp_atd" },
+    { installedTag: "google_apis", requestedTag: undefined },
+  ])(
+    "resolves API 37 to the installed 37.0 $installedTag image",
+    async ({ installedTag, requestedTag }) => {
+      const { resolve } = await fitHarness([
+        ["37.0", installedTag, "arm64-v8a"],
+        ["37.1", installedTag, "arm64-v8a"],
+      ]);
+
+      await expect(resolve("Pixel 5", "37.0", requestedTag)).resolves.toMatchObject({
+        osVersion: "37.0",
+      });
+      await expect(resolve("Pixel 5", "37", requestedTag)).resolves.toMatchObject({
+        osVersion: "37.0",
+      });
+    },
+  );
+
+  it("resolves a bare level to its literal image before the zero-minor one, and never to a distinct minor", async () => {
+    const both = await fitHarness([
+      ["37", "google_apis", "arm64-v8a"],
+      ["37.0", "google_apis", "arm64-v8a"],
+    ]);
+    await expect(both.resolve("Pixel 5", "37", undefined)).resolves.toMatchObject({
+      osVersion: "37",
+    });
+
+    const minorOnly = await fitHarness([["37.1", "google_apis", "arm64-v8a"]]);
+    await expect(minorOnly.resolve("Pixel 5", "37", undefined)).rejects.toMatchObject({
+      name: "RuntimeMissingError",
+    });
+
+    const patchOnly = await fitHarness([["37.1.0", "google_apis", "arm64-v8a"]]);
+    await expect(patchOnly.resolve("Pixel 5", "37.1", undefined)).rejects.toMatchObject({
+      name: "RuntimeMissingError",
+    });
   });
 });

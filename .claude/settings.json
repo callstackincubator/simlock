@@ -1,4 +1,6 @@
 {
+  "autoMemoryEnabled": false,
+  "skillListingBudgetFraction": 0.03,
   "permissions": {
     "allow": [
       "Bash(pnpm *)",
@@ -34,6 +36,7 @@
       "Bash(gh pr ready *)",
       "Bash(gh run list *)",
       "Bash(gh run view *)",
+      "Bash(gh run rerun *)",
       "Bash(gh label list *)",
       "Bash(gh stack *)",
       "Bash(.agents/scripts/worktree.sh *)",
@@ -53,6 +56,15 @@
       "Bash(git push * -f*)",
       "Bash(git push +*)",
       "Bash(git push * +*)",
+      "Bash(git push origin main *)",
+      "Bash(git push * origin main)",
+      "Bash(git push * origin main *)",
+      "Bash(git push origin *:main)",
+      "Bash(git push origin *:main *)",
+      "Bash(git push * origin *:main)",
+      "Bash(git push * origin *:main *)",
+      "Bash(git push origin *:refs/heads/main*)",
+      "Bash(git push * origin *:refs/heads/main*)",
       "Bash(git reset --hard*)",
       "Bash(git branch -D *)",
       "Bash(gh pr merge*)",
@@ -86,9 +98,27 @@
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/tool-guard.mjs"
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/edit-hook.mjs"
+          }
+        ]
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": "mcp__t3-code__orchestrator_capabilities|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_send|mcp__t3-code__task_status|mcp__t3_code__orchestrator_capabilities|mcp__t3_code__delegate_task|mcp__t3_code__t3_thread_send|mcp__t3_code_direct__delegate_task|mcp__t3_code__task_status",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/t3-capture.mjs"
+          }
+        ]
+      },
       {
         "matcher": "Bash|Agent",
         "hooks": [
@@ -106,15 +136,38 @@
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/manual-hook.mjs"
           }
         ]
+      },
+      {
+        "matcher": "Read|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/reread-note.mjs"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/meter-stop.mjs"
+          }
+        ]
       }
     ],
     "SubagentStop": [
       {
-        "matcher": "implementer|reviewer|hardware-verifier",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/report-guard.mjs"
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/meter-stop.mjs"
           }
         ]
       }
@@ -133,6 +186,10 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/checkout-age.mjs"
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/notes.mjs"
           }
         ]
       }
@@ -148,6 +205,7 @@
       }
     ]
   },
+  "disableClaudeAiConnectors": true,
   "enabledPlugins": {
     "ast-grep@simlock-pinned": true
   },

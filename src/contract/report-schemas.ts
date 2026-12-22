@@ -19,7 +19,7 @@ export const proposalSchema = z.object({
 
 export const cleanupRuleSummarySchema = z.object({ name: z.string() });
 
-/** why: Mirrors `DriverDevice` (src/core/driver.ts) -- `driverData` stays opaque `unknown` on
+/** why: Mirrors `DriverDevice` (src/driver-api/driver.ts) -- `driverData` stays opaque `unknown` on
  * purpose, exactly as the core treats it. */
 const driverDeviceSchema = z.object({
   deviceId: z.string(),
@@ -103,6 +103,13 @@ const doctorFindingSchema = z.discriminatedUnion("kind", [
     remedy: z.string(),
   }),
   z.object({
+    kind: z.literal("tag-names-absent-backend"),
+    key: z.string().max(64),
+    tag: capabilityNameSchema,
+    message: z.string().max(DRIVER_DETAIL_MAX),
+    remedy: z.string().max(DRIVER_DETAIL_MAX),
+  }),
+  z.object({
     kind: z.literal("module-unavailable"),
     module: capabilityNameSchema,
     message: z.string(),
@@ -140,6 +147,7 @@ export const nukeReportSchema = z.object({
   deletedDevices: z.array(z.string()),
   releasedLeaseIds: z.array(z.string()),
   removedBaselines: z.array(baselineNameSchema).max(1000),
+  deletedSeeds: z.array(z.string().max(256)).max(1000),
 });
 
 const MAX_DATE_MS = 8.64e15;

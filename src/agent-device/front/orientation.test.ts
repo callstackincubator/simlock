@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import { tokenIdentity } from "../../auth/testing.js";
-import { DispatchError } from "../../daemon/dispatch.js";
+import { DispatchError } from "../../dispatch/index.js";
 import { rotationRefusal } from "../../daemon/rotation-refusal.js";
 import type { HttpDispatch } from "../../http/dispatcher-session.js";
-import { FakeClock, NoopLogger } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { NoopLogger } from "../../ports/logging/index.js";
 import { FRONT_PREFIX } from "../shared/paths.js";
 import type { FrontContext } from "./context.js";
+import { AttachedMap } from "./attached-map.js";
 import { FrontMap } from "./front-map.js";
 import { createFront } from "./front.js";
 import type { HostLink } from "./host-link.js";
 import { Renewals } from "./renewals.js";
+import { classifyError } from "../../daemon/error-code.js";
+import { moduleMountDeps } from "../../http/module-mount.js";
 
 const agent = tokenIdentity("tok_a");
 const leaseId = "a".repeat(32);
@@ -72,8 +76,9 @@ function rig(options: RigOptions): Rig {
     return Promise.resolve({});
   }) as unknown as HttpDispatch;
   const context: FrontContext = {
+    attached: new AttachedMap(),
     clock,
-    dispatch,
+    ...moduleMountDeps(dispatch, classifyError),
     link,
     logger: new NoopLogger(),
     map,

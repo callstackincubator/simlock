@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { TUNNEL_TAG, decodeTunnelFrame } from "../contract/index.js";
+import { TUNNEL_TAG, decodeTunnelFrame } from "../contract/tunnel-frames/index.js";
 import { ENV, READY, command } from "./test-tunnel.js";
 
 describe("simlock tunnel that cannot run", () => {
@@ -169,11 +169,7 @@ describe("simlock tunnel that cannot run", () => {
     ];
     for (const { argv, env, lease, message } of cases) {
       const cli = command(env ?? ENV);
-      const exit = cli.run(["tunnel", ...argv, "--lease", lease ?? "L1"]);
-      await vi.waitFor(() =>
-        expect({ argv, err: cli.err.join("") }).not.toEqual({ argv, err: "" }),
-      );
-      expect(await exit).toBe(2);
+      expect(await cli.run(["tunnel", ...argv, "--lease", lease ?? "L1"])).toBe(2);
       expect({ argv, error: JSON.parse(cli.err.join("")) }).toEqual({
         argv,
         error: { error: { code: "USAGE", message } },

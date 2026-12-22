@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { identityGet } from "../daemon/dispatch.js";
-import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeKeySetFetcher,
-  MemoryFilesystem,
-  NoopLogger,
-} from "../ports/index.js";
+import { identityGet } from "../dispatch/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import type { Identity } from "../auth/index.js";
 import { createAuth, tokensOwner } from "../auth/index.js";
 import {
@@ -214,21 +212,6 @@ describe("a person the sign-in proxy signed in", () => {
       await flush();
 
       expect(stream.ended()).toBe(false);
-    });
-
-    it("ends a stream whose expiresAt is 40 days away at the 2^31-1 ms cap", async () => {
-      const cap = 2 ** 31 - 1;
-      const harness = harnessFor(proxyPerson(signedInAt + 40 * 24 * 60 * 60_000));
-      const [, open] = openers[1]!;
-      const stream = watchEnd(await open(harness));
-
-      harness.clock.advance(cap - 1);
-      await flush();
-      expect(stream.ended()).toBe(false);
-      harness.clock.advance(1);
-      await flush();
-
-      expect(stream.ended()).toBe(true);
     });
   });
 

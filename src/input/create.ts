@@ -6,7 +6,8 @@ import {
   upgradeRequired,
   type WorkerContext,
 } from "../modules/index.js";
-import type { Clock, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { createGatewayInputLink, type GatewayInputLinkOptions } from "./gateway-link.js";
 import { createWorkerInputLink, type InputRegistry } from "./worker-link.js";
 
@@ -15,6 +16,7 @@ export interface WorkerInputOptions {
   readonly name: string;
   readonly logger: Logger;
   readonly inputs: WorkerContext<unknown>["inputs"];
+  readonly leaseUse: WorkerContext<unknown>["leaseUse"];
   readonly registry: InputRegistry;
 }
 
@@ -36,6 +38,7 @@ export function createWorkerInput(options: WorkerInputOptions): WorkerInput {
   const link = createWorkerInputLink({
     clock: options.clock,
     inputs: options.inputs,
+    leaseUse: options.leaseUse,
     registry: options.registry,
   });
   return {

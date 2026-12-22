@@ -1,0 +1,11 @@
+{
+  "calls": [
+    {
+      "argv": ["version"],
+      "code": 0,
+      "stdout": "Android Debug Bridge version 1.0.41\nVersion 37.0.0-14910828\nInstalled as <sdk>/platform-tools/adb\nRunning on Darwin 25.6.0 (arm64)\n"
+    }
+  ],
+  "tool": "adb",
+  "version": "37.0.0-14910828"
+}

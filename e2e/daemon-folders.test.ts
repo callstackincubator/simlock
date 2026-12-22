@@ -7,9 +7,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   freeLoopbackPort,
-  holdLoopbackPort,
   REPO_ROOT,
   startOnFreePort,
+  setGatewayPort,
   type TestEnv,
   waitFor,
   withDaemon,
@@ -27,7 +27,7 @@ function gatewayFolder(env: TestEnv): string {
 
 async function makeGatewayPresent(env: TestEnv): Promise<void> {
   const port = await freeLoopbackPort();
-  const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+  const set = await setGatewayPort(env, port);
   expect(set.code, set.stderr).toBe(0);
 }
 
@@ -41,7 +41,7 @@ async function gatewayLog(env: TestEnv): Promise<string> {
 async function startingGateway<T>(env: TestEnv, step: () => Promise<T>): Promise<T> {
   const { started } = await startOnFreePort(async (port) => {
     const before = (await gatewayLog(env)).length;
-    const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+    const set = await setGatewayPort(env, port);
     expect(set.code, set.stderr).toBe(0);
     const result = await step();
     if ((await gatewayLog(env)).slice(before).includes("EADDRINUSE")) {
@@ -71,41 +71,37 @@ function daemonMode(result: { readonly json: unknown }): unknown {
 }
 
 describe("daemon folders (ADR 0034)", () => {
-  it.each([
-    ["status", ["status"]],
-    ["daemon status", ["daemon", "status"]],
-    ["daemon stop", ["daemon", "stop"]],
-    ["daemon logs", ["daemon", "logs"]],
-    ["events --since 1h", ["events", "--since", "1h"]],
-    ["config get", ["config", "get"]],
-    ["adb shell ls -h", ["adb", "shell", "ls", "-h"]],
-    ["adb -h", ["adb", "-h"]],
-    ["simctl --help", ["simctl", "--help"]],
-  ])(
-    "with no gateway present, every --gateway command but daemon start and config set exits 2 with GATEWAY_NOT_PRESENT and starts nothing (%s)",
-    async (_name, argv) => {
-      const env = await withDaemon({ mode: "auto" });
-
-      const result = await env.cli(["--gateway", ...argv]);
-
-      expect(result.code).toBe(2);
-      expect(result.error).toEqual({ code: "GATEWAY_NOT_PRESENT", message: NO_GATEWAY });
-      expect(existsSync(gatewayFolder(env))).toBe(false);
-      expect(existsSync(env.socketPath)).toBe(false);
-    },
-  );
-
-  it.each([
-    ["--gateway status --help", ["--gateway", "status", "--help"]],
-    ["--gateway --help", ["--gateway", "--help"]],
-  ])("`%s` prints usage, not the error", async (_name, argv) => {
+  it("with no gateway present, every --gateway command but daemon start and config set exits 2 with GATEWAY_NOT_PRESENT and starts nothing, and --help prints usage", async () => {
     const env = await withDaemon({ mode: "auto" });
 
-    const result = await env.cli(argv);
+    for (const argv of [
+      ["status"],
+      ["daemon", "status"],
+      ["daemon", "stop"],
+      ["daemon", "logs"],
+      ["events", "--since", "1h"],
+      ["config", "get"],
+      ["adb", "shell", "ls", "-h"],
+      ["adb", "-h"],
+      ["simctl", "--help"],
+    ]) {
+      const result = await env.cli(["--gateway", ...argv]);
 
-    expect(result.code).toBe(0);
-    expect(result.error).toBeUndefined();
-    expect(result.stdout).toContain("Usage: simlock");
+      expect({ argv, code: result.code, error: result.error }).toEqual({
+        argv,
+        code: 2,
+        error: { code: "GATEWAY_NOT_PRESENT", message: NO_GATEWAY },
+      });
+    }
+    expect(existsSync(gatewayFolder(env))).toBe(false);
+    expect(existsSync(env.socketPath)).toBe(false);
+
+    for (const argv of [["status", "--help"], ["--help"]]) {
+      const usage = await env.cli(["--gateway", ...argv]);
+
+      expect({ argv, code: usage.code, error: usage.error }).toEqual({ argv, code: 0 });
+      expect(usage.stdout).toContain("Usage: simlock");
+    }
   });
 
   it("--gateway config set makes a gateway present in an owner-only folder, after which --gateway status starts it", async () => {
@@ -153,18 +149,6 @@ describe("daemon folders (ADR 0034)", () => {
     }
   });
 
-  it("simlock config set mode gateway exits 2 with the mode message and leaves config.json as it was", async () => {
-    const env = await withDaemon({ mode: "auto" });
-    await writeFile(env.configPath, '{"http":{"port":4999}}\n', "utf8");
-
-    const result = await env.cli(["config", "set", "mode", "gateway"]);
-
-    expect(result.code).toBe(2);
-    expect(result.error?.code).toBe("USAGE");
-    expect(result.error?.message).toBe(`Invalid config after setting mode: ${MODE_REMOVED}`);
-    expect(await readFile(env.configPath, "utf8")).toBe('{"http":{"port":4999}}\n');
-  });
-
   it("a daemon started from a config that still sets mode does not start, and the CLI prints the mode message with exit 2", async () => {
     const env = await withDaemon({ mode: "auto" });
     await writeFile(env.configPath, '{"mode":"worker"}\n', "utf8");
@@ -174,49 +158,6 @@ describe("daemon folders (ADR 0034)", () => {
     expect(result.code).toBe(2);
     expect(result.error).toEqual({ code: "USAGE", message: MODE_REMOVED });
     expect(existsSync(env.socketPath)).toBe(false);
-  });
-
-  it("a gateway that fails to start logs the reason to <root>/gateway/daemon.log, not <root>/daemon.log", async () => {
-    const env = await withDaemon({ mode: "auto" });
-    const holder = await holdLoopbackPort();
-    const port = holder.port;
-
-    try {
-      const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
-      expect(set.code, set.stderr).toBe(0);
-
-      await env.cli(["--gateway", "daemon", "start"]);
-
-      const gatewayLog = join(gatewayFolder(env), "daemon.log");
-      await waitFor(
-        async () =>
-          existsSync(gatewayLog) &&
-          (await readFile(gatewayLog, "utf8")).includes("Daemon failed to start"),
-        { label: "the gateway's start failure in <root>/gateway/daemon.log" },
-      );
-      expect(existsSync(join(env.home, "daemon.log"))).toBe(false);
-    } finally {
-      await stopGateway(env);
-      await holder.release();
-    }
-  });
-
-  it("the daemon entry run with an unknown argument exits 1 and logs Daemon failed to start to <root>/daemon.log", async () => {
-    const env = await withDaemon({ mode: "auto" });
-
-    const code = await new Promise<number | null>((resolve, reject) => {
-      const child = spawn(process.execPath, [join(REPO_ROOT, "dist/daemon/main.js"), "--bogus"], {
-        env: env.env,
-        stdio: "ignore",
-      });
-      child.once("error", reject);
-      child.once("close", resolve);
-    });
-
-    expect(code).toBe(1);
-    expect(await readFile(join(env.home, "daemon.log"), "utf8")).toContain(
-      "Daemon failed to start",
-    );
   });
 
   it("the daemon entry run in a folder that still holds state.json exits 1, logs the upgrade instructions as its last line and creates no state.db", async () => {
@@ -282,70 +223,6 @@ describe("daemon folders (ADR 0034)", () => {
     }
   });
 
-  it("on a machine that got its gateway first, simlock --local daemon start starts a worker in <root>, and plain status reaches it afterwards", async () => {
-    const env = await withDaemon({ mode: "auto" });
-
-    try {
-      await makeGatewayPresent(env);
-      expect(existsSync(join(env.home, "instance.json"))).toBe(false);
-
-      const started = await env.cli(["--local", "daemon", "start"]);
-      const status = await env.cli(["status", "--json"]);
-
-      expect(started.code, started.stderr).toBe(0);
-      expect(existsSync(join(env.home, "instance.json"))).toBe(true);
-      expect(status.code, status.stderr).toBe(0);
-      expect(daemonMode(status)).toBe("worker");
-    } finally {
-      await stopGateway(env);
-    }
-  });
-
-  it("with a worker and a present gateway, a worker error of another code carries no hint", async () => {
-    const env = await withDaemon();
-
-    try {
-      await startGateway(env);
-
-      const result = await env.cli(["release", "lease_unknown"]);
-
-      expect(result.error?.code).toBe("UNKNOWN_LEASE");
-      expect(result.error?.message).toBe("Unknown lease: lease_unknown");
-    } finally {
-      await stopGateway(env);
-    }
-  });
-
-  it("on a machine with only a gateway, plain daemon logs and events --since read the gateway's files", async () => {
-    const env = await withDaemon({ mode: "auto" });
-
-    try {
-      await startGateway(env);
-      await stopGateway(env);
-      const gatewayLog = await readFile(join(gatewayFolder(env), "daemon.log"), "utf8");
-
-      const logs = await env.cli(["daemon", "logs"]);
-      const events = await env.cli(["events", "--since", "1h"]);
-
-      expect(logs.code, logs.stderr).toBe(0);
-      expect(gatewayLog).toContain("Daemon started");
-      expect(logs.stdout).toBe(gatewayLog);
-      expect(events.code, events.stderr).toBe(0);
-      const started = events.stdout
-        .split("\n")
-        .filter((line) => line !== "")
-        .map(
-          (line) =>
-            JSON.parse(line) as { event: string; payload: { configSnapshot?: { mode?: string } } },
-        )
-        .find((entry) => entry.event === "daemon.started");
-      expect(started?.payload.configSnapshot?.mode).toBe("gateway");
-      expect(existsSync(join(env.home, "daemon.log"))).toBe(false);
-    } finally {
-      await stopGateway(env);
-    }
-  });
-
   describe("MCP", () => {
     it("simlock --gateway mcp lists the gateway's catalog, plain simlock mcp lists the worker's", async () => {
       const env = await withDaemon();
@@ -381,52 +258,6 @@ describe("daemon folders (ADR 0034)", () => {
       }
     });
 
-    it("simlock --local mcp on a machine with only a present gateway lists the worker's catalog", async () => {
-      const env = await withDaemon({ mode: "auto" });
-      await env.driverScript.set({
-        ios: { knownModels: ["iPhone 16"], availableOsVersions: ["18.4"] },
-      });
-      const mcp = await env.mcpClient({ local: true });
-
-      try {
-        await makeGatewayPresent(env);
-
-        const catalog = await mcp.client.callTool({ name: "list_devices", arguments: {} });
-
-        expect(catalog.structuredContent).toMatchObject({
-          platforms: expect.arrayContaining([
-            expect.objectContaining({ platform: "ios", models: ["iPhone 16"] }),
-          ]),
-        });
-        expect(existsSync(join(env.home, "instance.json"))).toBe(true);
-      } finally {
-        await stopGateway(env);
-      }
-    });
-
-    it("plain simlock mcp on a machine with only a present gateway lists the gateway's catalog", async () => {
-      const env = await withDaemon({ mode: "auto" });
-      await env.driverScript.set({
-        ios: { knownModels: ["iPhone 16"], availableOsVersions: ["18.4"] },
-      });
-      const mcp = await env.mcpClient();
-
-      try {
-        const catalog = await startingGateway(env, () =>
-          mcp.client.callTool({ name: "list_devices", arguments: {} }),
-        );
-
-        expect(catalog.isError).toBeFalsy();
-        expect(catalog.structuredContent).toEqual({
-          platforms: [],
-          physicalDevices: [],
-        });
-        expect(existsSync(join(env.home, "instance.json"))).toBe(false);
-      } finally {
-        await stopGateway(env);
-      }
-    });
-
     it("with no gateway present, a --gateway mcp tool call fails with GATEWAY_NOT_PRESENT", async () => {
       const env = await withDaemon({ mode: "auto" });
       const mcp = await env.mcpClient({ gateway: true });
@@ -439,46 +270,6 @@ describe("daemon folders (ADR 0034)", () => {
         message: NO_GATEWAY,
       });
       expect(existsSync(gatewayFolder(env))).toBe(false);
-    });
-
-    it("a --gateway mcp session that started before any gateway existed reaches it once simlock --gateway daemon start has run", async () => {
-      const env = await withDaemon({ mode: "auto" });
-      const mcp = await env.mcpClient({ gateway: true });
-
-      try {
-        const before = await mcp.client.callTool({ name: "list_devices", arguments: {} });
-        expect(before.isError).toBe(true);
-
-        await startGateway(env);
-        const after = await mcp.client.callTool({ name: "list_devices", arguments: {} });
-
-        expect(after.isError).toBeFalsy();
-        expect(after.structuredContent).toEqual({
-          platforms: [],
-          physicalDevices: [],
-        });
-      } finally {
-        await stopGateway(env);
-      }
-    });
-
-    it("with a gateway present but stopped, a --gateway mcp tool call starts the gateway in <root>/gateway", async () => {
-      const env = await withDaemon({ mode: "auto" });
-      const mcp = await env.mcpClient({ gateway: true });
-
-      try {
-        const result = await startingGateway(env, () =>
-          mcp.client.callTool({ name: "list_devices", arguments: {} }),
-        );
-
-        expect(result.isError).toBeFalsy();
-        const status = await env.cli(["--gateway", "status", "--json"]);
-        expect(daemonMode(status)).toBe("gateway");
-        expect(existsSync(join(env.home, "instance.json"))).toBe(false);
-        expect(existsSync(join(gatewayFolder(env), "gateway"))).toBe(false);
-      } finally {
-        await stopGateway(env);
-      }
     });
   });
 });

@@ -1,24 +1,26 @@
+import type { DeviceDeletedInitiator } from "../bus/index.js";
 import type { EventBus } from "../bus/index.js";
-import type { Clock, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
 import {
   type AbsentReason,
-  assertVirtual,
+  BackendNotRunningError,
   type DeviceRecord,
   type DeviceTransitionUpdate,
-  type LeaseRecord,
-  mayBeGranted,
   type PhysicalDevice,
   type Platform,
   type VirtualDevice,
-} from "./domain.js";
-import { type Driver, toDriverDevice } from "./driver.js";
-import { readPhysicalPresenceDetail } from "./physical-presence.js";
+  type Driver,
+  toDriverDevice,
+} from "../driver-api/index.js";
+import { assertVirtual, type LeaseRecord, mayBeGranted } from "./domain/index.js";
+import { readPhysicalPresenceDetail } from "./presence/index.js";
 import type { QuarantinePurgeFailure } from "./quarantine-coordinator.js";
 import type { ReleasedLease } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
-import { stableError } from "./stable-error.js";
-import { errorMessage } from "../shared/index.js";
+import type { SerializedDecision } from "./domain/index.js";
+import { stableError } from "../shared/stable-error/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface SavedSource {
   readonly sourceId: string;
@@ -64,7 +66,10 @@ export interface ReclaimRegistry {
         }
       | {
           readonly event: "device.deleted";
-          readonly payload: { readonly deviceId: string; readonly initiator: string };
+          readonly payload: {
+            readonly deviceId: string;
+            readonly initiator: DeviceDeletedInitiator;
+          };
         },
     update?: DeviceTransitionUpdate,
   ): Promise<DeviceRecord>;
@@ -162,7 +167,14 @@ export class ReclaimCoordinator {
       return true;
     }
 
-    await this.options.drivers.get(device.spec.platform).shutdown(toDriverDevice(device));
+    try {
+      await this.options.drivers.get(device.spec.platform).shutdown(toDriverDevice(device));
+    } catch (error: unknown) {
+      // why: a backend that stopped answering after the startup listing is a wait, not a failure of startup: the device stays `reclaiming` and `resumeBackend` finishes it.
+      if (!(error instanceof BackendNotRunningError)) throw error;
+      this.#logWaiting(device.id, error);
+      return false;
+    }
     const recovered = await this.options.decisions.run(async () => {
       const current = this.options.registry.snapshot.virtualDevices.find(
         (candidate) => candidate.id === deviceId,
@@ -234,6 +246,13 @@ export class ReclaimCoordinator {
     return returned as PhysicalDevice;
   }
 
+  #logWaiting(deviceId: string, error: BackendNotRunningError): void {
+    this.options.logger?.warn("reclaim waits: the device's backend is not running", {
+      backend: error.backend,
+      deviceId,
+    });
+  }
+
   #wipeInBackground(
     device: DeviceRecord,
     claim: DeviceOperationClaim,
@@ -261,7 +280,6 @@ export class ReclaimCoordinator {
    * device and shuts it down itself. `afterSave` commits the baseline before the device is
    * destroyed, so a destroy that fails leaves a saved baseline and a quarantined device, never the reverse.
    */
-  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the dispatcher, doctor and core wiring hold.
   async retireSaved(
     released: { readonly device: VirtualDevice; readonly lease: LeaseRecord },
     afterSave: (saved: SavedSource) => Promise<void>,
@@ -352,7 +370,10 @@ export class ReclaimCoordinator {
   }
 
   /** Destroys a spent device and commits `shutdown -> deleted`, if it is still that device. */
-  async #deleteSpent(device: VirtualDevice, initiator = "lease-end"): Promise<boolean> {
+  async #deleteSpent(
+    device: VirtualDevice,
+    initiator: DeviceDeletedInitiator = "lease-end",
+  ): Promise<boolean> {
     await this.options.drivers.get(device.spec.platform).destroy(toDriverDevice(device));
     const deleted = await this.options.decisions.run(async () => {
       if (this.#unleasedDevice(device.id, "shutdown") === undefined) return false;
@@ -387,6 +408,12 @@ export class ReclaimCoordinator {
     kind: QuarantinePurgeFailure["kind"],
     error: unknown,
   ): Promise<void> {
+    // why: a device of a backend that is not running is not dirty or broken: it waits for the
+    // backend, in the state it is in, and the startup converger or `resumeBackend` finishes it.
+    if (error instanceof BackendNotRunningError) {
+      this.#logWaiting(deviceId, error);
+      return;
+    }
     await this.options.quarantine.enter({
       attemptedStrategy,
       deviceId,

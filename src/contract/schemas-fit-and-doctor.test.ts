@@ -8,6 +8,7 @@ import {
   leaseRequestRecordSchema,
   platformCatalogSchema,
 } from "./index.js";
+import { SLIM_FEATURE_NAMES } from "./slim-features/index.js";
 
 describe("fitHostFacts", () => {
   it("cuts over-long host strings, leaves out tools that do not fit, and stops at the list's maximum", () => {
@@ -95,6 +96,62 @@ describe("fitPlatformCatalog", () => {
     expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
   });
 
+  it("drops a modelDetails entry the schema refuses (an empty name, a name or id too long, an empty id) and keeps the rest", () => {
+    const fitted = fitPlatformCatalog({
+      ...entry([]),
+      modelDetails: {
+        "": { id: "empty_name" },
+        ["x".repeat(257)]: { id: "too_long_name" },
+        "Long Id": { id: "x".repeat(257) },
+        "No Id": { id: "" },
+        "Pixel 8": { id: "pixel_8", legacy: false },
+      },
+    });
+
+    expect(fitted.modelDetails).toEqual({ "Pixel 8": { id: "pixel_8", legacy: false } });
+    expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
+  });
+
+  it("carries tagOnlyRuntimes through the schema, and cuts models, names and levels to the bounds the schema holds", () => {
+    const carried = { ...entry(["Pixel 9"]), tagOnlyRuntimes: { "Pixel 9": ["36"] } };
+    expect(platformCatalogSchema.parse(carried).tagOnlyRuntimes).toEqual({ "Pixel 9": ["36"] });
+    const accepts = (tagOnlyRuntimes: Record<string, string[]>) =>
+      platformCatalogSchema.safeParse({ ...entry([]), tagOnlyRuntimes }).success;
+    const modelsOf = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, index) => [`m${index}`, ["36"]]));
+    expect(accepts(modelsOf(4096))).toBe(true);
+    expect(accepts({ ["x".repeat(256)]: ["36"] })).toBe(true);
+    expect(accepts({ "Pixel 9": Array.from({ length: 1024 }, (_, index) => `${index}`) })).toBe(
+      true,
+    );
+    expect(accepts({ "Pixel 9": ["x".repeat(256)] })).toBe(true);
+    expect(accepts(modelsOf(4097))).toBe(false);
+    expect(accepts({ ["x".repeat(257)]: ["36"] })).toBe(false);
+    expect(accepts({ "Pixel 9": Array.from({ length: 1025 }, (_, index) => `${index}`) })).toBe(
+      false,
+    );
+    expect(accepts({ "Pixel 9": ["x".repeat(257)] })).toBe(false);
+
+    const manyModels = Object.fromEntries(
+      Array.from({ length: 4097 }, (_, index) => [`m${index}`, ["36"]]),
+    );
+    const fitted = fitPlatformCatalog({
+      ...entry([]),
+      tagOnlyRuntimes: {
+        ["x".repeat(257)]: ["36"],
+        "Long Level": ["x".repeat(257), "36"],
+        "Many Levels": Array.from({ length: 1025 }, (_, index) => `${index}`),
+        ...manyModels,
+      },
+    });
+
+    expect(Object.keys(fitted.tagOnlyRuntimes ?? {})).toHaveLength(4096);
+    expect(fitted.tagOnlyRuntimes).not.toHaveProperty(["x".repeat(257)]);
+    expect(fitted.tagOnlyRuntimes?.["Long Level"]).toEqual(["36"]);
+    expect(fitted.tagOnlyRuntimes?.["Many Levels"]).toHaveLength(1024);
+    expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
+  });
+
   it("leaves an entry that already fits as it is", () => {
     const fits = entry(["My Tablet"]);
 
@@ -144,6 +201,27 @@ describe("leaseRequestRecordSchema", () => {
 
     expect(leaseRequestRecordSchema.safeParse(record).success).toBe(false);
     expect(grantedDeviceSchema.safeParse(device).success).toBe(false);
+  });
+});
+
+describe("grantedDeviceSchema's needs", () => {
+  it("accepts 1 to 32 slim feature names and refuses an empty list, a name that is no slim feature and a 33rd name", () => {
+    const device = {
+      physical: false,
+      driverDeviceId: "sim-1",
+      id: "dev_1",
+      mode: "slim",
+      spec: { physical: false, model: "iPhone 17", osVersion: "26.5", platform: "ios" },
+    };
+    const parsed = (needs: unknown) => grantedDeviceSchema.safeParse({ ...device, needs }).success;
+
+    expect(grantedDeviceSchema.parse({ ...device, needs: ["push"] }).needs).toEqual(["push"]);
+    expect(parsed([...SLIM_FEATURE_NAMES])).toBe(true);
+    expect(parsed(Array.from({ length: 32 }, () => "push"))).toBe(true);
+    expect(parsed(Array.from({ length: 33 }, () => "push"))).toBe(false);
+    expect(parsed([])).toBe(false);
+    expect(parsed(["location"])).toBe(false);
+    expect(parsed(["Push"])).toBe(false);
   });
 });
 

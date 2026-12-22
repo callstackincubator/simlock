@@ -1,14 +1,17 @@
 import { EventBus, type EventEnvelope } from "../bus/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   MemoryUplinkTransport,
-  type Logger,
   type UplinkAuthOutcome,
   type UplinkAuthResult,
-} from "../ports/index.js";
+} from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { MemoryDrainStore } from "./drain-store.js";
+import type { RelayCursors } from "./relay-cursors.js";
 import { GatewayService } from "./service.js";
+import { gatewayUplinkSession } from "../daemon/gateway-uplink-session.js";
 import { ScriptedWorkerClient } from "./test-support.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
 
 export const RETENTION_MS = 24 * 60 * 60_000;
 
@@ -20,7 +23,10 @@ export class RecordingLogger implements Logger {
   readonly warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
 
   debug(): void {}
-  info(): void {}
+  readonly infos: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+  info(message: string, fields?: Record<string, unknown>): void {
+    this.infos.push(fields === undefined ? { message } : { fields, message });
+  }
   warn(message: string, fields?: Record<string, unknown>): void {
     this.warnings.push(fields === undefined ? { message } : { fields, message });
   }
@@ -42,8 +48,11 @@ export function fleet(
     readonly leaseMaxTtlMs?: number;
     readonly logger?: Logger;
     readonly refreshIntervalMs?: number;
+    readonly relayCursors?: RelayCursors;
     /** why: leaves `connect` unset so the gateway builds its real client over the uplink. */
     readonly realConnect?: boolean;
+    /** why: a test that watches how the gateway builds its uplink hands in its own session; no `connect` is scripted then. */
+    readonly uplinkSession?: Pick<GatewayUplinkSession, "link" | "client">;
   } = {},
 ) {
   const clock = new FakeClock(1_000);
@@ -57,7 +66,8 @@ export function fleet(
     authenticate: async (credential, workerId) =>
       options.authenticate?.(credential, workerId) ?? "accept",
     clock,
-    ...(options.realConnect === true
+    uplinkSession: options.uplinkSession ?? gatewayUplinkSession,
+    ...(options.realConnect === true || options.uplinkSession !== undefined
       ? {}
       : {
           connect: async () => {
@@ -77,6 +87,7 @@ export function fleet(
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     principal: "gw:instance-1",
     refreshIntervalMs: options.refreshIntervalMs ?? REFRESH_MS,
+    ...(options.relayCursors === undefined ? {} : { relayCursors: options.relayCursors }),
     retentionMs: RETENTION_MS,
     uplinks: transport,
   });

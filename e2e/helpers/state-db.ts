@@ -32,8 +32,9 @@ const PHYSICAL_COLUMNS = {
 
 export async function openSeedDatabase(env: Pick<TestEnv, "home">) {
   const { openStateDatabase } = await import("../../dist/state/index.js");
-  const { NoopLogger, NodeFilesystem, NodeSqliteOpener } =
-    await import("../../dist/ports/index.js");
+  const { NodeFilesystem } = await import("../../dist/ports/filesystem/index.js");
+  const { NoopLogger } = await import("../../dist/ports/logging/index.js");
+  const { NodeSqliteOpener } = await import("../../dist/ports/storage/index.js");
   const { registryOwner } = await import("../../dist/core/index.js");
   return openStateDatabase({
     dataDirectory: env.home,
@@ -56,7 +57,7 @@ function withDatabase<T>(env: Pick<TestEnv, "home">, work: (database: DatabaseSy
   }
 }
 
-export function readPhysicalRecords(env: Pick<TestEnv, "home">): Record<string, unknown>[] {
+function readPhysicalRecords(env: Pick<TestEnv, "home">): Record<string, unknown>[] {
   return withDatabase(env, (database) => {
     const rows = database.prepare("SELECT * FROM devices WHERE physical = 1 ORDER BY id").all();
     return rows.map((row) => {

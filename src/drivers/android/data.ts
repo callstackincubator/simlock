@@ -1,4 +1,4 @@
-import type { ProcessHandle } from "../../ports/index.js";
+import type { ProcessHandle } from "../../ports/process/index.js";
 
 export interface AndroidDriverData {
   /** why: a copy's own folder, `<root>/<device id>`; absent for a device made before copies, whose AVD is `<root>/<avdName>.avd`. */

@@ -1,6 +1,12 @@
 import { z } from "zod";
+import { slimFeatureNameSchema } from "./slim-features/index.js";
 
-import { CONTROL_CHARACTERS, deviceModeSchema, leaseIdentitySchema } from "./schema-parts.js";
+import {
+  CONTROL_CHARACTERS,
+  deviceModeSchema,
+  deviceTagsSchema,
+  leaseIdentitySchema,
+} from "./schema-parts.js";
 
 export const platformSchema = z.enum(["ios", "android"]);
 export type Platform = z.infer<typeof platformSchema>;
@@ -29,6 +35,12 @@ export const deviceStateSchema = z.enum([
 
 export const absentReasonSchema = z.enum(["locked", "untrusted", "not-present"]);
 
+/** why: the CPU a running virtual device's process tree uses; each figure is bounded because a gateway parses it from a worker (safety rule 10). */
+const deviceCpuSchema = z.object({
+  cores: z.number().min(0).max(4096).optional(),
+  firstMinuteSeconds: z.number().min(0).max(1_000_000).optional(),
+});
+
 const devicePresenceSchema = z.discriminatedUnion("present", [
   z.object({ present: z.literal(true) }),
   z.object({ present: z.literal(false), reason: absentReasonSchema }),
@@ -41,6 +53,8 @@ export const exceptCategoriesSchema = z
   .array(z.string().regex(EXCEPT_NAME_PATTERN))
   .min(1)
   .max(EXCEPT_MAX_NAMES);
+
+const needsSchema = z.array(slimFeatureNameSchema).min(1).max(32);
 
 export const physicalClassSchema = z.enum(["phone", "tablet"]);
 
@@ -134,12 +148,16 @@ export const baselineEntrySchema = z.object({
 
 export type BaselineEntry = z.infer<typeof baselineEntrySchema>;
 
+/** why: a backend id as `VirtualSpec.backend` carries it: lower-case, digits and dashes, at most 32 characters. */
+const backendSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+
 const deviceSpecSchema = z.object({
   physical: z.boolean(),
   platform: platformSchema,
   model: z.string(),
   osVersion: z.string(),
   imageTag: imageTagSchema.optional(),
+  backend: backendSchema.optional(),
   baseline: z.object({ name: baselineNameSchema, version: z.number().int().min(1) }).optional(),
 });
 
@@ -234,12 +252,15 @@ export const deviceRecordSchema = z
     physical: z.boolean(),
     mode: deviceModeSchema.optional(),
     except: exceptCategoriesSchema.optional(),
+    needs: needsSchema.optional(),
     class: physicalClassSchema.optional(),
     leaseIdentity: leaseIdentitySchema.optional(),
     transitionAgeMs: z.number().optional(),
     stalled: z.boolean().optional(),
     servesDefaultMode: z.boolean().optional(),
     presence: devicePresenceSchema.optional(),
+    cpu: deviceCpuSchema.optional(),
+    tags: deviceTagsSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, true));
 
@@ -256,6 +277,7 @@ export const statusDeviceSchema = z
     physical: z.boolean(),
     mode: deviceModeSchema.optional(),
     except: exceptCategoriesSchema.optional(),
+    needs: needsSchema.optional(),
     class: physicalClassSchema.optional(),
     driverDeviceId: z.string().optional(),
     servesDefaultMode: z.boolean(),
@@ -268,7 +290,9 @@ export const statusDeviceSchema = z
     transitionAgeMs: z.number().optional(),
     stalled: z.boolean().optional(),
     presence: devicePresenceSchema.optional(),
+    cpu: deviceCpuSchema.optional(),
     workerId: z.string().optional(),
+    tags: deviceTagsSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, true))
   // why: `list.get` records carry a virtual device's driver address, and a worker view parses them
@@ -295,6 +319,7 @@ export const grantedDeviceSchema = z
     physical: z.boolean(),
     mode: deviceModeSchema.optional(),
     except: exceptCategoriesSchema.optional(),
+    needs: needsSchema.optional(),
     class: physicalClassSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, false));

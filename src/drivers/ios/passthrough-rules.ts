@@ -5,8 +5,10 @@ import {
   type PassthroughCommand,
   type PassthroughContext,
   PassthroughRefusedError,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 import { devicectlExecCommand } from "./devicectl-exec.js";
+import { JailGrantError } from "./jail-grants.js";
+import { assertSandboxedSimctl } from "./sandbox-simctl.js";
 import { fillSimctlDevice } from "./simctl-device.js";
 
 /**
@@ -29,7 +31,16 @@ export const CALLER_SUPPLIED_SCOPE_FLAGS = new Set(["set", "profiles"]);
 
 export const SHUTDOWN_ALL_TARGET = "all";
 
+export const BOOTED_TARGET = "booted";
+
+export const BOOTED_REFUSED_VERBS = ["shutdown", "reboot"] as const;
+
+const BOOTED_REFUSAL = `it acts on a booted device simctl picks from Simlock's set -- another agent's, not only yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Name your own device by its udid instead.`;
+
 export const REFUSED_RUNTIME_OPERATION = "delete";
+
+/** why: ADR 0103 §7: the verbs that read a file the client uploaded to its lease's folder. */
+const READS_LEASE_FOLDER = new Set(["install", "addmedia"]);
 
 const RECLAIM_INSTEAD =
   "Use `simlock release` (which deletes the device for you) or `simlock cleanup` instead.";
@@ -40,6 +51,7 @@ export async function passthroughCommand(
   args: readonly string[],
   context: PassthroughContext | undefined,
   scopedArgv: (args: readonly string[]) => string[],
+  sandbox?: { readonly grantFolder: (udid: string, folder: string) => Promise<void> },
 ): Promise<PassthroughCommand> {
   if (tool === "devicectl") return devicectlPassthrough(device, args, context);
   if (tool !== "simctl") {
@@ -62,6 +74,24 @@ export async function passthroughCommand(
   }
   assertProxyable(args);
   const scopedArgs = device === undefined ? args : fillSimctlDevice(args, device.deviceId);
+  if (sandbox !== undefined) {
+    const [verb] = subcommand(scopedArgs);
+    assertSandboxedSimctl(subcommand(scopedArgs));
+    if (
+      verb !== undefined &&
+      READS_LEASE_FOLDER.has(verb) &&
+      device !== undefined &&
+      context?.leaseFolder !== undefined
+    ) {
+      await sandbox.grantFolder(device.deviceId, context.leaseFolder).catch((error: unknown) => {
+        if (!(error instanceof JailGrantError)) throw error;
+        throw new PassthroughRefusedError(
+          "simctl",
+          `Refusing \`simctl ${verb}\`: ${error.message}`,
+        );
+      });
+    }
+  }
   // why: No environment: simctl ignores every variable that could carry the device set.
   return await Promise.resolve({
     args: scopedArgv(scopedArgs),
@@ -112,6 +142,7 @@ function assertProxyable(args: readonly string[]): void {
       `it stops every device in Simlock's set at once -- every agent's, not just yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Shutting a single device down by udid is still allowed. ${RECLAIM_INSTEAD}`,
     );
   }
+  assertNotBooted(verb, operands);
   // why: A bare `simctl` reaches this too, so refusing it takes no capability away. The
   // wrapper is advertised as the safe path, and being the convenient route to a
   // multi-gigabyte deletion of a runtime Xcode shares is not that.
@@ -123,6 +154,13 @@ function assertProxyable(args: readonly string[]): void {
       `runtime ${REFUSED_RUNTIME_OPERATION}`,
       "it deletes a runtime shared with Xcode and other tools. To remove a runtime Simlock added, use `simlock component remove ios <version>`; delete any other through Xcode.",
     );
+  }
+}
+
+function assertNotBooted(verb: string, operands: readonly string[]): void {
+  if (!operands.includes(BOOTED_TARGET)) return;
+  if ((BOOTED_REFUSED_VERBS as readonly string[]).includes(verb)) {
+    refuse(`${verb} ${BOOTED_TARGET}`, BOOTED_REFUSAL);
   }
 }
 

@@ -1,17 +1,19 @@
-import type { IpcConnection } from "../ports/index.js";
+import type { IpcConnection } from "../ports/link/index.js";
 import {
   fromWireError,
   isSimlockError,
+  SimlockError,
+  type AnySimlockError,
+} from "../contract/errors/index.js";
+import { PUSH_SCHEMAS } from "../contract/relay/index.js";
+import { type Role } from "../contract/index.js";
+import {
   mapLegacyProtocolMismatch,
   normalizeProtocolVersion,
   PROTOCOL_VERSION_RANGE,
-  PUSH_SCHEMAS,
-  SimlockError,
   helloReplySchema,
-  type AnySimlockError,
   type ProtocolRange,
-  type Role,
-} from "../contract/index.js";
+} from "../contract/protocol/index.js";
 import { parseDaemonResponse, serializeFrame } from "../daemon-protocol/index.js";
 import type {
   ComponentInstallProgress,
@@ -19,7 +21,7 @@ import type {
   LeaseProgress,
   SeedProgressUpdate,
 } from "./types.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 const LEGACY_MISMATCH_CODE = "PROTOCOL_VERSION_MISMATCH";
 
@@ -27,6 +29,7 @@ const LEGACY_MISMATCH_CODE = "PROTOCOL_VERSION_MISMATCH";
 export const MAX_WIRE_LINE_CHARS = 128 * 1024 * 1024;
 
 export interface HelloOptions {
+  readonly protocolRange?: ProtocolRange;
   readonly principal?: string;
   readonly credential?: string;
 }
@@ -41,7 +44,7 @@ export interface HelloResult {
 
 export interface CallHooks {
   readonly onProgress?: ((progress: LeaseProgress) => void) | undefined;
-  readonly onOutput?: ((chunk: DeviceOutputChunk) => void) | undefined;
+  readonly onOutput?: ((chunk: DeviceOutputChunk<string | Uint8Array>) => void) | undefined;
   readonly onStarted?: (() => void) | undefined;
   readonly onComponentProgress?:
     | ((progress: ComponentInstallProgress, workerId: string | undefined) => void)
@@ -152,8 +155,8 @@ export class SimlockWire {
         "hello",
         {
           clientVersion: "1.0.0",
-          protocolVersion: PROTOCOL_VERSION_RANGE.max,
-          protocolRange: PROTOCOL_VERSION_RANGE,
+          protocolVersion: (options.protocolRange ?? PROTOCOL_VERSION_RANGE).max,
+          protocolRange: options.protocolRange ?? PROTOCOL_VERSION_RANGE,
           ...(options.principal === undefined ? {} : { principal: options.principal }),
           ...(options.credential === undefined ? {} : { credential: options.credential }),
         },
@@ -330,7 +333,14 @@ export class SimlockWire {
         const requestId = parsed.data.requestId;
         const id = typeof requestId === "number" ? requestId : Number(requestId);
         const pending = this.#pending.get(id);
-        pending?.onOutput?.({ chunk: parsed.data.chunk, stream: parsed.data.stream });
+        pending?.onOutput?.(
+          parsed.data.encoding === "base64"
+            ? {
+                chunk: new Uint8Array(Buffer.from(parsed.data.chunk, "base64")),
+                stream: parsed.data.stream,
+              }
+            : { chunk: parsed.data.chunk, stream: parsed.data.stream },
+        );
         return;
       }
       case "started": {

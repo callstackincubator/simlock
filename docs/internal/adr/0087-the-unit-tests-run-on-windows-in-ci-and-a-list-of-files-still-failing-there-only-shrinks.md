@@ -1,6 +1,6 @@
 # 0087. The unit tests run on Windows in CI, and a list of files still failing there only shrinks
 
-- **Status:** Accepted
+- **Status:** Accepted; §1 narrowed by [ADR 0096](0096-the-windows-unit-tests-run-in-three-shards-and-only-when-a-change-can-differ-on-windows.md) and [ADR 0127](0127-a-pull-request-runs-the-unit-tests-in-more-shards-and-leaves-out-those-its-change-cannot-affect.md)
 - **Date:** 2026-11-18
 - **Issue:** [#1693](https://github.com/callstackincubator/simlock/issues/1693) (request [#1070](https://github.com/callstackincubator/simlock/issues/1070))
 - **Narrows:** testing rule 5 in `docs/internal/agent-rules/testing.md`

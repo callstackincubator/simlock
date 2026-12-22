@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCapacityFigures } from "../core/index.js";
+import { buildCapacityFigures } from "../core/capacity/index.js";
 import { capacityChangedPayload } from "../core/testing.js";
 import { type EventMap } from "../bus/index.js";
 import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";
@@ -96,7 +96,7 @@ describe("createLeasing: capacity.changed and queue.changed", () => {
     const warm = await seedReady(harness);
     expect(capacityEvents(harness).at(-1)).toMatchObject({ ios: { warm: 1, running: 1 } });
 
-    await harness.registry.markDeviceMissing(warm.id, "test");
+    await harness.registry.markDeviceMissing(warm.id, "lease-engine");
     expect(capacityEvents(harness).at(-1)).toMatchObject({ ios: { warm: 0, running: 0 } });
     expect(capacityEvents(harness).at(-1)).toEqual(currentFigures(harness));
   });

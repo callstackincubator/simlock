@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { RuntimeMissingError, UnsupportedRequestOptionError, type Driver } from "../core/index.js";
+import {
+  RuntimeMissingError,
+  UnsupportedRequestOptionError,
+  type Driver,
+} from "../driver-api/index.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, flushPromises, session } from "./test-dispatcher.js";
 
@@ -54,6 +58,96 @@ describe("Dispatcher: seed.make", () => {
       sizeBytes: 1_800_000_000,
       sourceId: "quick-settled",
     });
+  });
+
+  it.each([
+    {
+      ensured: { leases: 0, settled: false, sourceId: "seed_quick" },
+      expected: { outcome: "settled", settledAfterMs: 181_000, sourceId: "seed_settled" },
+      outcome: "settled",
+    },
+    {
+      ensured: { leases: 2, settled: true, sizeBytes: 4_773_131_025, sourceId: "seed_571e067b" },
+      expected: { outcome: "already-settled", sizeBytes: 4_773_131_025, sourceId: "seed_571e067b" },
+      outcome: "already-settled",
+    },
+  ] as const)(
+    "answers an Android call that names no image tag with the tag of the image its seed was made from, on the $outcome answer",
+    async ({ ensured, expected }) => {
+      const built = await buildDispatcher({
+        driverOptions: {
+          availableOsVersions: ["36"],
+          knownModels: ["Pixel 8"],
+          platform: "android",
+        },
+        seedVerbs: {
+          ensureSeed: async () => ({ ...ensured, imageTag: "google_apis" }),
+          settleSeed: async () => ({
+            reason: "idle",
+            settledAfterMs: 181_000,
+            sourceId: "seed_settled",
+          }),
+        },
+      });
+      built.driver.setSources([
+        {
+          id: ensured.sourceId,
+          imageTag: "google_apis",
+          kind: "seed",
+          leases: ensured.leases,
+          model: "Pixel 8",
+          osVersion: "36",
+          settled: ensured.settled,
+        },
+      ]);
+      built.engine.core.seedSettler.start();
+
+      const answer = built.dispatcher.dispatch(
+        "seed.make",
+        { model: "Pixel 8", osVersion: "36", platform: "android" },
+        admin,
+      );
+      await flushPromises();
+
+      await expect(answer).resolves.toEqual({
+        imageTag: "google_apis",
+        model: "Pixel 8",
+        osVersion: "36",
+        platform: "android",
+        ...expected,
+      });
+    },
+  );
+
+  it("reports the settling stage of an Android call that names no image tag with the tag of the image its seed was made from", async () => {
+    const stages: unknown[] = [];
+    const built = await buildDispatcher({
+      driverOptions: { availableOsVersions: ["36"], knownModels: ["Pixel 8"], platform: "android" },
+      seedVerbs: {
+        ensureSeed: async () => ({
+          imageTag: "google_apis",
+          leases: 0,
+          settled: false,
+          sourceId: "seed_quick",
+        }),
+        settleSeed: async (sourceId) => ({ reason: "idle", settledAfterMs: 1, sourceId }),
+      },
+    });
+    built.engine.core.seedSettler.start();
+
+    const made = built.dispatcher.dispatch(
+      "seed.make",
+      { model: "Pixel 8", osVersion: "36", platform: "android" },
+      { ...admin, onSeedProgress: (kind, progress) => stages.push({ kind, progress }) },
+    );
+    await flushPromises();
+    await made;
+
+    const kind = { model: "Pixel 8", osVersion: "36", platform: "android" };
+    expect(stages).toEqual([
+      { kind, progress: { stage: "making" } },
+      { kind: { ...kind, imageTag: "google_apis" }, progress: { stage: "settling" } },
+    ]);
   });
 
   it("reports each stage with the seed's kind, and answers a seed that is already settled at once with no settle", async () => {

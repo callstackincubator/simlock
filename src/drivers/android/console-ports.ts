@@ -1,7 +1,7 @@
-import { DriverCrashError } from "../../core/index.js";
-import type { ProcessRunner, TcpProbe } from "../../ports/index.js";
-import { ADB_DEVICES_TIMEOUT_MS } from "./adb-tools.js";
-import { serialFor, type AdbTools } from "./adb-tools.js";
+import { DriverCrashError } from "../../driver-api/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
+import { ADB_DEVICES_TIMEOUT_MS, serialFor, type AdbTools } from "./adb-tools.js";
 import type { AndroidDriverData, DeviceState } from "./data.js";
 
 // why: Console ports, even ones only, each paired with the odd adb port above it. The range
@@ -42,16 +42,25 @@ class PortAllocator {
    * port it leaves free is then probed: an emulator another Simlock instance started is in
    * neither this process's reservations nor this server's list, but it holds its console
    * port and the adb port above it on the machine, and an emulator told to take either
-   * exits at once. Each probe is one loopback connect, refused at once on a free port and
-   * bounded by the probe's own timeout otherwise; the walk stops at the first free port, so
+   * is not reachable there (emulator 37.2.13 kept running, unreachable or bound elsewhere).
+   * Each probe is one loopback connect, refused at once on a free port and bounded by the
+   * probe's own timeout otherwise; the walk stops at the first free port, so
    * the wait is at most one probe pair per console port in the range.
    *
    * The probe sees only an emulator that is running now. A port handed out but not booted on
    * -- by another instance, or by this one before a restart emptied `#reserved` -- still
    * reads free here when its device sits between `provision` and `makeReady` or is shut
    * down, and two devices can then reach the same port at boot.
+   *
+   * `signal` is a make's own: once it aborted, the call that held the lock before this one may
+   * only now be done, and `adb devices` is not started for a make that ended. The lock is
+   * released as it throws.
    */
-  async allocate(env: NodeJS.ProcessEnv, tcpProbe: TcpProbe): Promise<number> {
+  async allocate(
+    env: NodeJS.ProcessEnv,
+    tcpProbe: TcpProbe,
+    signal?: AbortSignal,
+  ): Promise<number> {
     const previous = this.#lock;
     let release!: () => void;
     this.#lock = new Promise((resolve) => {
@@ -59,6 +68,7 @@ class PortAllocator {
     });
     await previous;
     try {
+      signal?.throwIfAborted();
       const result = await this.processRunner.run(this.adb, ["devices"], {
         env,
         timeoutMs: ADB_DEVICES_TIMEOUT_MS,
@@ -84,7 +94,7 @@ class PortAllocator {
   }
 }
 
-async function consolePortsInUse(tcpProbe: TcpProbe, consolePort: number): Promise<boolean> {
+export async function consolePortsInUse(tcpProbe: TcpProbe, consolePort: number): Promise<boolean> {
   const listening = await Promise.all([
     tcpProbe.isListening(consolePort),
     tcpProbe.isListening(consolePort + 1),
@@ -131,10 +141,15 @@ export class ConsolePorts {
    * first `prepare` boot here. The port its record names is never booted on as such: after a
    * restart nothing reserves it, so another device may have been handed it since (#52).
    */
-  async withReservedPort(data: AndroidDriverData, state: DeviceState): Promise<AndroidDriverData> {
+  async withReservedPort(
+    data: AndroidDriverData,
+    state: DeviceState,
+    signal?: AbortSignal,
+  ): Promise<AndroidDriverData> {
     state.port ??= await this.#options.allocator.allocate(
       this.#options.adbTools.env(),
       this.#options.tcpProbe,
+      signal,
     );
     return this.onReservedPort(data, state);
   }

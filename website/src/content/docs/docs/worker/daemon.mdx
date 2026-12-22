@@ -36,14 +36,19 @@ Daemon stopping
 With no daemon running, `stop` prints `Daemon not running` and exits 0. It never starts a daemon.
 
 - **Stopping ends no lease.** It shuts down every device that has no lease. Leased devices keep running, and the next daemon picks them up.
-- **`stop` returns once the daemon has exited.** The daemon first finishes the work it started. After 300 seconds the command gives up with `SERVICE_FAILED`. Commands sent in the meantime fail with `DAEMON_STOPPING`.
+- **`stop` returns once the daemon has exited.** The daemon first finishes the work it started, except a seed the warm pool is making: it cancels that make, stops its emulator and removes what it left. After 300 seconds the command gives up with `SERVICE_FAILED`. Commands sent in the meantime fail with `DAEMON_STOPPING`.
 
 To restart, for example after `simlock config set`:
 
 ```sh
-simlock daemon stop
-simlock daemon start
+simlock daemon restart
 ```
+
+```text
+Daemon restarting
+```
+
+The daemon hands the restart to the updater, which stops it and starts it again with no install. Leases are kept, as for any restart. The command returns once the daemon has answered, not once it is back: run `simlock daemon status` to see it running again. An admin can also restart it with `POST /v1/restart`, or `restartDaemon()` in the [Node client](/simlock/docs/reference/node-client). With no daemon running, `restart` prints `Daemon not running` and exits 0. It is refused while an update runs (`DAEMON_UPDATING`) and while `config.json` does not load, because the daemon would stop and not come back. A daemon that did not start again within two minutes leaves one line, `restart failed: <reason>`, in `daemon.log`; run `simlock daemon start` to see why.
 
 **Check:** `simlock daemon status` prints `Daemon: running (worker)`.
 
@@ -65,6 +70,7 @@ Without a service, the daemon keeps running after you close the terminal, but it
    ```text
    Service installed: com.callstack.simlock.worker (launchd)
    Daemon running
+   Console: http://127.0.0.1:4701/
    To start after a reboot, turn on automatic login for this user.
    ```
 
@@ -73,6 +79,12 @@ Without a service, the daemon keeps running after you close the terminal, but it
 </Steps>
 
 The service is a LaunchAgent at `~/Library/LaunchAgents/com.callstack.simlock.worker.plist`.
+
+System Settings > General > Login Items lists the service as `env`, because the service runs Node through `/usr/bin/env`. After you upgrade Node, run `simlock daemon install` again: macOS keeps the same item and shows no new "Background Items Added" alert.
+
+A service installed by an older version runs at launchd's throttled priority, so leases start slower than from a terminal. Run `simlock daemon install` again to switch it to the interactive priority: an installed service keeps its old plist until you do.
+
+If the Node the service names is gone, the service cannot start, and `daemon.log` gets an `env: … No such file or directory` line every 10 seconds until you run `simlock daemon install`.
 
 </TabItem>
 <TabItem label="Linux">
@@ -88,6 +100,7 @@ The service is a LaunchAgent at `~/Library/LaunchAgents/com.callstack.simlock.wo
    ```text
    Service installed: com.callstack.simlock.worker (systemd)
    Daemon running
+   Console: http://127.0.0.1:4701/
    To start after a reboot without logging in, run: loginctl enable-linger dana
    ```
 
@@ -119,6 +132,7 @@ With no login session and no linger, for example over SSH, `daemon install` fail
    ```text
    Service installed: com.callstack.simlock.worker (task-scheduler)
    Daemon running
+   Console: http://127.0.0.1:4701/
    To start after a reboot, turn on automatic login for this user.
    ```
 
@@ -137,6 +151,7 @@ With no login session and no linger, for example over SSH, `daemon install` fail
 On every system:
 
 - The service starts the daemon again 10 seconds after it crashes.
+- The `Console:` line appears only when HTTP is on.
 - If a daemon already ran, `install` stops it first and prints `Stopped the running daemon; leases are kept.`
 - A config file the CLI refuses stops `install` with exit 2 before anything changes.
 - The service saves `SIMLOCK_HOME`, `PATH`, `JAVA_HOME`, `DEVELOPER_DIR` and the Android SDK variables (such as `ANDROID_HOME`) as they are when you run `install`. Run `simlock daemon install` again after you change one of them, or after you move or upgrade Node or Simlock (for example with nvm or Homebrew).
@@ -162,7 +177,7 @@ Service removed: com.callstack.simlock.worker (launchd)
 simlock daemon status
 ```
 
-It never starts the daemon. It prints `Daemon stopped`, or the same report as `simlock status` (see [See what the worker is doing](/simlock/docs/worker/monitoring)), then one line about the service:
+It never starts the daemon. It prints `Daemon stopped`, or the report of `simlock status` without its `CLI:` line (see [See what the worker is doing](/simlock/docs/worker/monitoring)), then one line about the service:
 
 | Line | Meaning | Fix |
 | --- | --- | --- |
@@ -179,7 +194,21 @@ When the service cannot run, commands still work: they start the daemon without 
 Service com.callstack.simlock.worker is not loaded; started the daemon without it.
 ```
 
-Add `--json` for a machine-readable answer, such as `{"status":"stopped"}`.
+When the Node or Simlock the service starts is gone, the notice names the paths:
+
+```text
+Service com.callstack.simlock.worker is broken (<path> is gone); started the daemon without it. Run simlock daemon install again.
+```
+
+Add `--json` for a machine-readable answer. With no daemon running:
+
+```json
+{"status":"stopped","service":{"state":"not-installed","manager":"launchd","name":"com.callstack.simlock.worker"}}
+```
+
+A running daemon answers its status in place of `"status":"stopped"`. The `service` object is there on macOS, Linux and Windows.
+
+When a daemon answers but refuses the connection, `daemon status` prints `Daemon handshake refused: <CODE>: <message>` and exits 1, with no `Service:` line. With `--json` it prints `{"status":"handshake-refused","error":{"code":"<CODE>","message":"<message>"}}`.
 
 ## Where files live
 
@@ -202,6 +231,7 @@ $env:SIMLOCK_HOME = "D:\simlock"
 | File | What it holds |
 | --- | --- |
 | `config.json` | Your settings. See [Change a setting](/simlock/docs/worker/change-a-setting). |
+| `config.json.before-<version>` | Your settings as they were before the daemon of that version renamed a setting in the file. Delete it when you no longer need it: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting). |
 | `state.db` | Devices, leases, enrolled phones, what the warm pool learned, and HTTP tokens. |
 | `history.db` | The event history and usage figures behind `simlock events` and `simlock stats`. |
 | `daemon.log`, `daemon.log.1` | The daemon's log, and one older file. |
@@ -285,6 +315,8 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 
 **Check:** `simlock status` shows `Simlock: 0.7.0`.
 
+A release that renames a setting makes the new daemon rewrite `config.json` once it runs, and keep the old file beside it. To go back to an older version, put that file back first: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
+
 `--version 0.7.0` installs that exact version, older ones included. Admins can also update over HTTP with `POST /v1/update`. To update workers behind a gateway, see [Maintain workers](/simlock/docs/gateway/maintain-workers).
 
 | What you see | Cause | Fix |
@@ -320,7 +352,7 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 
 </Steps>
 
-**Check:** `simlock doctor` prints no `Missing` line, and `simlock status` shows the new version. Leases on running devices survive the upgrade. If the daemon runs as a service, run `simlock daemon install` again when the Node or Simlock path changed.
+**Check:** `simlock doctor` prints no `Missing` line, and `simlock status` shows the new version. Leases on running devices survive the upgrade. If the daemon runs as a service, run `simlock daemon install` again when the Node or Simlock path changed, and once after upgrading from a version that installed it at launchd's throttled priority (macOS).
 
 ### From a version that used `state.json`
 

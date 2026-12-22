@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import { readHistoryEvents } from "../history/testing.js";
 import {
   runningDaemons,
@@ -84,6 +84,25 @@ describe("the agent-device front, through a gateway", { timeout: 60_000 }, () =>
     expect(await workerLeases(member)).toEqual([]);
     expect(allocatesReceived(member, 2)).toEqual([]);
   });
+
+  it.each([
+    ["lease.cancel", { requesterId: hex(2) }],
+    ["lease.release-run", { runId: "123-2" }],
+  ] as const)(
+    "a waiting allocate that %s ends on the gateway is refused with the cancel's own message, not the generic one (#2521)",
+    async (operation, input) => {
+      const rig = await setUp({ workers: [{ label: "w1", maxRunning: 1 }] });
+      await grantedOnGateway(rig, 1);
+      const second = track(allocate(rig, 2, { runId: "123-2" }, { token: secrets.two }));
+      await expect.poll(() => waiting(rig)).toEqual([hex(2)]);
+
+      await rig.gateway.dispatch(operation, input as never, sessionFor(principals.two));
+
+      const answer = await envelopeOf(await second.promise);
+      expect(answer.result).toBeUndefined();
+      expect(answer.error?.data?.message).toMatch(/^refused by simlock: Lease request cancelled: /);
+    },
+  );
 
   it("a command for the lease reaches that worker's agent-device daemon with the prefixed tenant, and its streamed reply reaches the CLI unchanged", async () => {
     const rig = await setUp();
@@ -175,7 +194,7 @@ describe("the agent-device front, through a gateway", { timeout: 60_000 }, () =>
 
     const released = await envelopeOf(await release(rig, 1));
 
-    expect(released.result).toMatchObject({ ok: true, released: true });
+    expect(released.result).toMatchObject({ data: { released: true }, ok: true });
     expect(heldAtDaemonRelease).toHaveLength(1);
     expect(await workerLeases(member)).toEqual([]);
     await expect.poll(() => deviceStates(member)).toEqual(["ready"]);

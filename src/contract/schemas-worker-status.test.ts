@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  statusGet,
   capabilityReason,
   deviceRecordSchema,
   doctorReportSchema,
@@ -11,6 +10,7 @@ import {
   waitingRequestSchema,
   workerViewSchema,
 } from "./index.js";
+import { statusGet } from "./operations/index.js";
 
 describe("a worker status's capabilities list", () => {
   const status = (capabilities: unknown) =>
@@ -291,6 +291,19 @@ describe("waitingRequestSchema's reason", () => {
     expect(waitingRequestSchema.safeParse({ ...queued, reason: "bogus" }).success).toBe(false);
   });
 
+  it("accepts an installing entry naming its worker and keeps the worker, and refuses a reason on it", () => {
+    const { queuePosition: _position, ...rest } = queued;
+    const installing = { ...rest, stage: "installing", workerId: "wrk_a" } as const;
+
+    expect(waitingRequestSchema.parse(installing)).toMatchObject({
+      stage: "installing",
+      workerId: "wrk_a",
+    });
+    expect(waitingRequestSchema.safeParse({ ...installing, reason: "device-limit" }).success).toBe(
+      false,
+    );
+  });
+
   it("refuses any reason on a starting entry", () => {
     const { queuePosition: _position, ...rest } = queued;
     const starting = { ...rest, stage: "starting" } as const;
@@ -317,6 +330,7 @@ describe("waitingRequestSchema's workers", () => {
     "full",
     "no-free-physical",
     "not-chosen",
+    "worker-too-old",
   ] as const;
   const queued = {
     createdAt: 1,
@@ -328,7 +342,7 @@ describe("waitingRequestSchema's workers", () => {
   } as const;
   const withWorkers = (workers: unknown) => waitingRequestSchema.safeParse({ ...queued, workers });
 
-  it("accepts each of the thirteen reasons and a capacity reason with full, and keeps them", () => {
+  it("accepts each of the fourteen reasons and a capacity reason with full, and keeps them", () => {
     for (const reason of reasons) {
       expect(withWorkers([{ reason, workerId: "wrk_a" }]).success).toBe(true);
     }

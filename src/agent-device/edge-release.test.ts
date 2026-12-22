@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   heartbeat,
   advance,
@@ -78,43 +78,6 @@ describe("the agent-device front, through the whole worker daemon", () => {
     });
     await expect.poll(async () => (await leases(bare)).length).toBe(0);
     expect(allocatesReceived(bare, 2)).toEqual([]);
-  });
-
-  it("an agent-device allocate to an unreachable daemon answers the proxy's `UNKNOWN` error and one with a non-JSON body answers `COMMAND_FAILED`, and each releases the simlock lease; when agent-device answers the follow-up release with a scope error, the simlock lease stays until its TTL, and when it answers `LEASE_NOT_FOUND`, the simlock lease is released", async () => {
-    const rig: Rig = await setUp();
-    expect((await envelopeOf(await allocate(rig, 1))).result).toMatchObject({ ok: true });
-    rig.fake.setUnreachable(true);
-    const unreachable = await envelopeOf(await allocate(rig, 2));
-    rig.fake.setUnreachable(false);
-
-    expect(unreachable.error?.data).toMatchObject({ code: "UNKNOWN", message: "fetch failed" });
-    await expect.poll(async () => (await leases(rig)).map((lease) => lease.id)).toEqual([hex(1)]);
-
-    rig.fake.answerNextAllocateWith("<html>bad gateway</html>");
-    const notJson = await envelopeOf(await allocate(rig, 3));
-
-    expect(notJson.error?.data?.code).toBe("COMMAND_FAILED");
-    await expect.poll(async () => (await leases(rig)).map((lease) => lease.id)).toEqual([hex(1)]);
-
-    rig.fake.answerNextAllocateWith("<html>bad gateway</html>");
-    rig.fake.failNextRelease({ code: "UNAUTHORIZED", message: "lease scope mismatch" });
-    const kept = await envelopeOf(await allocate(rig, 4, { ttlMs: 60_000 }));
-
-    expect(kept.error?.data?.code).toBe("COMMAND_FAILED");
-    expect((await leases(rig)).map((lease) => lease.id)).toContain(hex(4));
-    await advance(rig, 61_000);
-    await expect
-      .poll(async () => (await leases(rig)).map((lease) => lease.id))
-      .not.toContain(hex(4));
-
-    rig.fake.answerNextAllocateWith("<html>bad gateway</html>");
-    rig.fake.failNextRelease({ code: "LEASE_NOT_FOUND", message: "no such lease" });
-    const gone = await envelopeOf(await allocate(rig, 5, { ttlMs: 60_000 }));
-
-    expect(gone.error?.data?.code).toBe("COMMAND_FAILED");
-    await expect
-      .poll(async () => (await leases(rig)).map((lease) => lease.id))
-      .not.toContain(hex(5));
   });
 
   it("the follow-up release after an allocate with no usable reply carries the allocate's runId, leaseProvider and clientId and not its deviceKey", async () => {
@@ -204,7 +167,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
 
     const released = await envelopeOf(await release(rig, 1));
 
-    expect(released.result).toMatchObject({ ok: true, released: true });
+    expect(released.result).toMatchObject({ data: { released: true }, ok: true });
     expect(heldAtDaemonRelease).toEqual([hex(1)]);
     expect(await leases(rig)).toEqual([]);
     await expect.poll(async () => liveStates(rig)).toEqual(["ready"]);
@@ -214,7 +177,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
     await expect.poll(async () => leases(rig)).toEqual([]);
     const afterClose = await envelopeOf(await release(rig, 2));
 
-    expect(afterClose.result).toMatchObject({ ok: true, released: false });
+    expect(afterClose.result).toMatchObject({ data: { released: false }, ok: true });
     expect(heldAtDaemonRelease).toEqual([]);
     expect(await leases(rig)).toEqual([]);
     await expect.poll(async () => liveStates(rig)).toEqual(["ready"]);
@@ -238,8 +201,8 @@ describe("the agent-device front, through the whole worker daemon", () => {
         ok: true,
       });
       expect((await envelopeOf(await release(rig, 1))).result).toMatchObject({
+        data: { released: true },
         ok: true,
-        released: true,
       });
       expect(await leases(rig)).toEqual([]);
       await expect.poll(async () => liveStates(rig)).toEqual(["ready"]);

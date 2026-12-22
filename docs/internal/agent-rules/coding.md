@@ -32,7 +32,9 @@ Labels, claims, reviews and the merge gate are in
    else and `git switch` to it will fail. Create branches in whatever
    checkout you have, push them, and treat `origin/<branch>` as the truth;
    to continue a branch another checkout holds, branch from
-   `origin/<branch>` rather than switching to it.
+   `origin/<branch>` rather than switching to it. The clone's main
+   checkout takes no edit and no commit
+   (`.agents/scripts/main-checkout.mjs`).
 5. **The PR proves its Done when.** Every task PR walks its Done when lines,
    each with the hunk or test that delivers it; the PR that closes a
    feature's last open sub-issue also walks the parent's Completion

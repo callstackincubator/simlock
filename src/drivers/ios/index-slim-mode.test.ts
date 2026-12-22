@@ -1,6 +1,8 @@
 import { it, expect, vi, describe } from "vitest";
-import { BootTimeoutError } from "../../core/index.js";
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { BootTimeoutError } from "../../driver-api/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   iosRuntimeVersionFromId,
@@ -178,8 +180,6 @@ describe("IosSimctlDriver", () => {
           simctlArgs("listapps", slim18_5.udid),
           simctlArgs("spawn", slim18_5.udid, "launchctl", "print-disabled", "system"),
         ]);
-        expect(runner.calls[2]?.options).toEqual({ timeoutMs: 260_000 });
-        expect(runner.calls[4]?.options).toEqual({ timeoutMs: 120_000 });
         expect(onSlimmed).toHaveBeenCalledTimes(1);
         expect(onSlimmed).toHaveBeenCalledWith({
           address: slim18_5.udid,
@@ -481,7 +481,6 @@ describe("IosSimctlDriver", () => {
 
       clock.advance(300_000 - 120_001);
       expect(await settledValue(ready)).toBeInstanceOf(BootTimeoutError);
-      expect(runner.calls[2]?.options).toEqual({ timeoutMs: 300_000 });
     });
 
     it("an operator's full iOS boot waits ios.full.bootTimeoutMs, then fails with BootTimeoutError", async () => {

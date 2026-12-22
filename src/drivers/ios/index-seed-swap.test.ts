@@ -1,20 +1,22 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DriverCrashError } from "../../core/index.js";
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { plantBytes, readBytes } from "./testing.js";
-import { deviceRoot, driverData, plantManagedDevice, simctl } from "./test-slim.js";
+import { deviceRoot, driverData, plantManagedDevice, simctl, sourcesSetPath } from "./test-slim.js";
 import {
   RecordingLogger,
   createDriver,
   listFixture,
   listInvocation,
-  plantLaunchServices,
   scopedRunners,
   seedUdid,
   seededDatabase,
   sourcesSimctl,
   spec,
+  copyCreate,
 } from "./test-index.js";
 
 afterEach(() => {
@@ -23,6 +25,7 @@ afterEach(() => {
 
 const lineageUdid = "AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB";
 const copyUdid = "CCCCCCCC-4444-5555-6666-DDDDDDDDDDDD";
+const seedData = `${sourcesSetPath}/${seedUdid}/data`;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -103,7 +106,7 @@ describe("IosSimctlDriver copy swap", () => {
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
       },
     ]);
@@ -111,10 +114,11 @@ describe("IosSimctlDriver copy swap", () => {
     const filesystem = new TickingWrites(clock);
     const logger = new RecordingLogger();
     await plantManagedDevice(filesystem);
+    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     for (const file of files) {
-      await plantBytes(filesystem, `${deviceRoot}/${copyUdid}/data/${file.name}`, file.before);
+      await plantBytes(filesystem, `${seedData}/${file.name}`, file.before);
     }
-    filesystem.defineSymlink(`${deviceRoot}/${copyUdid}/data/Logs`, linkTarget(lineageUdid));
+    filesystem.defineSymlink(`${seedData}/Logs`, linkTarget(lineageUdid));
     const driver = await createDriver(runner, clock, filesystem, database, logger);
 
     const device = await driver.provision(spec);
@@ -128,6 +132,7 @@ describe("IosSimctlDriver copy swap", () => {
     );
     expect(device.driverData).toMatchObject({ lineage: [lineageUdid] });
     expect(logger.debugs).toEqual([
+      expect.stringMatching(/^copied /),
       `swapped 9 files and 1 links in 40 ms for ${copyUdid}; 1 unreadable, 0 missing`,
     ]);
   });
@@ -144,15 +149,20 @@ describe("IosSimctlDriver copy swap", () => {
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
       },
     ]);
     const filesystem = new MemoryFilesystem();
     const logger = new RecordingLogger();
     await plantManagedDevice(filesystem);
+    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     const kept = `${deviceRoot}/${copyUdid}/data/kept.plist`;
-    await plantBytes(filesystem, kept, Buffer.from(`/Devices/${lineageUdid}/data`));
+    await plantBytes(
+      filesystem,
+      `${seedData}/kept.plist`,
+      Buffer.from(`/Devices/${lineageUdid}/data`),
+    );
     const driver = await createDriver(runner, new FakeClock(), filesystem, database, logger);
 
     await driver.provision(spec);
@@ -160,6 +170,7 @@ describe("IosSimctlDriver copy swap", () => {
     expect((await readBytes(filesystem, kept)).toString()).toBe(`/Devices/${copyUdid}/data`);
     expect(runner.calls.some((call) => call.args.includes("delete"))).toBe(false);
     expect(logger.debugs).toEqual([
+      expect.stringMatching(/^copied /),
       `swapped 1 files and 0 links in 0 ms for ${copyUdid}; 0 unreadable, 2 missing`,
     ]);
   });
@@ -177,7 +188,6 @@ describe("IosSimctlDriver copy swap", () => {
         });
       }
     }
-    const file = `${deviceRoot}/${copyUdid}/data/Library/note.plist`;
     const cases = [
       { label: "control: a swap that works", error: undefined },
       {
@@ -211,16 +221,17 @@ describe("IosSimctlDriver copy swap", () => {
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
         {
-          match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+          match: copyCreate(),
           result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
         },
         { match: simctl("delete", copyUdid) },
       ]);
       const filesystem = attempt.filesystem ?? new MemoryFilesystem();
       await plantManagedDevice(filesystem);
+      await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       await plantBytes(
         filesystem as MemoryFilesystem,
-        file,
+        `${seedData}/Library/note.plist`,
         Buffer.from(`/Devices/${lineageUdid}/ AAAAAAAA-1111-2222-3333-BBBBBBBBBBB`),
       );
       const driver = await createDriver(runner, new FakeClock(), filesystem, database);
@@ -257,7 +268,7 @@ describe("IosSimctlDriver copy swap", () => {
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
       },
       {
@@ -267,9 +278,10 @@ describe("IosSimctlDriver copy swap", () => {
     ]);
     const filesystem = new FailingWrites();
     await plantManagedDevice(filesystem);
+    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     await plantBytes(
       filesystem,
-      `${deviceRoot}/${copyUdid}/data/Library/note.plist`,
+      `${seedData}/Library/note.plist`,
       Buffer.from(`/Devices/${lineageUdid}/`),
     );
     const logger = new RecordingLogger();
@@ -312,7 +324,7 @@ describe("IosSimctlDriver copy swap", () => {
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
       },
       { match: sourcesSimctl("shutdown", seedUdid) },
@@ -320,15 +332,16 @@ describe("IosSimctlDriver copy swap", () => {
     ]);
     const filesystem = new HeldAfterClone();
     await plantManagedDevice(filesystem);
+    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     for (const name of ["first", "second"]) {
       await plantBytes(
         filesystem,
-        `${deviceRoot}/${copyUdid}/data/${name}.plist`,
+        `${seedData}/${name}.plist`,
         Buffer.from(`/Devices/${lineageUdid}/${name}`),
       );
     }
     const linkTarget = (udid: string): string => `/Users/x/Library/Logs/CoreSimulator/${udid}`;
-    filesystem.defineSymlink(`${deviceRoot}/${copyUdid}/data/Logs`, linkTarget(lineageUdid));
+    filesystem.defineSymlink(`${seedData}/Logs`, linkTarget(lineageUdid));
     const driver = await createDriver(runner, new FakeClock(), filesystem, database);
     const seedSource = database
       .prepare("SELECT source_id FROM ios_source_data WHERE udid = ?")
@@ -342,7 +355,7 @@ describe("IosSimctlDriver copy swap", () => {
 
     expect(runner.calls.map((call) => call.args.slice(3).join(" "))).toEqual([
       "list -j devicetypes runtimes",
-      `clone ${seedUdid} ${driverData.name} ${deviceRoot}`,
+      `create ${driverData.name} ${driverData.deviceTypeId} ${driverData.runtimeId}`,
       `shutdown ${seedUdid}`,
       `delete ${seedUdid}`,
     ]);
@@ -354,28 +367,5 @@ describe("IosSimctlDriver copy swap", () => {
       linkTarget(copyUdid),
     );
     expect(device.driverData).toMatchObject({ lineage: [lineageUdid] });
-  });
-
-  it("a LaunchServices database the seed recorded is dropped from the copy and is not swapped", async () => {
-    const csstore = "data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore";
-    const database = await seededDatabase({
-      files: [{ kind: "file", relativePath: csstore }],
-      lineage: [lineageUdid],
-    });
-    const runner = new ScriptedProcessRunner([
-      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-      {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
-        result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
-      },
-    ]);
-    const filesystem = new MemoryFilesystem();
-    await plantManagedDevice(filesystem);
-    await plantLaunchServices(filesystem, `${deviceRoot}/${copyUdid}`);
-    const driver = await createDriver(runner, new FakeClock(), filesystem, database);
-
-    await driver.provision(spec);
-
-    expect(await filesystem.exists(`${deviceRoot}/${copyUdid}/${csstore}`)).toBe(false);
   });
 });

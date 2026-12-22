@@ -1,8 +1,6 @@
 // why: a slow-lane test can run for minutes with nothing in the log, and the default reporter
 // prints a file's results only when the whole file ends; `scripts/slow-e2e.sh status` reads these
 // lines to say which test is running and how many passed or failed so far.
-import { relative } from "node:path";
-
 import type { Reporter, TestCase } from "vitest/node";
 
 function line(text: string): void {
@@ -10,7 +8,7 @@ function line(text: string): void {
 }
 
 function name(testCase: TestCase): string {
-  return `${relative(process.cwd(), testCase.module.moduleId)} > ${testCase.fullName}`;
+  return `${testCase.module.relativeModuleId} > ${testCase.fullName}`;
 }
 
 export default class ProgressReporter implements Reporter {

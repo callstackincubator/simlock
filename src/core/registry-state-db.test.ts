@@ -1,11 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
-import type { StateDatabase } from "../state/index.js";
-import { fakeDeviceDataTable, loadTestRegistry, openTestState } from "./testing.js";
-import { type DeviceDataTable, type Platform, Registry, RegistryLoadError } from "./index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { openStateDatabase, type StateDatabase } from "../state/index.js";
+import { fakeDeviceDataTable } from "../driver-api/testing.js";
+import { loadTestRegistry, openTestState } from "./testing.js";
+import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
+import { baselinesOwner, Registry, registryOwner, warmPoolOwner } from "./index.js";
+import { RegistryLoadError } from "./errors/index.js";
 import { spec, totalChanges } from "./test-registry.js";
+import { businessEvent } from "../test-support/events.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
 
 describe("Registry: state.db rows", () => {
   async function world(
@@ -32,10 +43,11 @@ describe("Registry: state.db rows", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       return device;
     };
     return { clock, open, readyDevice, registry, state };
@@ -69,6 +81,33 @@ describe("Registry: state.db rows", () => {
     expect(state.database.prepare("SELECT ttl_deadline, ttl_ms FROM leases").all()).toEqual([
       { ttl_deadline: 9_000, ttl_ms: 8_000 },
     ]);
+  });
+
+  it("a device's backend is stored in its row and read back after a restart, and a device with none reads back none", async () => {
+    const { open, registry, state } = await world();
+    const withBackend = await registry.registerDevice({
+      driverData: { fakeDeviceId: "fk-1" },
+      driverDeviceId: "drv-1",
+      provisionDuration: 0,
+      spec: { ...spec, backend: "redroid" },
+    });
+    const without = await registry.registerDevice({
+      driverData: { fakeDeviceId: "fk-2" },
+      driverDeviceId: "drv-2",
+      provisionDuration: 0,
+      spec,
+    });
+
+    expect(state.database.prepare("SELECT id, backend FROM devices ORDER BY id").all()).toEqual([
+      { backend: "redroid", id: withBackend.id },
+      { backend: null, id: without.id },
+    ]);
+    const reloaded = await open({ generate: () => "unused" });
+    expect(
+      Object.fromEntries(
+        reloaded.snapshot.devices.map((device) => [device.id, device.spec.backend]),
+      ),
+    ).toEqual({ [withBackend.id]: "redroid", [without.id]: undefined });
   });
 
   it("a renew with a fractional ttl is stored and read back unchanged", async () => {
@@ -176,10 +215,11 @@ describe("Registry: state.db rows", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLeaseRequest({
       id: "req_grant",
       ownerId: "agent-1",
@@ -429,10 +469,11 @@ describe("Registry: state.db rows", () => {
     const first = await readyDevice("fk-first");
     const second = await readyDevice("fk-second");
     const shutdown = (id: string) =>
-      registry.transitionDevice(id, "shutdown", {
-        event: "device.shutdown",
-        payload: { deviceId: id, initiator: "idle" },
-      });
+      registry.transitionDevice(
+        id,
+        "shutdown",
+        businessEvent("device.shutdown", { deviceId: id, initiator: "lease-engine" }),
+      );
 
     await Promise.all([shutdown(first.id), shutdown(second.id)]);
 
@@ -530,5 +571,115 @@ describe("Registry: state.db rows", () => {
 
     clock.advance(1);
     expect(listedIds()).toEqual([younger.id, live.id].sort());
+  });
+});
+
+describe("Registry: the backend migration", () => {
+  const directories: string[] = [];
+  afterEach(async () => {
+    await Promise.all(
+      directories.splice(0).map((path) => rm(path, { force: true, recursive: true })),
+    );
+  });
+
+  const openAt = async (
+    directory: string,
+    owners: Parameters<typeof openStateDatabase>[0]["owners"],
+  ) =>
+    openStateDatabase({
+      dataDirectory: directory,
+      filesystem: new NodeFilesystem(),
+      logger: new NoopLogger(),
+      oldFiles: [],
+      owners,
+      sqlite: new NodeSqliteOpener(),
+      upgradeStep: "",
+    });
+
+  it("a state.db from before backends gives each Android virtual row and Android baseline the backend avd, and no other row one", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "simlock-backend-migration-"));
+    directories.push(directory);
+    const before = await openAt(directory, [
+      { ...registryOwner, migrations: registryOwner.migrations.slice(0, 12), version: 12 },
+      warmPoolOwner,
+      { ...baselinesOwner, migrations: baselinesOwner.migrations.slice(0, 1), version: 1 },
+      fakeDeviceDataTable,
+    ]);
+    const insertDevice = (id: string, platform: string, physical: number) => {
+      before.database
+        .prepare(
+          `INSERT INTO devices (id, platform, physical, driver_device_id, state, model, os_version, class, mode, created_at)
+           VALUES (?, ?, ?, ?, 'ready', 'model', '1', ?, ?, 1)`,
+        )
+        .run(
+          id,
+          platform,
+          physical,
+          `drv-${id}`,
+          physical === 1 ? "phone" : null,
+          physical === 1 ? null : "full",
+        );
+      if (physical === 0) {
+        fakeDeviceDataTable.write(before.database, id, { fakeDeviceId: id });
+      }
+    };
+    insertDevice("android-virtual", "android", 0);
+    insertDevice("android-physical", "android", 1);
+    insertDevice("ios-virtual", "ios", 0);
+    for (const [name, platform] of [
+      ["android-base", "android"],
+      ["ios-base", "ios"],
+    ] as const) {
+      before.database
+        .prepare(
+          `INSERT INTO baselines (name, version, platform, model, os_version, mode, saved_at, source_id)
+           VALUES (?, 1, ?, 'model', '1', 'full', 'now', ?)`,
+        )
+        .run(name, platform, `src-${name}`);
+    }
+    before.close();
+
+    const after = await openAt(directory, [
+      registryOwner,
+      warmPoolOwner,
+      baselinesOwner,
+      fakeDeviceDataTable,
+    ]);
+    const clock = new FakeClock(1_000);
+    const registry = await loadTestRegistry({
+      clock,
+      eventBus: new EventBus(clock),
+      idGenerator: { generate: () => "unused" },
+      state: after,
+    });
+
+    const backends = Object.fromEntries(
+      registry.snapshot.devices.map((device) => [device.id, device.spec.backend]),
+    );
+    expect(backends).toEqual({
+      "android-physical": undefined,
+      "android-virtual": "avd",
+      "ios-virtual": undefined,
+    });
+    expect(
+      after.database.prepare("SELECT name, backend FROM baselines ORDER BY name").all(),
+    ).toEqual([
+      { backend: "avd", name: "android-base" },
+      { backend: null, name: "ios-base" },
+    ]);
+    after.close();
+
+    const again = await openAt(directory, [
+      registryOwner,
+      warmPoolOwner,
+      baselinesOwner,
+      fakeDeviceDataTable,
+    ]);
+    expect(again.database.prepare("SELECT id, backend FROM devices ORDER BY id").all()).toEqual([
+      { backend: null, id: "android-physical" },
+      { backend: "avd", id: "android-virtual" },
+      { backend: null, id: "ios-virtual" },
+    ]);
+    again.close();
   });
 });

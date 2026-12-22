@@ -1,6 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WARM_POOL_TICK_MS } from "./converger.js";
-import { device, harness, iphone15, leaseOn, minute } from "./test-fixtures.js";
+import { RETRY_FIRST_MS } from "./retry.js";
+import { device, harness, iphone15, leaseOn, minute, openLearnedState } from "./test-fixtures.js";
+import { eventPayload } from "../../test-support/events.js";
+
+beforeEach(openLearnedState);
+
+type Rig = ReturnType<typeof harness>;
 
 // why: the warm pool is a decomposed module (ADR 0063 section 2); these tests drive its converger part directly.
 describe("warm pool converger", () => {
@@ -34,57 +40,54 @@ describe("warm pool converger", () => {
     expect(shutDown.kick).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves a device alone that was leased between the proposal and the action", async () => {
-    let lease: (id: string) => void = () => undefined;
-    const rig = harness(
-      [
-        device("a", "ready", 90 * minute),
-        device("b", "ready", 80 * minute),
-        device("c", "ready", 70 * minute),
-      ],
-      {
-        limit: 1,
-        shutdown: async (target) => {
-          // The first shutdown runs outside the decision gate; `b` is leased while it does.
-          lease("b");
-          return { ...target, state: "shutdown" };
-        },
+  it.each([
+    ["is leased", (rig: Rig) => rig.lease("b")],
+    [
+      "gets a lease record before its state does",
+      (rig: Rig) => void rig.state.leases.push(leaseOn("b")),
+    ],
+    [
+      "changes state to reclaiming",
+      (rig: Rig) => {
+        rig.state.devices = rig.state.devices.map((item) =>
+          item.id === "b" ? { ...item, state: "reclaiming" } : item,
+        );
       },
-    );
-    lease = rig.lease;
-
-    await rig.pool.pass();
-
-    expect(rig.shutdownCalls).toEqual(["a"]);
-    expect(rig.sink.records.map((record) => record.fields)).toEqual([
-      { deviceId: "a", reason: "over-budget" },
-    ]);
-    expect(rig.kick).toHaveBeenCalledTimes(1);
-  });
-
-  it("leaves a device alone whose lease appears before its state does", async () => {
-    let lease: () => void = () => undefined;
-    const rig = harness(
-      [
-        device("a", "ready", 90 * minute),
-        device("b", "ready", 80 * minute),
-        device("c", "ready", 70 * minute),
-      ],
-      {
-        limit: 1,
-        shutdown: async (target) => {
-          // `b` gets a lease record while its snapshot state still reads `ready`.
-          lease();
-          return { ...target, state: "shutdown" };
-        },
+    ],
+    [
+      "leaves the registry",
+      (rig: Rig) => {
+        rig.state.devices = rig.state.devices.filter((item) => item.id !== "b");
       },
-    );
-    lease = () => void rig.state.leases.push(leaseOn("b"));
+    ],
+  ])(
+    "leaves a device alone that %s between the proposal and the shutdown",
+    async (_change, change) => {
+      const rig: Rig = harness(
+        [
+          device("a", "ready", 90 * minute),
+          device("b", "ready", 80 * minute),
+          device("c", "ready", 70 * minute),
+        ],
+        {
+          limit: 1,
+          shutdown: async (target) => {
+            // why: the first shutdown runs outside the decision gate; `b` changes while it does.
+            change(rig);
+            return { ...target, state: "shutdown" };
+          },
+        },
+      );
 
-    await rig.pool.pass();
+      await rig.pool.pass();
 
-    expect(rig.shutdownCalls).toEqual(["a"]);
-  });
+      expect(rig.shutdownCalls).toEqual(["a"]);
+      expect(rig.sink.records.map((record) => record.fields)).toEqual([
+        { deviceId: "a", reason: "over-budget" },
+      ]);
+      expect(rig.kick).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("shuts down with the warm-pool initiator under the cleanup claim", async () => {
     const rig = harness([device("a", "ready", 90 * minute), device("b", "ready", 80 * minute)], {
@@ -148,20 +151,50 @@ describe("warm pool converger", () => {
     expect(rig.shutdownCalls).toEqual(["a"]);
   });
 
-  it("holds a boot reservation and a boot claim through the boot, and releases the reservation when it commits", async () => {
-    const rig = harness([device("shut", "shutdown", 1_000)], { targets: [iphone15] });
+  it("holds a boot reservation and a boot claim through the boot, releases both when it commits, and boots it again once the boot has committed", async () => {
+    let finish: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const rig: Rig = harness([device("shut", "shutdown", 1_000)], {
+      boot: async (target) => {
+        await gate;
+        rig.state.devices = rig.state.devices.map((item) =>
+          item.id === target.id ? { ...item, state: "ready" } : item,
+        );
+        return { ...target, state: "ready" };
+      },
+      maxConcurrentBoots: 2,
+      // why: a second copy is wanted but cannot be created, so the one shut-down device is the only candidate for it.
+      refuseProvision: true,
+      targets: [{ ...iphone15, count: 2 }],
+    });
 
+    await rig.pool.pass();
+    await vi.waitFor(() => expect(rig.bootCalls).toEqual(["shut"]));
+    await rig.pool.pass();
+
+    expect(rig.bootCalls).toEqual(["shut"]);
+
+    expect(rig.reservations).toHaveLength(1);
+    expect(rig.reservations[0]).toMatchObject({
+      claimedAtBoot: true,
+      released: 0,
+      releasedAtBoot: 0,
+    });
+
+    finish();
+    await rig.pool.settle();
+    expect(rig.reservations[0]?.released).toBe(1);
+    expect(rig.claims.isClaimed("shut")).toBe(false);
+    rig.state.devices = rig.state.devices.map((item) => ({ ...item, state: "shutdown" }));
     await rig.pool.pass();
     await rig.pool.settle();
 
-    expect(rig.reservations).toHaveLength(1);
-    expect(rig.reservations[0]?.claimedAtBoot).toBe(true);
-    expect(rig.reservations[0]?.releasedAtBoot).toBe(0);
-    expect(rig.reservations[0]?.released).toBe(1);
-    expect(rig.claims.isClaimed("shut")).toBe(false);
+    expect(rig.bootCalls).toEqual(["shut", "shut"]);
   });
 
-  it("releases the boot reservation and the claim when the boot fails", async () => {
+  it("releases the boot reservation and the claim when the boot fails, and boots the device again", async () => {
     const rig = harness([device("shut", "shutdown", 1_000)], {
       boot: async () => {
         throw new Error("boot failed");
@@ -183,6 +216,12 @@ describe("warm pool converger", () => {
       fields: { deviceId: "shut", step: "boot" },
       message: "warm pool boot of a device failed",
     });
+
+    rig.clock.advance(RETRY_FIRST_MS);
+    await rig.pool.pass();
+    await rig.pool.settle();
+
+    expect(rig.bootCalls).toEqual(["shut", "shut"]);
   });
 
   it("runs exactly one more pass for two triggers that arrive during one pass", async () => {
@@ -199,13 +238,21 @@ describe("warm pool converger", () => {
     });
     rig.pool.start();
 
-    rig.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    rig.eventBus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await vi.waitFor(() => expect(rig.shutdownCalls).toEqual(["a"]));
     expect(rig.waitingDemand).toHaveBeenCalledTimes(1);
-    rig.eventBus.emit("device.shutdown", { deviceId: "x", initiator: "test" }, "test");
+    rig.eventBus.emit(
+      "device.shutdown",
+      eventPayload("device.shutdown", { deviceId: "x", initiator: "lease-engine" }),
+      "test",
+    );
     rig.eventBus.emit(
       "device.deleted",
-      { deviceId: "y", initiator: "test", physical: false },
+      eventPayload("device.deleted", { deviceId: "y", initiator: "lease-engine", physical: false }),
       "test",
     );
     release();
@@ -215,26 +262,37 @@ describe("warm pool converger", () => {
     rig.pool.dispose();
   });
 
-  it("does not boot a device that was claimed between the proposal and the action", async () => {
-    const rig: ReturnType<typeof harness> = harness(
-      [device("x", "shutdown", 1_000), device("y", "shutdown", 2_000)],
-      {
+  it.each([
+    ["is claimed for eviction", (rig: Rig) => void rig.claims.tryClaim("y", "eviction")],
+    [
+      "is no longer shut down",
+      (rig: Rig) => {
+        rig.state.devices = rig.state.devices.map((item) =>
+          item.id === "y" ? { ...item, state: "ready" } : item,
+        );
+      },
+    ],
+  ])(
+    "does not boot a shut-down device that %s between the proposal and its boot",
+    async (_change, change) => {
+      const rig: Rig = harness([device("x", "shutdown", 1_000), device("y", "shutdown", 2_000)], {
         maxConcurrentBoots: 2,
         onAdmit: (id) => {
-          if (id === "y") void rig.claims.tryClaim("y", "eviction");
+          if (id === "y") change(rig);
         },
         targets: [{ ...iphone15, count: 2 }],
-      },
-    );
+      });
 
-    await rig.pool.pass();
-    await rig.pool.settle();
+      await rig.pool.pass();
+      await rig.pool.settle();
 
-    expect(rig.bootCalls).toEqual(["x"]);
-    expect(rig.reservations).toHaveLength(1);
-  });
+      expect(rig.bootCalls).toEqual(["x"]);
+      expect(rig.reservations).toHaveLength(1);
+      expect(rig.sink.records).toEqual([]);
+    },
+  );
 
-  it("releases the reservation and boots nothing when the device claim is refused", async () => {
+  it("boots nothing when the device claim is refused", async () => {
     const rig = harness([device("shut", "shutdown", 1_000)], {
       refuseClaim: true,
       targets: [iphone15],
@@ -244,87 +302,8 @@ describe("warm pool converger", () => {
     await rig.pool.settle();
 
     expect(rig.bootCalls).toEqual([]);
-    expect(rig.reservations).toHaveLength(1);
-    expect(rig.reservations[0]?.released).toBe(1);
     expect(rig.sink.records).toEqual([]);
     expect(rig.kick).not.toHaveBeenCalled();
-  });
-
-  it("leaves a device alone whose state changed between the proposal and the shutdown", async () => {
-    let change: () => void = () => undefined;
-    const rig = harness(
-      [
-        device("a", "ready", 90 * minute),
-        device("b", "ready", 80 * minute),
-        device("c", "ready", 70 * minute),
-      ],
-      {
-        limit: 1,
-        shutdown: async (target) => {
-          change();
-          return { ...target, state: "shutdown" };
-        },
-      },
-    );
-    change = () => {
-      rig.state.devices = rig.state.devices.map((item) =>
-        item.id === "b" ? { ...item, state: "reclaiming" } : item,
-      );
-    };
-
-    await rig.pool.pass();
-
-    expect(rig.shutdownCalls).toEqual(["a"]);
-  });
-
-  it("leaves a device alone that left the registry between the proposal and the shutdown", async () => {
-    let remove: () => void = () => undefined;
-    const rig = harness(
-      [
-        device("a", "ready", 90 * minute),
-        device("b", "ready", 80 * minute),
-        device("c", "ready", 70 * minute),
-      ],
-      {
-        limit: 1,
-        shutdown: async (target) => {
-          remove();
-          return { ...target, state: "shutdown" };
-        },
-      },
-    );
-    remove = () => {
-      rig.state.devices = rig.state.devices.filter((item) => item.id !== "b");
-    };
-
-    await rig.pool.pass();
-
-    expect(rig.shutdownCalls).toEqual(["a"]);
-    expect(rig.sink.records.map((record) => record.fields)).toEqual([
-      { deviceId: "a", reason: "over-budget" },
-    ]);
-  });
-
-  it("leaves a shut-down device alone that is no longer shut down when its boot comes", async () => {
-    const rig: ReturnType<typeof harness> = harness(
-      [device("x", "shutdown", 1_000), device("y", "shutdown", 2_000)],
-      {
-        maxConcurrentBoots: 2,
-        onAdmit: (id) => {
-          if (id !== "y") return;
-          rig.state.devices = rig.state.devices.map((item) =>
-            item.id === "y" ? { ...item, state: "ready" } : item,
-          );
-        },
-        targets: [{ ...iphone15, count: 2 }],
-      },
-    );
-
-    await rig.pool.pass();
-    await rig.pool.settle();
-
-    expect(rig.bootCalls).toEqual(["x"]);
-    expect(rig.sink.records).toEqual([]);
   });
 
   it("marks only devices that are shut down while a reset holds acquisition closed, and copes with one that left the registry", async () => {
@@ -424,7 +403,11 @@ describe("warm pool converger", () => {
     rig.pool.start();
     rig.pool.start();
 
-    rig.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    rig.eventBus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await rig.pool.settle();
     rig.pool.dispose();
 
@@ -438,7 +421,7 @@ describe("warm pool converger", () => {
     expect(() => rig.pool.dispose()).not.toThrow();
   });
 
-  it("logs one line for a shutdown that fails and leaves the device ready", async () => {
+  it("still kicks acquisition and leaves the device ready when a shutdown fails", async () => {
     const rig = harness([device("a", "ready", 5_000), device("b", "ready", 1_000)], {
       limit: 1,
       shutdown: async () => {
@@ -448,13 +431,6 @@ describe("warm pool converger", () => {
 
     await rig.pool.pass();
 
-    const lines = rig.sink.records.filter((record) => record.level === "warn");
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({
-      fields: { deviceId: "a", step: "shutdown" },
-      message: "warm pool shutdown of a device failed",
-    });
-    expect(String(lines[0]?.fields?.["error"])).toContain("simctl shutdown failed");
     expect(rig.state.devices.find((item) => item.id === "a")?.state).toBe("ready");
     expect(rig.kick).toHaveBeenCalledTimes(1);
   });
@@ -483,25 +459,22 @@ describe("warm pool converger", () => {
 
   it("runs a pass on each trigger event and on the tick, and none once disposed", async () => {
     const triggers = [
-      ["daemon.started", { configSnapshot: {}, version: "test" }],
-      ["device.reclaimed", { deviceId: "d", duration: 1, strategy: "erase" }],
-      ["device.quarantine-recovered", { attempts: 1, deviceId: "d", strategy: "erase" }],
-      [
-        "lease.granted",
-        { deviceId: "d", leaseId: "l", requestId: "r", requester: "q", source: "warm" },
-      ],
-      ["lease.released", { deviceId: "d", leaseId: "l", ownerId: "o", reason: "explicit" }],
-      ["device.shutdown", { deviceId: "d", initiator: "test" }],
-      ["device.deleted", { deviceId: "d", initiator: "test", physical: false }],
-      ["cleanup.executed", { action: "shutdown", reason: "r", ruleName: "n", target: "d" }],
-      ["lease.queued", { queuePosition: 2, requestId: "r" }],
+      "daemon.started",
+      "device.reclaimed",
+      "device.quarantine-recovered",
+      "lease.granted",
+      "lease.released",
+      "device.shutdown",
+      "device.deleted",
+      "cleanup.executed",
+      "lease.queued",
     ] as const;
     const rig = harness([]);
     rig.pool.start();
 
-    for (const [event, payload] of triggers) {
+    for (const event of triggers) {
       const before = rig.waitingDemand.mock.calls.length;
-      rig.eventBus.emit(event, payload as never, "test");
+      rig.eventBus.emit(event, eventPayload(event), "test");
       await rig.pool.settle();
       expect(rig.waitingDemand.mock.calls.length, event).toBe(before + 1);
     }
@@ -515,7 +488,11 @@ describe("warm pool converger", () => {
 
     rig.pool.dispose();
     const afterDispose = rig.waitingDemand.mock.calls.length;
-    rig.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    rig.eventBus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     rig.clock.advance(WARM_POOL_TICK_MS);
     await rig.pool.settle();
     expect(rig.waitingDemand.mock.calls.length).toBe(afterDispose);

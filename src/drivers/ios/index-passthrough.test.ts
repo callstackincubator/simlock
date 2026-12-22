@@ -1,13 +1,11 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, describe } from "vitest";
-import { PassthroughRefusedError } from "../../core/index.js";
-import {
-  ScriptedProcessRunner,
-  SystemClock,
-  NodeFilesystem,
-  NodeProcessRunner,
-} from "../../ports/index.js";
+import { PassthroughRefusedError } from "../../driver-api/index.js";
+import { NodeProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { SystemClock } from "../../ports/clock/index.js";
+import { NodeFilesystem } from "../../ports/filesystem/index.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 import { deviceRoot, sourcesSetPath } from "./test-slim.js";
@@ -198,16 +196,7 @@ describe("IosSimctlDriver", () => {
     ).rejects.toThrow(PassthroughRefusedError);
   });
 
-  it("refuses to shut down every device in the set at once", async () => {
-    const driver = await createDriver(new ScriptedProcessRunner([]));
-
-    await expect(simctlPassthrough(driver, ["shutdown", "all"])).rejects.toThrow(
-      PassthroughRefusedError,
-    );
-    await expect(simctlPassthrough(driver, ["shutdown", "all"])).rejects.toThrow(/simlock release/);
-  });
-
-  it("still proxies shutting a single device down by udid", async () => {
+  it("refuses on a worker a shutdown of `all` or `booted`, either of which can stop another agent's simulator, and proxies one by udid", async () => {
     const driver = await createDriver(new ScriptedProcessRunner([]));
 
     expect((await simctlPassthrough(driver, ["shutdown", "ABCD"])).args).toEqual([
@@ -217,6 +206,32 @@ describe("IosSimctlDriver", () => {
       "shutdown",
       "ABCD",
     ]);
+    for (const target of ["all", "booted"]) {
+      await expect(simctlPassthrough(driver, ["shutdown", target]), target).rejects.toMatchObject({
+        message: expect.stringMatching(
+          new RegExp(`^Refusing \`simlock simctl shutdown ${target}\`: .*\\bby (its )?udid\\b`),
+        ),
+        name: "PassthroughRefusedError",
+        tool: "simctl",
+      });
+    }
+  });
+
+  it("refuses on a worker a reboot of `booted`, which can restart another agent's simulator, and proxies one by udid", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+
+    expect((await simctlPassthrough(driver, ["reboot", "ABCD"])).args).toEqual([
+      "simctl",
+      "--set",
+      deviceRoot,
+      "reboot",
+      "ABCD",
+    ]);
+    await expect(simctlPassthrough(driver, ["reboot", "booted"])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Refusing `simlock simctl reboot booted`: .*\bby its udid\b/),
+      name: "PassthroughRefusedError",
+      tool: "simctl",
+    });
   });
 
   it("refuses to delete a runtime shared with Xcode and other tools", async () => {
@@ -274,7 +289,7 @@ describe("IosSimctlDriver", () => {
         database: await memorySourceDatabase(),
         clock: new SystemClock(),
         driverConfig: {},
-        filesystem: new NodeFilesystem(),
+        filesystem: new NodeFilesystem({ processRunner: new NodeProcessRunner() }),
         idGenerator: { generate: () => `test-${process.pid}` },
         instanceId: `live-${process.pid}`,
         processRunner: new NodeProcessRunner(),

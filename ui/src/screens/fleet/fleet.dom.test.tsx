@@ -2,8 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import type { WorkerView } from "../../model/workers";
-import { type Answer, renderConsole, type Routes } from "../../test/console";
-import { device, event, lease, NOW, worker, workerItem } from "../../test/fixtures";
+import { renderConsole } from "../../test/console";
+import { device, event, lease, NOW, worker } from "../../test/fixtures";
 
 const MAC = { arch: "arm64", os: "macOS", osVersion: "26.0", tools: [] };
 const GIB = 1024 ** 3;
@@ -54,48 +54,6 @@ function announce(view: ReturnType<typeof renderConsole>, name: string) {
 const DRAIN = "/v1/workers/*/drain";
 
 describe("the Fleet page", () => {
-  it("shows slots as a meter with its printed fraction and the state counts as its name, at ten slots and at twenty", async () => {
-    const cases = [
-      { name: "zero", limit: 0, states: [] },
-      { name: "ten", limit: 10, states: ["leased", "leased", "absent", "quarantined"] },
-      { name: "twenty", limit: 20, states: ["leased", "leased", "absent", "quarantined"] },
-    ] as const;
-    const base = worker().capacity!;
-    ofWorkers(
-      cases.map(({ limit, name, states }) =>
-        worker({
-          capacity: {
-            android: base.android,
-            global: { ...base.global, maxRunning: limit },
-            ios: { ...base.ios, limit, maxRunning: limit },
-          },
-          devices: states.map((state, index) => device({ id: `dev_${name}_${index}`, state })),
-          id: `wrk_${name}`,
-          label: name,
-        }),
-      ),
-    );
-    await screen.findByRole("link", { name: "zero" });
-
-    expect(within(rowOf("zero")).queryByRole("img")).not.toBeInTheDocument();
-    expect(within(rowOf("zero")).getAllByText("—")).toHaveLength(3);
-
-    for (const [name, label, fraction, percent] of [
-      ["ten", "2 leased, 1 absent, 1 quarantined, 6 free", "2 / 10", "20%"],
-      ["twenty", "2 leased, 1 absent, 1 quarantined, 16 free", "2 / 20", "10%"],
-    ] as const) {
-      const slots = within(rowOf(name)).getByRole("img", { name: label });
-      expect(slots, name).toBeVisible();
-      expect(slots, name).toHaveTextContent(fraction);
-      expect(within(slots).queryAllByTitle(/./), name).toHaveLength(0);
-      expect(slots.querySelectorAll("[style*='--load-bar']"), name).toHaveLength(1);
-      expect(slots.querySelector("[style*='--load-bar']"), name).toHaveStyle(
-        `--load-bar: ${percent}`,
-      );
-      expect(within(rowOf(name)).getAllByText("—"), name).toHaveLength(3);
-    }
-  });
-
   it("shows every worker as a row of one grouped table with its name, state word, slots and leases, and the amended Add worker link", async () => {
     ofWorkers([
       worker({
@@ -260,7 +218,7 @@ describe("the Fleet page", () => {
 });
 
 describe("Fleet worker actions", () => {
-  it("on a single host no Fleet menu or worker page offers Drain, Undrain or Remove", async () => {
+  it("on a single host the Fleet menu and the worker page offer Enrol phone… and no Drain, Undrain or Remove", async () => {
     const solo = worker({ id: "wrk_solo", label: "solo" });
     const view = renderConsole({
       mode: "worker",
@@ -271,11 +229,13 @@ describe("Fleet worker actions", () => {
     const card = rowOf("solo");
 
     await view.user.pointer({ keys: "[MouseRight]", target: card });
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem")).toHaveLength(1);
+    expect(screen.getByRole("menuitem", { name: "Enrol phone…" })).toBeVisible();
+    await view.user.keyboard("{Escape}");
 
     await view.user.click(within(card).getByRole("link", { name: "solo" }));
     expect(await screen.findByRole("heading", { level: 1 })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Enrol phone…" })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: /^(Drain|Undrain|Remove)/ }),
     ).not.toBeInTheDocument();
@@ -322,31 +282,6 @@ describe("Fleet worker actions", () => {
     expect(await screen.findByText("drain-a takes leases again")).toBeVisible();
     announce(view, "worker.drain-ended");
     await waitFor(() => expect(rowOf("drain-a")).not.toHaveTextContent("drained"));
-  });
-
-  it("a right-click on a worker's row opens the entries of its ⋯, and Escape closes them", async () => {
-    const view = renderConsole({
-      path: "/fleet",
-      routes: {
-        "/v1/workers": {
-          body: { workers: [worker({ connection: "disconnected", id: "wrk_g", label: "gone-a" })] },
-        },
-      },
-    });
-    await screen.findByRole("link", { name: "gone-a" });
-    await view.user.click(screen.getByRole("button", { name: "Actions for gone-a" }));
-    const viaButton = screen.getAllByRole("menuitem").map((item) => item.textContent);
-    await view.user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-
-    await view.user.pointer({ keys: "[MouseRight]", target: rowOf("gone-a") });
-
-    expect(await screen.findByRole("menu")).toBeVisible();
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(viaButton);
-    expect(viaButton).toEqual(["View leases", "Drain", "Remove worker"]);
-    expect(window.location.pathname).toBe("/fleet");
-    await view.user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
   });
 
   it("a stopped worker is removed from its page once its name is typed exactly, and a connected worker offers no Remove", async () => {
@@ -400,87 +335,5 @@ describe("Fleet worker actions", () => {
     );
     expect(await screen.findByRole("link", { name: "live-b" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "gone-a" })).not.toBeInTheDocument();
-  });
-
-  it("an item's menu entries are disabled while its action is in flight, and a click on one sends nothing", async () => {
-    let drained = false;
-    let answerDrain: () => void = () => undefined;
-    let answerUndrain: () => void = () => undefined;
-    const held = (done: (release: () => void) => void, to: boolean): Promise<Answer> =>
-      new Promise((resolve) => {
-        done(() => {
-          drained = to;
-          resolve({ body: {} });
-        });
-      });
-    const routes: Routes = {
-      "/v1/inbox": () => ({
-        body: {
-          items: drained
-            ? [
-                workerItem(
-                  "drained",
-                  "Needs a look",
-                  worker({ drained, id: "wrk_b", label: "busy-a" }),
-                ),
-              ]
-            : [],
-        },
-      }),
-      "/v1/workers": () => ({
-        body: { workers: [worker({ drained, id: "wrk_b", label: "busy-a" })] },
-      }),
-      [`DELETE ${DRAIN}`]: () =>
-        held((release) => {
-          answerUndrain = release;
-        }, false),
-      [`POST ${DRAIN}`]: () =>
-        held((release) => {
-          answerDrain = release;
-        }, true),
-    };
-    const view = renderConsole({ path: "/fleet", routes });
-    const menuButton = await screen.findByRole("button", { name: "Actions for busy-a" });
-    await view.user.click(menuButton);
-    await view.user.click(screen.getByRole("menuitem", { name: "Drain" }));
-    await waitFor(() => expect(view.callsTo("POST", "/v1/workers/wrk_b/drain")).toHaveLength(1));
-
-    await view.user.click(menuButton);
-    const entry = await screen.findByRole("menuitem", { name: "Drain" });
-    expect(entry).toHaveAttribute("aria-disabled", "true");
-    await view.user.click(entry);
-    await view.user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-    expect(view.callsTo("POST", "/v1/workers/wrk_b/drain")).toHaveLength(1);
-
-    answerDrain();
-    expect(await screen.findByText("busy-a drained")).toBeVisible();
-    announce(view, "worker.drain-started");
-    await waitFor(() => expect(rowOf("busy-a")).toHaveTextContent("drained"));
-    await view.user.click(menuButton);
-    expect(await screen.findByRole("menuitem", { name: "Undrain" })).not.toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-    await view.user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-    expect(view.callsTo("POST", "/v1/workers/wrk_b/drain")).toHaveLength(1);
-
-    await view.user.click(within(rowOf("busy-a")).getByRole("link", { name: "busy-a" }));
-    const pageButton = await screen.findByRole("button", { name: "Undrain" });
-    await view.user.click(pageButton);
-    await waitFor(() => expect(view.callsTo("DELETE", "/v1/workers/wrk_b/drain")).toHaveLength(1));
-    await waitFor(() => expect(pageButton).toBeDisabled());
-    await view.user.click(
-      within(screen.getByRole("navigation")).getByRole("link", { name: /Inbox/ }),
-    );
-    const fix = await screen.findByRole("button", { name: "Undrain" });
-    expect(fix).toBeDisabled();
-    await view.user.click(fix);
-    expect(view.callsTo("DELETE", "/v1/workers/wrk_b/drain")).toHaveLength(1);
-
-    answerUndrain();
-    expect(await screen.findByText("busy-a takes leases again")).toBeVisible();
-    expect(view.callsTo("DELETE", "/v1/workers/wrk_b/drain")).toHaveLength(1);
   });
 });

@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { utf8Length } from "./envelope.js";
 import { createLink } from "./index.js";
 import { linkPair, pattern, RecordingLogger, settle, signal, writeAndClose } from "./testing.js";
-import { createConnectionPair, FakeClock } from "../ports/index.js";
+import { createConnectionPair } from "../ports/link/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 
 async function collect(readable: ReadableStream<Uint8Array>): Promise<number[]> {
   const reader = readable.getReader();

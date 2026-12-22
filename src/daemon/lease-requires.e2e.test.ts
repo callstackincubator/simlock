@@ -1,3 +1,4 @@
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,9 +8,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { removeDirectory } from "../test-support/remove-directory.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "../agent-device/testing.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import { MemoryFilesystem, NoopLogger, SystemClock } from "../ports/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { SystemClock } from "../ports/clock/index.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon } from "./main.js";
 import type { DaemonServer } from "./server.js";
 
@@ -56,6 +60,7 @@ describe("lease.request requires, through a gateway", () => {
     directories.push(directory);
     const { port, started: gateway } = await startOnFreePort(async (port) =>
       startDaemon({
+        ...hostFakes(),
         configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
         role: "gateway",
         dataDirectory: directory,
@@ -86,6 +91,7 @@ describe("lease.request requires, through a gateway", () => {
     const fake = new FakeAgentDevice();
     if (options.capability === "unavailable") fake.setUnavailable("down");
     const daemon = await startDaemon({
+      ...hostFakes(),
       configOverrides: {
         capabilities: { "agent-device": { enabled: options.capability !== "off" } },
         capacity: { config: { maxRunning: options.maxRunning ?? 2 }, strategy: "fixed" },

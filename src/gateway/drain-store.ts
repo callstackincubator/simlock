@@ -8,9 +8,11 @@
  * mode that matters: a gateway restart, or a worker reconnecting after a reboot, would silently
  * put a machine that was taken out of service back into rotation.
  */
-import type { Logger, SqliteDatabase, SqliteSchemaOwner } from "../ports/index.js";
-import { inTransaction, NoopLogger } from "../ports/index.js";
-import { errorMessage } from "../shared/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { SqliteDatabase, SqliteSchemaOwner } from "../ports/storage/index.js";
+import { inTransaction } from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface DrainStore {
   load(): Promise<readonly string[]>;

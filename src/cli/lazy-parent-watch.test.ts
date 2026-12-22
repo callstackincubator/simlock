@@ -3,24 +3,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  FakeClock,
-  FakeDaemonLauncher,
-  FakeSystemStats,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
 import { buildCliEnvironment } from "./environment.js";
 
-// why: the real ports barrel is kept, but its Node parent watcher fails to construct, standing in
-// for a barrel that cannot load.
-vi.mock("../ports/index.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../ports/index.js")>();
+// why: the real supervision family is kept, but its Node parent watcher fails to construct, standing in
+// for a family that cannot load.
+vi.mock("../ports/supervision/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../ports/supervision/index.js")>();
   return {
     ...actual,
     NodeParentWatch: class {
       constructor() {
-        throw new Error("ports barrel failed to load");
+        throw new Error("supervision family failed to load");
       }
     },
   };

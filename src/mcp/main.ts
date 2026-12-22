@@ -3,24 +3,22 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockClient } from "../client/index.js";
-import { gatewayNotPresentError } from "../contract/index.js";
+import { gatewayNotPresentError } from "../contract/errors/index.js";
 import {
   launcherFor,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NodeProcessRunner,
   productionServiceManager,
   resolveDaemonHome,
   resolveDaemonSocketPath,
   resolveSimlockHome,
-  SystemClock,
-  type Clock,
   type DaemonFlag,
   type ServiceManager,
-  type WebSocketClientConnector,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
+import { SystemClock, type Clock } from "../ports/clock/index.js";
+import type { WebSocketClientConnector } from "../ports/websocket/index.js";
 import { connectToFarm, connectToRunningDaemon, connectWithAutoLaunch } from "./connect.js";
 import { McpSession } from "./session.js";
 import { createMcpServer } from "./server.js";
@@ -50,9 +48,8 @@ export interface McpStdioEnvironment {
   readonly connectForRenew?: () => Promise<SimlockClient>;
   readonly createServer?: (session: McpSession, options: { readonly clock: Clock }) => McpServer;
   readonly createTransport?: () => McpTransport;
-  readonly env?: NodeJS.ProcessEnv;
   readonly daemonFlag?: DaemonFlag;
-  readonly requesterId?: string;
+  readonly requesterId: string;
   readonly remote?: {
     readonly url: string;
     readonly token: string;
@@ -70,16 +67,13 @@ export interface McpStdioRunner {
   readonly finished: Promise<void>;
 }
 
-export async function runMcpStdio(environment: McpStdioEnvironment = {}): Promise<void> {
+export async function runMcpStdio(environment: McpStdioEnvironment): Promise<void> {
   const runner = await startMcpStdio(environment);
   await runner.finished;
 }
 
-export async function startMcpStdio(
-  environment: McpStdioEnvironment = {},
-): Promise<McpStdioRunner> {
-  const env = environment.env ?? process.env;
-  const requesterId = environment.requesterId ?? resolveRequesterId(env, `mcp:${process.pid}`);
+export async function startMcpStdio(environment: McpStdioEnvironment): Promise<McpStdioRunner> {
+  const { requesterId } = environment;
   // why: One `Clock` for the whole frontend: the session's renew timer and the auto-launch retry
   // loop must not be able to disagree about what time it is (architecture rule 9).
   const clock = environment.clock ?? new SystemClock();
@@ -194,7 +188,7 @@ function defaultEnvironment(
   injectedServiceManager: ServiceManager | undefined,
 ): Required<Pick<McpStdioEnvironment, "connect" | "connectForRenew" | "createTransport">> {
   const root = resolveSimlockHome();
-  const filesystem = new NodeFilesystem();
+  const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const ipc = new NodeIpcTransport();
   const serviceManager =
     injectedServiceManager ??

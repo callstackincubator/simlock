@@ -39,7 +39,7 @@ warm pool: enabled, reserve ios 0 android 0
 | `running 2 + 0 reserved/6` | Devices booted now, plus boots under way, out of the running limit. |
 | `warm 1` | Booted devices that are ready and not leased. |
 | `Running global` | Running devices across both platforms, out of the overall running limit. |
-| `(over limit)` | More devices run than the limit allows, for example after you lowered it. Nothing is stopped; new boots wait. |
+| `(over limit)` | More devices run than the limit allows, for example after you lowered it. On the `RAM budget` line, the RAM counted is over the budget. Nothing is stopped; new boots wait. |
 | `(at RAM budget)` | One more device of this platform would not fit in the RAM budget. |
 | `RAM budget` | RAM counted for existing devices, out of the budget. Shown only with the `resource` strategy. |
 | `warm pool` | Whether the warm pool is on, and the running slots it holds back per platform. See [Make leases start faster](/simlock/docs/worker/warm-pool). |
@@ -98,7 +98,7 @@ Each default comes from the machine, not from your other settings. If you raise 
 **Check:** `simlock status` shows `Running global: ... /10` and `Capacity ios: managed .../8`.
 
 - **RAM sizes are in bytes.** 1 GiB is `1073741824`. Simlock does not measure what a device really uses, so set the sizes to match your devices.
-- Older config files that set `limits` and `ramBudget` at the top of `capacity` instead of inside `capacity.config` still work.
+- Older config files that set `limits` and `ramBudget` at the top of the file instead of inside `capacity.config` still work. Simlock moves them under `capacity.config` when the daemon runs, and keeps the old file beside it: see [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
 
 ## Use the same fixed number on every machine
 
@@ -178,7 +178,7 @@ Other slim settings:
 
 ## Settle a seed before the first lease
 
-A seed is the simulator or emulator Simlock copies to make each device a lease gets. The first lease of a kind makes a quick seed, and Simlock settles it in the background: it boots the seed until it goes idle, then saves it, so later copies do less work. Until then, copies are more costly. To pay that cost before anyone leases the kind, settle it yourself.
+A seed is the simulator or emulator Simlock copies to make each device a lease gets. The first lease of a kind makes a quick seed, and Simlock settles it in the background: it boots the seed until it goes idle, then saves it, so later copies do less work. On Android that starts soon after the first lease is granted, even when the worker stays busy, and saves after at most 5 minutes. On iOS it starts when the worker is quiet. No settle starts while a request for an emulator or simulator is waiting, and a lease of a kind that has no seed yet stops a background settle that is running, so it is granted sooner; the seed is settled again when the worker allows it. A settle that has already begun saving its seed is not stopped: the save finishes, and the settled seed is kept. Until then, copies are more costly. A drained worker starts no background settle until it is undrained. A settle already running finishes, and a worker restarted without its gateway settles again until the gateway is back. To pay that cost before anyone leases the kind, settle it yourself; `simlock seed` works on a drained worker too.
 
 <Steps>
 
@@ -191,14 +191,14 @@ A seed is the simulator or emulator Simlock copies to make each device a lease g
    ```text
    seed iPhone 17, iOS 26.5: making the seed…
    seed iPhone 17, iOS 26.5: settling…
-   seed iPhone 17, iOS 26.5: settled in 3m01s (1.7 GiB)
+   seed iPhone 17, iOS 26.5: settled in 2m04s (1.7 GiB)
    ```
 
 </Steps>
 
 **Check:** run it again. It answers `already settled` at once.
 
-- A settle waits while another settle runs, while the machine is under memory pressure, while free disk is below `diskPressure.freeBytesThreshold`, and while no device fits in the capacity limits. Each wait shows as a `waiting:` line.
+- A settle waits while another settle runs, while the machine is under memory pressure, while free disk is below `diskPressure.freeBytesThreshold`, and while no device fits in the capacity limits. Each wait shows as a line: `waiting behind another settle…`, or a `waiting:` line for the others.
 - Ctrl-C stops the command only. The settle goes on in the daemon.
 - After 60 minutes without a settled seed it fails with `SEED_SETTLE_FAILED` (`reason` `timed-out`); a make or settle that fails answers it with `reason` `failed`.
 - It needs the admin role and runs on a worker. A gateway refuses it with `UNSUPPORTED_IN_GATEWAY_MODE`.

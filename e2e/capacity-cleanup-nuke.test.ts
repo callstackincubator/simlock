@@ -123,6 +123,7 @@ describe("capacity, warm pool, cleanup, and nuke", () => {
         // would release the still-needed held lease.
         limits: { maxRunning: 1, ios: { maxDevices: 2, maxRunning: 1 } },
         idle: { shutdownAfterMs: 200 },
+        warmPool: { enabled: true },
       },
     });
     await env.driverScript.set({

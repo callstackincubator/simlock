@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { EventBus, type EventMap } from "../bus/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { StateDatabase } from "../state/index.js";
 import { loadTestRegistry } from "./testing.js";
-import { type DeviceRecord, Registry, RegistryEventError, transitionEnteredAt } from "./index.js";
+import { type DeviceRecord } from "../driver-api/index.js";
+import { Registry } from "./index.js";
+import { RegistryEventError } from "./errors/index.js";
+import { transitionEnteredAt } from "./domain/index.js";
 import { physicalInput, seededWorld, spec, totalChanges } from "./test-registry.js";
+import { businessEvent, eventPayload } from "../test-support/events.js";
 
 const physicalSpec = {
   class: "phone",
@@ -107,7 +111,7 @@ describe("Registry: physical devices (ADR 0022 §1)", () => {
     const leasedChanges = totalChanges(state);
 
     await expect(
-      registry.endLeaseAndMarkDeviceMissing("lse_physical", "startup", () => undefined),
+      registry.endLeaseAndMarkDeviceMissing("lse_physical", "lease-engine", () => undefined),
     ).rejects.toThrow("Cannot mark a physical device missing");
 
     expect(totalChanges(state)).toBe(leasedChanges);
@@ -175,10 +179,11 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     return device;
   }
 
@@ -216,20 +221,27 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
     });
     await registry.endLeaseAndMarkDeviceMissing(held.id, "doctor", () => {});
     const plain = await readyVirtual(registry, "d4");
-    await registry.transitionDevice(plain.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: plain.id, initiator: "idle" },
-    });
-    await registry.transitionDevice(plain.id, "deleted", {
-      event: "device.deleted",
-      payload: { deviceId: plain.id, initiator: "idle" },
-    });
+    await registry.transitionDevice(
+      plain.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: plain.id, initiator: "lease-engine" }),
+    );
+    await registry.transitionDevice(
+      plain.id,
+      "deleted",
+      businessEvent("device.deleted", {
+        deviceId: plain.id,
+        initiator: "lease-engine",
+        // why: the caller's payload says physical, so only the registry's own record can make it false.
+        physical: true,
+      }),
+    );
 
-    expect(deleted).toEqual([
+    expect(deleted).toMatchObject([
       { deviceId: quarantined.id, initiator: "lease-end", physical: false },
       { deviceId: missing.id, initiator: "doctor", physical: false },
       { deviceId: leased.id, initiator: "doctor", physical: false },
-      { deviceId: plain.id, initiator: "idle", physical: false },
+      { deviceId: plain.id, initiator: "lease-engine", physical: false },
     ]);
     expect(modules).toEqual(["registry", "registry", "registry", "registry"]);
   });
@@ -248,6 +260,71 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
     expect(deleted).toEqual([{ deviceId: device.id, initiator: "operator", physical: true }]);
     expect(modules).toEqual(["registry"]);
     expect(registry.snapshot.devices[0]).toMatchObject({ id: device.id, state: "deleted" });
+  });
+
+  it("emits device.tags-changed after the commit and only when the list changed, on a leased and an absent phone, and device.enrolled carries the tags, none for an auto-enrolled phone", async () => {
+    const { bus, registry } = await load();
+    const seen: unknown[] = [];
+    const enrolled: unknown[] = [];
+    bus.subscribe("device.tags-changed", (envelope) => {
+      const stored = registry.snapshot.devices[0];
+      seen.push({
+        payload: envelope.payload,
+        stored: stored?.physical === true ? stored.tags : undefined,
+      });
+    });
+    bus.subscribe("device.enrolled", (envelope) => enrolled.push(envelope.payload));
+    const device = await registry.enrollPhysical({ ...input, tags: ["public-net"] });
+    const lease = await registry.createLease({
+      deviceId: device.id,
+      ownerId: "agent",
+      requesterId: "agent",
+      ttlDeadline: 61_000,
+      ttlMs: 60_000,
+    });
+
+    for (const tags of [["eu-west", "a-first"], ["eu-west", "a-first"], []]) {
+      await registry.setPhysicalTags(device.id, tags);
+    }
+    const leasedState = registry.snapshot.devices[0]?.state;
+    await registry.endLeaseAndMarkDeviceAbsent(lease.id, "locked", () => {});
+    await registry.setPhysicalTags(device.id, ["lab"]);
+    await registry.enrollPhysical({
+      ...input,
+      driverDeviceId: "auto-1",
+      initiator: "auto",
+    });
+
+    expect(enrolled).toEqual([
+      expect.objectContaining({ initiator: "operator", tags: ["public-net"] }),
+      expect.objectContaining({ initiator: "auto", tags: [] }),
+    ]);
+    expect(seen).toEqual([
+      {
+        payload: { deviceId: device.id, platform: "ios", tags: ["eu-west", "a-first"] },
+        stored: ["eu-west", "a-first"],
+      },
+      { payload: { deviceId: device.id, platform: "ios", tags: [] }, stored: undefined },
+      { payload: { deviceId: device.id, platform: "ios", tags: ["lab"] }, stored: ["lab"] },
+    ]);
+    expect(leasedState).toBe("leased");
+    expect(registry.snapshot.devices[0]?.state).toBe("absent");
+  });
+
+  it("keeps a physical record's tags through a reload, and none for a record enrolled without", async () => {
+    const { enroll, registry, reload } = await seededWorld();
+    await enroll("tagged", { driverDeviceId: "A", tags: ["public-net", "eu-west"] });
+    await enroll("retagged", { driverDeviceId: "B", tags: ["x"] });
+    await enroll("plain", { driverDeviceId: "C" });
+    await registry.setPhysicalTags("dev_retagged", ["y", "z"]);
+
+    const devices = (await reload()).snapshot.devices;
+
+    expect(devices.map((device) => [device.id, device.physical && device.tags])).toEqual([
+      ["dev_tagged", ["public-net", "eu-west"]],
+      ["dev_retagged", ["y", "z"]],
+      ["dev_plain", undefined],
+    ]);
   });
 
   it("emits device.enrolled after the commit, reenrolled false for a new record and true for a rewrite", async () => {
@@ -275,6 +352,7 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
           osVersion: "18.4",
           platform: "ios",
           reenrolled: false,
+          tags: [],
         },
         stored: 1,
       },
@@ -358,10 +436,11 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
       `Cannot unenrol device: ${virtual.id}`,
     );
     const stopped = await readyVirtual(registry, "d2");
-    await registry.transitionDevice(stopped.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: stopped.id, initiator: "test" },
-    });
+    await registry.transitionDevice(
+      stopped.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: stopped.id, initiator: "lease-engine" }),
+    );
     await expect(registry.unenrollPhysical(stopped.id)).rejects.toThrow(
       `Cannot unenrol device: ${stopped.id}`,
     );
@@ -384,14 +463,15 @@ describe("Registry: absent physical devices (ADR 0022 §2, §8)", () => {
 
   const transitionAny = (registry: Registry): Writer =>
     registry.transitionDevice.bind(registry) as unknown as Writer;
-  const goAbsent = (registry: Registry, deviceId: string, absentReason: string) =>
+  const goAbsent = (
+    registry: Registry,
+    deviceId: string,
+    absentReason: EventMap["device.absence-detected"]["absentReason"],
+  ) =>
     transitionAny(registry)(
       deviceId,
       "absent",
-      {
-        event: "device.absence-detected",
-        payload: { absentReason, deviceId, previousState: "ready" },
-      },
+      businessEvent("device.absence-detected", { absentReason, deviceId, previousState: "ready" }),
       { absentReason },
     );
   const storedRows = (state: StateDatabase, columns: string) =>
@@ -442,7 +522,7 @@ describe("Registry: absent physical devices (ADR 0022 §2, §8)", () => {
     await transitionAny(registry)(
       "dev_physical",
       "reclaiming",
-      { event: "device.returned", payload: { deviceId: "dev_physical", osVersion: "18.5" } },
+      businessEvent("device.returned", { deviceId: "dev_physical", osVersion: "18.5" }),
       { osVersion: "18.5" },
     );
 
@@ -574,12 +654,15 @@ describe("Registry: absent physical devices (ADR 0022 §2, §8)", () => {
     bus.subscribeAll((envelope) =>
       seen.push({ event: envelope.event, module: envelope.module, payload: envelope.payload }),
     );
-    const absencePayload = {
+    const absencePayload = eventPayload("device.absence-detected", {
       absentReason: "locked",
       deviceId: "dev_physical",
       previousState: "ready",
-    };
-    const returnedPayload = { deviceId: "dev_physical", osVersion: "18.5" };
+    });
+    const returnedPayload = eventPayload("device.returned", {
+      deviceId: "dev_physical",
+      osVersion: "18.5",
+    });
 
     await transitionAny(registry)(
       "dev_physical",
@@ -606,7 +689,7 @@ describe("Registry: absent physical devices (ADR 0022 §2, §8)", () => {
     await goAbsent(registry, "dev_physical", "locked");
     const seen: string[] = [];
     bus.subscribeAll((envelope) => seen.push(envelope.event));
-    const returned = { event: "device.returned", payload: { deviceId: "dev_physical" } };
+    const returned = businessEvent("device.returned", { deviceId: "dev_physical" });
 
     await expect(transitionAny(registry)("dev_physical", "ready", returned, {})).rejects.toThrow(
       "Transition from absent to ready requires device.ready device event",
@@ -617,7 +700,7 @@ describe("Registry: absent physical devices (ADR 0022 §2, §8)", () => {
     await transitionAny(registry)(
       "dev_physical",
       "ready",
-      { event: "device.ready", payload: { deviceId: "dev_physical" } },
+      businessEvent("device.ready", { deviceId: "dev_physical" }),
       {},
     );
 

@@ -12,7 +12,7 @@
  * (see its doc comment) -- the seam changes here, not around it, when one of these shapes turns
  * out to be missing something the coordinator needs.
  */
-import type { AnySimlockError } from "../contract/index.js";
+import type { AnySimlockError } from "../contract/errors/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import type { WorkerView } from "./worker-registry.js";
 
@@ -49,6 +49,10 @@ export interface WorkerDispatchTarget {
    * relay answers whenever that refresh succeeds.
    */
   refresh(options?: { readonly includeCatalog?: boolean }): Promise<void>;
+  /**
+   * why: ADR 0122 §3: tells the worker the registry's current drain answer, unless it confirmed that one on this connection. Never rejects; ends when the worker was told, refused or failed the call, or the connection closed. Each call is given up 10 s after it was sent, and a link that is closed or `incompatible` sends nothing.
+   */
+  tellDrained(): Promise<void>;
 }
 
 export function liveClient(
@@ -81,5 +85,7 @@ export interface FleetViews {
   views(): readonly WorkerView[];
   routingViews(): readonly WorkerView[];
   view(workerId: string): WorkerView | undefined;
+  /** why: ADR 0109 §3: true while the worker's link catches up on the events it missed. */
+  isCatchingUp(workerId: string): boolean;
   onViewsChanged(listener: () => void): () => void;
 }

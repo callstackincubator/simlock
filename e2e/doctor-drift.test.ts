@@ -56,6 +56,7 @@ describe("doctor and drift", () => {
       configOverrides: {
         limits: { maxRunning: 5, ios: { maxDevices: 5, maxRunning: 5 } },
         warmPool: {
+          enabled: true,
           targets: [{ count: 4, model: "iPhone 16", osVersion: "18.4", platform: "ios" }],
         },
       },

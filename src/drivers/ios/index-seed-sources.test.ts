@@ -1,6 +1,9 @@
+import { join } from "node:path";
 import { afterEach, expect, it, describe } from "vitest";
-import { DriverCrashError, BootTimeoutError } from "../../core/index.js";
-import { ScriptedProcessRunner, FakeClock, MemoryFilesystem } from "../../ports/index.js";
+import { DriverCrashError, BootTimeoutError } from "../../driver-api/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   type PlantedSource,
@@ -28,8 +31,10 @@ import {
   launchServicesFiles,
   listFixture,
   listInvocation,
+  logsRoot,
   plantLaunchServices,
   scopedRunners,
+  plantLanguageSettings,
   plantSeedClone,
   seedUdid,
   seededDatabase,
@@ -37,6 +42,7 @@ import {
   spec,
   throwawaySeedSteps,
   throwawayUdid,
+  copyCreate,
 } from "./test-index.js";
 
 /**
@@ -64,11 +70,45 @@ interface Catalog {
   runtimes: { buildversion?: string; identifier: string }[];
 }
 
+/** why: the calls a provision over a planted seed makes: the catalog (twice for a named source), the stale seed's delete and a new make when `remade`, and the clone of whichever seed is copied. */
+function staleSeedScript(options: {
+  readonly baseline: boolean;
+  readonly remade: boolean;
+  readonly runtimeBuild: string | undefined;
+  readonly staleUdid: string;
+}) {
+  const catalog = JSON.parse(listFixture) as {
+    runtimes: { buildversion?: string; identifier: string }[];
+  };
+  for (const entry of catalog.runtimes) {
+    if (entry.identifier === driverData.runtimeId && options.runtimeBuild !== undefined) {
+      entry.buildversion = options.runtimeBuild;
+    }
+  }
+  const remake = [
+    { match: sourcesSimctl("shutdown", options.staleUdid) },
+    { match: sourcesSimctl("delete", options.staleUdid) },
+    ...throwawaySeedSteps(),
+  ];
+  return [
+    // why: a named source reads the catalog again to check its runtime.
+    ...Array.from({ length: options.baseline ? 2 : 1 }, () => ({
+      match: listInvocation,
+      result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) },
+    })),
+    ...(options.remade ? remake : []),
+    {
+      match: copyCreate(),
+      result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
+    },
+  ];
+}
+
 describe("IosSimctlDriver", () => {
   it("a create command still silent after the second limit is killed and logged with the name it was asked to create", async () => {
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-      { hangs: true, match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot) },
+      { hangs: true, match: copyCreate() },
     ]);
     const logger = new RecordingLogger();
     const clock = new FakeClock();
@@ -90,7 +130,7 @@ describe("IosSimctlDriver", () => {
 
     expect(clone.state).toBe("fulfilled");
     expect(logger.warnings).toEqual([
-      `simctl clone ${seedUdid} ${driverData.name} ${deviceRoot} gave no simulator after its limit`,
+      `simctl create ${driverData.name} ${driverData.deviceTypeId} ${driverData.runtimeId} gave no simulator after its limit`,
     ]);
   });
 
@@ -98,7 +138,7 @@ describe("IosSimctlDriver", () => {
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-      { hangs: true, match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot) },
+      { hangs: true, match: copyCreate() },
       { match: sourcesSimctl("shutdown", seedUdid) },
       { match: sourcesSimctl("delete", seedUdid) },
     ]);
@@ -116,7 +156,7 @@ describe("IosSimctlDriver", () => {
     for (let tick = 0; tick < 100; tick += 1) await Promise.resolve();
 
     expect(destroy.state).toBe("pending");
-    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "list", "clone"]);
+    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "list", "create"]);
 
     clock.advance(300_000);
     await destroyed;
@@ -124,22 +164,91 @@ describe("IosSimctlDriver", () => {
     expect(runner.calls.map((call) => call.args[3])).toEqual([
       "list",
       "list",
-      "clone",
+      "create",
       "shutdown",
       "delete",
     ]);
   });
 
+  it("a simctl command that ignores the SIGTERM sent when its time is up is sent SIGKILL 10 s later, and one that ends at the SIGTERM is not", async () => {
+    const list = listInvocation;
+    const clone = copyCreate();
+    const cases = [
+      // why: a list is signalled at its 30 s limit, a clone 5 silent minutes after its own.
+      { name: "list", steps: [], hung: list, ignoresSigterm: true, upAtMs: 30_000 },
+      { name: "list that ends", steps: [], hung: list, ignoresSigterm: false, upAtMs: 30_000 },
+      { name: "clone", steps: [list], hung: clone, ignoresSigterm: true, upAtMs: 330_000 },
+      {
+        name: "clone that ends",
+        steps: [list],
+        hung: clone,
+        ignoresSigterm: false,
+        upAtMs: 330_000,
+      },
+    ];
+    const signals: Record<string, { signal: string; atMs: number }[]> = {};
+    const expected: typeof signals = {};
+
+    for (const { name, steps, hung, ignoresSigterm, upAtMs } of cases) {
+      const clock = new FakeClock();
+      const runner = new ScriptedProcessRunner([
+        ...steps.map((match) => ({
+          match,
+          result: { code: 0, stderr: "", stdout: listFixture },
+        })),
+        { hangs: true, ignoresSigterm, match: hung },
+      ]);
+      const driver = await createDriver(runner, clock, undefined, await seededDatabase());
+      const request = { model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
+      const asked = (
+        hung === list
+          ? driver.resolveSpec(request)
+          : driver.resolveSpec(request).then(async () => await driver.provision(spec))
+      ).catch((error: unknown) => error);
+      await waitForCalls(runner, steps.length + 1);
+      const handle = runner.handles[steps.length]!;
+      const sent: { signal: string; atMs: number }[] = (signals[name] = []);
+      const kill = handle.kill.bind(handle);
+      handle.kill = (signal) => {
+        sent.push({ signal: signal ?? "SIGTERM", atMs: clock.now() });
+        kill(signal);
+      };
+      expected[name] = [
+        { signal: "SIGTERM", atMs: upAtMs },
+        ...(ignoresSigterm ? [{ signal: "SIGKILL", atMs: upAtMs + 10_000 }] : []),
+      ];
+
+      // why: in steps, so a process that ends is seen to have ended before the next timer is due.
+      for (const atMs of [30_000, upAtMs, upAtMs + 9_999, upAtMs + 10_000, upAtMs + 60_000]) {
+        clock.advance(atMs - clock.now());
+        for (let tick = 0; tick < 100; tick += 1) await Promise.resolve();
+      }
+      expect(await asked, name).toBeInstanceOf(DriverCrashError);
+      expect(clock.pendingTimerCount, `${name}: timers left`).toBe(0);
+    }
+
+    expect(signals).toEqual(expected);
+  });
+
   it("provision deletes the clone and throws when the LaunchServices database cannot be dropped", async () => {
-    const filesystem = new FaultyFilesystem();
+    // why: the copy's own data folder is removed before its clone is made; only the drop of its LaunchServices database fails.
+    class DatabaseDropFails extends FaultyFilesystem {
+      override async rm(path: string): Promise<void> {
+        if (this.failing === "rm" && !path.endsWith(".csstore"))
+          return MemoryFilesystem.prototype.rm.call(this, path);
+        await super.rm(path);
+      }
+    }
+    const filesystem = new DatabaseDropFails();
     await plantManagedDevice(filesystem);
     await plantSeedClone(filesystem);
-    await plantLaunchServices(filesystem, `${deviceRoot}/${driverData.udid}`);
+    await filesystem.mkdirp(`${deviceRoot}/${driverData.udid}/data`);
+    await plantLaunchServices(filesystem, `${sourcesSetPath}/${seedUdid}`);
     filesystem.failing = "rm";
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
       },
       { match: simctl("delete", driverData.udid) },
@@ -149,7 +258,7 @@ describe("IosSimctlDriver", () => {
 
     await expect(driver.provision(spec)).rejects.toThrow("disk full");
 
-    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "clone", "delete"]);
+    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "create", "delete"]);
   });
 
   it.each([
@@ -206,9 +315,13 @@ describe("IosSimctlDriver", () => {
     const filesystem = new MemoryFilesystem();
     await plantManagedDevice(filesystem);
     await plantSeedClone(filesystem);
-    await plantLaunchServices(filesystem, `${deviceRoot}/${driverData.udid}`);
+    await plantLaunchServices(filesystem, `${sourcesSetPath}/${namedUdid}`);
+    await plantBytes(
+      filesystem,
+      `${sourcesSetPath}/${namedUdid}/data/note.plist`,
+      Buffer.from(`root /Devices/${namedLineage}/data`),
+    );
     const note = `${deviceRoot}/${driverData.udid}/data/note.plist`;
-    await plantBytes(filesystem, note, Buffer.from(`root /Devices/${namedLineage}/data`));
     const catalog = JSON.parse(listFixture) as {
       runtimes: { buildversion?: string; identifier: string }[];
     };
@@ -220,7 +333,7 @@ describe("IosSimctlDriver", () => {
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listed } },
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listed } },
       {
-        match: sourcesSimctl("clone", namedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
       },
     ]);
@@ -246,7 +359,7 @@ describe("IosSimctlDriver", () => {
         deviceId: driverData.udid,
         driverData: { lineage: [namedLineage] },
       });
-      expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "list", "clone"]);
+      expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "list", "create"]);
       expect(
         (await readBytes(filesystem, note)).toString(),
         "the copy of a baseline names its own folder in place of the baseline's lineage",
@@ -258,7 +371,7 @@ describe("IosSimctlDriver", () => {
     } else {
       await expect(provisioned).rejects.toBeInstanceOf(DriverCrashError);
       if (refusal !== undefined) await expect(provisioned).rejects.toThrow(refusal);
-      expect(runner.calls.map((call) => call.args[3])).not.toContain("clone");
+      expect(runner.calls.map((call) => call.args[3])).not.toContain("create");
     }
   });
 
@@ -279,7 +392,7 @@ describe("IosSimctlDriver", () => {
         udid: stuckUdid,
       });
       const copyUdid = "00000000-0000-0000-0000-000000000002";
-      const cloneInvocation = sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot);
+      const cloneInvocation = copyCreate();
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
         ...(destroyed
@@ -298,6 +411,7 @@ describe("IosSimctlDriver", () => {
       await plantSeedClone(filesystem);
       await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       const driver = await createDriver(runner, new FakeClock(now), filesystem, database);
+      await plantLanguageSettings(filesystem);
 
       await driver.provision(spec);
 
@@ -370,7 +484,9 @@ describe("IosSimctlDriver", () => {
         ...tail.map((op) => ({ match: simctl(op, throwawayUdid) })),
       ]);
       const clock = new FakeClock();
-      const driver = await createDriver(runner, clock, undefined, database);
+      const filesystem = new MemoryFilesystem();
+      const driver = await createDriver(runner, clock, filesystem, database);
+      await plantLanguageSettings(filesystem);
       await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
 
       const provisioned = driver.provision(spec);
@@ -472,41 +588,49 @@ describe("IosSimctlDriver", () => {
       runtimeBuild: "23F79",
       remade: false,
     },
+    {
+      name: "it is settled and was saved before sources kept their app database",
+      planted: { keepsDatabase: false, settled: true },
+      seedBuild: "23F79",
+      runtimeBuild: "23F79",
+      remade: true,
+    },
+    {
+      name: "it is settled and keeps its app database",
+      planted: { settled: true },
+      seedBuild: "23F79",
+      runtimeBuild: "23F79",
+      remade: false,
+    },
+    {
+      name: "it is quick and was saved before sources kept their app database",
+      planted: { keepsDatabase: false },
+      seedBuild: "23F79",
+      runtimeBuild: "23F79",
+      remade: false,
+    },
+    {
+      name: "a baseline was saved before sources kept their app database",
+      planted: { keepsDatabase: false, kind: "baseline" },
+      seedBuild: "23F79",
+      runtimeBuild: "23F79",
+      remade: false,
+    },
   ] as readonly {
     name: string;
+    planted?: Parameters<typeof seededDatabase>[0];
     lineage?: readonly string[] | null;
     seedBuild: string | undefined;
     runtimeBuild: string | undefined;
     remade: boolean;
   }[])(
     "makes the seed again before copying it only when it is stale: $name -> remade $remade",
-    async ({ lineage, seedBuild, runtimeBuild, remade }) => {
+    async ({ lineage, planted: plantedAs, seedBuild, runtimeBuild, remade }) => {
       const staleUdid = "00000000-0000-0000-0000-0000000000bb";
-      const catalog = JSON.parse(listFixture) as {
-        runtimes: { buildversion?: string; identifier: string }[];
-      };
-      for (const entry of catalog.runtimes) {
-        if (entry.identifier === driverData.runtimeId && runtimeBuild !== undefined) {
-          entry.buildversion = runtimeBuild;
-        }
-      }
-      const planted = staleUdid;
-      const throwaway = throwawaySeedSteps();
-      const cloneOf = (udid: string) => sourcesSimctl("clone", udid, driverData.name, deviceRoot);
-      const runner = new ScriptedProcessRunner([
-        { match: listInvocation, result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) } },
-        ...(remade
-          ? [
-              { match: sourcesSimctl("shutdown", staleUdid) },
-              { match: sourcesSimctl("delete", staleUdid) },
-              ...throwaway,
-            ]
-          : []),
-        {
-          match: cloneOf(remade ? seedUdid : staleUdid),
-          result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
-        },
-      ]);
+      const baseline = plantedAs?.kind === "baseline";
+      const runner = new ScriptedProcessRunner(
+        staleSeedScript({ baseline, remade, runtimeBuild, staleUdid }),
+      );
       const filesystem = new MemoryFilesystem();
       await plantManagedDevice(filesystem);
       await plantSeedClone(filesystem);
@@ -515,14 +639,19 @@ describe("IosSimctlDriver", () => {
         new FakeClock(),
         filesystem,
         await seededDatabase({
-          udid: planted,
+          udid: staleUdid,
+          ...plantedAs,
           ...(lineage === undefined ? {} : { lineage }),
           ...(seedBuild === undefined ? {} : { runtimeBuild: seedBuild }),
         }),
       );
+      await plantLanguageSettings(filesystem);
       await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
 
-      await driver.provision(spec);
+      await driver.provision(
+        spec,
+        baseline ? { source: `planted-${staleUdid}-${driverData.runtimeId}` } : undefined,
+      );
 
       expect(runner.calls.map((call) => call.args[3]).filter((verb) => verb !== "list")).toEqual(
         remade
@@ -536,9 +665,9 @@ describe("IosSimctlDriver", () => {
               "shutdown",
               "clone",
               "delete",
-              "clone",
+              "create",
             ]
-          : ["clone"],
+          : ["create"],
       );
     },
   );
@@ -814,7 +943,7 @@ describe("IosSimctlDriver", () => {
     });
   });
 
-  it("deleting a baseline's simulator removes its launchd overrides folder, through destroySource, the leftover sweep and a failed save, and a failed delete keeps it", async () => {
+  it("deleting a baseline's simulator removes its launchd overrides folder and its log folder, through destroySource, the leftover sweep and a failed save, and a failed delete keeps it; a row whose UDID is not one removes no other simulator's logs", async () => {
     const baselineUdid = "00000000-0000-0000-0000-0000000000bb";
     const kind = { deviceTypeId: driverData.deviceTypeId, kind: "baseline" as const };
     const cases = [
@@ -896,8 +1025,25 @@ describe("IosSimctlDriver", () => {
           );
         },
       },
+      ...["", "../.."].map((printed) => ({
+        name: `destroySource of a row whose UDID is ${JSON.stringify(printed)}`,
+        plant: { ...kind, runtimeId: driverData.runtimeId, udid: printed },
+        steps: [
+          { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+          { match: sourcesSimctl("shutdown", printed) },
+          { match: sourcesSimctl("delete", printed) },
+        ],
+        act: async (driver: Awaited<ReturnType<typeof createDriver>>) => {
+          const [listed] = await driver.listSources();
+          await driver.destroySource(listed?.id ?? "");
+        },
+      })),
     ];
-    const outcomes: Record<string, { deleted: boolean; folderKept: boolean }> = {};
+    const outcomes: Record<
+      string,
+      { deleted: boolean; folderKept: boolean; logFolderKept: boolean; bystanderKept: boolean }
+    > = {};
+    const bystander = join(logsRoot, "00000000-0000-0000-0000-0000000000cc");
     for (const { name, plant, steps, act } of cases) {
       const filesystem = new MemoryFilesystem();
       await plantManagedDevice(filesystem);
@@ -907,8 +1053,20 @@ describe("IosSimctlDriver", () => {
       const from = plant === undefined ? driverData.udid : baselineUdid;
       await filesystem.mkdirp(overridesFolder(from));
       await filesystem.writeFileAtomic(overridesPath(from), overridesPlist({ "a.b": true }));
+      await filesystem.mkdirp(join(logsRoot, baselineUdid));
+      await filesystem.mkdirp(bystander);
       const runner = new ScriptedProcessRunner(steps);
-      const driver = await createDriver(runner, new FakeClock(), filesystem, database);
+      const driver = await createDriver(
+        runner,
+        new FakeClock(),
+        filesystem,
+        database,
+        undefined,
+        undefined,
+        {
+          logsRoot,
+        },
+      );
 
       await act(driver, database);
 
@@ -917,13 +1075,43 @@ describe("IosSimctlDriver", () => {
           (call) => call.args.at(-2) === "delete" && call.args.at(-1) === baselineUdid,
         ),
         folderKept: await filesystem.exists(overridesFolder(baselineUdid)),
+        logFolderKept: await filesystem.exists(join(logsRoot, baselineUdid)),
+        bystanderKept: await filesystem.exists(bystander),
       };
     }
+    const kept = { bystanderKept: true };
     expect(outcomes).toEqual({
-      destroySource: { deleted: true, folderKept: false },
-      "the sweep of another process's making row": { deleted: true, folderKept: false },
-      "a save that fails after the clone": { deleted: true, folderKept: false },
-      "destroySource whose delete fails": { deleted: true, folderKept: true },
+      destroySource: { deleted: true, folderKept: false, logFolderKept: false, ...kept },
+      "the sweep of another process's making row": {
+        deleted: true,
+        folderKept: false,
+        logFolderKept: false,
+        ...kept,
+      },
+      "a save that fails after the clone": {
+        deleted: true,
+        folderKept: false,
+        logFolderKept: false,
+        ...kept,
+      },
+      "destroySource whose delete fails": {
+        deleted: true,
+        folderKept: true,
+        logFolderKept: true,
+        ...kept,
+      },
+      'destroySource of a row whose UDID is ""': {
+        deleted: false,
+        folderKept: expect.any(Boolean),
+        logFolderKept: true,
+        ...kept,
+      },
+      'destroySource of a row whose UDID is "../.."': {
+        deleted: false,
+        folderKept: expect.any(Boolean),
+        logFolderKept: true,
+        ...kept,
+      },
     });
   });
 

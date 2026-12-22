@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import type { Filesystem } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
 import { HISTORY_DB_NAME } from "./names.js";
 
 export async function setAsideDamagedHistory(

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { SimlockError } from "../client/index.js";
-import type { FakeClock } from "../ports/index.js";
+import type { FakeClock } from "../ports/clock/index.js";
 import { leaseSimulatorOutputSchema } from "./contracts.js";
 import { FakeSimlockClient, sampleGrant } from "./test-support.js";
 import { call, connectedServer } from "./test-server.js";

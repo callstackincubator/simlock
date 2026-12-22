@@ -1,16 +1,13 @@
-import {
-  RuntimeMissingError,
-  SeedSettleFailedError,
-  type SeedSettler,
-  type VirtualSpec,
-} from "../core/index.js";
-import { parseOsConstraint } from "../contract/index.js";
-import { DispatchError, type SeedKind } from "./dispatch.js";
+import { RuntimeMissingError, type VirtualSpec } from "../driver-api/index.js";
+import { SeedSettleFailedError } from "../core/errors/index.js";
+import { type SeedSettler } from "../core/index.js";
+import { parseOsConstraint } from "../contract/grammar/index.js";
+import { DispatchError, type SeedKind } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 /** why: what `seed.make` needs of the worker: the lease's resolution of a kind, and the settler that makes and settles its seed (ADR 0090 §4). */
 export interface SeedMaking {
-  readonly settler: Pick<SeedSettler, "settle">;
+  readonly settler: Pick<SeedSettler, "settle" | "setDrained">;
   resolveSeedSpec(request: {
     readonly platform: "ios" | "android";
     readonly model: string;
@@ -44,7 +41,15 @@ export class SeedHandlers {
     };
     try {
       const result = await seeds.settler.settle(spec, {
-        onProgress: (progress) => session.onSeedProgress?.(kind, progress),
+        onProgress: (progress) => {
+          if (progress.stage !== "settling") {
+            session.onSeedProgress?.(kind, progress);
+            return;
+          }
+          const named =
+            progress.imageTag === undefined ? kind : { ...kind, imageTag: progress.imageTag };
+          session.onSeedProgress?.(named, { stage: "settling" });
+        },
       });
       return { ...kind, ...result };
     } catch (error: unknown) {

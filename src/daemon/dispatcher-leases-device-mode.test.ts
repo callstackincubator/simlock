@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { capacityChangedPayload, FakeDriver } from "../core/testing.js";
-import { type LatestPresence } from "../core/index.js";
-import { FakeClock } from "../ports/index.js";
+import { capacityChangedPayload } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { type LatestPresence } from "../core/presence/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: device mode on every surface", () => {
@@ -186,6 +187,7 @@ describe("Dispatcher: device mode on every surface", () => {
   it("status.get carries the warm pool's figures: the reserve, and a target the pass could not meet with its reason", async () => {
     const { dispatcher, engine } = await buildDispatcher({
       warmPool: {
+        enabled: true,
         reserveRunning: { android: 0, ios: 1 },
         targets: [{ count: 1, model: "iPhone 17", osVersion: "27.0", platform: "ios" }],
       },

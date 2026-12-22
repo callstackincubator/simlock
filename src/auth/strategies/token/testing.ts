@@ -1,4 +1,6 @@
-import { FakeClock, FakeKeySetFetcher, NoopLogger } from "../../../ports/index.js";
+import { FakeClock } from "../../../ports/clock/index.js";
+import { FakeKeySetFetcher } from "../../../ports/keys/index.js";
+import { NoopLogger } from "../../../ports/logging/index.js";
 import type { AuthConfig, AuthDeps } from "../../strategy.js";
 import type { TokenRecord } from "../../tokens.js";
 
@@ -17,7 +19,12 @@ export const tokenFixture = {
   deps(): AuthDeps {
     return {
       config,
-      tokens: { verify: async (secret) => (secret === "slk_good" ? record : undefined) },
+      tokens: {
+        verify: async (secret) => (secret === "slk_good" ? record : undefined),
+        byId: async () => undefined,
+      },
+      handovers: { verify: async () => undefined, remove: async () => undefined },
+      liveLeases: { liveLease: () => ({ state: "unknown" }) },
       clock: new FakeClock(1_000),
       logger: new NoopLogger(),
       keySetFetcher: new FakeKeySetFetcher(),

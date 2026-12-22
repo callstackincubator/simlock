@@ -18,13 +18,18 @@ export interface ModelName {
   readonly model?: string;
 }
 
-// why: keyed as the core's `fitsPhysical` compares: platform, model in any letter case or else the class (`phone` when absent), and the OS text.
-export function physicalMatchKey(request: FleetWaiter["request"]): string {
+// why: keyed as the core's `fitsPhysical` compares: platform, model in any letter case or else the class (`phone` when absent), the OS text and the sorted names a phone must hold, so a claim for one set of names does not hold back another.
+export function physicalMatchKey(
+  request: FleetWaiter["request"],
+  requires?: readonly string[],
+): string {
   const target =
     request.model === undefined
       ? `class:${requestedClass({ class: request.class })}`
       : `model:${request.model.toLowerCase()}`;
-  return [request.platform, target, request.osVersion ?? ""].join("\u0000");
+  return [request.platform, target, request.osVersion ?? "", ...[...(requires ?? [])].sort()].join(
+    "\u0000",
+  );
 }
 
 // why: a request field that is absent stays absent in the routable request (never `undefined`), as `exactOptionalPropertyTypes` needs.

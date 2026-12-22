@@ -1,4 +1,4 @@
-import type { TcpStream } from "../../../ports/index.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 import {
   ADB_FAIL,
   ADB_LENGTH_BYTES,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { noPhysicalMatch } from "../../core/index.js";
+import { noPhysicalMatch } from "../../core/domain/index.js";
 import { catalogFixture, physicalDeviceFixture, statusFixture } from "../test-support.js";
 import type { WorkerView } from "../worker-registry.js";
 import { assess } from "./serviceability.js";
@@ -97,15 +97,41 @@ describe("assess", () => {
     });
   });
 
-  it("row 4: names osVersion default when the request named no runtime", () => {
-    const unpaired = view("wrk_a", { ...IOS, modelRuntimes: { "iPhone 17": [] } });
-    const { osVersion: _named, ...unnamed } = REQUEST;
+  it.each([
+    [
+      "a model",
+      { model: "iPhone 17" },
+      "No worker has an installed ios runtime that fits iPhone 17",
+    ],
+    [
+      "a class",
+      { class: "phone" as const },
+      "No worker has an installed ios runtime that fits class phone",
+    ],
+    [
+      "the class auto",
+      { class: "auto" as const },
+      "No worker has an installed ios runtime that fits class auto",
+    ],
+  ])(
+    "row 4: names osVersion default in the details when the request named no runtime, and no version in the message, for %s",
+    (_label, named, message) => {
+      const unpaired = view("wrk_a", {
+        ...IOS,
+        models: ["iPhone 17", "Car 1"],
+        modelClasses: { "iPhone 17": "phone", "Car 1": "auto" },
+        modelRuntimes: { "iPhone 17": [], "Car 1": [] },
+      });
 
-    expect(rejectionOf([unpaired], unnamed)).toMatchObject({
-      code: "RUNTIME_MISSING",
-      details: { downloadable: false, osVersion: "default", platform: "ios" },
-    });
-  });
+      expect(rejectionOf([unpaired], { physical: false, platform: "ios", ...named })).toMatchObject(
+        {
+          code: "RUNTIME_MISSING",
+          details: { downloadable: false, osVersion: "default", platform: "ios" },
+          message,
+        },
+      );
+    },
+  );
 
   it("row 4: says RUNTIME_MISSING when one worker has the model and another the runtime, and neither pairs them", () => {
     const withModel = view("wrk_a", { ...IOS, modelRuntimes: { "iPhone 17": ["18.0"] } });
@@ -353,6 +379,18 @@ describe("assess for a physical request", () => {
     ]) {
       expect(rejectionOf(views, request).code).toBe("UNKNOWN_MODEL");
     }
+  });
+
+  it("fails a physical request with UNKNOWN_MODEL, not CAPABILITY_MISSING, when the worker serves every name of requires but no enrolled phone fits", () => {
+    const views = [
+      withDevices("wrk_a", [physicalDeviceFixture("dev_p", "ready")], {
+        capabilities: [{ name: "agent-device", state: "available" }],
+      }),
+    ];
+
+    expect(
+      rejectionOf(views, { ...PHYSICAL, model: "iPhone 99", requires: ["agent-device"] }).code,
+    ).toBe("UNKNOWN_MODEL");
   });
 
   it("routes or waits a physical request whose worker's catalog lists no model or runtime for it but has an enrolled match", () => {

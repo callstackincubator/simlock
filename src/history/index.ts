@@ -1,17 +1,16 @@
 import { join } from "node:path";
 
 import type { EventBus, EventEnvelope } from "../bus/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { type Filesystem, isMissingPathError } from "../ports/filesystem/index.js";
 import {
-  type Clock,
-  type Filesystem,
-  isMissingPathError,
   isLockError,
-  type Logger,
   passesQuickCheck,
   type SqliteDatabase,
   type SqliteOpener,
   SqliteUnavailableError,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
   BUSY_TIMEOUT_MS,
   configureDatabase,
@@ -29,7 +28,7 @@ import { pruneHistory, totalEventBytes } from "./prune.js";
 import { rebuildProjections } from "./rebuild.js";
 import { setAsideDamagedHistory } from "./set-aside.js";
 import { isMarkedRebuilding, migrateProjection } from "./versions.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export { HISTORY_DB_NAME } from "./names.js";
 export { HISTORY_PROJECTIONS, openUsageReads } from "./projections/index.js";
@@ -80,6 +79,8 @@ export interface EventHistoryHandle {
     readonly workerId?: string;
   }): Promise<EventsPageRead>;
   status(): EventHistoryStatus;
+  /** why: resolves once `start()` has opened the file and set it readable and writing, or ended without opening it; never rejects. */
+  opened(): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -96,6 +97,10 @@ export interface EventHistoryOptions {
   readonly projectionOptions: HistoryProjectionOptions;
   /** why: an e2e test holds the rebuild until it has proved what the daemon does meanwhile; production leaves it out. */
   readonly beforeRebuild?: (isStopped: () => boolean) => Promise<void>;
+  /** why: a unit test needs several batches without writing a thousand events; production leaves it out and keeps 1,000. */
+  readonly rebuildBatch?: number;
+  /** why: a unit test that holds the lock waits this long; production leaves it out and waits 5 s. */
+  readonly busyTimeoutMs?: number;
 }
 
 interface RunningProjection {
@@ -124,6 +129,10 @@ class EventHistory implements EventHistoryHandle {
   #settled = false;
   readonly #seenBeforeStart = new Set<string>();
   #stopped = false;
+  #resolveOpened: () => void = () => undefined;
+  readonly #openSettled = new Promise<void>((resolve) => {
+    this.#resolveOpened = resolve;
+  });
   #timer: ReturnType<Clock["setTimer"]> | undefined;
 
   constructor(options: EventHistoryOptions) {
@@ -143,6 +152,10 @@ class EventHistory implements EventHistoryHandle {
       ...(this.#rebuiltAt === undefined ? {} : { rebuiltAt: this.#rebuiltAt }),
       ...(this.#rebuildFailed ? { rebuildFailed: true as const } : {}),
     };
+  }
+
+  opened(): Promise<void> {
+    return this.#openSettled;
   }
 
   async replay(
@@ -219,6 +232,7 @@ class EventHistory implements EventHistoryHandle {
     } finally {
       this.#settled = true;
       this.#seenBeforeStart.clear();
+      this.#resolveOpened();
     }
   }
 
@@ -238,6 +252,7 @@ class EventHistory implements EventHistoryHandle {
     this.#opened = true;
     this.#writing = true;
     this.#readable = true;
+    this.#resolveOpened();
     // why: `replay()` orders by time, but a run's `seq` is its order, and a relayed event or a stepped-back clock breaks the two apart
     const ring = this.#options.bus.replay().sort((a, b) => a.seq - b.seq);
     for (const envelope of ring) {
@@ -304,6 +319,9 @@ class EventHistory implements EventHistoryHandle {
       const outcome = await rebuildProjections({
         database,
         isStopped: () => this.#stopped,
+        ...(this.#options.rebuildBatch === undefined
+          ? {}
+          : { batchSize: this.#options.rebuildBatch }),
         resume: () => {
           for (const { projector } of targets) this.#suspended.delete(projector);
           this.#rebuiltAt = this.#options.clock.now();
@@ -326,6 +344,7 @@ class EventHistory implements EventHistoryHandle {
 
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#resolveOpened();
     this.#seenBeforeStart.clear();
     if (this.#timer !== undefined) this.#options.clock.cancel(this.#timer);
     this.#timer = undefined;
@@ -367,12 +386,12 @@ class EventHistory implements EventHistoryHandle {
   }
 
   async #tryOpen(): Promise<{ database?: SqliteDatabase; damage?: string }> {
-    const { logger, sqlite } = this.#options;
+    const { busyTimeoutMs = BUSY_TIMEOUT_MS, logger, sqlite } = this.#options;
     let database: SqliteDatabase | undefined;
     try {
       database = await sqlite.open(this.#path, { readOnly: false });
       if (this.#stopped) return { database };
-      configureDatabase(database);
+      configureDatabase(database, busyTimeoutMs);
       if (!passesQuickCheck(database)) {
         closeQuietly(database);
         return { damage: "quick_check did not answer ok" };
@@ -390,7 +409,7 @@ class EventHistory implements EventHistoryHandle {
         logger.error("The history is locked by another process; events are not written", {
           error: describe(error),
           path: this.#path,
-          waitedMs: BUSY_TIMEOUT_MS,
+          waitedMs: busyTimeoutMs,
         });
         return {};
       }

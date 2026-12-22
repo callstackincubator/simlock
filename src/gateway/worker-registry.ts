@@ -1,16 +1,14 @@
 import type { z } from "zod";
 
 import type { EventBus, WorkerRejectedReason } from "../bus/index.js";
-import {
-  type grantedDeviceSchema,
-  type ProtocolRange,
-  workerViewSchema,
-} from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
-import type { Clock, Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import { type grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
+import { DispatchError } from "../dispatch/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import type { DrainStore } from "./drain-store.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type WorkerView = z.infer<typeof workerViewSchema>;
 
@@ -118,6 +116,8 @@ export class WorkerRegistry {
    */
   readonly #drained = new Set<string>();
   readonly #viewsChangedListeners = new Set<() => void>();
+  /** why: ADR 0109 §3: the workers whose link is catching up; a snapshot that lands meanwhile may lack a lease the catch-up is about to end, so the lease index only adds from it. */
+  readonly #catchingUp = new Set<string>();
   readonly #logger: Logger;
 
   constructor(private readonly options: WorkerRegistryOptions) {
@@ -176,6 +176,17 @@ export class WorkerRegistry {
     );
   }
 
+  /** why: ADR 0109 §3: the link says when its catch-up starts and when it ends, unless a newer link has replaced it; `isCatchingUp` is what the lease index's upkeep reads. */
+  setCatchingUp(workerId: string, catchingUp: boolean): void {
+    if (catchingUp) this.#catchingUp.add(workerId);
+    else this.#catchingUp.delete(workerId);
+  }
+
+  // fallow-ignore-next-line unused-class-member -- called through the gateway's views port by the lease index's upkeep.
+  isCatchingUp(workerId: string): boolean {
+    return this.#catchingUp.has(workerId);
+  }
+
   /**
    * why: `./fleet-ports.ts`'s `FleetViews#onViewsChanged` -- #118's seam for running dispatch
    * whenever the fleet's queue or any worker view changes (ADR 0005 §11), without reaching into
@@ -190,7 +201,6 @@ export class WorkerRegistry {
    * or any other listener: this registry's own correctness must never depend on what a
    * subscriber does with the notification.
    */
-  // fallow-ignore-next-line unused-class-member -- called through the gateway's views port, and by its tests through the test-* harness.
   onViewsChanged(listener: () => void): () => void {
     this.#viewsChangedListeners.add(listener);
     return () => {
@@ -218,6 +228,7 @@ export class WorkerRegistry {
    * saw, which is more useful to a console than an empty one.
    */
   connected(workerId: string, label: string | undefined, version: string | undefined): WorkerView {
+    this.#catchingUp.delete(workerId);
     // why: the catalog the last session read stays, so a reconnecting worker is still known from it;
     // only when it was read is cleared, since nothing has been read this session.
     // why: a new session never shows the old session's reading.
@@ -394,7 +405,7 @@ export class WorkerRegistry {
    * already accepted. That mismatch becomes visible the moment this worker's `config.get`
    * answer lands in its view (`WorkerLink#rebuildView`), which is exactly where it is reported
    * here -- as a log line, not a bus event: an operator configuration warning is not a business
-   * fact about the fleet (`docs/internal/agent-rules/events.md`), the same reasoning `core/config.ts`
+   * fact about the fleet (`docs/internal/agent-rules/events.md`), the same reasoning `core/config/config.ts`
    * already applies to a worker-only key left in a gateway's config.
    *
    * Warned on the transition into the mismatched state (or a change while inside it), never on
@@ -610,7 +621,22 @@ export class WorkerRegistry {
   }
 }
 
+/** why: a view that is not connected shows no host load and no CPU now of a device; its first minute is a finished fact and stays. */
 function withoutLoad<View extends { load?: unknown }>(view: View): Omit<View, "load"> {
   const { load: _load, ...rest } = view;
-  return rest;
+  const devices = (rest as { devices?: readonly { readonly cpu?: DeviceCpu }[] }).devices;
+  if (devices === undefined) return rest;
+  return { ...rest, devices: devices.map(withoutCpuNow) } as Omit<View, "load">;
+}
+
+interface DeviceCpu {
+  readonly cores?: number;
+  readonly firstMinuteSeconds?: number;
+}
+
+function withoutCpuNow<Device extends { readonly cpu?: DeviceCpu }>(device: Device): Device {
+  if (device.cpu === undefined) return device;
+  const { cores: _cores, ...kept } = device.cpu;
+  const { cpu: _cpu, ...bare } = device;
+  return (Object.keys(kept).length === 0 ? bare : { ...bare, cpu: kept }) as Device;
 }

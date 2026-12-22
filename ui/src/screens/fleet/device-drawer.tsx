@@ -1,9 +1,15 @@
 import "./fleet.css";
 
 import { ActionBar, ButtonLink, Drawer, Facts, Link, Loaded, Status } from "../../ds";
+import { useDeviceEnded } from "../../state/ended";
 import { useLeaseDrawerMenu } from "../../state/leases";
 import { streamPath } from "../../state/navigation";
-import { type DeviceRow, useDeviceDrawer, useLeaseUdid } from "../../state/workers";
+import {
+  type DeviceRow,
+  useDeviceActions,
+  useDeviceDrawer,
+  useLeaseUdid,
+} from "../../state/workers";
 
 // why: the drawer opens at once, titled "Device" until the worker's page arrives, and says so when
 // the worker no longer lists the device, so an address that outlives its device still lands
@@ -12,6 +18,7 @@ export function DeviceDrawer(props: { readonly workerId: string; readonly device
   const { deviceId, workerId } = props;
   const { close, view } = useDeviceDrawer(workerId, deviceId);
   const device = view.kind === "ready" ? view.data : undefined;
+  const ended = useDeviceEnded(workerId, deviceId);
   return (
     <Drawer
       title={device === undefined ? "Device" : `${device.model} ${device.runtime}`}
@@ -20,6 +27,7 @@ export function DeviceDrawer(props: { readonly workerId: string; readonly device
           <>
             <ButtonLink to={streamPath(workerId, deviceId)}>Watch</ButtonLink>
             {device.lease === undefined ? null : <LeaseActions leaseId={device.lease.id} />}
+            <DeviceActions workerId={workerId} device={device} />
           </>
         )
       }
@@ -27,7 +35,9 @@ export function DeviceDrawer(props: { readonly workerId: string; readonly device
       finalFocus={() => focusAfterClosing(workerId, deviceId)}
     >
       {view.kind === "ready" && device === undefined ? (
-        <p className="muted device-drawer-body">This device is gone.</p>
+        <p className="muted device-drawer-body">
+          {ended === undefined ? null : `${ended} `}This device is gone.
+        </p>
       ) : (
         <Loaded view={view}>
           {(row) => (row === undefined ? null : <DeviceFacts device={row} />)}
@@ -35,6 +45,11 @@ export function DeviceDrawer(props: { readonly workerId: string; readonly device
       )}
     </Drawer>
   );
+}
+
+function DeviceActions(props: { readonly workerId: string; readonly device: DeviceRow }) {
+  const entries = useDeviceActions(props.workerId)(props.device);
+  return <ActionBar label={`Actions for ${props.device.model}`} entries={entries} />;
 }
 
 function LeaseActions({ leaseId }: { readonly leaseId: string }) {
@@ -92,6 +107,17 @@ function FactList({
                       <span className="mono">{device.lease.id}</span>
                     </Link>
                   ),
+                },
+              ]),
+          ...(device.cpuNow === undefined
+            ? []
+            : [{ label: "CPU now", value: <span className="mono">{device.cpuNow}</span> }]),
+          ...(device.firstMinute === undefined
+            ? []
+            : [
+                {
+                  label: "First minute",
+                  value: <span className="mono">{device.firstMinute}</span>,
                 },
               ]),
           ...(udid === undefined

@@ -1,21 +1,24 @@
 import { z } from "zod";
 
+import { inboxItems } from "../contract/inbox/index.js";
+import { waitingRequestSchema } from "../contract/index.js";
 import {
-  inboxItems,
-  OPERATIONS,
-  type OperationName,
-  waitingRequestSchema,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_REFRESH_INTERVAL_MS,
   workerViewFields,
-} from "../contract/index.js";
-import { DispatchError, type DispatchSession, type ErasedHandler } from "./dispatch.js";
+} from "../contract/worker-view/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
+import {
+  DispatchError,
+  type DispatchSession,
+  type ErasedHandler,
+  type SessionRelays,
+} from "../dispatch/index.js";
 import { requireTokens } from "./dispatcher-admin.js";
 import type { ComponentHandlers } from "./dispatcher-components.js";
 import type { LeaseHandlers } from "./dispatcher-leases.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import type { StatusHandlers } from "./dispatcher-status.js";
-import type { RelayConnection } from "./relay.js";
 
 export class FleetHandlers {
   /**
@@ -130,7 +133,24 @@ export class FleetHandlers {
     };
   };
 
-  #relays(session: DispatchSession): RelayConnection {
+  /** why: ADR 0122 §1: only the gateway's own uplink may tell a worker it is drained; the worker stores nothing and its own `worker.list` still says `drained: false`. */
+  #drainedBy(operation: "worker.drain" | "worker.undrain", session: DispatchSession): void {
+    if (session.isGatewayUplink !== true) throwUnsupportedOnWorker(operation);
+  }
+
+  readonly workerDrain: Handler<"worker.drain"> = (input, session) => {
+    this.#drainedBy("worker.drain", session);
+    this.options.seeds?.settler.setDrained(true);
+    return { drained: true, workerId: input.workerId };
+  };
+
+  readonly workerUndrain: Handler<"worker.undrain"> = (input, session) => {
+    this.#drainedBy("worker.undrain", session);
+    this.options.seeds?.settler.setDrained(false);
+    return { drained: false, workerId: input.workerId };
+  };
+
+  #relays(session: DispatchSession): SessionRelays {
     if (session.isGatewayUplink !== true) {
       throw new DispatchError("FORBIDDEN", "Only the gateway's own uplink session may relay");
     }
@@ -165,7 +185,12 @@ export function unsupportedOnWorker(
   operation: OperationName,
   message = `${operation} acts on a gateway's workers, and this daemon is not a gateway`,
 ): ErasedHandler {
-  return () => {
-    throw new DispatchError("UNSUPPORTED_IN_WORKER_MODE", message, { operation });
-  };
+  return () => throwUnsupportedOnWorker(operation, message);
+}
+
+function throwUnsupportedOnWorker(
+  operation: OperationName,
+  message = `${operation} acts on a gateway's workers, and this daemon is not a gateway`,
+): never {
+  throw new DispatchError("UNSUPPORTED_IN_WORKER_MODE", message, { operation });
 }

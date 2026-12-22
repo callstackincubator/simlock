@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock } from "../ports/index.js";
-import type { Driver, DriverReality, ObservedDevice } from "./driver.js";
-import type { Platform } from "./domain.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Driver, DriverReality, ObservedDevice, Platform } from "../driver-api/index.js";
 import { readStartup, STARTUP_READ_LIMIT_MS } from "./startup-read.js";
 
 function observed(deviceId: string): ObservedDevice {
@@ -32,7 +31,6 @@ describe("readStartup", () => {
     expect(android.list).toHaveBeenCalledTimes(1);
     expect(read.reality("ios")).toEqual(reality("a"));
     expect(read.reality("android")).toEqual(reality("b"));
-    expect(read.isReadable("ios")).toBe(true);
   });
 
   it("reads a platform with no driver as unreadable", async () => {
@@ -40,9 +38,8 @@ describe("readStartup", () => {
 
     const read = await readStartup({ clock: new FakeClock(0), drivers: [ios.driver] });
 
-    expect(read.isReadable("android")).toBe(false);
     expect(read.reality("android")).toBeUndefined();
-    expect(read.isReadable("ios")).toBe(true);
+    expect(read.reality("ios")).toEqual(reality("a"));
   });
 
   it("reads a platform whose listManaged throws as unreadable and still reads the other", async () => {
@@ -56,7 +53,7 @@ describe("readStartup", () => {
       drivers: [ios.driver, android.driver],
     });
 
-    expect(read.isReadable("ios")).toBe(false);
+    expect(read.reality("ios")).toBeUndefined();
     expect(read.reality("android")).toEqual(reality("b"));
   });
 
@@ -71,7 +68,7 @@ describe("readStartup", () => {
     const read = await pending;
 
     expect(STARTUP_READ_LIMIT_MS).toBe(60_000);
-    expect(read.isReadable("ios")).toBe(false);
+    expect(read.reality("ios")).toBeUndefined();
     expect(read.reality("android")).toEqual(reality("b"));
   });
 

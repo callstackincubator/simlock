@@ -2,14 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   encodeScreenFrame,
-  type ScreenAvailability,
   SCREEN_FRAME_TAG,
   ScreenNotSupportedError,
   ScreenUnavailableError,
-} from "../core/index.js";
-import { FakeClock, NoopLogger } from "../ports/index.js";
+} from "../driver-api/io/screen/index.js";
+import { type ScreenAvailability } from "../core/index.js";
+import { FakeClock, type TimerHandle } from "../ports/clock/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { createGatewayStream, createWorkerStream } from "./create.js";
 import { ScriptedFeed, TestRegistry } from "./test-fixtures.js";
+
+// why: a real timer takes at most 2^31-1 ms and fires at once when asked for more, so a far deadline that is not waited for in steps ends the stream early.
+class NodeTimerClock extends FakeClock {
+  override setTimer(delayMs: number, callback: () => void): TimerHandle {
+    return super.setTimer(delayMs > 2 ** 31 - 1 ? 1 : delayMs, callback);
+  }
+}
 
 function worker(
   availability: readonly ScreenAvailability[] = [],
@@ -18,7 +26,7 @@ function worker(
   openGate: Promise<void> = Promise.resolve(),
   failWith?: Error,
 ) {
-  const clock = new FakeClock();
+  const clock = new NodeTimerClock();
   const registry = new TestRegistry(
     [
       { id: "dev_1", platform: "ios" },
@@ -82,7 +90,7 @@ const STREAM_HEADERS = {
   "simlock-stream-width": "330",
 };
 
-const OPERATOR = { principal: "tok_op", role: "operator" };
+const OPERATOR = { principal: "tok_op", role: "operator" } as const;
 
 const deviceRequest = (worker: string, device: string) =>
   new Request(`http://daemon/v1/stream/workers/${worker}/devices/${device}`);
@@ -166,6 +174,34 @@ async function endsWhileFramesArrive(
     if ((await settledWithin(next)) === true) return true;
   }
   return false;
+}
+
+// why: a timer holds at most 2^31-1 ms (about 24.8 days), so the clock walks to a far deadline in steps under the 30 s silence bound, each with a frame; the stream must still be open one millisecond before the deadline and end at it.
+async function endsJustAtDeadline(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  clock: FakeClock,
+  feed: { keyframe(): void },
+  deadline: number,
+): Promise<{ openBeforeDeadline: boolean; endedAtDeadline: boolean }> {
+  let done = false;
+  void (async () => {
+    while (!(await reader.read()).done) continue;
+    done = true;
+  })();
+  while (clock.now() + 29_000 < deadline - 1) {
+    clock.advance(29_000);
+    feed.keyframe();
+    // why: the frame reaches the reader in promise turns alone. A turn of the event loop per step
+    // made this walk about 89,000 of them, which a busy machine stretched past any limit (#2141).
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+  }
+  clock.advance(deadline - 1 - clock.now());
+  feed.keyframe();
+  await flush();
+  const openBeforeDeadline = !done;
+  clock.advance(1);
+  await flush();
+  return { endedAtDeadline: done, openBeforeDeadline };
 }
 
 describe("createWorkerStream", () => {
@@ -315,7 +351,7 @@ describe("createWorkerStream", () => {
   });
 
   it("answers an agent token asking for a device's stream with 404 UNKNOWN_DEVICE, on a worker and through a gateway, opening and relaying nothing", async () => {
-    const agent = { principal: "tok_agent", role: "agent" };
+    const agent = { principal: "tok_agent", role: "agent" } as const;
     const { opened, stream } = worker();
     expect((await stream.mount.handle(deviceRequest("w1", "dev_1"), OPERATOR)).status).toBe(200);
     const onWorker = await stream.mount.handle(deviceRequest("w1", "dev_1"), agent);
@@ -414,20 +450,147 @@ describe("createWorkerStream", () => {
     expect(relays.map((relay) => relay.workerId)).toEqual(["w1", "w_busy", "w_missing", "w_gone"]);
   });
 
-  it("ends a screen stream opened with an identity whose expiresAt is 1 minute ahead when the clock passes it, on either route; one opened without expiresAt keeps running past that time", async () => {
-    for (const route of ["device", "lease"] as const) {
-      for (const expires of [true, false]) {
-        const label = `${route} route, ${expires ? "with" : "without"} expiresAt`;
-        const { clock, feeds, stream } = worker();
-        const served = await openOnRoute(stream, route, expires ? clock.now() + 60_000 : undefined);
-        const reader = served.body!.getReader();
-        await reader.read();
-        const ended = await endsWhileFramesArrive(reader, clock, feeds[0]!);
-        expect(ended, label).toBe(expires);
-        if (expires) expect(clock.now(), label).toBe(60_000);
+  it("refuses a viewer that leaves a gateway before the worker answers with 503 STREAM_UNAVAILABLE, as a worker refuses one, on either route: waiting for the shared relay, waiting for a relay of its own, or gone when it asks", async () => {
+    // why: the reason `@hono/node-server` (2.1.11) aborts a request with when its client leaves: a bare string.
+    const LEFT = "Client connection prematurely closed.";
+    const WENT_AWAY = {
+      error: {
+        code: "STREAM_UNAVAILABLE",
+        message: "The viewer went away before the picture started",
+      },
+    };
+    const NO_PROMISE = Object.fromEntries(
+      Object.entries(STREAM_HEADERS).filter(([name]) => name !== "simlock-stream-keyframe-ms"),
+    );
+    const routes = {
+      device: (gateway: ReturnType<typeof createGatewayStream>, signal: AbortSignal) =>
+        gateway.mount.handle(
+          new Request("http://daemon/v1/stream/workers/w1/devices/dev_9", { signal }),
+          OPERATOR,
+        ),
+      lease: (gateway: ReturnType<typeof createGatewayStream>, signal: AbortSignal) =>
+        gateway.leaseRoute(
+          new Request("http://daemon/v1/leases/w1.lse_7/stream", { signal }),
+          OPERATOR,
+          {
+            deviceId: "dev_9",
+            id: "w1.lse_7",
+            workerId: "w1",
+            workerLeaseId: "lse_7",
+          },
+        ),
+    };
+    const rows = [
+      { headers: STREAM_HEADERS, waits: "for the shared relay" },
+      { headers: NO_PROMISE, waits: "for a relay of its own" },
+    ] as const;
+    const answered: Record<string, unknown> = {};
+    for (const [route, ask] of Object.entries(routes)) {
+      for (const { headers, waits } of rows) {
+        const label = `${route} route, a viewer waiting ${waits}`;
+        let release = () => undefined as void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const relays: AbortSignal[] = [];
+        const gateway = createGatewayStream({
+          clock: new FakeClock(),
+          fleet: {
+            knowsWorker: () => true,
+            // why: the first relay answers when the test opens its gate, every later one never; each
+            // rejects with its caller's abort reason when that caller leaves, as the gateway's relay does.
+            relay: (_workerId, call) => {
+              const { signal } = call.request;
+              relays.push(signal);
+              const left = new Promise<never>((_resolve, reject) => {
+                if (signal.aborted) reject(signal.reason);
+                else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+              });
+              const answer =
+                relays.length === 1
+                  ? gate.then(() => new Response(new ReadableStream(), { headers }))
+                  : new Promise<never>(() => undefined);
+              return Promise.race([answer, left]);
+            },
+            requesterPrefix: "gw:inst:",
+          },
+          logger: new NoopLogger(),
+        });
+        const stays = ask(gateway, new AbortController().signal);
+        const leaving = new AbortController();
+        const leaves = ask(gateway, leaving.signal);
+        await flush();
+        if (headers === STREAM_HEADERS) leaving.abort(LEFT);
+        release();
+        const staying = await stays;
+        expect(staying.status, label).toBe(200);
+        await staying.body?.cancel();
+        if (headers === NO_PROMISE) {
+          await flush();
+          expect(relays.length, `${label}: its own relay was asked`).toBe(2);
+          leaving.abort(LEFT);
+        }
+        const left = await leaves;
+        answered[label] = { body: await left.json(), status: left.status };
       }
+
+      const gone = new AbortController();
+      gone.abort(LEFT);
+      const never = createGatewayStream({
+        clock: new FakeClock(),
+        fleet: {
+          knowsWorker: () => true,
+          relay: () => new Promise<never>(() => undefined),
+          requesterPrefix: "gw:inst:",
+        },
+        logger: new NoopLogger(),
+      });
+      const refused = await ask(never, gone.signal);
+      answered[`${route} route, a viewer gone when it asks`] = {
+        body: await refused.json(),
+        status: refused.status,
+      };
     }
+    const refusal = { body: WENT_AWAY, status: 503 };
+    expect(answered).toEqual({
+      "device route, a viewer gone when it asks": refusal,
+      "device route, a viewer waiting for a relay of its own": refusal,
+      "device route, a viewer waiting for the shared relay": refusal,
+      "lease route, a viewer gone when it asks": refusal,
+      "lease route, a viewer waiting for a relay of its own": refusal,
+      "lease route, a viewer waiting for the shared relay": refusal,
+    });
   });
+
+  // why: the walk to a deadline 30 days ahead is about 89,000 steps of the fake clock on each route,
+  // seconds of work that a busy machine stretches past the lane's 20 s (#2141). It reads no real
+  // time, so a longer limit changes nothing it proves.
+  it(
+    "ends a screen stream opened with an identity whose expiresAt is 1 minute or 30 days ahead when the clock passes it, on either route; one opened without expiresAt keeps running past that time",
+    { timeout: 60_000 },
+    async () => {
+      const month = 30 * 24 * 60 * 60_000;
+      for (const route of ["device", "lease"] as const) {
+        for (const expiresIn of [60_000, month, undefined]) {
+          const label = `${route} route, expiresAt ${String(expiresIn)} ms ahead`;
+          const { clock, feeds, stream } = worker();
+          const served = await openOnRoute(
+            stream,
+            route,
+            expiresIn === undefined ? undefined : clock.now() + expiresIn,
+          );
+          const reader = served.body!.getReader();
+          await reader.read();
+          const ended = await endsWhileFramesArrive(reader, clock, feeds[0]!);
+          expect(ended, label).toBe(expiresIn === 60_000);
+          if (expiresIn === 60_000) expect(clock.now(), label).toBe(60_000);
+          if (expiresIn === month) {
+            const walked = await endsJustAtDeadline(reader, clock, feeds[0]!, month);
+            expect(walked, label).toEqual({ endedAtDeadline: true, openBeforeDeadline: true });
+            expect(clock.now(), label).toBe(month);
+          }
+        }
+      }
+    },
+  );
 
   it("ends a screen stream the gateway relays for a proxy identity at that identity's expiresAt", async () => {
     const clock = new FakeClock();
@@ -721,7 +884,7 @@ describe("createWorkerStream", () => {
       ]);
     }
 
-    {
+    for (const reason of ["expired", "idle"] as const) {
       const { feeds, stream } = worker();
       const early = watch(await openOnRoute(stream, "device"));
       const feed = feeds[0]!;
@@ -729,15 +892,15 @@ describe("createWorkerStream", () => {
       feed.keyframe([1]);
       await flush();
       const waiting = watch(await openOnRoute(stream, "lease"));
-      await stream.leaseEnd.leaseEnded(lease("expired"), new AbortController().signal);
+      await stream.leaseEnd.leaseEnded(lease(reason), new AbortController().signal);
       await flush();
       for (const viewer of [early, waiting]) {
-        expect(viewer.frames.at(-1), "the lease ending while it waits").toBe(
-          'ended {"reason":"expired"}',
+        expect(viewer.frames.at(-1), `the lease ending while it waits, ${reason}`).toBe(
+          `ended {"reason":"${reason}"}`,
         );
         expect(viewer.ended).toBe(true);
       }
-      expect(waiting.frames).toEqual(["meta 330x720", "desc 7", 'ended {"reason":"expired"}']);
+      expect(waiting.frames).toEqual(["meta 330x720", "desc 7", `ended {"reason":"${reason}"}`]);
     }
 
     {
@@ -777,7 +940,7 @@ describe("createWorkerStream", () => {
     {
       const { feeds, opened, stream } = worker();
       const viewer = await openOnRoute(stream, "device");
-      const agent = { principal: "tok_agent", role: "agent" };
+      const agent = { principal: "tok_agent", role: "agent" } as const;
       const refused = [
         await stream.mount.handle(deviceRequest("w1", "dev_leased"), agent),
         await stream.mount.handle(deviceRequest("w1", "dev_nope"), OPERATOR),
@@ -1261,6 +1424,102 @@ describe("createWorkerStream", () => {
     await scenario3();
     await scenario4();
     await scenario5();
+  });
+
+  it('refuses every viewer that leaves a worker\'s capture before its first frame with 503 STREAM_UNAVAILABLE "The viewer went away before the picture started", the last to leave as the first: alone while the capture waits for a frame, alone while the driver is opening it, alone and gone when it asks, or both of two', async () => {
+    // why: the reason `@hono/node-server` (2.1.11) aborts a request with when its client leaves.
+    const LEFT = "Client connection prematurely closed.";
+    const WENT_AWAY = {
+      body: {
+        error: {
+          code: "STREAM_UNAVAILABLE",
+          message: "The viewer went away before the picture started",
+        },
+      },
+      status: 503,
+    };
+    const answer = async (response: Response) =>
+      response.status === 200
+        ? { status: 200 }
+        : { body: (await response.json()) as unknown, status: response.status };
+    const ask = (stream: ReturnType<typeof worker>["stream"], signal: AbortSignal) =>
+      stream.mount.handle(
+        new Request("http://daemon/v1/stream/workers/w1/devices/dev_leased", { signal }),
+        OPERATOR,
+      );
+
+    const waitingForAFrame = async () => {
+      const { stream } = worker([], false);
+      const viewer = new AbortController();
+      const served = ask(stream, viewer.signal);
+      await flush();
+      viewer.abort(LEFT);
+      return { viewer: await answer(await served) };
+    };
+    const whileTheDriverOpens = async () => {
+      let stopped = () => {};
+      const gate = new Promise<void>((resolve) => (stopped = resolve));
+      // why: the failure iOS's capture throws for an open stopped before it started (`src/drivers/ios/screen-capture.ts`).
+      const driverStop = new ScreenUnavailableError("The capture was stopped before it started");
+      const { signals, stream } = worker([], true, false, gate, driverStop);
+      const viewer = new AbortController();
+      const served = ask(stream, viewer.signal);
+      await flush();
+      signals[0]!.addEventListener("abort", () => stopped(), { once: true });
+      viewer.abort(LEFT);
+      return { viewer: await answer(await served) };
+    };
+    const goneWhenItAsks = async () => {
+      const { stream } = worker([], false);
+      return { viewer: await answer(await ask(stream, AbortSignal.abort(LEFT))) };
+    };
+    const bothOfTwo = async () => {
+      const { stream } = worker([], false);
+      const first = new AbortController();
+      const second = new AbortController();
+      const servedFirst = ask(stream, first.signal);
+      const servedSecond = ask(stream, second.signal);
+      await flush();
+      first.abort(LEFT);
+      await flush();
+      second.abort(LEFT);
+      return {
+        first: await answer(await servedFirst),
+        second: await answer(await servedSecond),
+      };
+    };
+    const firstOfTwoWhileTheOtherStays = async () => {
+      const { feeds, stream } = worker([], false);
+      const first = new AbortController();
+      const servedFirst = ask(stream, first.signal);
+      const servedSecond = ask(stream, new AbortController().signal);
+      await flush();
+      first.abort(LEFT);
+      await flush();
+      feeds[0]!.meta();
+      return {
+        first: await answer(await servedFirst),
+        second: await answer(await servedSecond),
+      };
+    };
+
+    expect({
+      "a lone viewer leaves while the capture waits for its first frame": await waitingForAFrame(),
+      "a lone viewer leaves while the driver is still opening the capture":
+        await whileTheDriverOpens(),
+      "a lone viewer is gone when it asks": await goneWhenItAsks(),
+      "both of two viewers leave, one after the other": await bothOfTwo(),
+      "the first of two viewers leaves while the other stays": await firstOfTwoWhileTheOtherStays(),
+    }).toEqual({
+      "a lone viewer leaves while the capture waits for its first frame": { viewer: WENT_AWAY },
+      "a lone viewer leaves while the driver is still opening the capture": { viewer: WENT_AWAY },
+      "a lone viewer is gone when it asks": { viewer: WENT_AWAY },
+      "both of two viewers leave, one after the other": { first: WENT_AWAY, second: WENT_AWAY },
+      "the first of two viewers leaves while the other stays": {
+        first: WENT_AWAY,
+        second: { status: 200 },
+      },
+    });
   });
 
   it("a viewer of either stream route sees a 0x07 frame with the reason, then the end, when the lease ends", async () => {

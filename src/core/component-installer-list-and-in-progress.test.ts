@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock, type Logger } from "../ports/index.js";
-import { ComponentInstallTimeoutError, type DriverComponent, DriverCrashError } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { type DriverComponent, DriverCrashError } from "../driver-api/index.js";
+import { ComponentInstallTimeoutError } from "./errors/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import type { Registry } from "./registry.js";
 import {
   gibibyte,
@@ -86,13 +88,15 @@ class ListingDriver extends FakeDriver {
   constructor(
     clock: FakeClock,
     platform: "ios" | "android",
-    private readonly listing: readonly DriverComponent[],
+    private readonly listing: readonly Omit<DriverComponent, "serves">[],
   ) {
     super({ availableOsVersions: [], clock, platform });
   }
 
   override listComponents(): Promise<readonly DriverComponent[]> {
-    return Promise.resolve(this.listing);
+    return Promise.resolve(
+      this.listing.map((component) => ({ ...component, serves: { osVersion: component.version } })),
+    );
   }
 }
 
@@ -184,7 +188,7 @@ describe("ComponentInstaller.list", () => {
     await addDevice(harness.registry, "ios", "26.5");
     await addDevice(harness.registry, "ios", "26.5");
     const deleted = await addDevice(harness.registry, "ios", "26.5");
-    await harness.registry.markDeviceMissing(deleted, "test");
+    await harness.registry.markDeviceMissing(deleted, "lease-engine");
     await addDevice(harness.registry, "ios", "27.0");
     await addDevice(harness.registry, "android", "26.5");
 

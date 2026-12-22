@@ -4,19 +4,17 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   IpcError,
-  JsonLinesLogger,
-  MemoryFilesystem,
   MemoryIpcTransport,
-  MemoryLogSink,
-  NodeFilesystem,
-  type AccessEntry,
   type IpcConnection,
   type IpcConnector,
   type IpcListenerFactory,
-} from "../ports/index.js";
+} from "../ports/link/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import type { AccessEntry } from "../ports/host/index.js";
 import {
   DaemonAlreadyRunningError,
   DaemonEndpointHost,

@@ -34,16 +34,21 @@ const RENEWED_ROUTES: readonly string[] = ["leases", "workers"];
 
 interface Times {
   readonly pollMs?: number;
+  readonly dropMs?: number;
   readonly freshMs: number;
 }
 
 const TIMES: Readonly<Record<string, Times>> = {
+  // why: plugging a phone in sends no event, so the Enrol dialog polls the list while it is open.
+  // why: its list is dropped when the dialog closes, so a reopened one never shows the last list,
+  // with a phone already enrolled still in it.
+  "attached-phones": { dropMs: 0, freshMs: FRESH_MS, pollMs: 5_000 },
   baselines: { freshMs: FRESH_MS, pollMs: 15_000 },
-  config: { freshMs: 30_000 },
   inbox: { freshMs: FRESH_MS, pollMs: 10_000 },
   lease: { freshMs: FRESH_MS, pollMs: 10_000 },
   "lease-requests": { freshMs: FRESH_MS, pollMs: 5_000 },
   leases: { freshMs: FRESH_MS, pollMs: 10_000 },
+  settings: { freshMs: 30_000 },
   stats: { freshMs: 30_000, pollMs: 60_000 },
   tokens: { freshMs: 300_000 },
   workers: { freshMs: FRESH_MS, pollMs: 15_000 },
@@ -60,6 +65,7 @@ export interface QueriesOptions {
 export interface Queries {
   readonly client: QueryClient;
   options<T>(path: ApiPath): QueryObserverOptions<T>;
+  write(path: ApiPath, data: unknown): void;
   dispose(): void;
 }
 
@@ -245,6 +251,12 @@ export function createQueries({ clock, connection, visibility }: QueriesOptions)
       client.unmount();
       client.clear();
     },
+    // why: the tag of the last read describes the state before this write, and the daemon may
+    // return to that state, where a 304 would keep the written data instead of its own.
+    write: (path, data) => {
+      tags.delete(hashKey(routeKey(path)));
+      client.setQueryData(routeKey(path), data);
+    },
     options: <T>(path: ApiPath): QueryObserverOptions<T> => {
       const key = routeKey(path);
       const hash = hashKey(key);
@@ -267,6 +279,7 @@ export function createQueries({ clock, connection, visibility }: QueriesOptions)
             tag = undefined;
           }
         },
+        gcTime: timesOf(key).dropMs ?? DROP_MS,
         queryKey: key,
         staleTime: timesOf(key).freshMs,
       };

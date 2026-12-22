@@ -3,7 +3,7 @@
 // are answered without loading the control plane (see `lazy-loading.test.ts`).
 import { COMMANDS, resolveCommand } from "./tree.js";
 import { errorExitCode, UsageError, withHelpHint, writeError } from "./errors.js";
-import type { DaemonFlag } from "../ports/index.js";
+import type { DaemonFlag } from "../ports/service/index.js";
 import type { CliEnvironment, RemoteFarm } from "./types.js";
 
 export type { CliEnvironment, CliEnvironmentPorts } from "./types.js";
@@ -37,18 +37,25 @@ Commands:
   baseline list [--json]      List the baselines on this worker
   baseline remove <name> [--yes]
                               Delete a baseline nobody uses
-  device add --platform <ios|android> <id> [--json]
+  device add --platform <ios|android> [--tags <a,b>] <id> [--json]
                               Enrol a physical device plugged into this host
+  device tag <id> [<a,b>] [--json]
+                              Replace an enrolled phone's tags; no names clears them
   device remove <id> [--json] Forget an enrolled physical device; the device is untouched
+  device attached [--json]    List the phones plugged into this host that have no record
   rotate <orientation> [--lease <id>]
                               Turn the leased iOS simulator: portrait, portrait-upside-down,
                               landscape-left or landscape-right
   tunnel reverse <device-port>[:<caller-port>] [reverse ...] [--lease <id>] [--url <url>]
                               Reach this machine's ports from a leased Android device
-  files put <file> [--name <name>] [--lease <id>]
+  files put <file-or-folder> [--name <name>] [--lease <id>]
                               Upload a file to the lease's folder on its worker (needs --url)
-  files get <name> [-o <file>] [--lease <id>]
-                              Download a file from the lease's folder; stdout without -o
+  files get <name> [-o <file-or-folder>] [--lease <id>]
+                              Download a file or folder from the lease's folder; a file goes to stdout without -o
+  files push <name> --app <id> --to <dir> [--lease <id>]
+                              Copy a file or folder of the lease's folder into an app's data container
+  files pull <path> --app <id> [--name <name>] [--lease <id>]
+                              Copy a file or folder of an app's data container into the lease's folder
   files list [--lease <id>]   List the files in the lease's folder
   files rm <name> [--lease <id>]
                               Delete a file from the lease's folder
@@ -152,7 +159,7 @@ function extractGlobalFlags(argv: readonly string[]): {
   return { allowInsecureHttp, daemonFlag, rest, token: values.token, url: values.url };
 }
 
-/** why: the ports barrel is loaded here, not statically, so `simlock --help` answers without
+/** why: the ports families are loaded here, not statically, so `simlock --help` answers without
  * touching it; only a real command builds an environment. A `SIMLOCK_HOME` whose socket path
  * exceeds the platform limit throws `SocketPathTooLongError`, and this runs inside `runCli`'s
  * try, where that throw becomes the single structured error line the CLI reference promises instead
@@ -161,29 +168,28 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
   const [
     { join, dirname },
     { fileURLToPath },
-    ports,
+    { SystemClock },
+    { NodeFilesystem },
+    { NodeIpcTransport },
+    { NodeProcessRunner },
+    { launcherFor, productionServiceManager, resolveDaemonHome, resolveSimlockHome },
+    { NodeSystemStats },
     { buildCliEnvironment },
     { homedir, userInfo },
   ] = await Promise.all([
     import("node:path"),
     import("node:url"),
-    import("../ports/index.js"),
+    import("../ports/clock/index.js"),
+    import("../ports/filesystem/index.js"),
+    import("../ports/link/index.js"),
+    import("../ports/process/index.js"),
+    import("../ports/service/index.js"),
+    import("../ports/stats/index.js"),
     import("./environment.js"),
     import("node:os"),
   ]);
-  const {
-    launcherFor,
-    NodeFilesystem,
-    NodeIpcTransport,
-    NodeProcessRunner,
-    NodeSystemStats,
-    SystemClock,
-    productionServiceManager,
-    resolveDaemonHome,
-    resolveSimlockHome,
-  } = ports;
   const root = resolveSimlockHome(process.env);
-  const filesystem = new NodeFilesystem();
+  const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const daemonHome = await resolveDaemonHome({ root, flag, filesystem });
   const mainPath = join(dirname(fileURLToPath(import.meta.url)), "../daemon/main.js");
   const serviceManager = productionServiceManager(process.platform, {
@@ -261,6 +267,7 @@ const GATEWAY_EXEMPT_PATHS: readonly (readonly string[])[] = [
 const REMOTE_REFUSED_PATHS: readonly (readonly string[])[] = [
   ["daemon", "start"],
   ["daemon", "stop"],
+  ["daemon", "restart"],
   ["daemon", "status"],
   ["daemon", "logs"],
   ["daemon", "install"],
@@ -293,7 +300,7 @@ async function gatewayHintFor(
   if (environment.daemonHome.role !== "worker" || !environment.daemonHome.gatewayPresent) {
     return undefined;
   }
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   return isSimlockError(error) && error.code === "UNSUPPORTED_IN_WORKER_MODE"
     ? GATEWAY_ALSO_HERE_HINT
     : undefined;
@@ -309,7 +316,7 @@ async function refuseWhenNoGateway(
   // why: `adb` and `simctl` have no help of their own and hand every argument to the tool, so a `-h` after them is never a help request.
   const passthrough = path[0] === "adb" || path[0] === "simctl";
   if (!passthrough && rest.some(isHelp)) return;
-  const { gatewayNotPresentError } = await import("../contract/index.js");
+  const { gatewayNotPresentError } = await import("../contract/errors/index.js");
   throw gatewayNotPresentError();
 }
 
@@ -324,8 +331,8 @@ export async function runCli(
     const { allowInsecureHttp, token, url: urlFlag, daemonFlag, rest } = extractGlobalFlags(argv);
     flag = daemonFlag;
     if (rest[0] === "--version" || rest[0] === "-v") {
-      // why: loaded here, not statically, so only this request pays for the ports barrel, as a real command does.
-      const { readPackageVersion } = await import("../ports/index.js");
+      // why: loaded here, not statically, so only this request pays for the host family, as a real command does.
+      const { readPackageVersion } = await import("../ports/host/index.js");
       (environment?.stdout ?? process.stdout).write(`${readPackageVersion()}\n`);
       return 0;
     }

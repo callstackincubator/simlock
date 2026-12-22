@@ -4,6 +4,9 @@
 #
 #   .agents/scripts/review-inputs.sh <pr> [<previous commit> [<previous base>]]
 #
+# A PR whose branch is in a fork is refused, exit 66: nothing of an outside commit is checked out
+# or installed before the maintainer calls it safe (delivery rule 22; screen-pr.mjs asks).
+#
 # A previous commit that is no ancestor of the head (the branch was rebased or the stack synced)
 # is mapped to its rebased equivalent when its base is given: the same number of commits from
 # the new base, each with the same patch-id as its old counterpart. Any difference (a conflict
@@ -11,7 +14,8 @@
 #
 # The directory holds, when each exists:
 #
-#   diff.patch             the PR's diff against its base, as GitHub shows it
+#   diff.patch             with no previous commit: the PR's diff against its base, as GitHub
+#                          shows it
 #   commit                 the PR head the directory was built from
 #   base, merge-base       immutable actual PR base tip and fork
 #   previous               validated ancestor for targeted checks
@@ -20,16 +24,23 @@
 #   kind                   what .agents/scripts/diff-kind.mjs calls the diff: adr-only,
 #                          docs-only, comments-only, tests-only, full or large; it sets which
 #                          reviews run
-#   fix.patch              with a previous commit: the diff from it to the head
+#   fix.patch              with a previous commit, instead of diff.patch: what the PR itself
+#                          changed since, without what a merge of the base brought in (a
+#                          conflict shows as its markers resolved)
+#   findings.json          with a previous commit: a copy of the findings file the previous
+#                          check left in its own inputs (the newest `review-<pr>.*` directory
+#                          beside this one built from that commit), for this check to carry on
 #   stale-refs.txt         what .agents/scripts/stale-refs.sh finds for the PR: lines anywhere in
 #                          the repo that still name something the diff removed, or a word the
-#                          Retired words section of issue.md or feature.md names
-#   briefs/                every file in .agents/briefs/ as the base has it: each reviewer's
-#                          brief
+#                          Retired words section of issue.md or feature.md names; with a previous
+#                          commit, only what fix.patch removed
+#   briefs/                only the pinned review skill's lens briefs
+#   test-commands.md       permitted commands from the same revision's write-tests skill
 #   issue.md               the issue the PR closes: the second segment of a <kind>/<n> branch
 #                          (feature/<n>-adr[-suffix] is the feature <n>), else the first "Closes #n" in the PR body
 #   feature.md             the issue's parent: its GitHub parent, else its "Part of #n" line
-#   triage.md              a bug's triage report: the last comment with a Simplest fix section
+#   triage.md              a bug's triage report: the last comment with a Simplest fix section,
+#                          then every comment with a Decision section, in thread order
 #   spec/                  every ADR that issue.md, feature.md, triage.md or the diff's ADR hunks
 #                          name, as the base has it; every rule file listed under Rules in play;
 #                          and, when there is an issue, always-in-scope.md
@@ -37,13 +48,36 @@
 #                          adr-index.md
 #   tests-after-red.patch  each later change to a file a `test:` commit wrote (a build cycle's
 #                          failing test, or a bug's reproduction), but a `test:` commit that
-#                          only adds lines
+#                          only adds lines; with a previous commit, only those after it
 #   assumptions.md         the PR body's `Assumption:` lines (coding rule 2)
+#   hardware.md            with triage.md, for testing rule 9: the report's first `Seen on:` line
+#                          (else `Seen on: not stated`); the PR body's `No hardware test:` lines
+#                          (else `No hardware test line: none`); then `Hardware tests in the
+#                          diff:` and each added or changed file under e2e/slow-* or a
+#                          fixtures/ or recordings/ folder of src/, indented two spaces (else
+#                          ` none` on that line)
+#   moved-since-triage.txt with triage.md: when its Reproduction has a `Commit <sha>.` line and
+#                          that commit is an ancestor of the merge-base, each commit from it to
+#                          the merge-base (`%h %s`, newest first) that touched a file the PR's
+#                          diff touches or a path:line the report names (a file deleted
+#                          since too), with those files under it indented two spaces; else
+#                          one line starting `nothing:` (none did)
+#                          or `unknown:` (no Commit line, or the commit is not in that history)
+#   external-findings.md   always, in every round: what external-findings.mjs lists for the PR
+#                          as it is now, the unresolved review threads a review bot (CodeRabbit)
+#                          opened that nobody answered, each with an id (E1, E2), its thread's
+#                          node id, its path:line and the bot's text, quoted as data; one line
+#                          saying none when there is none, that the read failed when GitHub
+#                          refused it (the review is valid without the list), or that a replay
+#                          reads none
 #
 # Nothing else: never the rest of the PR body, commit messages, or any other comment. Rules, ADRs
 # and briefs come from the base branch, so a PR cannot rewrite what it is judged by. REVIEW_HEAD,
 # REVIEW_BASE and REVIEW_RULES (below) replay a frozen snapshot. Whatever it looks
-# for and cannot find, it says on stderr, with one summary line at the end. The repo is GH_REPO,
+# for and cannot find, it says on stderr, with one summary line at the end, which also counts the
+# external findings (`unread` when the read failed, `replay` in a replay), says whether the body
+# has a `No hardware test:` line and counts the commits in moved-since-triage.txt (`unknown`
+# when it says unknown or there is no triage report). The repo is GH_REPO,
 # else the origin remote's owner/name.
 set -eu
 
@@ -59,7 +93,8 @@ esac
 say() { echo "review-inputs: $*" >&2; }
 
 # why: a cloud session's GitHub proxy refuses GraphQL, which `gh pr`, `gh issue` and
-# `gh repo view` use, so this script calls repo-scoped REST only.
+# `gh repo view` use, so this script calls repo-scoped REST only. The one exception is the read
+# of the review threads (external-findings.mjs), which REST cannot answer and may fail.
 nwo=${GH_REPO:-$(git remote get-url origin | sed -E 's#\\#/#g; s#\.git$##; s#.*[/:]([^/:]+/[^/]+)$#\1#')}
 api() {
   at=$1
@@ -69,6 +104,14 @@ api() {
 head_ref=$(api "pulls/$pr" -q .head.ref)
 base_ref=$(api "pulls/$pr" -q .base.ref)
 pr_body=$(api "pulls/$pr" -q '.body // ""' | tr -d '\r')
+
+# why: a review's worktree is prepared with `pnpm install`, which runs what the PR's own
+# package.json says. A fork's commit runs on no machine before the maintainer calls it safe.
+outside=$(api "pulls/$pr" -q 'if (.head.repo.full_name // "") == (.base.repo.full_name // "") then "" else (.head.repo.full_name // "a deleted fork") end')
+if [ -n "$outside" ]; then
+  say "PR $pr comes from $outside: no review runs on an outside commit (delivery rule 22). Ask first: node .agents/scripts/screen-pr.mjs $pr --ask"
+  exit 66
+fi
 
 # why: The PR head through GitHub's pull ref, which outlives a deleted branch. The temporary ref is
 # per PR, so two reviews running at once do not overwrite each other's.
@@ -135,6 +178,14 @@ if [ -n "$previous" ]; then
       exit 65
     fi
   fi
+  # why: the previous commit merged with the base the head holds, so that a later merge of the
+  # base is not read as the PR's change. A conflict exits 1 and still writes the tree.
+  merged=$(git merge-tree --write-tree "$previous" "$fork") || [ $? -eq 1 ] || merged=
+  since=$(printf '%s\n' "$merged" | head -n 1)
+  if ! git cat-file -e "$since^{tree}" 2>/dev/null; then
+    say "previous commit cannot be merged with the base; assessment incomplete"
+    exit 65
+  fi
 fi
 
 tmp=${TMPDIR:-/tmp}
@@ -143,21 +194,58 @@ out=$(mktemp -d "${tmp%/}/review-$pr.XXXXXX")
 ! command -v cygpath >/dev/null 2>&1 || out=$(cygpath -m "$out")
 mkdir "$out/spec" "$out/rules"
 
-git diff "$fork" "$head" >"$out/diff.patch"
+[ -n "$previous" ] || git diff "$fork" "$head" >"$out/diff.patch"
 echo "$head" >"$out/commit"
+echo "$head_ref" >"$out/head-ref"
 echo "$base" >"$out/base"
 echo "$fork" >"$out/merge-base"
 [ -z "$previous" ] || echo "$previous" >"$out/previous"
 [ -z "${mapped_from:-}" ] || echo "$mapped_from" >"$out/previous-mapped-from"
-if git cat-file -e "$rules_ref:docs/internal/REVIEW.md" 2>/dev/null; then
-  git show "$rules_ref:docs/internal/REVIEW.md" >"$out/review-protocol.md"
+skills=.agents/skills
+# why: git show does not follow symlinks. Select the real tree in the pinned revision,
+# including reviews and replays from before the compatibility link was reversed.
+if [ "$(git cat-file -t "$rules_ref:$skills" 2>/dev/null || true)" != tree ]; then
+  skills=.claude/skills
+fi
+review=$skills/review
+if git cat-file -e "$rules_ref:$review/REVIEW.md" 2>/dev/null; then
+  git show "$rules_ref:$review/REVIEW.md" >"$out/review-protocol.md"
+  briefs=$review/references
+  git show "$rules_ref:$skills/write-tests/SKILL.md" | awk '
+    /^## / { selected = ($0 == "## Tests agents run") }
+    selected { print }
+  ' >"$out/test-commands.md"
+  if [ ! -s "$out/test-commands.md" ]; then
+    say "missing Tests agents run at $rules_ref"
+    exit 65
+  fi
+else
+  # why: frozen reviews and stacked PRs may still name a base from before skill-owned procedures.
+  briefs=.agents/briefs
+  if git cat-file -e "$rules_ref:docs/internal/REVIEW.md" 2>/dev/null; then
+    git show "$rules_ref:docs/internal/REVIEW.md" >"$out/review-protocol.md"
+  fi
 fi
 node "$(dirname "$0")/diff-kind.mjs" "$fork" "$head" >"$out/kind"
 if [ -n "$previous" ]; then
-  git diff "$previous" "$head" >"$out/fix.patch"
+  git diff "$since" "$head" >"$out/fix.patch"
+  # why: the check before this one wrote its findings into its own inputs; a later check adds to
+  # that file, and one that finds nothing reports it as it stands.
+  last=$(ls -dt "${tmp%/}/review-$pr".* 2>/dev/null | while read -r d; do
+    if [ -f "$d/findings.json" ] && [ "$(cat "$d/commit" 2>/dev/null)" = "${mapped_from:-$previous}" ]; then
+      echo "$d"
+      break
+    fi
+  done || true)
+  if [ -n "$last" ]; then
+    cp "$last/findings.json" "$out/findings.json"
+  else
+    say "no findings.json in an earlier inputs directory of PR #$pr built from the previous commit; this check starts a new one"
+  fi
 fi
 mkdir "$out/briefs"
-for f in $(git ls-tree --name-only "$rules_ref" .agents/briefs/); do
+for f in $(git ls-tree --name-only "$rules_ref" "$briefs/"); do
+  case "$f" in "$briefs"/review-*.md) ;; *) continue ;; esac
   git show "$rules_ref:$f" >"$out/briefs/$(basename "$f")"
 done
 
@@ -181,7 +269,7 @@ if [ -z "$issue" ]; then
     | head -n 1 | grep -oE '[0-9]+$' || true)
 fi
 
-parent= play= rules= assumed=0
+parent= play= rules= assumed=0 hardware=none moved=unknown
 if [ -n "$issue" ]; then
   api "issues/$issue" -q '.body // ""' | tr -d '\r' >"$out/issue.md"
   labels=$(api "issues/$issue" -q '.labels[].name')
@@ -198,16 +286,23 @@ if [ -n "$issue" ]; then
   if printf '%s\n' "$labels" | grep -q '^bug:'; then
     # why: `gh api --paginate` follows Link headers to numeric-ID repository URLs, which the
     # proxy also refuses, so pages are requested by number. Each page prints its length first.
-    page=1 triage=
+    page=1 triage= decisions=
     while :; do
       got=$(api "issues/$issue/comments" -f per_page=100 -f page="$page" -q 'length,
         ([.[] | select((.body // "") | test("(^|\n)## Simplest fix"))] | last | .body // empty)')
       last=$(printf '%s\n' "$got" | tail -n +2)
       [ -z "$last" ] || triage=$last
+      # why: each element ends in \001 because command substitution strips trailing newlines, which
+      # would join the last decision of one page to the first of the next; the marks go after.
+      more=$(api "issues/$issue/comments" -f per_page=100 -f page="$page" -q '
+        [.[] | select((.body // "") | test("(^|\n)## Decision[ \t]*(\r?\n|$)")) | "\n" + .body + "\n\u0001"] | join("")')
+      decisions=$decisions$more
       [ "$(printf '%s\n' "$got" | head -n 1)" -ge 100 ] || break
       page=$((page + 1))
     done
-    [ -z "$triage" ] || printf '%s\n' "$triage" | tr -d '\r' >"$out/triage.md"
+    if [ -n "$triage" ]; then
+      { printf '%s\n' "$triage"; printf '%s' "$decisions" | tr -d '\001'; } | tr -d '\r' >"$out/triage.md"
+    fi
     if [ ! -s "$out/triage.md" ]; then
       rm -f "$out/triage.md"
       say "bug #$issue has no triage report (no comment with a '## Simplest fix' section)"
@@ -248,14 +343,73 @@ if [ -n "$issue" ]; then
   else
     rm -f "$out/assumptions.md"
   fi
+
+  if [ -f "$out/triage.md" ]; then
+    # why: testing rule 9's `No hardware test:` reason sits in the PR body, which no reviewer
+    # reads otherwise, and is judged against where the report says the bug showed.
+    nohw=$(printf '%s\n' "$pr_body" | grep -E '^No hardware test:' || true)
+    [ -z "$nohw" ] || hardware=yes
+    changed=$(git diff --no-renames --name-only "$fork" "$head")
+    hwtests=$(git diff --no-renames --name-only --diff-filter=AM "$fork" "$head" \
+      | grep -E '^e2e/slow-|^src/(.+/)?(fixtures|recordings)/' || true)
+    {
+      printf '%s\n' "$triage" | grep -m 1 -E '^Seen on:' || echo "Seen on: not stated"
+      printf '%s\n' "${nohw:-No hardware test line: none}"
+      if [ -n "$hwtests" ]; then
+        echo "Hardware tests in the diff:"
+        printf '%s\n' "$hwtests" | sed 's/^/  /'
+      else
+        echo "Hardware tests in the diff: none"
+      fi
+    } | tr -d '\r' >"$out/hardware.md"
+
+    # why: a triage report is read at one commit; a base that changed its files since is a
+    # picture the fix and its decisions may rest on stale.
+    seen_at=$(printf '%s\n' "$triage" | tr -d '\r' | awk '
+      /^#+[ \t]/ { inside = ($0 ~ /^#+[ \t]+Reproduction[ \t]*$/); next }
+      inside && /^Commit [0-9a-f]+\.?[ \t]*$/ { print $2; exit }
+    ' | tr -d '.' | grep -E '^[0-9a-f]{7,40}$' || true)
+    if [ -z "$seen_at" ]; then
+      echo "unknown: the triage report names no commit" >"$out/moved-since-triage.txt"
+    elif ! at=$(git rev-parse --verify -q "$seen_at^{commit}") \
+      || ! git merge-base --is-ancestor "$at" "$fork"; then
+      echo "unknown: $seen_at is not in the PR's base history" >"$out/moved-since-triage.txt"
+    else
+      named=$(printf '%s\n' "$triage" | grep -oE '[[:alnum:]_.@/-]+:[0-9]+' | sed 's/:[0-9]*$//' \
+        | sort -u | while read -r p; do
+          # why: a file the base deleted since the report is at the report's commit only.
+          if git cat-file -e "$fork:$p" 2>/dev/null || git cat-file -e "$at:$p" 2>/dev/null; then
+            echo "$p"
+          fi
+        done)
+      set -f
+      old_ifs=$IFS
+      IFS='
+'
+      paths=$(printf '%s\n%s\n' "$changed" "$named" | grep . | sort -u || true)
+      : >"$out/moved-since-triage.txt"
+      # why: \001 marks a commit's line, so a file name that looks like one stays a file name; with
+      # no path, git log would list every commit.
+      [ -z "$paths" ] || git --literal-pathspecs log --format='%x01%h %s' --name-only "$at..$fork" -- $paths \
+        | awk '/^\001/ { print substr($0, 2); next } NF { print "  " $0 }' >"$out/moved-since-triage.txt"
+      IFS=$old_ifs
+      set +f
+      moved=$(grep -c '^[^ ]' "$out/moved-since-triage.txt" || true)
+      [ -s "$out/moved-since-triage.txt" ] \
+        || echo "nothing: the files the report and the diff name did not change between the report's commit and the PR's base" \
+          >"$out/moved-since-triage.txt"
+    fi
+  fi
 else
   say "PR #$pr closes no issue (branch $head_ref, no 'Closes #n' in the body)"
 fi
 
 # why: after the issue bodies, so the sweep also lists the words their Retired words sections name.
 set --
-for f in "$out/issue.md" "$out/feature.md"; do [ ! -f "$f" ] || set -- "$@" "$f"; done
-"$(dirname "$0")/stale-refs.sh" "$fork" "$head" "$@" >"$out/stale-refs.txt"
+if [ -z "$previous" ]; then
+  for f in "$out/issue.md" "$out/feature.md"; do [ ! -f "$f" ] || set -- "$@" "$f"; done
+fi
+"$(dirname "$0")/stale-refs.sh" "${since:-$fork}" "$head" "$@" >"$out/stale-refs.txt"
 # why: always written, so a reviewer can tell "the sweep found nothing" from "the sweep did not run".
 [ -s "$out/stale-refs.txt" ] || echo "(the sweep found no line naming anything the diff removed)" >"$out/stale-refs.txt"
 
@@ -263,10 +417,10 @@ changed_adrs=$(git diff --name-only "$fork" "$head" -- docs/internal/adr/ \
   | grep -oE 'adr/[0-9]{4}-' | grep -oE '[0-9]{4}' || true)
 adrs=$({
   cat "$out/issue.md" "$out/feature.md" "$out/triage.md" 2>/dev/null || true
-  awk '
+  git diff "$fork" "$head" | awk '
     /^diff --git / { adr = ($4 ~ /^b\/docs\/internal\/adr\/[0-9]/); next }
     adr && /^\+/ && !/^\+\+\+/ { print }
-  ' "$out/diff.patch"
+  '
 } | grep -oE 'ADRs?[ -]?[0-9]{4}((,? and |, | & |/)[0-9]{4})*|adr/[0-9]{4}-' \
   | grep -oE '[0-9]{4}' | sort -u || true)
 for n in $adrs; do
@@ -293,7 +447,7 @@ if [ -n "$red" ]; then
       case $written in *" $f "*) later="$later $f" ;; esac
     done
     subject=$(git log -1 --format=%s "$c")
-    if [ -n "$later" ]; then
+    if [ -n "$later" ] && ! { [ -n "$previous" ] && git merge-base --is-ancestor "$c" "$previous"; }; then
       removed=$(git diff --numstat "$c^" "$c" -- $later | awk '{ n += $2 } END { print n + 0 }')
       case $subject in
         test:*) [ "$removed" -eq 0 ] || git show --format='commit %H %s' "$c" -- $later ;;
@@ -307,7 +461,23 @@ else
   say "no 'test:' commit on $head_ref: no tests-after-red.patch"
 fi
 
+# why: the threads are the PR's as it is today, which says nothing of a frozen snapshot; and a
+# review without the bot's findings is still a review, so a refused read fails nothing.
+if [ -n "${REVIEW_HEAD:-}" ]; then
+  external=replay
+  echo "The external review findings of PR #$pr are not read in a replay." >"$out/external-findings.md"
+elif ! external=$(GH_REPO=$nwo node "$(dirname "$0")/external-findings.mjs" "$pr" \
+  --out "$out/external-findings.md" 2>"$out/external-findings.err"); then
+  why=$(sed -n '1s/^.*review threads not read: //p' "$out/external-findings.err")
+  say "the review threads of #$pr were not read (${why:-no reason given}): no external findings"
+  external=unread
+  echo "The external review findings of PR #$pr were not read (${why:-no reason given}); the review is valid without them." \
+    >"$out/external-findings.md"
+fi
+rm -f "$out/external-findings.err"
+
 say "#$pr at $(git rev-parse --short "$head"): issue ${issue:-none}, parent ${parent:-none}," \
   "ADRs $(ls "$out/spec" | grep -c '^[0-9]'), rules in play:${rules:- none}," \
-  "assumptions $assumed, red commit $(if [ -n "$red" ]; then git rev-parse --short "$red"; else echo none; fi)"
+  "assumptions $assumed, hardware line $hardware, moved since triage $moved, red commit $(if [ -n "$red" ]; then git rev-parse --short "$red"; else echo none; fi)," \
+  "external findings $external ($out/external-findings.md)"
 echo "$out"

@@ -1,14 +1,14 @@
 import { join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { expect } from "vitest";
-import type { PhysicalInspection } from "../../core/index.js";
+import type { PhysicalInspection } from "../../driver-api/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { type ProcessRunner } from "../../ports/process/index.js";
 import {
-  MemoryFilesystem,
-  FakeClock,
   type ScriptedProcessExpectation,
   ScriptedProcessRunner,
-  type ProcessRunner,
-} from "../../ports/index.js";
+} from "../../ports/process/testing.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 
@@ -257,10 +257,6 @@ export class Lab {
       if (index === -1) return argv;
       return argv.map((argument, position) => (position === index + 1 ? "<json>" : argument));
     });
-  }
-
-  timeouts(): (number | undefined)[] {
-    return this.runner.calls.map((call) => call.options.timeoutMs);
   }
 
   #read(argv: readonly string[], script: ReadScript): this {

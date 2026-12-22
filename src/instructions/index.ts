@@ -11,12 +11,13 @@ const RULES_FOR_EVERY_AGENT = `## Rules for every agent
 - The operator decides how many leases you may hold. When a request fails with \`REQUESTER_ALREADY_LEASED\`, use the lease you hold, or release it first.
 - Never pass \`--allow-download\` unless a person told you to. It can download many gigabytes.
 - Never run \`simlock release --all\` or \`simlock nuke\`. They take devices away from every agent.
-- Check that Simlock is set up for you with \`simlock whoami\`.`;
+- Check that Simlock is set up for you with \`simlock whoami\`.
+- When the operator names a baseline, lease from it and pass no \`--device\` or \`--os\` with it: \`--baseline <name>\` (\`simlock lease\`), \`baseline\` (\`lease_simulator\`) or \`--device-baseline <name>\` (\`agent-device open\`). The app is already installed: install only a different build. When the baseline is refused, lease without it and install.`;
 
 const AGENT_DEVICE = `## agent-device
 
+- Name your session first: set \`AGENT_DEVICE_SESSION\` to a name of your own, or pass your own \`--session <name>\` on every command, \`connect\` included. agent-device refuses \`connect\` without one.
 - Get a token and the URL from the operator. Set \`AGENT_DEVICE_DAEMON_AUTH_TOKEN\` to the token, then run \`agent-device connect proxy --daemon-base-url <url>/v1/agent-device\` once. Through a gateway, the URL is the gateway's.
-- When other agents run on the same machine, pass your own \`--session <name>\` on every command, or set \`AGENT_DEVICE_SESSION\`.
 - \`agent-device open --platform <ios|android> --device <model>\` leases a device. It may wait in a queue.
 - \`agent-device install <app> <path>\` uploads the app from your machine.
 - \`agent-device close\` gives the device back.
@@ -39,13 +40,13 @@ const SIMLOCK_CLI = `## simlock CLI
 - Add \`--physical\` to lease an enrolled phone.
 - The JSON line holds \`lease.id\`, \`lease.ttlDeadline\`, \`device.address\` and \`environment\`. \`--export-env\` prints \`environment\` as shell \`export\` lines.
 - Release with \`simlock release <lease-id>\`, or stop the background \`simlock lease\`.
-- Reach the device through \`simlock simctl\` and \`simlock adb -s <device.address>\`, or through the grant's \`environment\`. On another machine, use \`simlock simctl --lease <lease-id>\` and \`simlock adb --lease <lease-id>\`.
+- Reach the device through \`simlock simctl\` and \`simlock adb -s <device.address>\`, or through the grant's \`environment\`. On this machine, name your simulator by its \`device.address\` in every \`simlock simctl\` command; never use \`booted\`, which can be another agent's simulator. On another machine, use \`simlock simctl --lease <lease-id>\` and \`simlock adb --lease <lease-id>\`.
 - Turn an iOS simulator with \`simlock rotate <orientation>\` (\`portrait\`, \`portrait-upside-down\`, \`landscape-left\` or \`landscape-right\`); add \`--lease <lease-id>\` when you hold more than one lease.
 - If this machine runs a gateway and the operator says to use it, put \`--gateway\` right after \`simlock\`.
 
 Some commands are refused on purpose, because they break the device for Simlock or for other agents. Do not work around them; release the lease instead.
 
-- \`simlock simctl\` refuses \`simlock simctl create\`, \`simlock simctl erase\`, \`simlock simctl delete\`, \`simlock simctl shutdown all\` and \`simlock simctl runtime delete\`.
+- \`simlock simctl\` refuses \`simlock simctl create\`, \`simlock simctl erase\`, \`simlock simctl delete\`, \`simlock simctl shutdown all\`, \`simlock simctl shutdown booted\`, \`simlock simctl reboot booted\` and \`simlock simctl runtime delete\`.
 - \`simlock simctl\` refuses any option before the subcommand, \`--set\` and \`--profiles\` included.
 - \`simlock adb kill-server\`, \`simlock adb disconnect\`, \`simlock adb emu kill\`, \`simlock adb emu avd stop\` and every \`simlock adb emu avd snapshot\` subcommand except \`list\` are refused.
 - \`simlock adb\` refuses any option before the subcommand other than \`-s\`, \`-t\`, \`-d\` or \`-e\`.

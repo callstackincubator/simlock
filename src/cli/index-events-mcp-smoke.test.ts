@@ -3,27 +3,24 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { testComponentWiring, testStateOf, FakeDriver, loadTestRegistry } from "../core/testing.js";
+import { testComponentWiring, testStateOf, loadTestRegistry } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { EventBus } from "../bus/index.js";
 import { ringEventHistory, seedHistory } from "../history/testing.js";
 import { CleanupReaper } from "../core/index.js";
-import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeDaemonLauncher,
-  MemoryFilesystem,
-  FakeKeySetFetcher,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NoopLogger,
-  resolveDaemonSocketPath,
-  FakeSystemStats,
-} from "../ports/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher, resolveDaemonSocketPath } from "../ports/service/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { IpcError, NodeIpcTransport } from "../ports/link/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { createAuth, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonEndpointHost } from "../daemon/connection-host.js";
 import { DaemonServer } from "../daemon/server.js";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import type { EventPush, LeaseGrant, StatusGetOutput } from "../simlock-client/client.js";
 import { connectSimlockAdmin } from "../admin/index.js";
 import { runCli, type CliEnvironment, type CliEnvironmentPorts } from "./index.js";
@@ -80,6 +77,32 @@ describe("CLI: mcp command (ADR 0003 §11 -- lazy module load)", () => {
         expect(JSON.parse(output.stderr)).toEqual({ error: { code: "USAGE", message: expected } });
         expect(seen).toEqual([]);
       }
+    },
+  );
+
+  it.each([
+    [{ SIMLOCK_AGENT_ID: "agent-a" }, "agent-a"],
+    [{ SIMLOCK_AGENT_ID: "" }, ""],
+    [{ CLAUDE_CODE_SESSION_ID: "s1" }, "claude-code:s1"],
+    [{ CLAUDE_CODE_SESSION_ID: "" }, `mcp:${process.pid}`],
+    [{}, `mcp:${process.pid}`],
+  ] as const)(
+    "simlock mcp hands the server the requester id it resolves from the environment, the empty SIMLOCK_AGENT_ID giving the empty id (%j)",
+    async (env, expected) => {
+      const output = outputCapture(realCliEnvironmentPorts(), env);
+      const seen: string[] = [];
+
+      const code = await runCli(
+        ["mcp"],
+        output.environmentWith({
+          runMcpStdio: async (options) => {
+            seen.push(options.requesterId);
+          },
+        }),
+      );
+
+      expect(code).toBe(0);
+      expect(seen).toEqual([expected]);
     },
   );
 
@@ -240,6 +263,42 @@ describe("CLI: events history", () => {
     expect(fileRead).toBe(false);
     expect(output.stderr).toContain("PROTOCOL_VERSION_UNSUPPORTED");
   });
+
+  it.each([
+    [
+      "drops the connection at hello",
+      new SimlockError("DAEMON_CONNECTION_LOST", "transport", "Daemon connection closed", {}),
+      "DAEMON_CONNECTION_LOST",
+    ],
+    [
+      "has a socket this user may not open",
+      new IpcError("unknown", "connect EACCES /simlock/daemon.sock", undefined),
+      "INTERNAL",
+    ],
+  ])(
+    "events --since reports a daemon that %s rather than reading the file",
+    async (_case, failure, code) => {
+      const output = outputCapture();
+      let fileRead = false;
+      const exitCode = await runCli(
+        ["events", "--since", "1h"],
+        output.environmentWith({
+          connectExistingAdmin: async () => {
+            throw failure;
+          },
+          readEventHistory: async () => {
+            fileRead = true;
+            return [];
+          },
+        }),
+      );
+
+      expect(exitCode).toBe(1);
+      expect(fileRead).toBe(false);
+      expect(output.stdout).toBe("");
+      expect(JSON.parse(output.stderr)).toEqual({ error: { code, message: failure.message } });
+    },
+  );
 
   it("events --since with a daemon listening replays through the daemon", async () => {
     const output = outputCapture();
@@ -419,6 +478,35 @@ describe("CLI: daemon logs (ADR 0003 §11 -- must work when the daemon is dead)"
     expect(connected).toBe(false);
     expect(JSON.parse(output.stdout)).toEqual({ logs: "only line" });
   });
+
+  it.each([
+    ["worker home", [], "worker", "/simlock", false, ""],
+    ["worker home", ["--json"], "worker", "/simlock", false, '{"logs":""}\n'],
+    ["gateway-only home", ["--json"], "gateway", "/simlock/gateway", true, '{"logs":""}\n'],
+    ["--gateway", ["--gateway"], "gateway", "/simlock/gateway", true, ""],
+  ] as const)(
+    "with no daemon.log yet, daemon logs (%s, %j) exits 0 with no lines, as --follow does",
+    async (_name, flags, role, dataDirectory, gatewayPresent, expectedStdout) => {
+      const filesystem = new MemoryFilesystem();
+      // why: a gateway is present once its config.json exists, as `simlock --gateway config set` leaves it with no gateway started.
+      if (gatewayPresent) {
+        await filesystem.mkdirp(dataDirectory);
+        await filesystem.writeFileAtomic(`${dataDirectory}/config.json`, "{}\n");
+      }
+      const output = outputCapture({
+        ...realCliEnvironmentPorts(filesystem),
+        daemonHome: { role, dataDirectory, gatewayPresent },
+      });
+
+      const exitCode = await runCli(["daemon", "logs", ...flags], output.environmentWith());
+
+      expect({ exitCode, stdout: output.stdout, stderr: output.stderr }).toEqual({
+        exitCode: 0,
+        stdout: expectedStdout,
+        stderr: "",
+      });
+    },
+  );
 });
 
 describe("CLI: daemon logs --follow", () => {

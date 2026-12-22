@@ -1,19 +1,15 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { type Clock, SystemClock } from "../ports/clock/index.js";
+import { daemonDataDirectory, resolveSimlockHome } from "../ports/service/index.js";
+import { JsonLinesLogger, type Logger, NodeFileLogSink } from "../ports/logging/index.js";
 import {
-  type Clock,
-  daemonDataDirectory,
-  JsonLinesLogger,
-  type Logger,
-  NodeFileLogSink,
   NodeProcessRunner,
   type ProcessResult,
   type ProcessRunner,
-  resolveSimlockHome,
-  SystemClock,
-} from "../ports/index.js";
-import { errorMessage } from "../shared/index.js";
+} from "../ports/process/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface SupervisorDependencies {
   readonly argv: readonly string[];

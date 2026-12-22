@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { buildDispatcher, gibibyte, session } from "./test-dispatcher.js";
+import { businessEvent } from "../test-support/events.js";
 
 // why: an idle copy of version 1 is what a warm pool leaves behind; the registry is written as the pool's provisioner would.
 async function seedIdleCopy(
@@ -28,7 +29,7 @@ async function seedIdleCopy(
   return registry.transitionDevice(
     registered.id,
     "ready",
-    { event: "device.ready", payload: { bootDuration: 0, deviceId: registered.id } },
+    businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
     booted.mode === undefined ? undefined : { mode: booted.mode },
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ScriptedProcessRunner } from "../ports/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { grantFixture, ScriptedWorkerClient } from "./test-support.js";
 import { harness, session } from "./test-dispatcher.js";
 import { connectWorker } from "./test-fleet.js";

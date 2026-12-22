@@ -1,7 +1,8 @@
 import { basename, join } from "node:path";
 
-import { DriverCrashError, type DriverDevice } from "../../core/index.js";
-import type { Clock, ProcessResult, ProcessRunner } from "../../ports/index.js";
+import { DriverCrashError, type DriverDevice } from "../../driver-api/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { type AndroidDriverData, isAndroidDriverData } from "./data.js";
 
 /**
@@ -57,15 +58,24 @@ export class AdbTools {
   async runOrThrow(
     command: string,
     args: readonly string[],
-    options: { readonly timeoutMs: number; readonly env?: NodeJS.ProcessEnv },
+    options: {
+      readonly timeoutMs: number;
+      readonly env?: NodeJS.ProcessEnv;
+      readonly signal?: AbortSignal;
+      readonly accepts?: (result: ProcessResult) => boolean;
+    },
   ): Promise<ProcessResult> {
+    options.signal?.throwIfAborted();
+    const { accepts, ...runOptions } = options;
     // why: The scoped environment unless a caller supplies its own: destroyLegacy points avdmanager
     // at the legacy AVD home, and the seed avdmanager call at its scratch folder.
     const result = await this.#options.processRunner.run(command, args, {
-      ...options,
+      ...runOptions,
       env: options.env ?? this.env(),
     });
-    if (result.code !== 0) {
+    // why: a child the runner ended on the abort answers a code that would read as the command's own failure.
+    options.signal?.throwIfAborted();
+    if (result.code !== 0 && accepts?.(result) !== true) {
       throw new DriverCrashError(
         `${command} ${args.join(" ")} failed: ${result.stderr || result.stdout}`,
       );
@@ -132,9 +142,22 @@ export class AdbTools {
     return device.driverData;
   }
 
-  delay(milliseconds: number): Promise<void> {
+  now(): number {
+    return this.#options.clock.now();
+  }
+
+  /** why: a `signal` that aborts during the wait ends it at once, so a caller that checks it next stops without sitting out the rest of the interval; one already aborted when the call starts waits the whole interval. */
+  delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
-      this.#options.clock.setTimer(milliseconds, resolve);
+      const timer = this.#options.clock.setTimer(milliseconds, () => {
+        signal?.removeEventListener("abort", stop);
+        resolve();
+      });
+      const stop = (): void => {
+        this.#options.clock.cancel(timer);
+        resolve();
+      };
+      signal?.addEventListener("abort", stop, { once: true });
     });
   }
 }

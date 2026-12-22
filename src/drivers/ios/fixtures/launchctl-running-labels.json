@@ -1,0 +1,659 @@
+[
+  {
+    "secondsAfterReady": 1,
+    "started": [
+      "UIKitApplication:com.apple.Spotlight[e0b5][rb-legacy]",
+      "UIKitApplication:com.apple.chrono.WidgetRenderer-Default[af4b][rb-legacy]",
+      "com.apple.AccessibilityUIServer",
+      "com.apple.CoreSimulator.bridge",
+      "com.apple.DeviceConfigurationAgent",
+      "com.apple.GameController.gamecontrollerd",
+      "com.apple.InputUI",
+      "com.apple.ManagedSettingsAgent",
+      "com.apple.PosterBoard",
+      "com.apple.SafariBookmarksSyncAgent",
+      "com.apple.SpringBoard",
+      "com.apple.UsageTrackingAgent",
+      "com.apple.UserEventAgent-System",
+      "com.apple.WebBookmarks.webbookmarksd",
+      "com.apple.accessibility.axassetsd",
+      "com.apple.accountsd",
+      "com.apple.amsaccountsd",
+      "com.apple.ap.adprivacyd",
+      "com.apple.appleaccountd",
+      "com.apple.appprotectiond",
+      "com.apple.apsd",
+      "com.apple.aslmanager",
+      "com.apple.assistant_cdmd",
+      "com.apple.assistantd",
+      "com.apple.avatarsd",
+      "com.apple.backboardd",
+      "com.apple.biomed",
+      "com.apple.calaccessd",
+      "com.apple.carkitd",
+      "com.apple.cdpd",
+      "com.apple.cfprefsd.xpc.daemon",
+      "com.apple.chronod",
+      "com.apple.cloudd",
+      "com.apple.configd_sim",
+      "com.apple.contactsd",
+      "com.apple.containermanagerd",
+      "com.apple.corespeechd",
+      "com.apple.countryd",
+      "com.apple.dasd",
+      "com.apple.dataaccess.dataaccessd",
+      "com.apple.datamigrator",
+      "com.apple.deviceaccessd",
+      "com.apple.devicecheckd",
+      "com.apple.diagnosticextensionsd",
+      "com.apple.distnoted.xpc.daemon",
+      "com.apple.dmd",
+      "com.apple.donotdisturbd",
+      "com.apple.eligibilityd",
+      "com.apple.email.maild",
+      "com.apple.familycircled",
+      "com.apple.featureaccessd",
+      "com.apple.fileindexerd",
+      "com.apple.financed",
+      "com.apple.findmy.findmylocated",
+      "com.apple.fitcore",
+      "com.apple.fitnesscoachingd",
+      "com.apple.followupd",
+      "com.apple.fontservicesd",
+      "com.apple.gamed",
+      "com.apple.generativeexperiencesd",
+      "com.apple.geod",
+      "com.apple.healthd",
+      "com.apple.homed",
+      "com.apple.iconservices.iconservicesagent",
+      "com.apple.identityservicesd",
+      "com.apple.ids_simd",
+      "com.apple.ind",
+      "com.apple.itunescloudd",
+      "com.apple.jetpackassetd",
+      "com.apple.linkd",
+      "com.apple.liveactivitiesd",
+      "com.apple.localizationswitcherd",
+      "com.apple.locationd",
+      "com.apple.lsd",
+      "com.apple.managedconfiguration.profiled",
+      "com.apple.medialibraryd",
+      "com.apple.mediaremoted",
+      "com.apple.mobileassetd",
+      "com.apple.mobiletimerd",
+      "com.apple.modelmanagerd",
+      "com.apple.nanoprefsyncd.2",
+      "com.apple.nanoregistryd",
+      "com.apple.navd",
+      "com.apple.nsurlsessiond",
+      "com.apple.parsecd",
+      "com.apple.passd",
+      "com.apple.pasteboard.pasted",
+      "com.apple.peopled",
+      "com.apple.pluginkit.pkd",
+      "com.apple.purplebuddy.budd",
+      "com.apple.rapportd",
+      "com.apple.remindd",
+      "com.apple.replicatord",
+      "com.apple.revisiond",
+      "com.apple.routined",
+      "com.apple.runningboardd",
+      "com.apple.searchd",
+      "com.apple.securityd",
+      "com.apple.sharingd",
+      "com.apple.siri.context.service",
+      "com.apple.siriactionsd",
+      "com.apple.siriinferenced",
+      "com.apple.siriknowledged",
+      "com.apple.sirittsd",
+      "com.apple.sleepd",
+      "com.apple.syncdefaultsd",
+      "com.apple.syslogd",
+      "com.apple.systemstatusd",
+      "com.apple.tccd",
+      "com.apple.telephonyutilities.callservicesd",
+      "com.apple.triald",
+      "com.apple.trustd",
+      "com.apple.usernotificationsd",
+      "com.apple.wcd",
+      "com.apple.weatherd",
+      "com.apple.xpc.launchd.oneshot.0x10000000.launchctl"
+    ],
+    "stopped": []
+  },
+  {
+    "secondsAfterReady": 9,
+    "started": [
+      "com.apple.AssetCacheLocatorService",
+      "com.apple.akd",
+      "com.apple.amsengagementd",
+      "com.apple.appstored",
+      "com.apple.assetsd",
+      "com.apple.biomesyncd",
+      "com.apple.modelcatalogd",
+      "com.apple.photoanalysisd",
+      "com.apple.suggestd",
+      "com.apple.swcd",
+      "com.apple.textunderstandingd",
+      "com.apple.xpc.launchd.oneshot.0x10000001.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000000.launchctl"]
+  },
+  {
+    "secondsAfterReady": 18,
+    "started": [
+      "com.apple.ScreenTimeAgent",
+      "com.apple.ScreenTimeSettingsAgent",
+      "com.apple.sociallayerd",
+      "com.apple.xpc.launchd.oneshot.0x10000002.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000001.launchctl"]
+  },
+  {
+    "secondsAfterReady": 23,
+    "started": [
+      "com.apple.MapKit.SnapshotService",
+      "com.apple.MobileInstallationHelperService",
+      "com.apple.geoanalyticsd",
+      "com.apple.hybridsearchd",
+      "com.apple.installcoordinationd",
+      "com.apple.itunesstored",
+      "com.apple.mobile.installd",
+      "com.apple.spotlightknowledged.updater",
+      "com.apple.xpc.launchd.oneshot.0x10000003.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000002.launchctl"]
+  },
+  {
+    "secondsAfterReady": 31,
+    "started": [
+      "com.apple.communicationtrustd",
+      "com.apple.xpc.launchd.oneshot.0x10000004.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000003.launchctl"]
+  },
+  {
+    "secondsAfterReady": 36,
+    "started": [
+      "UIKitApplication:com.apple.mobilecal[bef7][rb-legacy]",
+      "com.apple.nanoregistrylaunchd",
+      "com.apple.xpc.launchd.oneshot.0x10000005.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000004.launchctl"]
+  },
+  {
+    "secondsAfterReady": 41,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000006.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000005.launchctl"]
+  },
+  {
+    "secondsAfterReady": 46,
+    "started": [
+      "com.apple.ClipServices.clipserviced",
+      "com.apple.FamilyControlsAgent",
+      "com.apple.FileCoordination",
+      "com.apple.xpc.launchd.oneshot.0x10000007.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000006.launchctl"]
+  },
+  {
+    "secondsAfterReady": 51,
+    "started": [
+      "com.apple.assetsubscriptiond",
+      "com.apple.xpc.launchd.oneshot.0x10000008.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000007.launchctl"]
+  },
+  {
+    "secondsAfterReady": 57,
+    "started": [
+      "com.apple.ap.promotedcontentd",
+      "com.apple.cksharingmanagementd",
+      "com.apple.fitnessintelligenced",
+      "com.apple.healthappd",
+      "com.apple.homeeventsd",
+      "com.apple.managedassetsd",
+      "com.apple.mediaanalysisd",
+      "com.apple.xpc.launchd.oneshot.0x10000009.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000008.launchctl"]
+  },
+  {
+    "secondsAfterReady": 61,
+    "started": [
+      "com.apple.activityawardsd",
+      "com.apple.icloudmailagent",
+      "com.apple.voicebankingd",
+      "com.apple.xpc.launchd.oneshot.0x1000000a.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000009.launchctl"]
+  },
+  {
+    "secondsAfterReady": 66,
+    "started": [
+      "com.apple.ctcategories.service",
+      "com.apple.xpc.launchd.oneshot.0x1000000b.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000000a.launchctl"]
+  },
+  {
+    "secondsAfterReady": 71,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000000c.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000000b.launchctl"]
+  },
+  {
+    "secondsAfterReady": 76,
+    "started": ["com.apple.parsec-fbf", "com.apple.xpc.launchd.oneshot.0x1000000d.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000000c.launchctl"]
+  },
+  {
+    "secondsAfterReady": 80,
+    "started": [
+      "com.apple.Maps.mapssyncd",
+      "com.apple.NPKCompanionAgent",
+      "com.apple.activitysharingd",
+      "com.apple.addressbooksyncd",
+      "com.apple.appconduitd",
+      "com.apple.assistant_service",
+      "com.apple.brook.brookcompaniond",
+      "com.apple.bulletindistributord",
+      "com.apple.companionappd",
+      "com.apple.eventkitsyncd",
+      "com.apple.intelligenceplatformd",
+      "com.apple.pairedsyncd",
+      "com.apple.translationd",
+      "com.apple.xpc.launchd.oneshot.0x1000000e.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000000d.launchctl"]
+  },
+  {
+    "secondsAfterReady": 85,
+    "started": [
+      "com.apple.FileProvider",
+      "com.apple.intelligenceflowd",
+      "com.apple.mlhostd",
+      "com.apple.xpc.launchd.oneshot.0x1000000f.launchctl"
+    ],
+    "stopped": ["com.apple.pairedsyncd", "com.apple.xpc.launchd.oneshot.0x1000000e.launchctl"]
+  },
+  {
+    "secondsAfterReady": 90,
+    "started": [
+      "com.apple.intelligencecontextd",
+      "com.apple.xpc.launchd.oneshot.0x10000010.launchctl"
+    ],
+    "stopped": ["com.apple.mlhostd", "com.apple.xpc.launchd.oneshot.0x1000000f.launchctl"]
+  },
+  {
+    "secondsAfterReady": 94,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000011.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000010.launchctl"]
+  },
+  {
+    "secondsAfterReady": 99,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000012.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000011.launchctl"]
+  },
+  {
+    "secondsAfterReady": 103,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000013.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000012.launchctl"]
+  },
+  {
+    "secondsAfterReady": 108,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000014.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000013.launchctl"]
+  },
+  {
+    "secondsAfterReady": 113,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000015.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000014.launchctl"]
+  },
+  {
+    "secondsAfterReady": 117,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000016.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000015.launchctl"]
+  },
+  {
+    "secondsAfterReady": 122,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000017.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000016.launchctl"]
+  },
+  {
+    "secondsAfterReady": 126,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000018.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000017.launchctl"]
+  },
+  {
+    "secondsAfterReady": 131,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000019.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000018.launchctl"]
+  },
+  {
+    "secondsAfterReady": 135,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000001a.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000019.launchctl"]
+  },
+  {
+    "secondsAfterReady": 140,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000001b.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000001a.launchctl"]
+  },
+  {
+    "secondsAfterReady": 144,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000001c.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000001b.launchctl"]
+  },
+  {
+    "secondsAfterReady": 149,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000001d.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000001c.launchctl"]
+  },
+  {
+    "secondsAfterReady": 153,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000001e.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000001d.launchctl"]
+  },
+  {
+    "secondsAfterReady": 158,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000001f.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000001e.launchctl"]
+  },
+  {
+    "secondsAfterReady": 162,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000020.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000001f.launchctl"]
+  },
+  {
+    "secondsAfterReady": 167,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000021.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000020.launchctl"]
+  },
+  {
+    "secondsAfterReady": 171,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000022.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000021.launchctl"]
+  },
+  {
+    "secondsAfterReady": 176,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000023.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000022.launchctl"]
+  },
+  {
+    "secondsAfterReady": 180,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000024.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000023.launchctl"]
+  },
+  {
+    "secondsAfterReady": 185,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000025.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000024.launchctl"]
+  },
+  {
+    "secondsAfterReady": 189,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000026.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000025.launchctl"]
+  },
+  {
+    "secondsAfterReady": 194,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000027.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000026.launchctl"]
+  },
+  {
+    "secondsAfterReady": 198,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000028.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000027.launchctl"]
+  },
+  {
+    "secondsAfterReady": 203,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000029.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000028.launchctl"]
+  },
+  {
+    "secondsAfterReady": 207,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000002a.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000029.launchctl"]
+  },
+  {
+    "secondsAfterReady": 212,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000002b.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000002a.launchctl"]
+  },
+  {
+    "secondsAfterReady": 216,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000002c.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000002b.launchctl"]
+  },
+  {
+    "secondsAfterReady": 221,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000002d.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000002c.launchctl"]
+  },
+  {
+    "secondsAfterReady": 225,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000002e.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000002d.launchctl"]
+  },
+  {
+    "secondsAfterReady": 230,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000002f.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000002e.launchctl"]
+  },
+  {
+    "secondsAfterReady": 234,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000030.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000002f.launchctl"]
+  },
+  {
+    "secondsAfterReady": 238,
+    "started": ["com.apple.mlhostd", "com.apple.xpc.launchd.oneshot.0x10000031.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000030.launchctl"]
+  },
+  {
+    "secondsAfterReady": 243,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000032.launchctl"],
+    "stopped": ["com.apple.mlhostd", "com.apple.xpc.launchd.oneshot.0x10000031.launchctl"]
+  },
+  {
+    "secondsAfterReady": 247,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000033.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000032.launchctl"]
+  },
+  {
+    "secondsAfterReady": 252,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000034.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000033.launchctl"]
+  },
+  {
+    "secondsAfterReady": 256,
+    "started": [
+      "com.apple.AuthenticationServicesCore.AuthenticationServicesAgent",
+      "com.apple.Safari.passwordbreachd",
+      "com.apple.xpc.launchd.oneshot.0x10000035.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000034.launchctl"]
+  },
+  {
+    "secondsAfterReady": 261,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000036.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000035.launchctl"]
+  },
+  {
+    "secondsAfterReady": 265,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000037.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000036.launchctl"]
+  },
+  {
+    "secondsAfterReady": 270,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000038.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000037.launchctl"]
+  },
+  {
+    "secondsAfterReady": 274,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000039.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000038.launchctl"]
+  },
+  {
+    "secondsAfterReady": 279,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000003a.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000039.launchctl"]
+  },
+  {
+    "secondsAfterReady": 283,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000003b.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000003a.launchctl"]
+  },
+  {
+    "secondsAfterReady": 288,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000003c.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000003b.launchctl"]
+  },
+  {
+    "secondsAfterReady": 292,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000003d.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000003c.launchctl"]
+  },
+  {
+    "secondsAfterReady": 297,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000003e.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000003d.launchctl"]
+  },
+  {
+    "secondsAfterReady": 301,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000003f.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000003e.launchctl"]
+  },
+  {
+    "secondsAfterReady": 306,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000040.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000003f.launchctl"]
+  },
+  {
+    "secondsAfterReady": 311,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000041.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000040.launchctl"]
+  },
+  {
+    "secondsAfterReady": 316,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000042.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000041.launchctl"]
+  },
+  {
+    "secondsAfterReady": 323,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000043.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000042.launchctl"]
+  },
+  {
+    "secondsAfterReady": 328,
+    "started": [
+      "com.apple.finhealthd",
+      "com.apple.remotemanagementd",
+      "com.apple.xpc.launchd.oneshot.0x10000044.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000043.launchctl"]
+  },
+  {
+    "secondsAfterReady": 333,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000045.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000044.launchctl"]
+  },
+  {
+    "secondsAfterReady": 338,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000046.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000045.launchctl"]
+  },
+  {
+    "secondsAfterReady": 343,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000047.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000046.launchctl"]
+  },
+  {
+    "secondsAfterReady": 348,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000048.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000047.launchctl"]
+  },
+  {
+    "secondsAfterReady": 353,
+    "started": [
+      "com.apple.AppSSODaemon",
+      "com.apple.GSSCred",
+      "com.apple.xpc.launchd.oneshot.0x10000049.launchctl"
+    ],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000048.launchctl"]
+  },
+  {
+    "secondsAfterReady": 358,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000004a.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000049.launchctl"]
+  },
+  {
+    "secondsAfterReady": 363,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000004b.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000004a.launchctl"]
+  },
+  {
+    "secondsAfterReady": 368,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000004c.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000004b.launchctl"]
+  },
+  {
+    "secondsAfterReady": 373,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000004d.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000004c.launchctl"]
+  },
+  {
+    "secondsAfterReady": 378,
+    "started": ["com.apple.xpc.launchd.oneshot.0x1000004e.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000004d.launchctl"]
+  },
+  {
+    "secondsAfterReady": 382,
+    "started": ["com.apple.mlhostd", "com.apple.xpc.launchd.oneshot.0x1000004f.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x1000004e.launchctl"]
+  },
+  {
+    "secondsAfterReady": 387,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000050.launchctl"],
+    "stopped": ["com.apple.mlhostd", "com.apple.xpc.launchd.oneshot.0x1000004f.launchctl"]
+  },
+  {
+    "secondsAfterReady": 392,
+    "started": ["com.apple.healthcontentd", "com.apple.xpc.launchd.oneshot.0x10000051.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000050.launchctl"]
+  },
+  {
+    "secondsAfterReady": 396,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000052.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000051.launchctl"]
+  },
+  {
+    "secondsAfterReady": 401,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000053.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000052.launchctl"]
+  },
+  {
+    "secondsAfterReady": 405,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000054.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000053.launchctl"]
+  },
+  {
+    "secondsAfterReady": 410,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000055.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000054.launchctl"]
+  },
+  {
+    "secondsAfterReady": 414,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000056.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000055.launchctl"]
+  },
+  {
+    "secondsAfterReady": 419,
+    "started": ["com.apple.xpc.launchd.oneshot.0x10000057.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000056.launchctl"]
+  },
+  {
+    "secondsAfterReady": 423,
+    "started": ["com.apple.mlhostd", "com.apple.xpc.launchd.oneshot.0x10000058.launchctl"],
+    "stopped": ["com.apple.xpc.launchd.oneshot.0x10000057.launchctl"]
+  }
+]

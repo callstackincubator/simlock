@@ -1,8 +1,17 @@
-import { integerInRange, invalidValue, nonEmptyString, objectValidator } from "../core/index.js";
-import type { OptionalModuleDefinition } from "../modules/index.js";
+import { isAbsolute } from "node:path";
+
+import {
+  integerInRange,
+  invalidValue,
+  nonEmptyString,
+  objectValidator,
+} from "../shared/validation/index.js";
+import type { OptionalModuleDescriptor } from "../modules/index.js";
 
 export interface AgentDeviceModuleConfig {
   readonly command: string;
+  readonly home?: string;
+  readonly iosRunnerIdleStopMs?: number;
   readonly leaseTtlCapMs?: number;
   readonly ios?: {
     readonly teamId?: string;
@@ -15,7 +24,16 @@ export interface AgentDeviceModuleConfig {
 /** why: agent-device's shortest lease window, so a cap below it would shorten leases past what agent-device keeps. */
 const MIN_AGENT_DEVICE_LEASE_TTL_MS = 5_000;
 
-export const agentDeviceModule: OptionalModuleDefinition<AgentDeviceModuleConfig> = {
+/** why: the largest delay a Node timer takes, which is where agent-device's runner timer stops being valid. */
+const MAX_IOS_RUNNER_IDLE_STOP_MS = 2_147_483_647;
+
+/** why: a relative path would name a different folder to each process that reads the configuration. */
+function absolutePath(value: unknown, path: string): string {
+  if (typeof value !== "string" || !isAbsolute(value)) throw invalidValue(path, "an absolute path");
+  return value;
+}
+
+export const agentDeviceDescriptor: OptionalModuleDescriptor<AgentDeviceModuleConfig> = {
   config: {
     check(section, config) {
       const cap = section.leaseTtlCapMs;
@@ -27,12 +45,14 @@ export const agentDeviceModule: OptionalModuleDefinition<AgentDeviceModuleConfig
     gatewayKeys: ["leaseTtlCapMs"],
     validator: objectValidator({
       command: nonEmptyString,
+      home: absolutePath,
       ios: objectValidator({
         bundleId: nonEmptyString,
         provisioningProfile: nonEmptyString,
         signingIdentity: nonEmptyString,
         teamId: nonEmptyString,
       }),
+      iosRunnerIdleStopMs: integerInRange(0, MAX_IOS_RUNNER_IDLE_STOP_MS),
       leaseTtlCapMs: integerInRange(MIN_AGENT_DEVICE_LEASE_TTL_MS, Number.MAX_SAFE_INTEGER),
     }),
   },
@@ -57,7 +77,5 @@ export const agentDeviceModule: OptionalModuleDefinition<AgentDeviceModuleConfig
       )}\n`,
     tokenLabel: "agent-device on this Mac",
   },
-  loadGateway: () => import("./gateway.js"),
-  loadWorker: () => import("./worker.js"),
   name: "agent-device",
 };

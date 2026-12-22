@@ -51,7 +51,7 @@ describe("simlock list --requests", () => {
 
     await untilListed(env, [
       b,
-      /^Request \S+: agent-c, ios iPhone 16 18\.4 mode slim, queued at 2, waiting \d+s — behind an earlier request$/,
+      /^Request \S+: agent-c, ios iPhone 16 18\.4 mode slim, queued at 2, waiting \d+s — full: running limit for iOS$/,
     ]);
   });
 

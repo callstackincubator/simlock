@@ -1,26 +1,29 @@
+import type { DeviceDeletedInitiator } from "../bus/index.js";
 import {
   DEFAULT_DEVICES_DELETED_RETENTION_MS,
   DEFAULT_LEASE_ENDED_ID_RETENTION_MS,
   DEFAULT_LEASE_MAX_REQUEST_RECORDS,
   DEFAULT_LEASE_REQUEST_RETENTION_MS,
-} from "./config.js";
+} from "./config/index.js";
 import {
   type AbsentReason,
   type DeviceRecord,
   type QuarantineCause,
   type DeviceState,
   type DeviceTransitionUpdate,
-  IllegalTransition,
+  type PhysicalDevice,
+  type Platform,
+  type VirtualDevice,
+} from "../driver-api/index.js";
+import {
   isSettled,
   type LeaseGrant,
   type LeaseRecord,
   type LeaseRequestFailure,
   type LeaseRequestRecord,
-  type PhysicalDevice,
-  type Platform,
   transition,
-  type VirtualDevice,
-} from "./domain.js";
+} from "./domain/index.js";
+import { IllegalTransition } from "./errors/index.js";
 import {
   type LeaseRequestOutcome,
   type LeaseRequestStore,
@@ -30,7 +33,7 @@ import {
   retainedLeaseRequests,
   withNewLeaseRequest,
   withSettledLeaseRequest,
-} from "./lease-request-store.js";
+} from "./domain/index.js";
 import {
   deleteComponentRows,
   deleteLease,
@@ -45,8 +48,8 @@ import {
   writeLease,
   writeLeaseRequest,
 } from "./registry-rows.js";
-import { presentFields } from "./present-fields.js";
-import { RegistryEventError, UnknownDeviceError, UnknownLeaseError } from "./registry-errors.js";
+import { presentFields } from "./domain/index.js";
+import { RegistryEventError, UnknownDeviceError, UnknownLeaseError } from "./errors/index.js";
 import type {
   ComponentRecord,
   CreateLeaseInput,
@@ -80,7 +83,11 @@ export type {
   RegistrySnapshot,
   ReleasedLease,
 } from "./registry-types.js";
-export { RegistryEventError, UnknownDeviceError, UnknownLeaseError } from "./registry-errors.js";
+
+/** why: no tags is an absent field, never an empty list, so a phone with none reads as it did before ADR 0092. */
+function tagsField(tags: readonly string[] | undefined): { tags?: readonly string[] } {
+  return tags === undefined || tags.length === 0 ? {} : { tags: [...tags] };
+}
 
 /**
  * Devices, leases, lease requests (stored before they are queued, see `LeaseRequestBook`) and
@@ -157,7 +164,6 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
    * `ComponentInstaller` calls it once the driver removed the component, before it emits
    * `component.removed`. Deleting a record that is not there commits nothing.
    */
-  // fallow-ignore-next-line unused-class-member -- called by ComponentInstaller through its Pick<Registry> port and by the registry tests.
   async deleteComponent(platform: Platform, version: string): Promise<void> {
     const components = this.#components.filter(
       (existing) => existing.platform !== platform || existing.version !== version,
@@ -364,7 +370,10 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     return cloneDevice(updated);
   }
 
-  async deleteQuarantined(deviceId: string, initiator: string): Promise<DeviceRecord> {
+  async deleteQuarantined(
+    deviceId: string,
+    initiator: DeviceDeletedInitiator,
+  ): Promise<DeviceRecord> {
     const { device, index } = this.#requireDeviceRecord(deviceId);
     if (device.state !== "quarantined") {
       throw new RegistryEventError(`Device is not quarantined: ${deviceId}`);
@@ -435,6 +444,20 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     return cloneDevice(updated);
   }
 
+  /** why: a recovery attempt that was a wait, not a failed reboot, is taken back, so earlier failed ones still count toward the limit. */
+  async forgetRecoveryAttempt(deviceId: string): Promise<DeviceRecord> {
+    const { device, index } = this.#requireDeviceRecord(deviceId);
+    const remaining = (device.recoveryAttempts ?? 0) - 1;
+    if (remaining <= 0) {
+      return this.clearRecovery(deviceId);
+    }
+    const updated = { ...device, recoveryAttempts: remaining };
+    const devices = [...this.#devices];
+    devices[index] = updated;
+    this.#commit(devices, this.#leases);
+    return cloneDevice(updated);
+  }
+
   /** Clears recovery markers once recovery has finished, one way or another. */
   async clearRecovery(deviceId: string): Promise<DeviceRecord> {
     const { device, index } = this.#requireDeviceRecord(deviceId);
@@ -453,7 +476,10 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     return cloneDevice(updated);
   }
 
-  async markDeviceMissing(deviceId: string, initiator: string): Promise<DeviceRecord> {
+  async markDeviceMissing(
+    deviceId: string,
+    initiator: DeviceDeletedInitiator,
+  ): Promise<DeviceRecord> {
     const { device } = this.#requireDeviceRecord(deviceId);
     if (this.#leases.some((lease) => lease.deviceId === deviceId)) {
       throw new RegistryEventError(`Cannot mark leased device missing: ${deviceId}`);
@@ -481,7 +507,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
    */
   async endLeaseAndMarkDeviceMissing(
     leaseId: string,
-    initiator: string,
+    initiator: DeviceDeletedInitiator,
     announceLeaseEnd: (ended: ReleasedLease) => void,
   ): Promise<ReleasedLease> {
     const lease = this.#leases.find((candidate) => candidate.id === leaseId);
@@ -577,6 +603,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
       driverDeviceId: input.driverDeviceId,
       enrolledApps: [...input.apps],
       ...(input.hardwareSerial === undefined ? {} : { hardwareSerial: input.hardwareSerial }),
+      ...tagsField(input.tags),
       id: `dev_${this.options.idGenerator.generate()}`,
       physical: true,
       readyAt: now,
@@ -618,11 +645,12 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         throw error;
       }
     }
-    const { hardwareSerial: _previousSerial, ...unserialed } = settled;
+    const { hardwareSerial: _previousSerial, tags: previousTags, ...unserialed } = settled;
     const updated: PhysicalDevice = {
       ...unserialed,
       enrolledApps: [...input.apps],
       ...(input.hardwareSerial === undefined ? {} : { hardwareSerial: input.hardwareSerial }),
+      ...tagsField(input.tags ?? previousTags),
       readyAt: this.options.clock.now(),
       spec: {
         class: input.class,
@@ -636,6 +664,28 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     devices[index] = updated;
     this.#commit(devices, this.#leases);
     this.#emitEnrolled(updated, true, "operator");
+    return this.#committed(deviceId) as PhysicalDevice;
+  }
+
+  async setPhysicalTags(deviceId: string, tags: readonly string[]): Promise<PhysicalDevice> {
+    const { device, index } = this.#requireDeviceRecord(deviceId);
+    if (!device.physical) throw new RegistryEventError(`Cannot tag device: ${deviceId}`);
+    const { tags: previous, ...rest } = device;
+    const before = previous ?? [];
+    if (
+      before.length === tags.length &&
+      before.every((name, position) => name === tags[position])
+    ) {
+      return this.#committed(deviceId) as PhysicalDevice;
+    }
+    const devices = [...this.#devices];
+    devices[index] = { ...rest, ...tagsField(tags) };
+    this.#commit(devices, this.#leases);
+    this.options.eventBus.emit(
+      "device.tags-changed",
+      { deviceId, platform: device.spec.platform, tags: [...tags] },
+      "registry",
+    );
     return this.#committed(deviceId) as PhysicalDevice;
   }
 
@@ -681,6 +731,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         osVersion: device.spec.osVersion,
         platform: device.spec.platform,
         reenrolled,
+        tags: [...(device.tags ?? [])],
       },
       "registry",
     );
@@ -696,6 +747,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     runId,
     label,
     except,
+    needs,
     request,
   }: CreateLeaseInput): Promise<LeaseRecord> {
     const index = this.#devices.findIndex((device) => device.id === deviceId);
@@ -712,7 +764,13 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     }
 
     const leased = this.#transitioned(device, "leased");
-    const leasedDevice = except === undefined || leased.physical ? leased : { ...leased, except };
+    const leasedDevice = leased.physical
+      ? leased
+      : {
+          ...leased,
+          ...(except === undefined ? {} : { except }),
+          ...(needs === undefined ? {} : { needs }),
+        };
     const grantedAt = this.options.clock.now();
     const lease: LeaseRecord = {
       deviceId,

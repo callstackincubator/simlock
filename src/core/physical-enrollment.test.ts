@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats, MemoryFilesystem } from "../ports/index.js";
-import { type FakePhysicalDevice } from "./fake-driver.js";
-import type { PhysicalDevice } from "./domain.js";
-import { createCore, loadConfig } from "./index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { type FakePhysicalDevice, FakeDriver } from "../driver-api/testing.js";
+import type { PhysicalDevice } from "../driver-api/index.js";
+import { createCore } from "./index.js";
+import { latestPresence, readPhysicalPresenceDetail } from "./presence/index.js";
+import { loadConfig } from "./config/index.js";
 import { PhysicalEnrollment } from "./physical-enrollment.js";
-import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import { businessEvent } from "../test-support/events.js";
 
 const UDID = "00008110-001A2B3C4D5E";
 const ALIAS = "7A1C0E52-6B7D-4F1E-9C1A-2D3E4F5A6B7C";
@@ -101,6 +106,24 @@ describe("PhysicalEnrollment", () => {
     expect(device.enrolledApps).toEqual(["com.example.one", "com.example.two"]);
     expect(live(harness)[0]?.enrolledApps).toEqual(["com.example.one", "com.example.two"]);
     expect(live(harness)[0]?.driverDeviceId).toBe(UDID);
+  });
+
+  it("drops the presence an earlier read left for the device, when it enrols and when it re-enrols", async () => {
+    const harness = await build();
+    const remembersAbsent = () =>
+      readPhysicalPresenceDetail({ listPresentPhysical: async () => [] }, [
+        { driverDeviceId: UDID },
+      ]);
+    await remembersAbsent();
+    expect(latestPresence(UDID)).toEqual({ present: false, reason: "not-present" });
+
+    await harness.core.enrollment.add("ios", UDID);
+    const enrolled = latestPresence(UDID);
+    await remembersAbsent();
+    await harness.core.enrollment.add("ios", ALIAS);
+
+    expect(enrolled).toBeUndefined();
+    expect(latestPresence(UDID)).toBeUndefined();
   });
 
   it("re-enrolls with the model, OS version, class and apps the fake now reports, and the same registry ID", async () => {
@@ -330,7 +353,7 @@ describe("PhysicalEnrollment", () => {
 
       await expect(failed).rejects.toMatchObject(
         how === "throw"
-          ? { name: "PhysicalInspectionError" }
+          ? { canonicalId: UDID, name: "DeviceNotEnrollableError", reason: "unreadable" }
           : { canonicalId: UDID, name: "DeviceNotEnrollableError", reason: "locked" },
       );
       expect(JSON.stringify(live(harness))).toBe(before);
@@ -340,19 +363,20 @@ describe("PhysicalEnrollment", () => {
     },
   );
 
-  it("rejects with a PhysicalInspectionError, not a refusal, and writes nothing when the first inspection throws", async () => {
+  it("rejects with an unreadable refusal and writes nothing when the first inspection throws", async () => {
     const harness = await build();
     harness.driver.failOn("inspectPhysical", 1, new Error("usbmuxd went away"));
 
     await expect(harness.core.enrollment.add("ios", UDID)).rejects.toMatchObject({
-      name: "PhysicalInspectionError",
+      name: "DeviceNotEnrollableError",
+      reason: "unreadable",
     });
 
     expect(physicalRecords(harness)).toEqual([]);
     expect(enrolledEvents(harness)).toEqual([]);
   });
 
-  it("rejects with a PhysicalInspectionError and writes nothing when the second inspection names another canonical ID, and a remove right after it succeeds", async () => {
+  it("rejects with an unreadable refusal and writes nothing when the second inspection names another canonical ID, and a remove right after it succeeds", async () => {
     const harness = await build();
     await harness.core.enrollment.add("ios", UDID);
     const before = JSON.stringify(live(harness));
@@ -365,7 +389,8 @@ describe("PhysicalEnrollment", () => {
     });
 
     await expect(harness.core.enrollment.add("ios", UDID)).rejects.toMatchObject({
-      name: "PhysicalInspectionError",
+      name: "DeviceNotEnrollableError",
+      reason: "unreadable",
     });
 
     expect(JSON.stringify(live(harness))).toBe(before);
@@ -404,10 +429,7 @@ describe("PhysicalEnrollment", () => {
     await harness.registry.transitionDevice(
       registered.id,
       "ready",
-      {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: registered.id },
-      },
+      businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
       { address: "emulator-5554" },
     );
     const asked = vi.spyOn(harness.driver, "inspectPhysical");
@@ -518,6 +540,7 @@ describe("PhysicalEnrollment", () => {
     const harness = await build();
     const bare = new PhysicalEnrollment({
       claims: harness.core.claims,
+      clock: harness.clock,
       decisions: { run: (operation) => Promise.resolve().then(operation) },
       drivers: { get: () => harness.driver },
       registry: harness.registry,
@@ -525,6 +548,7 @@ describe("PhysicalEnrollment", () => {
     const ready = vi.fn();
     const watched = new PhysicalEnrollment({
       claims: harness.core.claims,
+      clock: harness.clock,
       decisions: { run: (operation) => Promise.resolve().then(operation) },
       drivers: { get: () => harness.driver },
       physicalDeviceReady: ready,
@@ -718,7 +742,7 @@ describe("PhysicalEnrollment", () => {
     await harness.registry.transitionDevice(
       registered.id,
       "ready",
-      { event: "device.ready", payload: { bootDuration: 0, deviceId: registered.id } },
+      businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
       { address: "emulator-5554" },
     );
     await expect(harness.core.enrollment.add("ios", ALIAS)).resolves.toMatchObject({
@@ -749,10 +773,11 @@ describe("PhysicalEnrollment", () => {
       provisionDuration: 0,
       spec: { model: "iPhone 16", osVersion: "1", physical: false, platform: "ios" },
     });
-    await harness.registry.transitionDevice(registered.id, "deleted", {
-      event: "device.deleted",
-      payload: { deviceId: registered.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      registered.id,
+      "deleted",
+      businessEvent("device.deleted", { deviceId: registered.id, initiator: "lease-engine" }),
+    );
 
     await expect(harness.core.enrollment.add("ios", UDID)).resolves.toMatchObject({
       reenrolled: false,

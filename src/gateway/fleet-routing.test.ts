@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { EventBus } from "../bus/index.js";
-import { SimlockError } from "../contract/index.js";
-import { QueueTimeoutError } from "../leasing/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import type { GatewayDownloads } from "../core/config/index.js";
+import type { BaselineEntry } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
+import { QueueTimeoutError } from "../leasing/errors/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import {
@@ -860,4 +862,251 @@ describe("FleetLeaseCoordinator retries a worker's cannot-serve refusal on anoth
       expect(events[1]?.payload).toMatchObject({ reason: "unresolvable-spec" });
     });
   });
+});
+
+describe("FleetLeaseCoordinator refuses a lease whose runtime is missing with why the gateway installs nothing, by its policy or by the request (ADR 0115 §2, §5)", () => {
+  const exact = { ...REQUEST, osVersion: "16.4" };
+  const pixel = { model: "Pixel 8", osVersion: "33", platform: "android" } as const;
+  const never = "this gateway does not let lease requests start installs";
+  const noWait =
+    "this gateway installs it only for a request that may wait; send it again without --no-wait";
+  const only = (platform: string, constraint: string) =>
+    `this gateway lets lease requests install only ${platform} ${constraint}`;
+  const install = (platform: string, version: string, worker: string) =>
+    `an operator can install it with: simlock --gateway component install ${platform} ${version} --worker ${worker}`;
+
+  interface PolicyRow {
+    readonly name: string;
+    readonly request: Parameters<FleetLeaseCoordinator["request"]>[0];
+    readonly allowDownload?: boolean;
+    readonly noWait?: boolean;
+    readonly downloads?: GatewayDownloads;
+    readonly baselines?: BaselineEntry[];
+    /** why: a plain row's own code: a physical request never reaches a runtime verdict. */
+    readonly code?: "UNKNOWN_MODEL";
+    /** why: set, the request is refused with this message (after `Runtime missing for <platform> <version>: `), and with this reason or, unset, none; unset, it gets a plain RUNTIME_MISSING. */
+    readonly refusal?: { readonly reason?: "gateway-policy" | "no-wait"; readonly message: string };
+  }
+  const floor =
+    "iOS 15.5 predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode";
+  const belowFloor = { ...exact, osVersion: "15.5" };
+  const ROWS: readonly PolicyRow[] = [
+    {
+      name: "an iOS version below 16.0, policy never",
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0 outside the allowlist",
+      downloads: { allow: { ios: ">=17.0 <26" }, policy: "allowlist" },
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0 inside the allowlist",
+      downloads: { allow: { ios: ">=15.0 <26" }, policy: "allowlist" },
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0, policy workers",
+      downloads: { policy: "workers" },
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0, policy workers with --no-wait",
+      downloads: { policy: "workers" },
+      noWait: true,
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "iOS 16.0, the oldest a worker installs, policy never",
+      request: { ...exact, osVersion: "16.0" },
+      refusal: {
+        reason: "gateway-policy",
+        message: `${never}; ${install("ios", "16.0", "wrk_a")}`,
+      },
+    },
+    {
+      name: "a request for an exact version, policy never",
+      request: exact,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${never}; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+    {
+      name: "no allowDownload",
+      request: exact,
+      allowDownload: false,
+      refusal: {
+        message: `a request without --allow-download starts no install; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+    { name: "a range", request: { ...exact, osVersion: ">=16.0 <26" } },
+    {
+      name: "an iOS major only",
+      request: { ...exact, osVersion: "16" },
+      refusal: {
+        message:
+          "a request for an iOS version without its minor never installs; name it with its minor",
+      },
+    },
+    {
+      name: "an iOS version below 16.0, a class",
+      request: { class: "phone", osVersion: "15.5", platform: "ios" },
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0, no allowDownload",
+      allowDownload: false,
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "a class",
+      request: { class: "phone", osVersion: "16.4", platform: "ios" },
+      refusal: {
+        message: `a request for a device class never installs; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+    {
+      name: "an image tag",
+      request: { imageTag: "google_apis", model: "Pixel 8", osVersion: "34", platform: "android" },
+    },
+    {
+      name: "a baseline",
+      baselines: [
+        {
+          mode: "full",
+          model: "iPhone 17",
+          name: "checkout",
+          osVersion: "16.4",
+          platform: "ios",
+          savedAt: "2026-11-02T13:10:00Z",
+          version: 1,
+        },
+      ],
+      request: { ...exact, baseline: "checkout" },
+    },
+    { name: "a physical device", code: "UNKNOWN_MODEL", request: { ...exact, physical: true } },
+    {
+      name: "a version outside the allowlist",
+      downloads: { allow: { ios: ">=17.0 <26" }, policy: "allowlist" },
+      request: exact,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${only("ios", ">=17.0 <26")}; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+    {
+      name: "an allowlist with no entry for the platform",
+      downloads: { allow: { android: "34" }, policy: "allowlist" },
+      request: exact,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${only("ios", "none")}; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+    {
+      name: "an Android version outside the allowlist",
+      downloads: { allow: { android: ">=34" }, policy: "allowlist" },
+      request: pixel,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${only("android", ">=34")}; ${install("android", "33", "wrk_b")}`,
+      },
+    },
+    {
+      name: "policy workers with --no-wait",
+      downloads: { policy: "workers" },
+      noWait: true,
+      request: exact,
+      refusal: { reason: "no-wait", message: noWait },
+    },
+    {
+      name: "an allowlist that covers the version with --no-wait",
+      downloads: { allow: { ios: ">=16.0 <26" }, policy: "allowlist" },
+      noWait: true,
+      request: exact,
+      refusal: { reason: "no-wait", message: noWait },
+    },
+    {
+      name: "policy never with --no-wait: the policy is checked first",
+      noWait: true,
+      request: exact,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${never}; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+    {
+      name: "a version outside the allowlist with --no-wait: the policy is checked first",
+      downloads: { allow: { ios: ">=17.0 <26" }, policy: "allowlist" },
+      noWait: true,
+      request: exact,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${only("ios", ">=17.0 <26")}; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+  ];
+
+  it.each(ROWS)(
+    "answers $name as the table says, and asks no worker anything",
+    async ({ name: _name, request, ...expected }) => {
+      const { coordinator, directory, workers } = buildFleet({
+        downloads: expected.downloads ?? { policy: "never" },
+      });
+      const client = new ScriptedWorkerClient();
+      // why: what a worker's iOS driver answers an install below 16.0, the one install a row could start; a row that starts it fails on `client.calls` below.
+      client.installComponentHandler = async (input) => {
+        throw new DispatchError(
+          "RUNTIME_MISSING",
+          `iOS ${input.version} predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode`,
+          { downloadable: false, osVersion: input.version, platform: "ios" },
+        );
+      };
+      directory.add("wrk_a", client);
+      connectWorker(workers, "wrk_a", {
+        ...(expected.baselines === undefined ? {} : { baselines: expected.baselines }),
+        downloadsTimeoutMs: 1_200_000,
+        modelClasses: { "iPhone 17": "phone" },
+      });
+      connectWorker(workers, "wrk_b", { models: ["Pixel 8"], platform: "android" });
+      directory.add("wrk_b", client);
+
+      const error = await coordinator
+        .request(
+          request,
+          requestOptions({
+            allowDownload: expected.allowDownload ?? true,
+            noWait: expected.noWait ?? false,
+          }),
+        )
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(DispatchError);
+      const { refusal } = expected;
+      if (refusal === undefined) {
+        expect(error).toMatchObject({ code: expected.code ?? "RUNTIME_MISSING" });
+        expect((error as DispatchError).details).not.toHaveProperty("reason");
+        expect((error as DispatchError).message).not.toContain("this gateway");
+      } else {
+        const version = request.osVersion;
+        expect((error as DispatchError).message).toBe(
+          `Runtime missing for ${request.platform} ${version}: ${refusal.message}`,
+        );
+        expect(error).toMatchObject({
+          code: "RUNTIME_MISSING",
+          details: { downloadable: false, osVersion: version },
+        });
+        const details: { readonly reason?: unknown } = (error as DispatchError).details ?? {};
+        expect(details.reason).toBe(refusal.reason);
+      }
+      expect(client.calls).toEqual([]);
+    },
+  );
 });

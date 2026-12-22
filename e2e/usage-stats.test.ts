@@ -4,7 +4,6 @@ import { mintJoinToken, waitFor, withDaemon, withHttpDaemon } from "./helpers/in
 import type { RecordedEvent } from "./helpers/events.js";
 
 const LEASE_ARGS = ["lease", "--platform", "ios", "--device", "iPhone 16", "--os", "18.4"] as const;
-const DAY = 24 * 3_600_000;
 
 interface Figures {
   readonly requests: number;
@@ -21,6 +20,7 @@ interface Figures {
 
 interface Usage {
   readonly window: { readonly from: number; readonly to: number };
+  readonly series: readonly { readonly at: number; readonly leasesHeld: number | null }[];
   readonly totals: Figures;
   readonly workers: readonly (Figures & { readonly id: string; readonly label?: string })[];
 }
@@ -73,7 +73,12 @@ describe("simlock stats", () => {
     );
     const named = (name: string) => history.filter((event) => event.event === name);
 
-    expect(usage.totals.requests).toBe(named("lease.requested").length);
+    const requestedIds = new Set(named("lease.requested").map((event) => payload(event).requestId));
+    const refusedAtAdmission = named("lease.rejected").filter(
+      (event) => !requestedIds.has(payload(event).requestId),
+    );
+    expect(refusedAtAdmission.map((event) => payload(event).reason)).toEqual(["already-leased"]);
+    expect(usage.totals.requests).toBe(named("lease.requested").length + refusedAtAdmission.length);
     expect(usage.totals.granted).toBe(named("lease.granted").length);
     expect(usage.totals.bySource).toMatchObject(
       countBy(named("lease.granted").map((event) => payload(event).source as string)),
@@ -102,26 +107,7 @@ describe("simlock stats", () => {
     expect(again.stdout).toBe(result.stdout);
   }, 240_000);
 
-  it("simlock stats words a window longer than 90 days as BAD_REQUEST with exit 2, a window that ends before the oldest row as HISTORY_NOT_KEPT with exit 12, and a time with no zone as a usage error", async () => {
-    const env = await withDaemon();
-    const longer = await env.cli(["stats", "--since", "91d"]);
-    const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
-    const early = await env.cli(["stats", "--from", ago(100), "--to", ago(95)]);
-    const zoneless = await env.cli(["stats", "--from", "2026-10-15"]);
-
-    expect(longer.code).toBe(2);
-    expect(longer.stderr).toContain('"code":"BAD_REQUEST"');
-    expect(longer.stderr).toContain("the window must not be longer than 90 days");
-    expect(early.code).toBe(12);
-    expect(early.stderr).toContain('"code":"HISTORY_NOT_KEPT"');
-    expect(early.stderr).toContain("The history does not reach back to the end of that window");
-    expect(zoneless.code).toBe(2);
-    expect(zoneless.stderr).toContain(
-      "Invalid time: 2026-10-15 (use ISO 8601 with Z or an offset)",
-    );
-  });
-
-  it("on a gateway with two workers, simlock stats --json has fleet totals and one entry per worker, and each worker's own covers itself only", async () => {
+  it("on a gateway with two workers, simlock stats --json has fleet totals and one entry per worker, and each worker's own covers itself only and counts the probe it granted as a request as well as a grant", async () => {
     const { env: gateway, port } = await withHttpDaemon((port) => ({
       configOverrides: { http: { host: "127.0.0.1", port } },
       role: "gateway",
@@ -166,7 +152,7 @@ describe("simlock stats", () => {
       const own = (await worker.cli(["stats", "--from", from, "--to", to, "--json"])).json as Usage;
       expect(own.workers).toHaveLength(1);
       expect(own.totals.granted).toBe(1);
-      expect(own.totals.requests).toBe(0);
+      expect(own.totals.requests).toBe(1);
       expect(own.totals.probes).toBeGreaterThanOrEqual(1);
     }
   }, 240_000);

@@ -1,21 +1,20 @@
-import { boundDriverSummary, DRIVER_DETAIL_MAX, parseOsConstraint } from "../contract/index.js";
-import type { Config } from "./config.js";
+import { boundDriverSummary, DRIVER_DETAIL_MAX } from "../contract/index.js";
+import { parseOsConstraint } from "../contract/grammar/index.js";
+import type { Config } from "./config/index.js";
 import {
   type DeviceMode,
   type DeviceRecord,
   type DeviceSpec,
   type Platform,
-  transitionEnteredAt,
-} from "./domain.js";
+  type Driver,
+  type DriverCatalogEntry,
+  type DriverDevice,
+  type DriverRejection,
+  type MissingPrerequisite,
+} from "../driver-api/index.js";
+import { transitionEnteredAt } from "./domain/index.js";
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
-import type {
-  Driver,
-  DriverCatalogEntry,
-  DriverDevice,
-  DriverRejection,
-  MissingPrerequisite,
-} from "./driver.js";
-import { type DoctorFinding, key } from "./doctor-types.js";
+import { type DoctorFinding, type DoctorOptions, key } from "./doctor-types.js";
 import type { WarmTargetFigures } from "./warm-pool/index.js";
 
 /**
@@ -145,6 +144,24 @@ export function driverUnavailableFindings(rejections: readonly DriverRejection[]
     platform: rejection.platform,
     reason: rejection.reason,
   }));
+}
+
+/** why: ADR 0102 §5: a tag equal to the id of a backend the registry defines names that backend, so one the worker does not run can never be met. */
+export function absentBackendTagFindings(
+  tags: NonNullable<DoctorOptions["backendTags"]>,
+  running: readonly string[],
+): DoctorFinding[] {
+  return tags.lists.flatMap(({ key, tags: names }) =>
+    names
+      .filter((tag) => tags.backendIds.includes(tag) && !running.includes(tag))
+      .map((tag) => ({
+        key,
+        kind: "tag-names-absent-backend" as const,
+        message: `Tag "${tag}" in ${key} names the ${tag} backend, which this worker does not run`,
+        remedy: `list ${tag} in android.virtualDevices, or remove the tag`,
+        tag,
+      })),
+  );
 }
 
 const PLATFORM_NAMES: Readonly<Record<Platform, string>> = { android: "Android", ios: "iOS" };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { idOf } from "./test-edge.js";
 import {
   principals,

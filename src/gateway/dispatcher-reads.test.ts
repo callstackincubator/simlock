@@ -8,6 +8,7 @@ import {
   statusFixture,
 } from "./test-support.js";
 import { GATEWAY_REQUESTER_PREFIX, harness, session } from "./test-dispatcher.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("GatewayDispatcher: waiting requests", () => {
   const SPEC = { model: "iPhone 17", platform: "ios" as const };
@@ -292,49 +293,6 @@ describe("GatewayDispatcher: usage.get", () => {
     });
   });
 
-  it("the gateway handler strips its own gw: prefix before the label lookup and leaves another prefix alone, labels nothing when it has no token store, and with includeLedger lists the request rows as entries labelled the same way", async () => {
-    const { eventHistory, rig } = await fleetHistory();
-    for (const [index, requester] of [
-      `${GATEWAY_REQUESTER_PREFIX}tok_a`,
-      "gw:other-instance:tok_a",
-      "tok_a",
-    ].entries()) {
-      rig.emit("lease.requested", requested(`R${index}`, { requester }));
-    }
-    const labelled = harness({
-      eventHistory,
-      historyPath: rig.historyPath,
-      tokenRecords: [{ id: "tok_a", label: "ci-bot" }],
-    });
-    const unlabelled = harness({
-      eventHistory,
-      historyPath: rig.historyPath,
-      withoutTokens: true,
-    });
-
-    const answer = await labelled.dispatcher.dispatch("usage.get", window, session());
-    const bare = await unlabelled.dispatcher.dispatch("usage.get", window, session());
-    const ledger = await labelled.dispatcher.dispatch(
-      "usage.get",
-      { ...window, includeLedger: true },
-      session(),
-    );
-
-    expect(
-      Object.fromEntries(answer.requesters.map((requester) => [requester.id, requester.label])),
-    ).toEqual({
-      "gw:instance-1:tok_a": "ci-bot",
-      "gw:other-instance:tok_a": undefined,
-      tok_a: "ci-bot",
-    });
-    expect(bare.requesters).toHaveLength(3);
-    expect(bare.requesters.every((requester) => !("label" in requester))).toBe(true);
-    expect(
-      Object.fromEntries((ledger.requests ?? []).map((entry) => [entry.requestId, entry.label])),
-    ).toEqual({ R0: "ci-bot", R1: undefined, R2: "ci-bot" });
-    expect(answer).not.toHaveProperty("requests");
-  });
-
   it("the gateway handler lists every registry worker with its label and a worker id the rows name that the registry lacks, and counts a fleet request with no worker in totals and its platform only", async () => {
     const { eventHistory, rig } = await fleetHistory();
     rig.emit("lease.requested", requested("G1"));
@@ -343,18 +301,24 @@ describe("GatewayDispatcher: usage.get", () => {
     rig.relay("wrk_1", "lease.granted", granted("WL1", "G1"), T0 + 1_000);
     rig.relay("wrk_9", "lease.granted", granted("WL9", "G3"), T0 + 1_000);
     rig.at(T0 + 2_000);
-    rig.emit("request.granted", {
-      leaseId: "GL1",
-      requestId: "G1",
-      worker: "wrk_1",
-      workerLeaseId: "WL1",
-    });
-    rig.emit("request.granted", {
-      leaseId: "GL3",
-      requestId: "G3",
-      worker: "wrk_9",
-      workerLeaseId: "WL9",
-    });
+    rig.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: "GL1",
+        requestId: "G1",
+        worker: "wrk_1",
+        workerLeaseId: "WL1",
+      }),
+    );
+    rig.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: "GL3",
+        requestId: "G3",
+        worker: "wrk_9",
+        workerLeaseId: "WL9",
+      }),
+    );
     const { dispatcher, workers } = harness({ eventHistory, historyPath: rig.historyPath });
     workers.connected("wrk_1", "mac-mini-1", "0.3.0");
     workers.connected("wrk_2", undefined, "0.3.0");

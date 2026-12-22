@@ -1,7 +1,8 @@
 import { join } from "node:path";
 
-import { DriverCrashError } from "../../core/index.js";
-import { isMissingPathError, type Filesystem, type IdGenerator } from "../../ports/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
+import { isMissingPathError, type Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
 import type { AdbTools } from "./adb-tools.js";
 import type { AndroidDriverData, SystemImage } from "./data.js";
 import { containsForbiddenCharacter, type DeviceProfile } from "./device-profile-source.js";
@@ -12,13 +13,41 @@ const MARK_WRITE_TIMEOUT_MS = 5_000;
 export const ERASABLE_MARK_READ_BYTES = 4096;
 export const ERASABLE_MARK_PATH = "/data/local/tmp/simlock-mark.json";
 const DURABLE_MARK_KEY = "simlock.mark";
+const HEADLESS_KEY = "simlock.headless";
+const GPU_KEY = "simlock.gpu";
+
+/** why: ADR 0120 §2: a source made before the record has the defaults of its time, a window and `gpu: auto`, whatever today's defaults are. */
+const LEGACY_GRAPHICS: Graphics = { headless: false, gpu: "auto" };
+
+/** why: the `-gpu` modes a source made before the record may have been made under, besides the configured one; the stored hash cannot be read back, so each is tried against it. */
+const LEGACY_GPU_MODES = [
+  "auto",
+  "host",
+  "software",
+  "lavapipe",
+  "swiftshader",
+  "swangle",
+  "swiftshader_indirect",
+  "angle_indirect",
+];
+
+export function sameGraphics(left: Graphics, right: Graphics): boolean {
+  return left.headless === right.headless && left.gpu === right.gpu;
+}
+
+/** why: the window and GPU mode an emulator was started under: what a snapshot saved under them needs again. */
+export interface Graphics {
+  readonly headless: boolean;
+  readonly gpu: string;
+}
 
 export interface AvdConfigOptions {
   readonly adb: string;
   readonly adbTools: AdbTools;
   readonly filesystem: Filesystem;
   readonly idGenerator: IdGenerator;
-  readonly seedLaunchInputs: readonly string[];
+  /** why: `android.emulator.headless` and `gpu` as configured; `graphicsOf` tries the configured `gpu` among the modes an older source's hash may have been made under. */
+  readonly graphics: Graphics;
   /** why: `android.emulator.cores`; unset leaves the profile's own count. */
   readonly cores: number | undefined;
   /** why: inputs only a seed's hash takes, so a saved baseline made before one stays usable (#1586). */
@@ -27,9 +56,15 @@ export interface AvdConfigOptions {
 
 export class AvdConfig {
   readonly #options: AvdConfigOptions;
+  readonly #configuredGpu: string;
 
   constructor(options: AvdConfigOptions) {
-    this.#options = options;
+    this.#configuredGpu = options.graphics.gpu;
+    // why: a record is read back trimmed, so the configured mode is trimmed once here, where the recorded, compared and hashed values all come from.
+    this.#options = {
+      ...options,
+      graphics: { ...options.graphics, gpu: options.graphics.gpu.trim() },
+    };
   }
 
   async applyLibraryProfile(
@@ -57,6 +92,12 @@ export class AvdConfig {
     }
   }
 
+  /** why: a source records the graphics it was made under in its own `config.ini`, so every copy of it carries them (ADR 0120 §1). */
+  async recordGraphics(folder: string, graphics: Graphics): Promise<void> {
+    const { headless, gpu } = graphics;
+    await this.#mergeConfigIniLines(folder, { [HEADLESS_KEY]: String(headless), [GPU_KEY]: gpu });
+  }
+
   async applyHardwareProperties(
     folder: string,
     properties: Readonly<Record<string, string>>,
@@ -74,26 +115,74 @@ export class AvdConfig {
   }
 
   /**
-   * why: What a seed's boot snapshot depends on. A mismatch against the hash stored with the seed
-   * makes it stale, so it is made again rather than copied into devices whose snapshot the
-   * emulator would refuse.
+   * why: What a source's boot snapshot depends on. A mismatch against the hash stored with the
+   * source makes it stale; the graphics it names are the ones the source records, always.
    */
   async currentConfigHash(
     folder: string,
     imageIdentity: string,
     kind: "seed" | "baseline",
-    knownEmulatorVersion?: string,
+    knownEmulatorVersion: string | undefined,
+    graphics: Graphics,
   ): Promise<string> {
     const [emulatorVersion, config] = await Promise.all([
       knownEmulatorVersion ?? this.#options.adbTools.emulatorVersion(),
       this.#avdConfig(folder),
     ]);
+    return this.#hash({ config, emulatorVersion, graphics, imageIdentity, kind, legacy: false });
+  }
+
+  /**
+   * why: ADR 0120 §1 and §2: the graphics a source has. One that records them has those, when its
+   * hash still holds; one made before the record has the graphics its hash was made under, among
+   * the defaults of that time and every window and known mode, and none when no one matches (it
+   * is stale).
+   */
+  async graphicsOf(
+    folder: string,
+    imageIdentity: string,
+    kind: "seed" | "baseline",
+    emulatorVersion: string,
+    storedHash: string,
+  ): Promise<Graphics | undefined> {
+    const [config, recorded] = await Promise.all([
+      this.#avdConfig(folder),
+      readRecordedGraphics(this.#options.filesystem, folder),
+    ]);
+    const hashed = (graphics: Graphics, legacy: boolean) =>
+      this.#hash({ config, emulatorVersion, graphics, imageIdentity, kind, legacy }) === storedHash;
+    if (recorded !== undefined) return hashed(recorded, false) ? recorded : undefined;
+    // why: a source made before the trim was hashed under the configured mode as written, padding included.
+    const modes = [...LEGACY_GPU_MODES, this.#options.graphics.gpu, this.#configuredGpu];
+    const candidates = [
+      LEGACY_GRAPHICS,
+      ...[true, false].flatMap((headless) => modes.map((gpu) => ({ headless, gpu }))),
+    ];
+    const found = candidates.find((graphics) => hashed(graphics, true));
+    return found === undefined ? undefined : { ...found, gpu: found.gpu.trim() };
+  }
+
+  #hash(input: {
+    readonly config: string;
+    readonly emulatorVersion: string;
+    readonly graphics: Graphics;
+    readonly imageIdentity: string;
+    readonly kind: "seed" | "baseline";
+    readonly legacy: boolean;
+  }): string {
+    const { graphics } = input;
+    const named =
+      input.legacy && sameGraphics(graphics, LEGACY_GRAPHICS)
+        ? []
+        : [`headless=${String(graphics.headless)}`, `gpu=${graphics.gpu}`];
+    const { cores } = this.#options;
     return stableHash([
-      imageIdentity,
-      emulatorVersion,
-      config,
-      ...this.#options.seedLaunchInputs,
-      ...(kind === "seed" ? this.#options.seedOnlyInputs : []),
+      input.imageIdentity,
+      input.emulatorVersion,
+      input.config,
+      ...named,
+      ...(cores === undefined ? [] : [`cores=${cores}`]),
+      ...(input.kind === "seed" ? this.#options.seedOnlyInputs : []),
     ]);
   }
 
@@ -160,7 +249,11 @@ export class AvdConfig {
     );
     for (const [key, value] of Object.entries(entries)) {
       const line = `${key}=${value}`;
-      const existingIndex = lines.findIndex((entry) => entry.startsWith(`${key}=`));
+      // why: the emulator rewrites `config.ini` with spaces around `=` (`simlock.gpu = host`); a line of either form is the key's, so one is left.
+      const existingIndex = lines.findIndex((entry) => {
+        const separator = entry.indexOf("=");
+        return separator !== -1 && entry.slice(0, separator).trim() === key;
+      });
       if (existingIndex >= 0) {
         lines[existingIndex] = line;
       } else {
@@ -190,6 +283,22 @@ export class AvdConfig {
     } catch {
       return undefined;
     }
+  }
+}
+
+/** why: read tolerantly, since the emulator rewrites `config.ini` with spaces around `=` (`simlock.gpu = host`); a missing or unreadable record reads as none. */
+export async function readRecordedGraphics(
+  filesystem: Filesystem,
+  folder: string,
+): Promise<Graphics | undefined> {
+  try {
+    const contents = await filesystem.readFile(join(folder, "config.ini"));
+    const [headless] = iniValues(contents, /^simlock\.headless$/);
+    const [gpu] = iniValues(contents, /^simlock\.gpu$/);
+    if ((headless !== "true" && headless !== "false") || gpu === undefined) return undefined;
+    return { headless: headless === "true", gpu };
+  } catch {
+    return undefined;
   }
 }
 

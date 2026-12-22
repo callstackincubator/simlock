@@ -1,18 +1,19 @@
 import type { EventBus, EventMap } from "../bus/index.js";
-import type { Clock, IdGenerator } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import type { StateDatabase } from "../state/index.js";
-import type { ComponentReceipt, DeviceDataTable } from "./driver.js";
-import type { LeaseRequestLimits } from "./lease-request-store.js";
 import type {
+  ComponentReceipt,
+  DeviceDataTable,
   DeviceRecord,
-  LeaseGrant,
   LeaseIdentity,
-  LeaseRecord,
   PhysicalClass,
   Platform,
   VirtualDevice,
   VirtualSpec,
-} from "./domain.js";
+} from "../driver-api/index.js";
+import type { LeaseRequestLimits } from "./domain/index.js";
+import type { LeaseGrant, LeaseRecord } from "./domain/index.js";
 
 export interface RegistryOptions {
   readonly clock: Clock;
@@ -62,6 +63,8 @@ export interface PhysicalEnrollmentInput {
   readonly class: PhysicalClass;
   readonly apps: readonly string[];
   readonly hardwareSerial?: string;
+  /** why: ADR 0092 §1: the names the operator gave the phone at `device add --tags`; absent keeps a re-enrolled record's own. */
+  readonly tags?: readonly string[];
   /** why: who enrolled the phone, for `device.enrolled`; an operator's `device add` unless the worker's auto-enroller says otherwise. */
   readonly initiator?: "operator" | "auto";
 }
@@ -83,6 +86,8 @@ export interface CreateLeaseInput {
   readonly label?: string;
   /** why: the categories the lease keeps running, written to the device in the commit that leases it (ADR 0066 §4). */
   readonly except?: readonly string[];
+  /** why: the slim features the lease needs, written to a virtual device in the grant commit whatever its mode (ADR 0105 §5). */
+  readonly needs?: readonly string[];
   /**
    * why: when given, the commit that adds the lease also marks the request `granted`, so no crash can
    * fall between the two.

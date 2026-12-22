@@ -1,11 +1,13 @@
+import { isPhysicalDriverDevice } from "../../driver-api/index.js";
 import {
-  isPhysicalDriverDevice,
   type ScreenCapture,
   type ScreenFeed,
   type ScreenSettings,
   ScreenUnavailableError,
-} from "../../core/index.js";
-import type { BytePipeLauncher, BytePipeProcess, Clock, Filesystem } from "../../ports/index.js";
+} from "../../driver-api/io/screen/index.js";
+import type { BytePipeLauncher, BytePipeProcess } from "../../ports/supervision/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 
 export interface IosScreenCaptureOptions {
   readonly command: string;
@@ -140,8 +142,11 @@ function bodyOf(
   const reader = child.stdout.getReader();
   return new ReadableStream<Uint8Array>({
     cancel: async (reason) => {
-      await reader.cancel(reason).catch(() => undefined);
+      // why: the program's stdin closing is its stop signal; letting go of its stdout first breaks
+      // its pipe, so its next frame write fails and it ends the stream itself, where it should
+      // have been asked to stop first.
       await close();
+      await reader.cancel(reason).catch(() => undefined);
     },
     pull: async (controller) => {
       const step = await reader.read().catch((error: unknown) => ({ error }));

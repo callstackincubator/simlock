@@ -1,4 +1,4 @@
-// why: Hand-declared rather than imported from src/core/driver.ts, to keep this file free of
+// why: Hand-declared rather than imported from src/driver-api/driver.ts, to keep this file free of
 // value-level coupling to the src tree and to show the JSON script format at a glance.
 
 export type FakeDriverPlatform = "ios" | "android";

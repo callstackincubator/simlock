@@ -25,6 +25,7 @@ describe("CLI: simlock nuke --platform", () => {
                 deletedDevices: [],
                 releasedLeaseIds: [],
                 removedBaselines: [],
+                deletedSeeds: [],
               });
             }) as SimlockAdminClient["runNuke"],
           });

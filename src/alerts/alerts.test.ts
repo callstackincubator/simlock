@@ -4,11 +4,14 @@ import { createServer } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EventBus, type EventMap, type EventName } from "../bus/index.js";
-import { type AlertDestination } from "../core/index.js";
-import { FakeClock, FetchWebhookPoster, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
-import { FakeWebhookPoster } from "../ports/testing.js";
+import { type AlertDestination } from "../core/config/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FetchWebhookPoster } from "../ports/http/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { FakeWebhookPoster } from "../ports/http/testing.js";
 import { createAlerts, type Alerts } from "./index.js";
 import { ALERT_FORMAT_REGISTRY } from "./formats/index.js";
+import { eventPayload } from "../test-support/events.js";
 
 const URL_TOKEN = "hook-token-xyz";
 
@@ -34,6 +37,9 @@ function settle(): Promise<void> {
 
 const connected = (workerId = "wrk_1") => ({ workerId });
 
+/** why: the names only a gateway emits; production passes the gateway's own predicate, which this module may not import. */
+const GATEWAY_OWN: ReadonlySet<string> = new Set(["worker.connected", "worker.disconnected"]);
+
 class Harness {
   readonly clock = new FakeClock(1_000);
   readonly eventBus = new EventBus(this.clock);
@@ -52,6 +58,7 @@ class Harness {
       logger: new JsonLinesLogger({ clock: this.clock, level: "debug", sink: this.sink }).child(
         "alerts",
       ),
+      isRelayedName: (name) => !GATEWAY_OWN.has(name),
       version: "9.9.9",
       workerLabel: (id) => this.labels.get(id),
     });
@@ -274,8 +281,8 @@ describe("alerts", () => {
   it("names the worker by the label workerLabel answers, and by the id when it answers undefined", async () => {
     const h = harness([slackDestination({ events: ["worker.drain-started"] })]);
     h.labels.set("wrk_1", "build-mac-3");
-    h.emit("worker.drain-started", { workerId: "wrk_1" });
-    h.emit("worker.drain-started", { workerId: "wrk_2" });
+    h.emit("worker.drain-started", eventPayload("worker.drain-started", { workerId: "wrk_1" }));
+    h.emit("worker.drain-started", eventPayload("worker.drain-started", { workerId: "wrk_2" }));
     await settle();
     await h.advance(1_000);
 
@@ -291,9 +298,9 @@ describe("alerts", () => {
     h.poster.respond = (_request, index) =>
       index === 0 ? first.promise : Promise.resolve({ status: 503 });
     h.labels.set("wrk_1", "old-name");
-    h.emit("worker.drain-started", { workerId: "wrk_0" });
+    h.emit("worker.drain-started", eventPayload("worker.drain-started", { workerId: "wrk_0" }));
     await settle();
-    h.emit("worker.drain-started", { workerId: "wrk_1" });
+    h.emit("worker.drain-started", eventPayload("worker.drain-started", { workerId: "wrk_1" }));
     h.labels.set("wrk_1", "new-name");
     first.resolve({ status: 200 });
     await settle();
@@ -514,6 +521,89 @@ describe("alerts", () => {
     );
   });
 
+  it("component.install-failed and device.quarantine-stranded add a period after the error only when it does not already end with ., ! or ?", async () => {
+    const h = harness([
+      slackDestination({ events: ["component.install-failed", "device.quarantine-stranded"] }),
+    ]);
+    // why: stableError of AndroidLicenseNotAcceptedError("system-images;android-36;google_apis;arm64-v8a"), word for word (src/drivers/android/system-images.ts).
+    const license =
+      'AndroidLicenseNotAcceptedError: sdkmanager refused to install system-images;android-36;google_apis;arm64-v8a: an Android SDK license is not accepted. Set "downloads.acceptAndroidLicenses": true in config to accept automatically, or run `sdkmanager --licenses` manually.';
+    const install = (error: string) =>
+      [
+        "component.install-failed",
+        { workerId: "w1", platform: "android", componentId: "android-36", error },
+      ] as const;
+    const stranded = (error: string) =>
+      [
+        "device.quarantine-stranded",
+        { workerId: "w1", deviceId: "dev_1", attempts: 4, error },
+      ] as const;
+    const installed = "❌ Installing android android-36 on w1 failed:";
+    const strandedText = "🛑 Device dev_1 on w1 could not be cleaned up or deleted after 4 tries:";
+    const cases: [string, readonly [EventName, Record<string, unknown>], string][] = [
+      [
+        "install: the license refusal, which ends with a period",
+        install(license),
+        `${installed} ${license}`,
+      ],
+      [
+        "install: an error with no stop",
+        install("Error: no space"),
+        `${installed} Error: no space.`,
+      ],
+      [
+        "install: an error ending with !",
+        install("Error: refused!"),
+        `${installed} Error: refused!`,
+      ],
+      [
+        "install: an error ending with a newline",
+        install("Failed to find package system-images;android-36;google_apis;arm64-v8a\n"),
+        `${installed} Failed to find package system-images;android-36;google_apis;arm64-v8a.`,
+      ],
+      [
+        "install: an error ending with a period and a newline",
+        install("Error: no space.\n"),
+        `${installed} Error: no space.`,
+      ],
+      [
+        "stranded: an error ending with a newline",
+        stranded("Error: disk full\n"),
+        `${strandedText} Error: disk full. It needs a person.`,
+      ],
+      [
+        "stranded: an error ending with a period and a newline",
+        stranded("Error: disk full.\n\n"),
+        `${strandedText} Error: disk full. It needs a person.`,
+      ],
+      [
+        "stranded: an error ending with a period",
+        stranded("DriverCrashError: the device did not answer."),
+        `${strandedText} DriverCrashError: the device did not answer. It needs a person.`,
+      ],
+      [
+        "stranded: an error with no stop",
+        stranded("Error: disk full"),
+        `${strandedText} Error: disk full. It needs a person.`,
+      ],
+      [
+        "stranded: an error ending with ?",
+        stranded("Error: is the engine running?"),
+        `${strandedText} Error: is the engine running? It needs a person.`,
+      ],
+    ];
+    for (const [, [event, payload]] of cases) {
+      h.emit(event, payload as never);
+      await settle();
+    }
+
+    const texts = h.poster.requests.map((request) => JSON.parse(request.body).text as string);
+    expect(texts).toHaveLength(cases.length);
+    for (const [index, [name, , text]] of cases.entries()) {
+      expect.soft(texts[index], name).toBe(text);
+    }
+  });
+
   it("a relayed payload with missing fields posts the text the Known gap names", async () => {
     const h = harness([
       slackDestination({
@@ -551,13 +641,64 @@ describe("alerts", () => {
     );
   });
 
+  it("sends no relayed event stamped before its worker's latest worker.connected, and the gateway's own events and a worker never seen connected as before", async () => {
+    for (const events of [
+      ["disk.pressure-detected", "worker.connected", "worker.disconnected"],
+      ["disk.pressure-detected"],
+    ] as const) {
+      const h = harness([destination({ events: [...events] })]);
+      h.clock.advance(7_200_000);
+      const relay = (id: string, workerId: string, timestamp: number) =>
+        h.eventBus.republish({
+          event: "disk.pressure-detected",
+          id,
+          module: "host-load",
+          payload: { workerId } as never,
+          timestamp,
+        });
+      const sent = async () => {
+        await settle();
+        return h.poster.requests.map((request) => (JSON.parse(request.body) as { id: string }).id);
+      };
+      const connectedAt = h.clock.now();
+
+      relay("never_connected", "wrk_2", connectedAt - 3_600_000);
+      h.emit("worker.connected", connected());
+      relay("before", "wrk_1", connectedAt - 3_600_000);
+      relay("after", "wrk_1", connectedAt + 1_000);
+      h.eventBus.republish({
+        event: "worker.disconnected",
+        id: "own_before",
+        module: "gateway",
+        payload: { leaseCount: 0, workerId: "wrk_1" } as never,
+        timestamp: connectedAt - 1,
+      });
+      await h.advance(600_000);
+      const secondConnectAt = h.clock.now();
+      h.emit("worker.connected", connected());
+      relay("between", "wrk_1", connectedAt + 300_000);
+      relay("later", "wrk_1", secondConnectAt + 1_000);
+
+      const ids = await sent();
+      expect(ids).toContain("never_connected");
+      expect(ids).toContain("after");
+      expect(ids).toContain("later");
+      expect(ids).not.toContain("before");
+      expect(ids).not.toContain("between");
+      expect(ids.includes("own_before")).toBe(events.length > 1);
+    }
+  });
+
   it("posts nothing for an event the destination did not list", async () => {
     const h = harness();
     h.emit("worker.connected", connected());
     await settle();
     expect(h.poster.requests).toHaveLength(1);
 
-    h.emit("worker.disconnected", { workerId: "wrk_1", leaseCount: 0 });
+    h.emit(
+      "worker.disconnected",
+      eventPayload("worker.disconnected", { workerId: "wrk_1", leaseCount: 0 }),
+    );
     h.emit("lease.granted", {
       leaseId: "lse_1",
       deviceId: "dev_1",
@@ -945,7 +1086,10 @@ describe("alerts", () => {
     await settle();
     h.poster.respond = () => new Promise(() => {});
     for (let index = 0; index < 102; index += 1) {
-      h.emit("worker.disconnected", { workerId: `wrk_${index}`, leaseCount: 0 });
+      h.emit(
+        "worker.disconnected",
+        eventPayload("worker.disconnected", { workerId: `wrk_${index}`, leaseCount: 0 }),
+      );
     }
     h.alerts.stop();
 
@@ -975,6 +1119,7 @@ describe("alerts", () => {
       clock: h.clock,
       idGenerator: { generate: () => "sample-id" },
       logger: new JsonLinesLogger({ clock: h.clock, level: "debug", sink: h.sink }),
+      isRelayedName: () => false,
       version: "9.9.9",
       workerLabel: () => undefined,
     });

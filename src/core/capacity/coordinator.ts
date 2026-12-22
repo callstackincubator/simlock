@@ -55,8 +55,7 @@ export class CapacityCoordinator {
     private readonly memoryPressure?: MemoryPressureStepReader,
   ) {}
 
-  /** why: ADR 0090 §2: the settler waits for a quiet worker; it hears every take and release of a creation, boot or rewarm reservation. */
-  // fallow-ignore-next-line unused-class-member -- the seed settler reads it through a Pick of this class.
+  /** why: ADR 0090 §2 and ADR 0119: the settler waits for a quiet worker, or for the end of a boot that holds an early settle back; it hears every take and release of a creation, boot or rewarm reservation. */
   onBootActivity(listener: (underWay: number) => void): () => void {
     this.#bootActivityListeners.add(listener);
     return () => void this.#bootActivityListeners.delete(listener);

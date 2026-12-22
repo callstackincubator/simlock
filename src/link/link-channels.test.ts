@@ -24,7 +24,7 @@ import {
   type LinkPair,
 } from "./testing.js";
 import { startWebSocketPair } from "./test-websocket.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 
 async function openPair(pair: LinkPair): Promise<{ g: LinkChannel; w: LinkChannel }> {
   const g = await pair.gateway.openChannel({ signal: signal() });

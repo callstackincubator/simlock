@@ -2,38 +2,34 @@ import {
   testConfig as configWithDefaults,
   testComponentWiring,
   testStateOf,
-  FakeDriver,
   loadTestRegistry,
 } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { EventBus } from "../bus/index.js";
 import { ringEventHistory } from "../history/testing.js";
-import { CleanupReaper, type Config } from "../core/index.js";
-import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeDaemonLauncher,
-  FakeParentWatch,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  FakeKeySetFetcher,
-  NoopLogger,
-  type Filesystem,
-  type IdGenerator,
-  FakeHttpJsonClient,
-  FakeHttpStreamClient,
-  FakeSystemStats,
-  FakeTcpListenerFactory,
-  FakeTcpStreamConnector,
-  FakeWebSocketClientConnector,
-} from "../ports/index.js";
+import { CleanupReaper } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { FakeParentWatch } from "../ports/supervision/index.js";
+import { isEndpointAbsent, MemoryIpcTransport } from "../ports/link/index.js";
+import { MemoryFilesystem, NodeTreeArchive, type Filesystem } from "../ports/filesystem/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { FakeHttpJsonClient, FakeHttpStreamClient } from "../ports/http/index.js";
+import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";
+import { FakeWebSocketClientConnector } from "../ports/websocket/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { type Auth, createAuth, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonEndpointHost } from "../daemon/connection-host.js";
 import { DaemonServer } from "../daemon/server.js";
-import { SimlockError, type AnySimlockError, type UsageOutput } from "../contract/index.js";
+import { SimlockError, type AnySimlockError } from "../contract/errors/index.js";
+import { type UsageOutput } from "../contract/index.js";
 import type {
   CatalogGetOutput,
   DoctorReport,
@@ -238,6 +234,7 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
     rotate: (leaseId, orientation) => Promise.resolve({ leaseId, orientation }),
     cancelLease: () => Promise.resolve({ result: "not-found" }),
     renewLease: () => Promise.resolve(grant.lease as LeaseRecord),
+    handoverLease: () => Promise.reject(new Error("not scripted")),
     releaseLease: (input) => Promise.resolve({ leaseId: input.leaseId }),
     releaseRunLeases: () => Promise.resolve({ leaseIds: [], requestIds: [] }),
     listLeases: () => Promise.resolve(emptyLeaseList),
@@ -251,13 +248,21 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
     list: () => Promise.resolve(emptyListGet),
     runCleanup: () => Promise.resolve([]),
     runNuke: () =>
-      Promise.resolve({ deletedDevices: [], releasedLeaseIds: [], removedBaselines: [] }),
+      Promise.resolve({
+        deletedDevices: [],
+        releasedLeaseIds: [],
+        removedBaselines: [],
+        deletedSeeds: [],
+      }),
     forgetWarmKind: () => Promise.resolve({ forgotten: [] }),
     saveBaseline: () => Promise.reject(new Error("saveBaseline was not expected")),
     listBaselines: () => Promise.resolve({ baselines: [] }),
     removeBaseline: () => Promise.reject(new Error("removeBaseline was not expected")),
     getConfig: () => Promise.resolve({} as SimlockConfig),
+    getSettings: () => Promise.resolve({ rows: [], consoleUrl: null }),
+    setSettings: () => Promise.resolve({ rows: [], consoleUrl: null, removed: [] }),
     stopDaemon: () => Promise.resolve({ stopping: true }),
+    restartDaemon: () => Promise.resolve({ restarting: true }),
     updateDaemon: () =>
       Promise.resolve({
         started: false,
@@ -330,8 +335,18 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
         osVersion: "18.4",
         platform: input.platform,
         reenrolled: false,
+        tags: [],
+      }),
+    listAttachedPhones: () =>
+      Promise.resolve({
+        phones: [
+          { id: "00008110-001A2B3C4D5E", platform: "ios" as const },
+          { id: "R5CT1234ABC", platform: "android" as const },
+        ],
+        unreadable: [],
       }),
     removeDevice: (input) => Promise.resolve({ driverDeviceId: input.id, id: input.id }),
+    tagDevice: (input) => Promise.resolve({ id: input.id, tags: input.tags }),
     ...overrides,
   };
   return base;
@@ -340,6 +355,8 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
 export interface OutputCapture {
   stdout: string;
   stderr: string;
+  /** why: what went through `stdoutBytes` and `stderrBytes`, exactly as written: `stdout` and `stderr` decode them as UTF-8, which hides a byte that is not valid there. */
+  readonly raw: { stdout: Buffer; stderr: Buffer };
   environmentWith(overrides?: Partial<CliEnvironment>): CliEnvironment;
 }
 
@@ -350,7 +367,16 @@ export function outputCapture(
   const capture: OutputCapture = {
     stdout: "",
     stderr: "",
+    raw: { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) },
     environmentWith(overrides = {}) {
+      const stdoutBytes = (bytes: Uint8Array): void => {
+        capture.raw.stdout = Buffer.concat([capture.raw.stdout, bytes]);
+        capture.stdout += Buffer.from(bytes).toString("utf8");
+      };
+      const stderrBytes = (bytes: Uint8Array): void => {
+        capture.raw.stderr = Buffer.concat([capture.raw.stderr, bytes]);
+        capture.stderr += Buffer.from(bytes).toString("utf8");
+      };
       const stderrOut = { write: (value: string) => (capture.stderr += value) };
       const stdoutOut = { write: (value: string) => (capture.stdout += value) };
       if (ports === undefined) {
@@ -359,6 +385,7 @@ export function outputCapture(
           configPath: "/simlock/config.json",
           daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
           requesterId: "test-requester",
+          mcpRequesterId: "test-requester",
           homeDirectory: "/home/operator",
           workingDirectory: "/work/project",
           hostPlatform: "linux",
@@ -367,9 +394,11 @@ export function outputCapture(
           connectAdmin: async () => fakeClient(),
           connectExistingAdmin: async () => fakeClient(),
           daemonEndpointPresent: async () => false,
+          isDaemonAbsent: async (error) => isEndpointAbsent(error),
           readAdminTokenFile: async () => undefined,
           sleep: async () => {},
           readConfigFile: async () => ({}),
+          configMigrationEntries: async () => ({ driverSections: [], modules: [] }),
           writeConfigFile: async () => {},
           validateConfig: async () => {},
           readLogFile: async () => "",
@@ -378,11 +407,13 @@ export function outputCapture(
           parentWatch: new FakeParentWatch(),
           stderr: stderrOut,
           stdout: stdoutOut,
-          stdoutBytes: (bytes) => (capture.stdout += Buffer.from(bytes).toString("utf8")),
+          stdoutBytes,
+          stderrBytes,
           confirm: async () => true,
           webSocket: new FakeWebSocketClientConnector(),
           httpJson: new FakeHttpJsonClient(),
           httpStream: new FakeHttpStreamClient(),
+          archive: new NodeTreeArchive(new MemoryFilesystem()),
           tcpListeners: new FakeTcpListenerFactory(),
           tcpStreams: new FakeTcpStreamConnector(),
           ...overrides,
@@ -401,7 +432,7 @@ export function outputCapture(
         },
         env,
       );
-      return { ...base, ...overrides };
+      return { ...base, stdoutBytes, stderrBytes, ...overrides };
     },
   };
   return capture;
