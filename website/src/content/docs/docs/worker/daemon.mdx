@@ -36,6 +36,7 @@ Daemon stopping
 With no daemon running, `stop` prints `Daemon not running` (`Gateway not running` for a gateway) and exits 0. It never starts a daemon.
 
 - **Stopping ends no lease.** It shuts down every device that has no lease. Leased devices keep running, and the next daemon picks them up.
+- **Stopping stops running remote commands.** A command an agent sent through a gateway or the HTTP API ends with the daemon. Commands started with `simlock simctl` or `simlock adb` on this machine go on.
 - **`stop` returns once the daemon has exited.** The daemon first finishes the work it started, except a seed the warm pool is making: it cancels that make, stops its emulator and removes what it left. After 300 seconds the command gives up with `SERVICE_FAILED`. Commands sent in the meantime fail with `DAEMON_STOPPING`.
 
 To restart, for example after `simlock config set`:
@@ -213,6 +214,14 @@ It never starts the daemon. It prints `Daemon stopped` (`Gateway not running` fo
 | `Service: installed (launchd at boot, com.callstack.simlock.worker.u501, Node 26.15.1)` | The service starts at boot, before anyone logs in. | Nothing. |
 | `Service: not loaded (...): commands start the daemon without it` | Nobody is logged in at the screen, there is no Linux user session, or the Windows task is disabled. For a macOS service that starts at boot, macOS has not loaded it. | Log in at the screen, or turn on linger on Linux. For a service that starts at boot, run `simlock daemon install` again. |
 | `Service: broken (...): <path> is gone; run simlock daemon install` | The Node or Simlock the service starts has moved, for example after an nvm or Homebrew upgrade. On macOS also: a file in `~/.simlock/service` is gone or damaged. | Run the command it names. |
+
+On macOS a second line follows when the service runs an older Node than the command you typed, with the same major version, for example 26.13.0 against 26.15.1:
+
+```text
+Warning: service com.callstack.simlock.worker runs Node 26.13.0, this command runs 26.15.1. Run simlock daemon install to move it to this Node.
+```
+
+Run `simlock daemon install`; the line is gone after it. A service on another major version is left alone, as is one whose Node cannot be read. After a Node upgrade that replaced the file in place, the line does not show: run `simlock daemon restart` to use the new one. The line shows with the daemon stopped too. A service that starts at boot is named by the name it is installed under, such as `com.callstack.simlock.worker.u501`. `simlock doctor` prints the same line on stderr.
 
 On macOS a second line follows when the service runs an older Node than the command you typed, with the same major version, for example 26.13.0 against 26.15.1:
 

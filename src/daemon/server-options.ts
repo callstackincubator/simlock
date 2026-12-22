@@ -80,6 +80,7 @@ export interface DaemonServerEngineOptions {
   readonly inputs?: DispatcherOptions["inputs"];
   readonly processRunner?: ProcessRunner;
   readonly leaseFiles?: DispatcherOptions["leaseFiles"];
+  readonly execRuns?: DispatcherOptions["execRuns"];
   readonly relayTargets?: RelayTargets;
   readonly relayTwoWayTargets?: TwoWayRelayTargets;
   readonly execEnv?: NodeJS.ProcessEnv;
@@ -248,6 +249,7 @@ export function buildDispatcher(
     ...(options.passthrough === undefined ? {} : { passthrough: options.passthrough }),
     ...(options.inputs === undefined ? {} : { inputs: options.inputs }),
     ...(options.processRunner === undefined ? {} : { processRunner: options.processRunner }),
+    ...(options.execRuns === undefined ? {} : { execRuns: options.execRuns }),
     ...(options.leaseFiles === undefined ? {} : { leaseFiles: options.leaseFiles }),
     ...(options.execEnv === undefined ? {} : { execEnv: options.execEnv }),
     queue: options.queue,

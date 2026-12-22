@@ -205,7 +205,7 @@ export const leaseExecRoute = declareRoute({
   stream: execMessageSchema,
   errors: {
     404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
-    409: ["NOT_A_FILE"],
+    409: ["NOT_A_FILE", "EXEC_LEASE_ENDED"],
     501: ["UNSUPPORTED_IN_GATEWAY_MODE"],
     504: ["EXEC_TIMEOUT"],
   },

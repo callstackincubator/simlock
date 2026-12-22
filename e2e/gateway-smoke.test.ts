@@ -247,8 +247,30 @@ describe("gateway smoke", () => {
     expect(binaryStderr.stderrBytes.toString("hex")).toBe("ff80c328c3a9");
     expect(binaryStderr.stdoutBytes.toString("hex")).toBe("");
 
+    // why: a command still running when its lease ends is stopped on the worker, and the CLI exits with the relayed code, naming the lease by the gateway's id.
+    const long = gateway.cliBackground([
+      "adb",
+      "--lease",
+      grant.lease.id,
+      "logcat",
+      "--fake-exec-pid",
+      "--fake-exec-sleep=120000",
+    ]);
+    let pid = 0;
+    await waitFor(
+      async () => {
+        pid = Number(/"pid":(\d+)/.exec(long.stdoutSoFar())?.[1] ?? 0);
+        return pid > 0;
+      },
+      { label: "the long command reported its pid", timeout: 30_000 },
+    );
     const released = await gateway.cli(["release", grant.lease.id], { timeout: 30_000 });
     expect(released.code).toBe(0);
+    const ended = await long.waitForExit(30_000);
+    expect(ended.code, ended.stderr).toBe(13);
+    expect(ended.stderr).toContain("EXEC_LEASE_ENDED");
+    expect(ended.stderr).toContain(`lease ${grant.lease.id} ended (explicit)`);
+    expect(() => process.kill(pid, 0), "the worker's command is gone").toThrow();
   });
 
   it("leases, execs and moves a file and a folder through a gateway over HTTP, streaming output, keeping a refusal's own status, and answering each download as an attachment with the same bytes", async () => {
