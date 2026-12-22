@@ -2,6 +2,8 @@ import type { SimlockAdminClient } from "../admin/index.js";
 import { UsageError } from "./errors.js";
 import type { CliEnvironment, RemoteFarm } from "./types.js";
 
+export const NO_TOKEN = "No token: pass --token-file or --token, or set SIMLOCK_TOKEN";
+
 const ADMIN_TOKEN_FILE_READ_ATTEMPTS = 3;
 const ADMIN_TOKEN_FILE_RETRY_DELAY_MS = 50;
 
@@ -67,7 +69,7 @@ export async function checkedFarm(
   const { farmTokenFits } = await import("../simlock-client/farm-url.js");
   const { allowInsecureHttp, url } = await checkedFarmOrigin(farm.url, farm);
   if (farm.token === undefined || !farmTokenFits(farm.token)) {
-    throw new UsageError("No token: pass --token or set SIMLOCK_TOKEN");
+    throw new UsageError(NO_TOKEN);
   }
   return { allowInsecureHttp, token: farm.token, url };
 }

@@ -51,7 +51,9 @@ Global flags work anywhere on the command line.
 | Flag | Meaning | Default |
 | --- | --- | --- |
 | `--url <url>` | Run against a remote worker or gateway (`https://`, or loopback `http://`). | `SIMLOCK_URL` |
-| `--token <secret>` | Bearer or admin token for authentication. | `SIMLOCK_TOKEN` or local admin token |
+| `--token-file <path>` | Read the bearer or admin token from a file that holds nothing else. A pipe such as `<(op read ...)` works too. Not with `--token`. | `SIMLOCK_TOKEN` or local admin token |
+| `--token -` | Read the token from the first line of stdin. Refused where the command reads stdin itself: `simlock mcp`, and `simlock adb` or `simlock simctl` with `--stdin`. | `SIMLOCK_TOKEN` or local admin token |
+| `--token <secret>` | The token itself. Other users of the machine can read it in the process list: prefer the two forms above or the environment variable. | `SIMLOCK_TOKEN` or local admin token |
 | `--gateway` | Target this machine's gateway daemon (`~/.simlock/gateway`). With no gateway running, `daemon stop`, `restart` and `status` print `Gateway not running` and exit 0. | Auto-detected |
 | `--local` | Target this machine's worker daemon (`~/.simlock`), overriding `SIMLOCK_URL`. | Auto-detected |
 | `--allow-insecure-http` | Allow non-loopback `http://` farm URLs (sends token unencrypted). | `SIMLOCK_ALLOW_INSECURE_HTTP=1` |
@@ -63,7 +65,7 @@ Global flags are stripped anywhere on the command line, including after `simlock
 
 ### Remote mode
 
-Set `--url` / `SIMLOCK_URL` and `--token` / `SIMLOCK_TOKEN` to run commands against a remote worker or gateway. Local-only commands (`daemon *`, `config set`, `setup`) exit 2 in remote mode.
+Set `--url` / `SIMLOCK_URL` and `--token-file` / `SIMLOCK_TOKEN` to run commands against a remote worker or gateway. Local-only commands (`daemon *`, `config set`, `setup`) exit 2 in remote mode.
 
 In remote mode, `simlock simctl` and `simlock adb` execute on the worker, and held `simlock lease` / `simlock mcp` commands automatically reconnect and renew after network drops until the lease deadline.
 
