@@ -38,6 +38,7 @@ describe("a baseline save that waits for another save", () => {
       await flush();
       harness.clock.advance(waitMs);
       await flush();
+      expect(harness.engine.core.baselines.current("second")).toBeUndefined();
       finishFirst();
       await savingFirst;
 
