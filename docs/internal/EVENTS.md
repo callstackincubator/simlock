@@ -192,9 +192,10 @@ left behind (#79), each when there is one.
 
 Both dispatchers emit through `CredentialEvents` (`src/dispatch/`), the one place that builds these
 payloads and `lease.handover-created`'s, because a stored record carries the secret's hash and a
-payload never does. `requesterId` is the session's principal, never a caller-supplied id (safety rule
-6). A viewer reads every field here through `token.list` already, but `requesterId`, which other
-events show it too.
+payload never does. `requesterId` is the session's principal (safety rule 6): the token's id for a
+token's session, but on the local socket the name the client gave at `hello`, which is a claim. A
+viewer reads the daemon's own tokens through `token.list` already. On a gateway it also sees the
+tokens of each worker here, in the worker's relayed events, which the gateway's `token.list` omits.
 
 Only the two operations emit. The token a worker keeps for local agents (`localProfile`, ADR 0046) is
 made, reused and revoked by the module host at a start, asked for by nobody, so it leaves no event;
