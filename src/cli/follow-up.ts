@@ -18,7 +18,7 @@ export function followUp(
   return ["simlock", ...flags, command].join(" ");
 }
 
-// why: zsh reads the brackets of an IPv6 host as a file pattern and refuses the command.
+// why: zsh reads the brackets of an IPv6 host as a file pattern and refuses the command; double quotes, because cmd.exe takes single ones as part of the URL.
 function shellWord(text: string): string {
-  return /^[\w.:/-]+$/.test(text) ? text : `'${text}'`;
+  return /^[\w.:/-]+$/.test(text) ? text : `"${text}"`;
 }

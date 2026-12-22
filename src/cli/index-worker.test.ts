@@ -996,7 +996,7 @@ describe("simlock worker update", () => {
       { flags: ["--url", farmUrl], follow: `simlock --url ${farmUrl} worker list` },
       {
         flags: ["--url", "http://[::1]:4700"],
-        follow: "simlock --url 'http://[::1]:4700' worker list",
+        follow: 'simlock --url "http://[::1]:4700" worker list',
       },
       {
         flags: ["--url", "https://me:secret@farm.example.com"],
