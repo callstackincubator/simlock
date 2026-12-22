@@ -3,6 +3,12 @@ import type { DeviceClass } from "../../driver-api/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutingView } from "./view-state.js";
 
+/** why: ADR 0102 §5: the backend a request's `requires` names, which the composition root reads from the backends' definitions, so routing names none; `imageTags` says whether its devices take an image tag. */
+export interface RequiredBackend {
+  readonly id: string;
+  readonly imageTags: boolean;
+}
+
 export interface RoutableRequest {
   readonly platform: Platform;
   readonly model?: string;
@@ -13,6 +19,7 @@ export interface RoutableRequest {
   readonly physical?: boolean;
   readonly baseline?: string;
   readonly requires?: readonly string[];
+  readonly backend?: RequiredBackend;
   readonly except?: readonly string[];
 }
 

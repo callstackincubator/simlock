@@ -3,8 +3,12 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../core/config/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
-import { ANDROID_BACKENDS } from "../shared/android-backends/index.js";
-import { backendDefinitions, componentForOf, driverConfigEntries } from "./index.js";
+import {
+  backendDefinitions,
+  componentForOf,
+  driverConfigEntries,
+  requiredBackendOf,
+} from "./index.js";
 
 const configPath = "/home/agent/.simlock/config.json";
 
@@ -22,11 +26,24 @@ async function load(file: unknown) {
 }
 
 describe("the backend registry the config loader reads", () => {
-  it("holds the Android backends with virtual devices a gateway knows by name, and no other", () => {
-    const android = backendDefinitions.filter(
-      ({ platform, virtual }) => platform === "android" && virtual !== undefined,
-    );
-    expect(android.map(({ id }) => id)).toEqual(ANDROID_BACKENDS);
+  it("tells the gateway which backend a request names, whether it takes an image tag, and that a phone's backend is no name", () => {
+    const requiredBackend = requiredBackendOf();
+
+    expect([
+      requiredBackend("android", ["lab", "avd"]),
+      requiredBackend("android", ["redroid"]),
+      requiredBackend("ios", ["simctl"]),
+      requiredBackend("android", ["adb"]),
+      requiredBackend("ios", ["avd"]),
+      requiredBackend("android", undefined),
+    ]).toEqual([
+      { id: "avd", imageTags: true },
+      { id: "redroid", imageTags: false },
+      { id: "simctl", imageTags: false },
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 
   it("lists avd and redroid in android.virtualDevices in either order, and names both when it refuses an unknown id", async () => {

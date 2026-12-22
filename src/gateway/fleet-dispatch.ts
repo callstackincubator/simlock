@@ -16,6 +16,7 @@ import { FleetRefusals, refusedCapacityReason, type WorkerEntry } from "./fleet-
 import {
   forwardedModel,
   physicalMatchKey,
+  type RequiredBackendFor,
   routable,
   type ModelName,
 } from "./fleet-request-shape.js";
@@ -86,6 +87,7 @@ export interface FleetDispatchOptions {
   readonly grants: FleetGrants;
   readonly downloads?: GatewayDownloads;
   readonly componentFor: ComponentFor;
+  readonly requiredBackendFor: RequiredBackendFor;
 }
 
 export class FleetDispatch {
@@ -237,7 +239,7 @@ export class FleetDispatch {
     const views = allViews.filter(
       (worker) => refusals?.has(worker.id) !== true && tooOld?.has(worker.id) !== true,
     );
-    const request = routable(waiter);
+    const request = routable(waiter, this.options.requiredBackendFor);
     const verdict = this.options.routing.assess(request, views);
     if (verdict.kind === "reject") {
       if (tooOld !== undefined && refusals === undefined) {
@@ -387,7 +389,7 @@ export class FleetDispatch {
     views: readonly WorkerView[],
   ): string | null | undefined {
     const missing = this.options.routing
-      .explain(routable(waiter), views)
+      .explain(routable(waiter, this.options.requiredBackendFor), views)
       .filter((entry) => entry.filter?.reason === "runtime-missing")
       .map((entry) => entry.workerId);
     if (missing.length === 0) return undefined;
@@ -696,7 +698,7 @@ export class FleetDispatch {
       waiter,
       this.#refusals.reasonsFor(
         waiter,
-        routable(waiter),
+        routable(waiter, this.options.requiredBackendFor),
         this.options.views.routingViews(),
         options.unreachable === true ? { unreachable: workerId } : {},
       ),

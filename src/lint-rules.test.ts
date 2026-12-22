@@ -164,9 +164,8 @@ describe("the time outside src/ports/", () => {
 });
 
 describe("src/shared", () => {
-  it("has no index above its seven families, and each family has an index of its own", () => {
+  it("has no index above its six families, and each family has an index of its own", () => {
     const families = [
-      "android-backends",
       "error-message",
       "failure-message",
       "loopback-host",

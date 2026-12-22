@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryEndedLeaseIds } from "./index.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
-import { testComponentFor } from "./test-fleet.js";
+import { testComponentFor, testRequiredBackendFor } from "./test-fleet.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { createRoutingPolicy } from "./routing.js";
 import {
@@ -233,6 +233,7 @@ describe("GatewayService", () => {
     await harness.service.start();
     const coordinator = new FleetLeaseCoordinator({
       componentFor: testComponentFor,
+      requiredBackendFor: testRequiredBackendFor,
       clock: harness.clock,
       endedLeaseIds: new MemoryEndedLeaseIds({ clock: harness.clock, retentionMs: 86_400_000 }),
       describeFailure: (error) => ({ code: "INTERNAL", message: String(error) }),
@@ -335,6 +336,7 @@ describe("GatewayService", () => {
     await harness.service.start();
     const coordinator = new FleetLeaseCoordinator({
       componentFor: testComponentFor,
+      requiredBackendFor: testRequiredBackendFor,
       clock: harness.clock,
       endedLeaseIds: new MemoryEndedLeaseIds({ clock: harness.clock, retentionMs: 86_400_000 }),
       describeFailure: (error) => ({ code: "INTERNAL", message: String(error) }),

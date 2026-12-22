@@ -51,6 +51,31 @@ export function componentForOf(
   };
 }
 
+/**
+ * why: ADR 0102 §5: the backend a request's `requires` names, with whether its devices take an image
+ * tag. Only a backend with a virtual part is a name `requires` can mean. The composition root hands
+ * this to the gateway's routing, which names no backend.
+ */
+export function requiredBackendOf(
+  modules?: readonly { readonly definition: BackendDefinition }[],
+): (
+  platform: Platform,
+  requires: readonly string[] | undefined,
+) => { readonly id: string; readonly imageTags: boolean } | undefined {
+  const definitions = backendDefinitionsOf(modules);
+  return (platform, requires) => {
+    const named = definitions.find(
+      (definition) =>
+        definition.platform === platform &&
+        definition.virtual !== undefined &&
+        requires?.includes(definition.id) === true,
+    );
+    return named?.virtual === undefined
+      ? undefined
+      : { id: named.id, imageTags: named.virtual.imageTags };
+  };
+}
+
 export const driverConfigEntries: readonly DriverConfigEntry[] = [
   androidDriverConfig,
   redroidDriverConfig,

@@ -1,6 +1,11 @@
 import { requestedClass, type Platform } from "../contract/index.js";
 import { lineOf, type FleetWaiter } from "./queue.js";
-import { matchRequest, type RoutableRequest, type RoutingDecision } from "./routing.js";
+import {
+  matchRequest,
+  type RequiredBackend,
+  type RoutableRequest,
+  type RoutingDecision,
+} from "./routing.js";
 import type { WorkerView } from "./worker-registry.js";
 
 /** why: A class request has no model to send: the worker applies its own rules to the class. */
@@ -39,7 +44,16 @@ function present<T extends object>(fields: T): { [K in keyof T]?: Exclude<T[K], 
   };
 }
 
-export function routable(waiter: FleetWaiter): RoutableRequest {
+/** why: the backend a request's `requires` names, from the backends' definitions; the composition root hands it in, so the gateway names no backend. */
+export type RequiredBackendFor = (
+  platform: Platform,
+  requires: readonly string[] | undefined,
+) => RequiredBackend | undefined;
+
+export function routable(
+  waiter: FleetWaiter,
+  requiredBackendFor: RequiredBackendFor,
+): RoutableRequest {
   const { request, options } = waiter;
   return {
     platform: request.platform as Platform,
@@ -51,6 +65,7 @@ export function routable(waiter: FleetWaiter): RoutableRequest {
       baseline: request.baseline,
       mode: request.mode,
       requires: options.requires,
+      backend: requiredBackendFor(request.platform as Platform, options.requires),
       except: request.except,
     }),
     ...(lineOf(request) === "physical" ? { physical: true as const } : {}),

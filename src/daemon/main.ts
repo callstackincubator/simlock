@@ -32,6 +32,7 @@ import {
   componentForOf,
   driversWithDefaults,
   driverConfigEntries,
+  requiredBackendOf,
 } from "../driver-registry/index.js";
 import { createConfigSettings, logMigrations, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
@@ -547,6 +548,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
         }),
     clock,
     componentFor: componentForOf(options.backendModules),
+    requiredBackendFor: requiredBackendOf(options.backendModules),
     directory: gatewayService,
     downloads: config.gateway.downloads,
     endedLeaseIds: new StateEndedLeaseIds({

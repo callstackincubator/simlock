@@ -16,7 +16,7 @@ import { GatewayDispatcher, type GatewayDispatcherOptions } from "./dispatcher.j
 import { MemoryDrainStore } from "./drain-store.js";
 import type { AdmissionOptions } from "./admission.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
-import { testComponentFor } from "./test-fleet.js";
+import { testComponentFor, testRequiredBackendFor } from "./test-fleet.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
 import { indexLiveLeases } from "../daemon/live-leases.js";
 import { FleetLeaseIndex } from "./lease-index.js";
@@ -201,6 +201,7 @@ export function harness(
   const leaseIndex = new FleetLeaseIndex(GATEWAY_REQUESTER_PREFIX);
   const coordinator = new FleetLeaseCoordinator({
     componentFor: testComponentFor,
+    requiredBackendFor: testRequiredBackendFor,
     ...(options.admission === undefined ? {} : { admission: options.admission }),
     ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
     clock,
