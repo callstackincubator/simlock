@@ -10,6 +10,7 @@
 //   PreToolUse   apply_patch  budget-guard.mjs, then            refuses an edit in a shared main
 //                             edit-hook.mjs once per file       checkout; sends the rules of the path
 //   PreToolUse   spawn_agent  budget-guard.mjs, and the rule below
+//   PostToolUse  T3           t3-capture.mjs                    private catalogs and task replies
 //   PostToolUse  Bash         clock.mjs, manual-hook.mjs
 //   PostToolUse  apply_patch  manual-hook.mjs                   the module manuals of the paths
 //   SubagentStop              report-guard.mjs                  its answer goes to Codex as it is
@@ -54,7 +55,15 @@ const SCRIPTS = {
     apply_patch: ["budget-guard.mjs", "edit-hook.mjs"],
     collaborationspawn_agent: ["budget-guard.mjs"],
   },
-  PostToolUse: { Bash: ["clock.mjs", "manual-hook.mjs"], apply_patch: ["manual-hook.mjs"] },
+  PostToolUse: {
+    Bash: ["clock.mjs", "manual-hook.mjs"],
+    apply_patch: ["manual-hook.mjs"],
+    mcp__t3_code__orchestrator_capabilities: ["t3-capture.mjs"],
+    mcp__t3_code__delegate_task: ["t3-capture.mjs"],
+    mcp__t3_code__t3_thread_send: ["t3-capture.mjs"],
+    mcp__t3_code_direct__delegate_task: ["t3-capture.mjs"],
+    mcp__t3_code__task_status: ["t3-capture.mjs"],
+  },
   SubagentStop: { "": ["report-guard.mjs", "meter-stop.mjs"] },
   Stop: { "": ["meter-stop.mjs"] },
 };

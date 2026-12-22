@@ -15,7 +15,7 @@ import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Logger } from "../../ports/logging/index.js";
-import type { ProcessHandle, ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessTable } from "../../ports/supervision/index.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
 import {
@@ -72,6 +72,11 @@ const JOBS_READ_TIMEOUT_MS = 10_000;
 const SAVE_EXIT_POLL_INTERVAL_MS = 1_000;
 // why: adb shell sync and reboot -p have no limit of their own; a wedged adbd would hold the kind's lock.
 const SEED_SHELL_TIMEOUT_MS = 60_000;
+
+/** why: on API 26 adbd dies before it reports `reboot -p`'s exit status, so adb exits 255 with nothing printed though the emulator powers off (#2697); the exit wait that follows decides whether it did. */
+function endedByPowerOff({ code, stderr, stdout }: ProcessResult): boolean {
+  return code === 255 && stderr === "" && stdout === "";
+}
 
 interface SeedRecord {
   readonly configHash: string;
@@ -446,15 +451,13 @@ export class Seeds {
       );
     }
     const watched = state.handle === undefined ? await this.#emulatorPids(data) : undefined;
-    for (const command of ["sync", "reboot -p"]) {
-      await this.#adbTools.runOrThrow(
-        this.#adb,
-        ["-s", data.serial, "shell", ...command.split(" ")],
-        {
-          timeoutMs: SEED_SHELL_TIMEOUT_MS,
-        },
-      );
-    }
+    await this.#adbTools.runOrThrow(this.#adb, ["-s", data.serial, "shell", "sync"], {
+      timeoutMs: SEED_SHELL_TIMEOUT_MS,
+    });
+    await this.#adbTools.runOrThrow(this.#adb, ["-s", data.serial, "shell", "reboot", "-p"], {
+      accepts: endedByPowerOff,
+      timeoutMs: SEED_SHELL_TIMEOUT_MS,
+    });
     if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS, watched))) {
       if (!(await this.#ownership.serialIsOwn(data))) {
         throw new DriverCrashError(
@@ -849,6 +852,12 @@ export class Seeds {
     return reason !== undefined;
   }
 
+  /** why: #2606: the tag of the image a make of `spec` would use, which is the tag its seed is listed with. */
+  async defaultSeedImageTag(spec: VirtualSpec): Promise<string> {
+    this.#assertAndroidSpec(spec);
+    return (await this.#seedKind(spec)).image.tag;
+  }
+
   #unsignalledCount(specKey: string): number {
     return this.#unsignalled.get(specKey) ?? 0;
   }
@@ -1164,6 +1173,7 @@ export class Seeds {
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
       });
       await this.#adbTools.runOrThrow(this.#adb, ["-s", booted.serial, "shell", "reboot", "-p"], {
+        accepts: endedByPowerOff,
         signal,
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
       });

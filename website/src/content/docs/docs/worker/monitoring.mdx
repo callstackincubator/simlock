@@ -128,6 +128,8 @@ Totals
   Held:         p50 14m 2s, p95 52m 30s, max 3h 41m (205 samples)
 ```
 
+On a worker that belongs to a gateway, Requests also counts each gateway request the worker granted, and Probes counts each gateway request the worker took on, granted or not. One it turned away before taking it on, during an update for example, shows under Declined only.
+
 The report goes on with turnaround, provisioning and boot times (a boot time includes any wait for other simulator boots), slot, RAM and queue use, incidents, and a section per platform, per worker and per requester.
 
 - With no flag the window is the last 24 hours. `--since 30d` counts back from now.

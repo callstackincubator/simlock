@@ -24,5 +24,4 @@ each measured on this repo:
 
 A shape that is a rule of this repository is a file under
 `.agents/test-shapes/`, which the test lint runs (the header of
-`.agents/scripts/test-shapes.mjs`); `src/test-shapes.test.ts` holds a
-fixture for each.
+`.agents/scripts/test-shapes.mjs`).

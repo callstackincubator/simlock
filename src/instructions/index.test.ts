@@ -92,8 +92,6 @@ const REQUIRED: Readonly<Record<(typeof HEADINGS)[number], readonly string[]>> =
     "`device.address`",
     "`environment`",
     "`--export-env`",
-    "name your simulator by its `device.address` in every `simlock simctl` command",
-    "`booted` can pick another agent's simulator",
     "`simlock simctl --lease <lease-id>`",
     "`simlock adb -s <device.address>`",
     "`simlock adb --lease <lease-id>`",
@@ -168,6 +166,26 @@ describe("the rules text", () => {
       connects: true,
       namesSessionBeforeConnect: true,
       sessionBulletIsConditional: false,
+    });
+  });
+
+  // why: on a worker `simlock simctl` passes its arguments as written (ADR 0047 §5), so `booted` there is
+  // whichever simulator simctl picks in the set, which may be another agent's.
+  it("the simlock CLI section has every agent name its simulator by its device.address in each simlock simctl command, and never use booted (#2542)", () => {
+    const body = sections.get("## simlock CLI") ?? "";
+    const rules = body.split("\n").filter((line) => /\b[Nn]ever\b[^.]*`booted`/.test(line));
+    const rule = rules[0] ?? "";
+
+    expect({
+      rulesForbiddingBooted: rules.length,
+      forSimlockSimctl: rule.includes("`simlock simctl`"),
+      namesDeviceAddress: rule.includes("`device.address`"),
+      conditional: /\b(when|if)\b[^.]*\bother agents\b/i.test(rule),
+    }).toEqual({
+      rulesForbiddingBooted: 1,
+      forSimlockSimctl: true,
+      namesDeviceAddress: true,
+      conditional: false,
     });
   });
 

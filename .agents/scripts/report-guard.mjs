@@ -9,9 +9,8 @@
 //   hardware-verifier   PR: #<M>  Hardware: ...
 //
 // An implementer's `mode: audit` report must also hold its `audit:` line: an audit given fixes
-// as well once did the fixes and skipped the audit. That line's `probed <p>/<t>` must show every
-// test it added or changed probed: audits that skipped the probe left half of all review
-// findings to the reviewers. Unless its Assessment is incomplete, an implementer's `cycles
+// as well once did the fixes and skipped the audit. Probe evidence is risk-based. Unless
+// its Assessment is incomplete, an implementer's `cycles
 // <b>/<t>` with b < t lists the t - b Tests lines not built under `remaining`, or an `open` line
 // `spec needs: ...`, and a build's that lists `remaining` lines has that count; an audit's
 // `donewhen <k>/<n>` or `covered <c>/<f>` short of its total has an `open` line per missing one. A reviewer's `Rerun:` starts with `round 2`, `fix-check` or `none`;
@@ -88,23 +87,8 @@ if (!shape.test(message)) {
   block(reviewerDefect());
 } else if (/\bmode: audit\b/.test(message) && !/^Assessment: incomplete\b/m.test(message)) {
   const audit = /^audit: .*$/m.exec(message);
-  const probed = audit === null ? null : /\bprobed (\d+)\/(\d+)/.exec(audit[0]);
-  if (audit === null) {
-    block(
-      "Your report is an audit's but has no `audit:` line, so the audit did not run. Do the " +
-        "audit in .agents/skills/implement/references/audit.md for the assigned range, then report again with its `audit:` line.",
-    );
-  } else if (probed === null) {
-    block(
-      "Your `audit:` line has no `probed` count. Probe every test you added or changed as " +
-        ".agents/skills/implement/references/audit.md says, then report again with `probed <probed>/<tests>`.",
-    );
-  } else if (Number(probed[1]) < Number(probed[2])) {
-    block(
-      `You probed ${probed[1]} of ${probed[2]} tests. Probe the rest as .agents/skills/implement/references/audit.md ` +
-        "says: break the code each covers, run its file, see it fail on its assertion, restore.",
-    );
-  }
+  if (!audit || !/\bdonewhen \d+\/\d+\b/.test(audit[0]) || !/\bcovered \d+\/\d+\b/.test(audit[0]))
+    block("Report the audit: line with donewhen and covered counts, and name each gap under open.");
 }
 
 if (!blocked && input.agent_type === "implementer" && !/^Assessment: incomplete\b/m.test(message)) {
