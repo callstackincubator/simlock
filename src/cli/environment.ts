@@ -481,7 +481,7 @@ export function buildCliEnvironment(
             user: service.user,
             checkConfig,
             home: service.home,
-            iosHeadless: async () => {
+            windowSettings: async () => {
               const { loadConfig } = await import("../core/config/index.js");
               const config = await loadConfig({
                 configPath,
@@ -490,8 +490,16 @@ export function buildCliEnvironment(
                 role: daemonHome.role,
                 systemStats,
               });
-              const simulator = (config.ios as Readonly<Record<string, unknown>>)["simulator"];
-              return (simulator as { readonly headless?: unknown } | undefined)?.headless !== false;
+              const showsWindows = (platform: object, section: string): boolean => {
+                const settings = (platform as Readonly<Record<string, unknown>>)[section];
+                return (
+                  (settings as { readonly headless?: unknown } | undefined)?.headless === false
+                );
+              };
+              return [
+                ...(showsWindows(config.ios, "simulator") ? ["ios.simulator.headless"] : []),
+                ...(showsWindows(config.android, "emulator") ? ["android.emulator.headless"] : []),
+              ];
             },
             definition: async () => {
               const { serviceDefinition } = await import("../ports/service/index.js");

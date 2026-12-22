@@ -252,7 +252,7 @@ describe("CLI: daemon install (#830)", () => {
     readonly manager?: "launchd" | "systemd";
     readonly role?: "worker" | "gateway";
     readonly user?: string;
-    readonly iosHeadless?: boolean;
+    readonly windowSettings?: readonly string[];
     readonly refusal?: string;
   }): Promise<{
     readonly exitCode: number;
@@ -310,7 +310,7 @@ describe("CLI: daemon install (#830)", () => {
         user: () => options.user ?? "me",
         checkConfig: async () => {},
         home: "/Users/me",
-        iosHeadless: async () => options.iosHeadless ?? true,
+        windowSettings: async () => options.windowSettings ?? [],
         definition: async () =>
           serviceDefinition({
             ...(options.manager === undefined ? {} : { manager: options.manager }),
@@ -386,6 +386,13 @@ describe("CLI: daemon install (#830)", () => {
         argv: ["--gateway", "daemon", "uninstall"],
         state: installedState,
         stdout: `Service removed: ${name} (launchd)\n`,
+        removed: 1,
+      },
+      {
+        label: "installed at boot",
+        argv: ["daemon", "uninstall"],
+        state: { ...installedState, name: `${name}.u501`, atBoot: true } as ServiceState,
+        stdout: `Service removed: ${name}.u501 (launchd)\n`,
         removed: 1,
       },
       {
@@ -524,8 +531,8 @@ describe("CLI: daemon install (#830)", () => {
       { label: "root", options: { user: "root" }, message: "not as root" },
       {
         label: "windows",
-        options: { iosHeadless: false },
-        message: "--at-boot needs ios.simulator.headless true",
+        options: { windowSettings: ["ios.simulator.headless", "android.emulator.headless"] },
+        message: "--at-boot needs ios.simulator.headless and android.emulator.headless true",
       },
     ];
     for (const testCase of cases) {
@@ -622,6 +629,58 @@ describe("CLI: daemon install (#830)", () => {
 });
 
 describe("CLI: daemon install with a config the CLI refuses (#1760)", () => {
+  it("daemon install --at-boot reads config.json: exit 2 naming each setting that shows devices in a window, or the value the CLI refuses", async () => {
+    const root = "/Users/me/.simlock";
+    const cases = [
+      {
+        config: { ios: { simulator: { headless: false } } },
+        message: "--at-boot needs ios.simulator.headless true",
+      },
+      {
+        config: { android: { emulator: { headless: false } } },
+        message: "--at-boot needs android.emulator.headless true",
+      },
+      {
+        config: { ios: { simulator: { headless: "no" } } },
+        message: "Invalid config value",
+      },
+    ];
+    for (const { config, message } of cases) {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp(root);
+      await filesystem.writeFileAtomic(join(root, "config.json"), JSON.stringify(config));
+      const serviceManager = new FakeServiceManager();
+      const output = outputCapture({
+        filesystem,
+        clock: new FakeClock(0),
+        systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+        ipc: new MemoryIpcTransport(),
+        launcher: new FakeDaemonLauncher(),
+        daemonHome: { role: "worker", dataDirectory: root, gatewayPresent: false },
+        homeDirectory: "/Users/me",
+        workingDirectory: "/work/project",
+        hostPlatform: "linux",
+        runTool: async () => ({ outcome: "not-found" }),
+        service: {
+          manager: serviceManager,
+          platform: "darwin",
+          home: "/Users/me",
+          user: () => "me",
+          root,
+          nodePath: "/opt/node/bin/node",
+          mainPath: "/opt/simlock/dist/daemon/main.js",
+        },
+      });
+
+      const exitCode = await runCli(["daemon", "install", "--at-boot"], output.environmentWith());
+
+      expect(output.stderr, message).toContain(message);
+      expect(output.stderr, message).toContain('"USAGE"');
+      expect(exitCode, message).toBe(2);
+      expect(serviceManager.installs, message).toEqual([]);
+    }
+  });
+
   it("daemon install with a config.json the CLI refuses exits 2 with the config error and installs no service, on launchd, systemd and Task Scheduler", async () => {
     const managers = [
       { manager: "launchd", platform: "darwin" },
@@ -967,8 +1026,10 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
     };
     const screen = { match: { command: "launchctl", args: ["print", "gui/501"] }, result: done(0) };
     const bootstrap = { command: "launchctl", args: ["bootstrap", "gui/501", plist] };
+    // why: the plist is there and the script has no `plutil`: install replaces a file without reading it.
     const failedLoad = await run({
       argv: ["daemon", "install"],
+      present: [plist],
       script: [
         screen,
         bootout,
@@ -1070,6 +1131,7 @@ describe("CLI: daemon service on Windows (#1698)", () => {
         state === undefined ? tasks.state(definition) : Promise.resolve(state),
       uninstall: (definition) => tasks.uninstall(definition),
       start: (definition) => tasks.start(definition),
+      isAtBoot: async () => false,
       prepare: () => tasks.prepare(),
       install: async (definition) => {
         const installed = await tasks.install(definition);

@@ -77,7 +77,7 @@ export type DoctorFinding =
     }
   | {
       /**
-       * why: the worker's login service names a Node or `main.js` that is gone. Like
+       * why: the worker's service names a Node or `main.js` that is gone. Like
        * `driver-advisory` it is not drift: `--fix` never acts on it, and `doctor.reconciled` does not carry it.
        */
       readonly kind: "service-broken";

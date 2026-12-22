@@ -132,7 +132,9 @@ export function serviceDefinition(input: ServiceDefinitionInput): ServiceDefinit
 export interface ServiceManager {
   readonly manager: ServiceManagerName;
   state(definition: ServiceDefinition): Promise<ServiceState>;
-  /** why: ADR 0134 §2 and §7: all that can refuse an install or an uninstall, the `sudo` password included, before the caller stops the daemon. */
+  /** why: ADR 0134 §3: read from which service file is there, not from what it says, so an install can replace a file nothing can read. */
+  isAtBoot(definition: ServiceDefinition): Promise<boolean>;
+  /** why: ADR 0134 §2 and §7: on macOS a declined `sudo` and a missing login session refuse here, before the caller stops the daemon. What a load itself refuses shows only later. */
   prepare(
     definition: ServiceDefinition,
     change: "install" | "uninstall",
@@ -172,6 +174,10 @@ export class FakeServiceManager implements ServiceManager {
 
   async state(): Promise<ServiceState> {
     return this.current;
+  }
+
+  async isAtBoot(): Promise<boolean> {
+    return "atBoot" in this.current && this.current.atBoot === true;
   }
 
   async prepare(
@@ -363,18 +369,24 @@ export class LaunchdServiceManager implements ServiceManager {
       keepsTerminal: true,
     });
     if (result.code !== 0) failure("sudo", ["-v"], result);
+    // why: a Mac whose sudo keeps no approval passes the prompt and then refuses every `-n` step, after the daemon stopped.
+    if ((await this.sudo(["true"])).code !== 0) {
+      throw new ServiceFailedError(
+        "sudo took the password but does not remember it on this Mac (its timestamp_timeout may be 0), and this change needs it for several steps",
+      );
+    }
   }
 
   private atBoot(definition: ServiceDefinition): { readonly name: string; readonly path: string } {
     return atBootService(definition.name, this.options.uid);
   }
 
-  private installedAtBoot(definition: ServiceDefinition): Promise<boolean> {
+  isAtBoot(definition: ServiceDefinition): Promise<boolean> {
     return this.options.filesystem.exists(this.atBoot(definition).path);
   }
 
   async state(definition: ServiceDefinition): Promise<ServiceState> {
-    if (await this.installedAtBoot(definition)) {
+    if (await this.isAtBoot(definition)) {
       const boot = this.atBoot(definition);
       const state = await this.stateOf(boot.name, boot.path, SYSTEM_DOMAIN);
       return { ...state, name: boot.name, atBoot: true };
@@ -429,7 +441,7 @@ export class LaunchdServiceManager implements ServiceManager {
         `Nobody is logged in at the screen as this user, so the login service cannot start. Log in there${other}.`,
       );
     }
-    if (await this.installedAtBoot(definition)) await this.authorize();
+    if (await this.isAtBoot(definition)) await this.authorize();
   }
 
   async install(
@@ -441,7 +453,7 @@ export class LaunchdServiceManager implements ServiceManager {
       return this.atBoot(definition);
     }
     // why: ADR 0134 §3: one service per role and home, so the LaunchDaemon goes before the agent comes.
-    if (await this.installedAtBoot(definition)) await this.removeAtBoot(definition);
+    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition);
     const { filesystem } = this.options;
     await this.launchctl(["bootout", `${this.domain()}/${definition.name}`]);
     await ensureLog(filesystem, definition.logPath);
@@ -474,7 +486,7 @@ export class LaunchdServiceManager implements ServiceManager {
     definition: ServiceDefinition,
     account: AtBootAccount,
   ): Promise<boolean> {
-    if (!(await this.installedAtBoot(definition))) return false;
+    if (!(await this.isAtBoot(definition))) return false;
     const { name, path } = this.atBoot(definition);
     const plist = await this.atBootPlist(definition, account);
     if ((await this.options.filesystem.readFile(path)) !== plist) return false;
@@ -515,11 +527,14 @@ export class LaunchdServiceManager implements ServiceManager {
       await filesystem.rm(staged);
     }
     const bootstrapArgs = ["launchctl", "bootstrap", SYSTEM_DOMAIN, boot.path];
-    const loaded = await this.sudo(bootstrapArgs);
-    if (loaded.code !== 0) {
-      await this.sudo(["rm", "-f", boot.path]);
-      failure("sudo", ["-n", ...bootstrapArgs], loaded);
+    let loaded: ProcessResult | undefined;
+    try {
+      loaded = await this.sudo(bootstrapArgs);
+    } finally {
+      // why: a load that failed or hung leaves no file behind, which would start a worker at the next boot.
+      if (loaded?.code !== 0) await this.sudo(["rm", "-f", boot.path]);
     }
+    if (loaded.code !== 0) failure("sudo", ["-n", ...bootstrapArgs], loaded);
   }
 
   private async removeAgent(definition: ServiceDefinition): Promise<void> {
@@ -536,13 +551,13 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   async uninstall(definition: ServiceDefinition): Promise<void> {
-    if (await this.installedAtBoot(definition)) await this.removeAtBoot(definition);
+    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition);
     await this.removeAgent(definition);
   }
 
   async start(definition: ServiceDefinition): Promise<void> {
     // why: ADR 0134 §4: launchd lets the user a LaunchDaemon runs as start it, so no start asks for root.
-    const target = (await this.installedAtBoot(definition))
+    const target = (await this.isAtBoot(definition))
       ? `${SYSTEM_DOMAIN}/${this.atBoot(definition).name}`
       : `${this.domain()}/${definition.name}`;
     const args = ["kickstart", target];
@@ -628,6 +643,10 @@ export class SystemdServiceManager implements ServiceManager {
     );
     const loaded = enabled?.code === 0 && enabled.stdout.trim() === "enabled";
     return { state: loaded ? "installed" : "not-loaded", path: definition.path };
+  }
+
+  async isAtBoot(): Promise<boolean> {
+    return false;
   }
 
   async prepare(): Promise<void> {
@@ -801,6 +820,10 @@ export class TaskSchedulerServiceManager implements ServiceManager {
     const disabled = /<Settings>[\s\S]*?<Enabled>\s*false\s*<\/Enabled>/i.test(queried.stdout);
     const loaded = !disabled && (await this.hasDesktopSession());
     return { state: loaded ? "installed" : "not-loaded", path: definition.path };
+  }
+
+  async isAtBoot(): Promise<boolean> {
+    return false;
   }
 
   async prepare(): Promise<void> {

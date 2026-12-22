@@ -613,16 +613,16 @@ function launchOf(
   return options.outlivesCaller === true ? headlessLaunch(launch) : launch;
 }
 
-/**
- * why: only a child run under `conhost.exe --headless` needs the pair; a batch file's `cmd.exe`
- * wrapper is not one (`headlessLaunch`).
- */
 // why: on Windows only a detached child leaves Node's kill-on-exit job (see `outlivesCaller`).
 function startsDetached(options: ProcessRunOptions): boolean {
   if (process.platform === "win32") return options.outlivesCaller === true;
   return options.keepsTerminal !== true;
 }
 
+/**
+ * why: only a child run under `conhost.exe --headless` needs the pair; a batch file's `cmd.exe`
+ * wrapper is not one (`headlessLaunch`).
+ */
 function underConhost(options: ProcessRunOptions, launch: ChildLaunch): boolean {
   return options.outlivesCaller === true && !launch.windowsVerbatimArguments;
 }
@@ -644,7 +644,8 @@ function childStdio(
 }
 
 // why: a batch file's `cmd.exe` wrapper dies with its whole tree; a `killChildren` child alone
-// off Windows (its process group would end what it started for others) and with its own children
+// off Windows (its process group would end what it started for others), as a `keepsTerminal` child
+// is (its group is the caller's own), and with its own children
 // on Windows; any other child alone there, and off Windows its whole process group. A child that
 // outlives its caller runs under a headless `conhost.exe` (`headlessLaunch`), so there the child
 // Node sees is the wrapper and the wanted unit is one level further down.

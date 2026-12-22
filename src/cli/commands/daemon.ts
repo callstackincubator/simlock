@@ -28,7 +28,7 @@ function serviceAccess(
   readonly user: () => string;
   readonly checkConfig: () => Promise<void>;
   readonly home: string;
-  readonly iosHeadless: () => Promise<boolean>;
+  readonly windowSettings: () => Promise<readonly string[]>;
 } {
   const { service } = environment;
   if (service?.manager === undefined) {
@@ -40,7 +40,7 @@ function serviceAccess(
     user: service.user,
     checkConfig: service.checkConfig,
     home: service.home,
-    iosHeadless: service.iosHeadless,
+    windowSettings: service.windowSettings,
   };
 }
 
@@ -59,9 +59,8 @@ async function wantsAtBoot(
   if (flags.atLogin && access.manager.manager !== "launchd") {
     throw new UsageError("--at-login is supported on macOS only");
   }
-  if (flags.atBoot || flags.atLogin || access.manager.manager !== "launchd") return flags.atBoot;
-  const state = await access.manager.state(service);
-  return "atBoot" in state && state.atBoot === true;
+  if (flags.atBoot || flags.atLogin) return flags.atBoot;
+  return access.manager.isAtBoot(service);
 }
 
 /** why: ADR 0134 §1, §2 and §6: the refusals of a service that starts at boot, all before anything changes. */
@@ -79,9 +78,10 @@ async function atBootAccount(
       "Run simlock daemon install --at-boot as the worker's user, not as root; it asks for sudo where it needs it",
     );
   }
-  if (!(await access.iosHeadless())) {
+  const windows = await access.windowSettings();
+  if (windows.length > 0) {
     throw new UsageError(
-      "--at-boot needs ios.simulator.headless true: with nobody logged in there is no screen to show simulators on",
+      `--at-boot needs ${windows.join(" and ")} true: with nobody logged in there is no screen to show devices on`,
     );
   }
   return { user, home: access.home };
@@ -236,8 +236,8 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       atBoot: values["at-boot"] === true,
       atLogin: values["at-login"] === true,
     });
-    const options = wanted ? { atBoot: await atBootAccount(access, service) } : {};
     await checkConfig();
+    const options = wanted ? { atBoot: await atBootAccount(access, service) } : {};
     await manager.prepare(service, "install", options);
     const stopped = await stopRunningDaemon(environment, token);
     const installed = await manager.install(service, options);
