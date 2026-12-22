@@ -21,6 +21,6 @@ export interface TokenOperations {
     expiresInMs?: number,
   ): Promise<{ record: TokenRecord; secret: string }>;
   list(): Promise<TokenRecord[]>;
-  revoke(id: string): Promise<boolean>;
+  revoke(id: string): Promise<TokenRecord | undefined>;
   verify(secret: string): Promise<TokenRecord | undefined>;
 }

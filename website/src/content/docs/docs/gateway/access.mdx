@@ -79,6 +79,8 @@ simlock --gateway token revoke tok_5e2b8d1c-4a7f-4c9e-b3d6-0f1a2c8e7b45
 
 **Check:** `simlock --gateway token list` no longer lists the id.
 
+To see who created or revoked a token, look for `token.created` and `token.revoked` in `simlock --gateway events --since 7d`. See [Events](/simlock/docs/reference/events#tokens).
+
 ## Admin commands from the CLI
 
 Commands such as `token create`, `worker drain` or `config get` need admin rights. The CLI uses the first of these it finds:

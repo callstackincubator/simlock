@@ -389,7 +389,7 @@ export interface ModuleTokens {
     label?: string,
   ): Promise<{ record: ModuleTokenRecord; secret: string }>;
   list(): Promise<ModuleTokenRecord[]>;
-  revoke(id: string): Promise<boolean>;
+  revoke(id: string): Promise<ModuleTokenRecord | undefined>;
   verify(secret: string): Promise<ModuleTokenRecord | undefined>;
 }
 
