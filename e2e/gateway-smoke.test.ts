@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
 
@@ -148,6 +149,64 @@ function isQueuedAt(event: unknown, position: number): boolean {
     event !== null &&
     (event as Record<string, unknown>).stage === "queued" &&
     (event as Record<string, unknown>).queuePosition === position
+  );
+}
+
+interface DoctorFinding {
+  readonly kind: string;
+  readonly remedy: string;
+}
+
+const PROXY_AUTH = {
+  audience: "simlock",
+  header: "x-proxy-jwt",
+  issuer: "https://proxy.invalid",
+  jwksUrl: "https://proxy.invalid/keys",
+};
+
+const alertTo = (url: string) => ({
+  events: ["worker.connected"],
+  format: "slack",
+  name: "hook",
+  url,
+});
+
+const findingsOf = (json: unknown) => (json as { findings: DoctorFinding[] }).findings;
+
+/**
+ * why: Runs every command one finding prints, as printed but for its placeholders, and waits for the
+ * finding to end. A placeholder with several values runs its command once for each.
+ */
+async function runRemedy(
+  env: TestEnv,
+  roleFlag: "" | "--gateway ",
+  kind: string,
+  fill: Readonly<Record<string, readonly string[]>> = {},
+): Promise<void> {
+  const finding = findingsOf((await env.cli(["doctor"])).json).find((entry) => entry.kind === kind);
+  const commands = [...(finding?.remedy ?? "").matchAll(/`([^`]+)`/g)].map(
+    ([, text]) => text ?? "",
+  );
+  expect(commands, kind).not.toEqual([]);
+  const program = `simlock ${roleFlag}`;
+  for (const command of commands) {
+    // why: `env.cli` adds the role's flag itself, so the printed one is checked here and left out.
+    expect(command.startsWith(program), command).toBe(true);
+    const words = command.slice(program.length).match(/'[^']*'|\S+/g) ?? [];
+    const args = words.map((word) => word.replace(/^'|'$/g, ""));
+    const placeholder = Object.keys(fill).find((name) => command.includes(name)) ?? "";
+    for (const value of fill[placeholder] ?? [""]) {
+      const filled = args.map((arg) =>
+        placeholder === "" ? arg : arg.replace(placeholder, value),
+      );
+      expect(filled.join(" ")).not.toMatch(/<[a-z-]+>/);
+      const ran = await env.cli(filled);
+      expect(ran.code, `${filled.join(" ")}: ${ran.stderr}`).toBe(0);
+    }
+  }
+  await waitFor(
+    async () => findingsOf((await env.cli(["doctor"])).json).every((entry) => entry.kind !== kind),
+    { label: `${kind} is gone after its printed commands ran`, timeout: 15_000 },
   );
 }
 
@@ -616,42 +675,39 @@ describe("gateway smoke", () => {
     );
   });
 
-  it("doctor on a gateway warns an operator about the gateway's own setup, a revoked token's warning ends, and an agent sees none", async () => {
-    const { env: gateway } = await withHttpDaemon((port) => ({
-      agentId: "smoke-agent",
-      configOverrides: {
-        gateway: {
-          alerts: {
-            destinations: [
-              {
-                events: ["worker.connected"],
-                format: "slack",
-                name: "local-hook",
-                url: "http://127.0.0.1:9/hook-path-secret",
-              },
-            ],
-          },
+  // why: the remedies are what a user pastes, so the test runs the commands it finds in them and nothing else.
+  it("doctor's findings about a gateway's and a worker's own setup each end once the commands they print have run, and an agent sees none", async () => {
+    const [{ env: gateway }, worker] = await Promise.all([
+      withHttpDaemon((port) => ({
+        agentId: "smoke-agent",
+        configOverrides: {
+          gateway: { alerts: { destinations: [alertTo("http://127.0.0.1:9/hook-path-secret")] } },
+          http: { enabled: true, host: "0.0.0.0", port, proxyAuth: PROXY_AUTH },
         },
-        http: { enabled: true, host: "127.0.0.1", port },
-      },
-      role: "gateway",
-      driver: "none",
-    }));
-    const kindsOf = (json: unknown) =>
-      (json as { findings: { kind: string }[] }).findings.map(({ kind }) => kind);
-    const created = await gateway.cli(["token", "create", "--role", "operator"]);
-    const operator = created.json as { secret: string; token: { id: string } };
+        role: "gateway",
+        driver: "none",
+      })),
+      withDaemon({
+        configOverrides: { gateway: { token: "slk_join", url: "ws://gateway.invalid:4700" } },
+      }),
+    ]);
+    const operatorToken = async (env: TestEnv) => {
+      const created = await env.cli(["token", "create", "--role", "operator"]);
+      return (created.json as { token: { id: string } }).token.id;
+    };
+    const onGateway = await operatorToken(gateway);
+    const onWorker = [await operatorToken(worker), await operatorToken(worker)];
 
     const before = await gateway.cli(["doctor"]);
     expect(before.code).toBe(0);
-    expect(kindsOf(before.json)).toEqual([
+    expect(findingsOf(before.json).map(({ kind }) => kind)).toEqual([
+      "http-exposed",
+      "proxy-signs-in-operators",
       "operator-token-never-expires",
       "alert-destination-private",
     ]);
-    expect(before.stderr).toContain("Warning [alert-destination-private]");
+    expect(before.stderr).toContain("Warning [http-exposed]");
     expect(before.stdout + before.stderr).not.toMatch(/hook-path-secret|slk_/);
-    const revoke = `token revoke ${operator.token.id}`;
-    expect(before.stderr).toContain(`\`simlock --gateway ${revoke}\``);
 
     const agent = (await agentAuth(gateway)).authorization?.replace("Bearer ", "") ?? "";
     // why: no operator credential leaves the command an agent session.
@@ -659,8 +715,38 @@ describe("gateway smoke", () => {
     expect(asAgent.code).toBe(0);
     expect(asAgent.json).toEqual({ findings: [], sources: [] });
 
-    expect((await gateway.cli(revoke.split(" "))).code).toBe(0);
-    expect(kindsOf((await gateway.cli(["doctor"])).json)).toEqual(["alert-destination-private"]);
+    const fixGateway = async () => {
+      await runRemedy(gateway, "--gateway ", "operator-token-never-expires", {
+        "<name>": ["alex"],
+      });
+      const { tokens } = (await gateway.cli(["token", "list"])).json as {
+        tokens: { id: string; role: string; expiresAt?: number }[];
+      };
+      expect(tokens.map(({ id }) => id)).not.toContain(onGateway);
+      expect(tokens.filter(({ role }) => role === "operator")).toEqual([
+        expect.objectContaining({ expiresAt: expect.any(Number) as number }),
+      ]);
+      await runRemedy(gateway, "--gateway ", "http-exposed");
+      await runRemedy(gateway, "--gateway ", "alert-destination-private", {
+        "<list>": [JSON.stringify([alertTo("https://hooks.example.com/x")])],
+      });
+      const config = JSON.parse(await readFile(gateway.configPath, "utf8")) as {
+        http: { proxyAuth?: unknown };
+      };
+      delete config.http.proxyAuth;
+      await writeFile(gateway.configPath, JSON.stringify(config));
+      await runRemedy(gateway, "--gateway ", "proxy-signs-in-operators");
+    };
+    const fixWorker = async () => {
+      await runRemedy(worker, "", "operator-token-never-expires", {
+        "<name>": ["alex"],
+        "<token-id>": onWorker,
+      });
+      await runRemedy(worker, "", "uplink-unencrypted", { "<gateway-host>": ["gateway.invalid"] });
+    };
+    // why: one after the other, so a failure leaves no command running that would start a daemon after the teardown.
+    await fixGateway();
+    await fixWorker();
 
     const fix = await gateway.cli(["doctor", "--fix"]);
     expect(fix.code).toBe(2);

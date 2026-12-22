@@ -57,6 +57,8 @@ By default HTTP listens on `127.0.0.1`, so only this machine can reach it. With 
 
    The secret prints only once, so keep it somewhere safe. A token works only on the daemon that made it.
 
+   The token stops working after 90 days. To replace it, before or after that, run the same command again on the worker's machine, as the user who runs the daemon: there it needs no token. Then run `simlock token revoke <token-id>` with the old one's id.
+
 3. Open the address in a browser, paste the `secret` into **Operator or viewer token** and press **Sign in**. For read-only console access, create a token with `--role viewer` instead.
 
 </Steps>

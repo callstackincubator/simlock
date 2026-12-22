@@ -97,6 +97,8 @@ simlock --gateway token create --role operator --label alex-laptop --expires-in 
 
 Copy the `secret`: it is printed once. Paste it into the console at the gateway's address.
 
+The token stops working after 90 days. To replace it, before or after that, run the same command again on the gateway's machine, as the user who runs the gateway: there it needs no token. Then [revoke the old one](/simlock/docs/gateway/access#revoke-a-token).
+
 **Check:** the console at `https://gateway.example.com` signs you in.
 
 Next: [add workers](/simlock/docs/gateway/add-a-worker), and [give agents and people tokens](/simlock/docs/gateway/access).
@@ -142,5 +144,6 @@ Device settings, such as `capacity`, `warmPool` or `ios`, belong on the workers.
 | `"mode" is no longer a config key. …` | A `mode` key left from an older Simlock. | Remove `mode` from `config.json`. A daemon started with `--gateway` is a gateway. |
 | `DAEMON_STARTUP_FAILED` (exit 1), the message names the port | Something else holds `http.port`. | Stop it, or set another `http.port`. |
 | `GATEWAY_NOT_PRESENT` (exit 2) | A `--gateway` command that requires a gateway on a machine where none is set up (`daemon stop`, `restart` and `status` answer `Gateway not running` instead). | Run `simlock --gateway daemon start` first. |
+| The console says `Token tok_1 expired at 2026-11-30T10:00:00.000Z` | The token was made with `--expires-in` and that time has passed. | Make a new one on the gateway's machine: [Make your operator token](#3-make-your-operator-token). |
 | Workers do not join through the proxy | The proxy does not pass WebSocket upgrades to `/v1/uplink`. | Fix the proxy, then see [Add a worker](/simlock/docs/gateway/add-a-worker#when-it-fails). |
 | Lease progress or command output arrives all at once | The proxy buffers responses. | Turn buffering off (Caddy: `flush_interval -1`). |

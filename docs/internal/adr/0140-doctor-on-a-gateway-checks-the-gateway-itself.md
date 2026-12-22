@@ -36,6 +36,8 @@ has such settings too, and is the daemon other machines reach most.
 ## Consequences
 
 - `simlock --gateway doctor` works and is quick, whatever its workers do.
+- The check of the Node a macOS service runs is the CLI's own, outside
+  `doctor.run`, and covers a gateway's service as it does a worker's.
 - A gateway's report says nothing about its workers: an operator still runs
   `doctor` on each.
 - A new check of a daemon's own setup goes in that one function, and names
