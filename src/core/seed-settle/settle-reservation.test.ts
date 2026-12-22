@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { AVD_BACKEND } from "../../driver-api/index.js";
-
 import {
   deferred,
   dryRemove,
@@ -186,7 +184,7 @@ describe("seed settler: reservation and claim", () => {
         {
           ...kind,
           physical: false,
-          ...(android ? { backend: AVD_BACKEND } : {}),
+          ...(android ? { backend: "avd" } : {}),
           ...(imageTag === undefined ? {} : { imageTag }),
         },
         { onProgress: (progress) => stages.push(progress) },

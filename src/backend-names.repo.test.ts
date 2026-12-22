@@ -15,7 +15,7 @@ const NAMED_ANYWHERE = ["redroid"] as const;
 const NAMED_AS_BACKEND = ["avd", "simctl", "devicectl", "adb"] as const;
 
 const IDS = [...NAMED_ANYWHERE, ...NAMED_AS_BACKEND].join("|");
-// why: any identifier that holds "backend" in its name, in any case: `backend`, `defaultBackend`, `AVD_BACKEND`.
+// why: any identifier that holds "backend" in its name, in any case: `backend`, `defaultBackend`, `PHONE_BACKEND`.
 const BACKEND_NAME = "\\w*[Bb][Aa][Cc][Kk][Ee][Nn][Dd]\\w*";
 const BACKEND_THEN_ID = new RegExp(
   `\\b${BACKEND_NAME}\\s*(?:===|!==|==|!=|:|=|\\?\\?)\\s*["'\`](${IDS})["'\`]`,
@@ -56,13 +56,6 @@ function findingsIn(file: string, text: string): Finding[] {
 const describeFinding = (finding: Finding): string =>
   `${finding.file}:${finding.line}: names the backend "${finding.id}", which only its own folder and the registration lists may`;
 
-/**
- * why: today's places, which only shrink: a change that removes one deletes its line, and a change that adds a place fails the test instead of growing the list; #2715 leaves it empty.
- */
-const KNOWN: Readonly<Record<string, readonly string[]>> = {
-  "src/driver-api/device.ts": ["avd"],
-};
-
 function sourceFiles(): string[] {
   return execFileSync("git", ["ls-files", "-z", "src"], { cwd: REPO_ROOT, encoding: "utf8" })
     .split("\0")
@@ -70,19 +63,12 @@ function sourceFiles(): string[] {
 }
 
 describe("a backend's id in code", () => {
-  it("is named only by its own folder, the registry, each driver's module list and the schema files, outside the places known today", () => {
+  it("is named only by its own folder, the registry, each driver's module list and the schema files", () => {
     const found = sourceFiles().flatMap((file) =>
       findingsIn(file, readFileSync(join(REPO_ROOT, file), "utf8")),
     );
 
-    const unknown = found.filter((finding) => !KNOWN[finding.file]?.includes(finding.id));
-    expect(unknown.map(describeFinding)).toEqual([]);
-    const stale = Object.entries(KNOWN).flatMap(([file, ids]) =>
-      ids
-        .filter((id) => !found.some((finding) => finding.file === file && finding.id === id))
-        .map((id) => `${file}: no longer names "${id}"; delete it from KNOWN`),
-    );
-    expect(stale).toEqual([]);
+    expect(found.map(describeFinding)).toEqual([]);
   });
 
   it("fails a planted file, naming the file, the line and the id: Redroid's id anywhere, another id only against a backend", () => {
@@ -93,7 +79,7 @@ describe("a backend's id in code", () => {
       'export const phone = (backend: string) => backend !== "adb";\n',
       'export const same = (backend: string) => backend === "devicectl";\n',
       'export const defaultBackend = "avd";\n',
-      'export const AVD_BACKEND = "avd";\n',
+      'export const PHONE_BACKEND = "avd";\n',
       'export const chosen = { defaultBackend: "simctl" };\n',
     ];
 

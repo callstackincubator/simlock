@@ -4,9 +4,6 @@
  */
 export type Platform = "ios" | "android";
 
-/** why: the emulator backend, the Android default, as a spec and a record name it. */
-export const AVD_BACKEND = "avd";
-
 export const DEVICE_CLASSES = [
   "phone",
   "tablet",
