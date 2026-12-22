@@ -17,7 +17,13 @@ async function run(command: string, args: readonly string[], cwd: string): Promi
   try {
     await execFileAsync(command, args, {
       cwd,
-      env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+      // why: an old release pins an old pnpm, and under corepack pnpm refuses a pin that is not its own version; the tree is built with this branch's pnpm instead. Turbo hands its tasks only the variables turbo.json lists, unless loose.
+      env: {
+        ...process.env,
+        TURBO_TELEMETRY_DISABLED: "1",
+        TURBO_ENV_MODE: "loose",
+        pnpm_config_pm_on_fail: "ignore",
+      },
       maxBuffer: 64 * 1024 * 1024,
     });
   } catch (error: unknown) {
