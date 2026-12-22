@@ -417,7 +417,8 @@ describe("IosSimctlDriver seed throwaway", () => {
       scopedRunners.push(runner);
       const filesystem = new MemoryFilesystem();
       await plantManagedDevice(filesystem);
-      await filesystem.mkdirp("/Devices/sources");
+      // why: a throwaway lives in the device set, so a missing sources folder must not keep it.
+      if (udid !== undefined) await filesystem.mkdirp("/Devices/sources");
       await filesystem.mkdirp(join(logsRoot, throwawayUdid));
       const driver = await IosSimctlDriver.create({
         clock: new FakeClock(),

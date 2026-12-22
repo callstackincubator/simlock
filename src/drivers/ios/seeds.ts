@@ -912,7 +912,9 @@ export class Seeds {
       return;
     }
     await this.#deleteThrowaway(udid, true, async () => {
-      await this.#proveSourcesRoot();
+      // why: the throwaway lives in the device set, so an owned set is what is proven; Xcode's set has no root, and there the sources root is.
+      if (this.#rootOptions === undefined) await this.#proveSourcesRoot();
+      else await ensureOwnedRoot({ ...this.#rootOptions, mustExist: true });
       if (
         !UDID_PATTERN.test(udid) ||
         (this.#cleanupOnly &&
