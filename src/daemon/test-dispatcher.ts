@@ -430,6 +430,7 @@ export async function buildDispatcher(
     ...(overrides.includeNuke === true ? { nuke: new Nuke({ executor: engine, registry }) } : {}),
     seeds: {
       resolveSeedSpec: (request) => engine.leasing.resolveSeedSpec(request),
+      oldestRuntime: (_platform, model) => driver.oldestRuntime(model),
       settler: engine.core.seedSettler,
     },
     ...(overrides.warmKinds === undefined ? {} : { warmKinds: overrides.warmKinds }),

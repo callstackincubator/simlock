@@ -706,6 +706,9 @@ export async function composeWorker(
     baselines: core.baselines,
     seeds: {
       resolveSeedSpec: (request) => leasing.resolveSeedSpec(request),
+      oldestRuntime: (platform, model) =>
+        drivers.find((driver) => driver.platform === platform)?.oldestRuntime?.(model) ??
+        Promise.resolve(undefined),
       settler: core.seedSettler,
     },
     stalls: { claims: core.claimReader, drivers },

@@ -303,6 +303,8 @@ export interface Driver {
   readonly nameForLease?:
     | ((device: VirtualDriverDevice, label: string) => Promise<void>)
     | undefined;
+  /** why: the oldest runtime version the model's own range reaches, installed or not, so a refusal can tell a range the model pairs below from one no runtime of it could fill; `undefined` for an unknown model. */
+  oldestRuntime?(model: string): Promise<string | undefined>;
   /** why: ADR 0105 §4: a driver that can keep a lease's needs on answers whether a slim boot on this worker turns off a service of any of them, so a ready device is booted again only then. */
   readonly slimTurnsOff?: ((needs: readonly string[]) => boolean) | undefined;
   /** why: ADR 0061 §4: the words that refuse `baseline save` for a device of a backend that keeps no sources, asked before the lease ends so the lease goes on; absent or `undefined` saves. */

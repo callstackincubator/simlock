@@ -37,6 +37,7 @@ import {
   majorVersionString,
   newestRuntime,
   compareVersions,
+  oldestRuntimeVersion,
 } from "./runtime-versions.js";
 
 const PRODUCT_FAMILY_CLASSES: ReadonlyMap<string | undefined, DeviceClass> = new Map([
@@ -171,6 +172,10 @@ export class SimulatorCatalog {
     if (paired !== undefined) {
       return this.#commitResolution(deviceType, paired);
     }
+    // why: a watch, TV or Vision model's range counts versions of its own platform, so an iOS version inside it names no iOS runtime the model pairs with, and a download of one would never fix it.
+    if (!pairsWithIosRuntime(deviceType)) {
+      throw new IosDeviceTypeNotIosError(deviceType.name);
+    }
     // why: Installed but not paired: in the model's declared `[min, max]` range is necessary but not
     // sufficient, since `supportedDeviceTypeIds` is the authoritative source once a runtime is
     // on disk. Refused before committing, so a mismatch never reaches `simctl create`.
@@ -231,6 +236,14 @@ export class SimulatorCatalog {
     }
 
     return resolved;
+  }
+
+  /** why: a refusal of a range tells a model that pairs below the range from one that does not. */
+  async oldestRuntime(model: string): Promise<string | undefined> {
+    const deviceType = findDeviceType(this.#keptCatalog() ?? (await this.#readCatalog()), model);
+    return deviceType === undefined || !pairsWithIosRuntime(deviceType)
+      ? undefined
+      : oldestRuntimeVersion(deviceType);
   }
 
   async listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry> {

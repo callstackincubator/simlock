@@ -5,7 +5,7 @@ import { RuntimeMissingError } from "../driver-api/index.js";
 import { refuseDownload } from "../gateway/testing.js";
 import { runtimeMissing } from "./dispatcher-seed.js";
 
-// why: the gateway may not import a driver, and the daemon composes both, so its copies of the iOS 16.0 download floor (the gateway's, and `seed.make`'s in `dispatcher-seed.ts`) and the driver's refusal text are held equal to the driver's here (architecture rule 10).
+// why: the gateway may not import a driver, and the daemon composes both, so its copy of the iOS 16.0 download floor and the driver's refusal text are held equal to the driver's here (architecture rule 10); `seed.make` reads the driver's floor itself and is held to it below.
 describe("the gateway's iOS download floor", () => {
   const verdict = {
     kind: "reject",
@@ -49,6 +49,7 @@ describe("the seed handler's iOS download floor", () => {
         new RuntimeMissingError("ios", range, { component: "latest" }),
         { model: "iPhone 17", osVersion: range },
         false,
+        "11.0",
       );
 
       expect(refusal.message.includes("install one from Xcode")).toBe(belowDownloadFloor(highest));
