@@ -22,7 +22,7 @@ func matchSource<Source>(
     return matches.first
 }
 
-/// Which iPhones and iPads were on USB while one of them was looked for, and whether its name says
+/// Which iPhones, iPads and iPods were on USB while one of them was looked for, and whether its name says
 /// which screen is its own.
 ///
 /// why: macOS lists the screens one by one, so the first with that name may be another iPhone's while
@@ -48,7 +48,7 @@ struct PhoneWatch {
 
     var wantedIsHere: Bool { here.contains(wanted) }
 
-    /// `screens` is how many iPhones and iPads show. With a phone nobody named, every phone has to.
+    /// `screens` is how many iPhones, iPads and iPods show. With a phone nobody named, every phone has to.
     func nameIsSure(screens: Int) -> Bool {
         wantedIsHere && (seen.isSubset(of: named) || screens >= seen.count)
     }
@@ -59,7 +59,7 @@ func usbSerial(ofUDID udid: String) -> String {
     udid.replacingOccurrences(of: "-", with: "").lowercased()
 }
 
-/// The USB serial numbers of the iPhones and iPads plugged in, whether or not their screens show.
+/// The USB serial numbers of the iPhones, iPads and iPods plugged in, whether or not their screens show.
 func applePhonesOnUSB() -> Set<String> {
     var iterator: io_iterator_t = 0
     let matching = IOServiceMatching("IOUSBHostDevice")
