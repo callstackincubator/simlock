@@ -25,7 +25,6 @@ Simlock's adb server:
 Seeds and copies (ADR 0061):
 
 - Every device is a copy of its kind's seed, or of the ready baseline source a lease names (`options.source`); a stale source is refused.
-- A baseline save waits for Android to write what was changed just before it, since `sync` and `reboot -p` lose it (#2749); a guest that reports nothing is warned about and saved.
 - A seed is never leased or booted after its snapshot save; a copy of it boots (ADR 0090 §3).
 - A seed is judged stale on every provision (system image, emulator version, launch settings), then destroyed and made again. `listSources` reports the reason until things match.
 - A source's `config.ini` records `headless` and `gpu` (ADR 0120); an older one has those its hash was made under.
