@@ -127,7 +127,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     behavior = () =>
       Promise.resolve(
         new Response("hello", {
-          headers: { connection: "close", "content-length": "5", "x-kept": "yes" },
+          headers: { connection: "close", "content-length": "5", "simlock-kept": "yes" },
         }),
       );
     const { relay } = await startPair();
@@ -152,7 +152,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(seen?.get("x-agent-device-token")).toBeNull();
     expect(seen?.get("connection")).toBeNull();
     expect(seen?.get("transfer-encoding")).toBeNull();
-    expect(response.headers.get("x-kept")).toBe("yes");
+    expect(response.headers.get("simlock-kept")).toBe("yes");
     expect(response.headers.get("content-length")).toBeNull();
     expect(response.headers.get("connection")).toBeNull();
   });
