@@ -3,7 +3,7 @@ import { errorMessage } from "../../shared/error-message/index.js";
 import type { AdbTools } from "./adb-tools.js";
 
 /** why: how long one wait for Android's own report of a write lasts: its app-state timer is 10 s, so a guest that reports nothing for three times that is taken as unable to (#2749). */
-export const GUEST_WRITE_LIMIT_MS = 30_000;
+const GUEST_WRITE_LIMIT_MS = 30_000;
 const GUEST_WRITE_POLL_MS = 500;
 const COMMAND_TIMEOUT_MS = 30_000;
 const MARKER = "simlock_save_marker";
