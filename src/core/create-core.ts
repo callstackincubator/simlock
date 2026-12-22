@@ -434,7 +434,10 @@ export function createCore(options: CoreOptions): Core {
       },
       endMaintenance: async () => leaseMaintenance.acquisition.endMaintenance(),
     },
-    baselines: { removeAll: (platform) => baselines.removeAll(platform) },
+    baselines: {
+      removeAll: (platform, refusedDriver) => baselines.removeAll(platform, refusedDriver),
+    },
+    markMissing: (deviceId) => decisions.run(() => registry.markDeviceMissing(deviceId, "nuke")),
     devices: deviceLifecycle,
     drivers: options.drivers,
     ...(options.refusedDrivers === undefined ? {} : { refusedDrivers: options.refusedDrivers }),
