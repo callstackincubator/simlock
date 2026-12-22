@@ -448,8 +448,10 @@ export class Seeds {
   ): Promise<void> {
     await this.#ownership.refuseSaveOfAnother(data, deviceId);
     const watched = state.handle === undefined ? await this.#emulatorPids(data) : undefined;
-    await waitForGuestWrites(this.#adbTools, this.#adb, data.serial, this.#logger);
-    // why: the wait can take a minute, in which the emulator may have gone and another may have taken its port; a power-off by serial would then end that one.
+    await waitForGuestWrites(this.#adbTools, this.#adb, data.serial, this.#logger, () =>
+      this.#ownership.refuseSaveOfAnother(data, deviceId),
+    );
+    // why: the last wait may outlive the emulator too, and a power-off by serial would end the one that took its port.
     await this.#ownership.refuseSaveOfAnother(data, deviceId);
     await this.#adbTools.runOrThrow(this.#adb, ["-s", data.serial, "shell", "sync"], {
       timeoutMs: SEED_SHELL_TIMEOUT_MS,

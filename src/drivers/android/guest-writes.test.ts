@@ -112,9 +112,12 @@ function setup(options: ConstructorParameters<typeof Guest>[1]) {
     processRunner: guest,
   });
   const logger = new JsonLinesLogger({ clock, sink });
-  const save = async () => {
+  const save = async (ownForMs = Infinity) => {
     const startedAt = clock.now();
-    const waiting = waitForGuestWrites(tools, "/sdk/adb", "emulator-5554", logger);
+    const proveOwn = async () => {
+      if (clock.now() - startedAt >= ownForMs) throw new Error("not its emulator");
+    };
+    const waiting = waitForGuestWrites(tools, "/sdk/adb", "emulator-5554", logger, proveOwn);
     await advanceUntil(clock, waiting, { stepMs: 500, withinMs: 120_000 });
     await waiting;
     return clock.now() - startedAt;
@@ -196,6 +199,24 @@ describe("waitForGuestWrites", () => {
     expect([...guest.markers.keys()]).toEqual([]);
     expect(guest.unwritten()).toEqual([]);
   });
+
+  it.each([
+    { when: "between two changes", writesAfterMs: 2_000 },
+    { when: "before it puts a change back at the limit", writesAfterMs: 600_000 },
+  ])(
+    "stops the save and changes nothing on an emulator that took the port $when",
+    async ({ writesAfterMs }) => {
+      const { clock, guest, save } = setup({ writesAfterMs });
+      const takenAt = clock.now() + 1_000;
+
+      await expect(save(1_000)).rejects.toThrow("not its emulator");
+
+      const sentToTheOther = guest.seen.filter((call) => call.at >= takenAt);
+      expect(sentToTheOther.filter((call) => !call.args.startsWith("logcat -b events -d"))).toEqual(
+        [],
+      );
+    },
+  );
 
   it("gives a change put back just before the limit up to 5 s more to reach the disk", async () => {
     // why: six writes of 8.6 s, each seen at the next poll, leave the last one due 62.6 s in: past the limit, within the 5 s.

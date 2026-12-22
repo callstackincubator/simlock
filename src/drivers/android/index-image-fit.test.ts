@@ -452,7 +452,7 @@ describe("AndroidDriver image fit", () => {
         processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9");
       const savingSteps = [
         probe,
-        ...guestWriteSteps(serial),
+        ...guestWriteSteps(serial, copyHome),
         probe,
         adbShell("sync"),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
@@ -778,7 +778,7 @@ describe("AndroidDriver image fit", () => {
         processResult(binaries.adb, ["-s", serial, "emu", "avd", "path"], `${path}\r\nOK\r\n`);
       const poweredOff = [
         probe(),
-        ...guestWriteSteps(serial),
+        ...guestWriteSteps(serial, copyHome),
         probe(),
         processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
@@ -796,7 +796,7 @@ describe("AndroidDriver image fit", () => {
             // why: the emulator went and another took its port while the save waited for Android's writes, so a power-off by serial would hit the other.
             expectations: [
               probe(),
-              ...guestWriteSteps(serial),
+              ...guestWriteSteps(serial, copyHome),
               probe(join(avdDirectory, "other.avd")),
             ],
             message: "emulator-5586 is not its emulator",

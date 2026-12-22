@@ -73,21 +73,31 @@ class LimitReached extends Error {}
  * guest reports nothing, or a command is refused, it warns and the save goes on: it did before, and a device
  * with no such log must still be savable. The marker and the app's enabled state are put back on every way
  * out, best effort and within 5 s more, so none is left in the saved baseline.
+ * `proveOwn` runs before each change and before what is put back: the emulator may go during the wait and
+ * another take its port, and a change by serial would then land on that one. Its refusal stops the save.
  */
 export async function waitForGuestWrites(
   tools: AdbTools,
   adb: string,
   serial: string,
   logger: Logger | undefined,
+  proveOwn: () => Promise<void>,
 ): Promise<void> {
   const run = (args: Command, timeoutMs: number) =>
     tools.runOrThrow(adb, ["-s", serial, ...args], { timeoutMs });
+  let refusal: { readonly error: unknown } | undefined;
+  const stopUnlessOwn = () =>
+    proveOwn().catch((error: unknown) => {
+      refusal = { error };
+      throw error;
+    });
   const owed = new Map<string, { readonly file: string; readonly undo: readonly Command[] }>();
   const within = boundedBy(tools, run, tools.now() + GUEST_WRITE_LIMIT_MS);
   let waitingFor = "";
   try {
     for (const flush of guestFlushes(String(tools.now()))) {
       waitingFor = flush.file;
+      await stopUnlessOwn();
       await within(["logcat", "-b", "events", "-c"]);
       if (flush.owes !== undefined) {
         owed.set(flush.owes.key, { file: flush.file, undo: flush.owes.undo });
@@ -98,14 +108,17 @@ export async function waitForGuestWrites(
       if (flush.repays !== undefined) owed.delete(flush.repays);
     }
   } catch (error: unknown) {
+    if (refusal !== undefined) throw refusal.error;
     logger?.warn(
       error instanceof LimitReached
         ? `Android did not report writing ${waitingFor} within ${GUEST_WRITE_LIMIT_MS / 1000} s; a change made just before the save may be lost`
         : `could not wait for Android to write its settings before the save: ${errorMessage(error)}`,
     );
-  } finally {
-    await putBack(tools, run, owed, logger);
   }
+  // why: what is owed was changed on this device's emulator, so none of it is put back on another.
+  if (owed.size === 0) return;
+  await proveOwn();
+  await putBack(tools, run, owed, logger);
 }
 
 function boundedBy(

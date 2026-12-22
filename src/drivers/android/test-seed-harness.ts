@@ -142,10 +142,15 @@ export function bootingAt(
   ] satisfies ScriptedProcessExpectation[];
 }
 
-/** why: the calls a baseline save makes before `sync` so Android has written what was changed just before it (#2749): per file, the event log is cleared, the marker changes and Android reports the file's write. */
-export function guestWriteSteps(serial = "emulator-5586"): ScriptedProcessExpectation[] {
+/** why: the calls a baseline save makes before `sync` so Android has written what was changed just before it (#2749): per file, the emulator is proved the device's own, the event log is cleared, the marker changes and Android reports the file's write. */
+export function guestWriteSteps(serial: string, avdHome: string): ScriptedProcessExpectation[] {
   const anyMarker = "<marker>";
   return guestFlushes(anyMarker).flatMap(({ changes, file }) => [
+    processResult(
+      binaries.adb,
+      ["-s", serial, "emu", "avd", "path"],
+      `${join(avdHome, "simlock.avd")}\r\nOK\r\n`,
+    ),
     processResult(binaries.adb, ["-s", serial, "logcat", "-b", "events", "-c"]),
     ...changes.map((change) =>
       processResult(binaries.adb, [

@@ -170,7 +170,7 @@ async function baselineMadeUnder(made: AndroidEmulatorLaunchOptions) {
         ["-s", serial, "emu", "avd", "path"],
         `${join(copyHome, "simlock.avd")}\r\nOK\r\n`,
       ),
-      ...guestWriteSteps(serial),
+      ...guestWriteSteps(serial, copyHome),
       processResult(
         binaries.adb,
         ["-s", serial, "emu", "avd", "path"],
@@ -458,7 +458,7 @@ describe("AndroidDriver graphics of a source", () => {
           ["-s", serial, "emu", "avd", "path"],
           `${join(deviceHome, "simlock.avd")}\r\nOK\r\n`,
         ),
-        ...guestWriteSteps(serial),
+        ...guestWriteSteps(serial, deviceHome),
         processResult(
           binaries.adb,
           ["-s", serial, "emu", "avd", "path"],
