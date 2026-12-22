@@ -9,6 +9,7 @@ import {
   writeResult,
 } from "../args.js";
 import { escapeControl as esc } from "../escape.js";
+import { followUp } from "../follow-up.js";
 import { formatWorkers } from "../format.js";
 import type { CommandContext } from "../tree.js";
 
@@ -30,7 +31,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     if (command === "drain" || command === "undrain" || command === "remove") {
       return await runWorkerAction(command, flagArgs, client, environment);
     }
-    if (command === "update") return await runWorkerUpdate(flagArgs, client, environment);
+    if (command === "update") return await runWorkerUpdate(flagArgs, client, context);
     throw new UsageError(withHelpHint(`Unknown worker command: ${String(command)}`));
   } finally {
     await client.close();
@@ -118,8 +119,9 @@ function updateEnds(answer: Awaited<ReturnType<SimlockAdminClient["updateWorker"
 async function runWorkerUpdate(
   argv: readonly string[],
   client: SimlockAdminClient,
-  environment: CommandContext["environment"],
+  context: CommandContext,
 ): Promise<number> {
+  const { environment } = context;
   const values = commandArgs(argv, {
     detach: { type: "boolean" },
     force: { type: "boolean" },
@@ -151,7 +153,7 @@ async function runWorkerUpdate(
   const { from, to } = updateEnds(answer);
   if (values.detach === true) {
     environment.stdout.write(
-      `Updating ${name} ${esc(from)} → ${esc(to)}. Follow it with simlock worker list.\n`,
+      `Updating ${name} ${esc(from)} → ${esc(to)}. Follow it with ${followUp(context, "worker list")}.\n`,
     );
     return 0;
   }

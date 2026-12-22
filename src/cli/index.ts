@@ -356,6 +356,7 @@ export async function runCli(
       environment: remote === undefined ? resolved : { ...resolved, remote },
       token,
       url,
+      urlFlag,
       daemonFlag,
       allowInsecureHttpFlag: allowInsecureHttp,
       allowInsecureHttpVariable: resolved.allowInsecureHttpFromEnv,
