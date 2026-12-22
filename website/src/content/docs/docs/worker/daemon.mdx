@@ -210,6 +210,14 @@ It never starts the daemon. It prints `Daemon stopped` (`Gateway not running` fo
 | `Service: not loaded (...): commands start the daemon without it` | Nobody is logged in at the screen, there is no Linux user session, or the Windows task is disabled. For a macOS service that starts at boot, macOS has not loaded it. | Log in at the screen, or turn on linger on Linux. For a service that starts at boot, run `simlock daemon install` again. |
 | `Service: broken (...): <path> is gone; run simlock daemon install` | The Node or Simlock the service starts has moved, for example after an nvm or Homebrew upgrade. | Run the command it names. |
 
+On macOS a second line follows when the service runs an older Node than the command you typed, with the same major version, for example 26.13.0 against 26.15.1:
+
+```text
+Warning: service com.callstack.simlock.worker runs Node 26.13.0, this command runs 26.15.1. Run simlock daemon install to move it to this Node.
+```
+
+Run `simlock daemon install`; the line is gone after it. A service on another major version is left alone, as is one whose Node cannot be read. The line shows with the daemon stopped too. A service that starts at boot is named by the name it is installed under, such as `com.callstack.simlock.worker.u501`. `simlock doctor` prints the same line on stderr.
+
 `Daemon: starting` means the daemon still reads the machine's devices. Devices, leases and capacity appear once it finishes.
 
 When the service cannot run, commands still work: they start the daemon without it and say so:
@@ -230,7 +238,7 @@ Add `--json` for a machine-readable answer. With no daemon running:
 {"status":"stopped","service":{"state":"not-installed","manager":"launchd","name":"com.callstack.simlock.worker"}}
 ```
 
-A running daemon answers its status in place of `"status":"stopped"`. The `service` object is there on macOS, Linux and Windows.
+A running daemon answers its status in place of `"status":"stopped"`. The `service` object is there on macOS, Linux and Windows. It gains `"outdatedNode":{"service":"26.13.0","command":"26.15.1"}` exactly when the line above shows.
 
 When a daemon answers but refuses the connection, `daemon status` prints `Daemon handshake refused: <CODE>: <message>` and exits 1, with no `Service:` line. With `--json` it prints `{"status":"handshake-refused","error":{"code":"<CODE>","message":"<message>"}}`.
 

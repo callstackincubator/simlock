@@ -4,6 +4,7 @@ import type { DoctorReport } from "../../admin/index.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl as esc } from "../escape.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
+import { nameOf, nodeWarningLine, outdatedNode } from "../service-node.js";
 import type { CommandContext } from "../tree.js";
 import { withoutFinalStop, withStop } from "../../shared/error-message/index.js";
 
@@ -31,6 +32,7 @@ async function run(
   try {
     const response = await client.runDoctor({ fix: values.fix === true, purgeOrphans });
     writeDoctorFindings(environment, response);
+    await writeOutdatedNode(environment);
     writeResult((value) => environment.stdout.write(value), response);
     return 0;
   } finally {
@@ -50,6 +52,24 @@ function writeDoctorFindings(
   writeAbsentBackendTags(environment, report);
   writeModuleUnavailable(environment, report);
   writeModuleAdvisories(environment, report);
+}
+
+/** why: #2788: the CLI computes this itself, as the daemon cannot know which Node a command runs; a service it cannot read is no finding. */
+async function writeOutdatedNode(environment: CommandContext["environment"]): Promise<void> {
+  const { service } = environment;
+  if (service?.manager === undefined) return;
+  try {
+    const definition = await service.definition();
+    const state = await service.manager.state(definition);
+    if (state.state === "not-installed") return;
+    const outdated = await outdatedNode(service, definition);
+    if (outdated === undefined) return;
+    const { daemonCommand } = await import("../../ports/service/index.js");
+    const install = daemonCommand(environment.daemonHome.role, "install");
+    environment.stderr.write(`${nodeWarningLine(nameOf(state, definition), outdated, install)}\n`);
+  } catch {
+    // why: a service lookup that fails must not fail a doctor run that has reported its findings.
+  }
 }
 
 function writeDriverAdvisoryWarnings(

@@ -10,6 +10,7 @@ import type {
 import type { BaselineEntry } from "../contract/index.js";
 import type { ServiceManagerName, ServiceState } from "../ports/service/index.js";
 import { escapeControl as esc } from "./escape.js";
+import type { OutdatedNode } from "./service-node.js";
 import { formatWaitingRequests } from "./waiting-requests.js";
 
 export function formatWorkers(
@@ -224,6 +225,8 @@ export function consoleLines(daemon: StatusGetOutput["daemon"]): string[] {
 export type ServiceReport = ServiceState & {
   readonly manager: ServiceManagerName;
   readonly name: string;
+  /** why: #2788: present only when the service runs an older Node of the command's major. */
+  readonly outdatedNode?: OutdatedNode;
 };
 
 export function serviceLine(service: ServiceReport, installCommand: string): string {

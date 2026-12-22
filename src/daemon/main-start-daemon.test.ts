@@ -458,6 +458,7 @@ describe("startDaemon", () => {
         return { state: "broken", path: definition.path, missing: [definition.command] };
       },
       isAtBoot: async () => false,
+      nodeVersion: async () => undefined,
       prepare: async () => undefined,
       install: async ({ name, path }) => ({ name, path }),
       uninstall: async () => undefined,

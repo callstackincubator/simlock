@@ -134,6 +134,8 @@ export interface ServiceManager {
   state(definition: ServiceDefinition): Promise<ServiceState>;
   /** why: ADR 0134 §3: read from which service file is there, not from what it says, so an install can replace a file nothing can read. */
   isAtBoot(definition: ServiceDefinition): Promise<boolean>;
+  /** why: #2788: the Node the installed service runs, read with the worker stopped; `undefined` when the file, the program or its answer cannot be read, so a check that cannot run never fails a status. */
+  nodeVersion(definition: ServiceDefinition): Promise<string | undefined>;
   /** why: ADR 0134 §2 and §7: on macOS a declined `sudo` and a missing login session refuse here, before the caller stops the daemon. What a load itself refuses shows only later. */
   prepare(
     definition: ServiceDefinition,
@@ -151,6 +153,7 @@ export interface ServiceManager {
 export interface FakeServiceManagerOptions {
   readonly manager?: ServiceManagerName;
   readonly state?: ServiceState;
+  readonly nodeVersion?: string;
   readonly onPrepare?: (
     change: "install" | "uninstall",
     options?: ServiceInstallOptions,
@@ -178,6 +181,10 @@ export class FakeServiceManager implements ServiceManager {
 
   async isAtBoot(): Promise<boolean> {
     return "atBoot" in this.current && this.current.atBoot === true;
+  }
+
+  async nodeVersion(): Promise<string | undefined> {
+    return this.current.state === "not-installed" ? undefined : this.options.nodeVersion;
   }
 
   async prepare(
@@ -292,6 +299,14 @@ function savedPaths(json: string): readonly string[] {
   const paths = args[0] === ENV_PROGRAM ? args.slice(1, 3) : args.slice(0, 2);
   return paths.filter((value): value is string => typeof value === "string");
 }
+
+/** why: #2788: the program launchd runs is the first argument, or the one after the `env` prefix `plistFor` adds. */
+function savedProgram(json: string): string | undefined {
+  return savedPaths(json)[0];
+}
+
+const NODE_VERSION_PATTERN = /^v(\d+\.\d+\.\d+)\s*$/;
+const NODE_VERSION_TIMEOUT_MS = 5_000;
 
 export class ServiceFailedError extends Error {
   constructor(message: string) {
@@ -420,6 +435,25 @@ export class LaunchdServiceManager implements ServiceManager {
     const missing = await this.missingPaths(path);
     if (missing.length > 0) return { state: "broken", path, missing };
     return { state: (await this.loaded(domain, name)) ? "installed" : "not-loaded", path };
+  }
+
+  async nodeVersion(definition: ServiceDefinition): Promise<string | undefined> {
+    try {
+      const path = (await this.isAtBoot(definition))
+        ? this.atBoot(definition).path
+        : definition.path;
+      if (!(await this.options.filesystem.exists(path))) return undefined;
+      const converted = await this.run("plutil", ["-convert", "json", "-o", "-", path]);
+      if (converted.code !== 0) return undefined;
+      const program = savedProgram(converted.stdout);
+      if (program === undefined) return undefined;
+      const answer = await this.options.runner.run(program, ["--version"], {
+        timeoutMs: NODE_VERSION_TIMEOUT_MS,
+      });
+      return answer.code === 0 ? NODE_VERSION_PATTERN.exec(answer.stdout)?.[1] : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async prepare(
@@ -628,6 +662,11 @@ export class SystemdServiceManager implements ServiceManager {
     if (result.code !== 0) failure("systemctl", ["--user", ...args], result);
   }
 
+  /** why: #2788 covers the macOS service only; the other managers name no Node warning. */
+  async nodeVersion(): Promise<string | undefined> {
+    return undefined;
+  }
+
   async state(definition: ServiceDefinition): Promise<ServiceState> {
     const { filesystem } = this.options;
     if (!(await filesystem.exists(definition.path))) return { state: "not-installed" };
@@ -805,6 +844,11 @@ export class TaskSchedulerServiceManager implements ServiceManager {
       if (!(await this.options.filesystem.exists(path))) missing.push(path);
     }
     return missing;
+  }
+
+  /** why: #2788 covers the macOS service only; the other managers name no Node warning. */
+  async nodeVersion(): Promise<string | undefined> {
+    return undefined;
   }
 
   async state(definition: ServiceDefinition): Promise<ServiceState> {

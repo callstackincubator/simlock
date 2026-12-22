@@ -393,6 +393,144 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     }
   });
 
+  // why: #2788: one table of Node pairs drives `daemon status` (text and --json) and `doctor`, so the two cannot disagree; the worker is stopped, so the warning cannot come from the daemon.
+  describe("a macOS service that runs an older Node than the command (#2788)", () => {
+    const worker = "com.callstack.simlock.worker";
+    const agent: ServiceState = {
+      state: "installed",
+      path: `/Users/me/Library/LaunchAgents/${worker}.plist`,
+    };
+    const boot: ServiceState = {
+      state: "installed",
+      path: `/Library/LaunchDaemons/${worker}.u501.plist`,
+      name: `${worker}.u501`,
+      atBoot: true,
+    };
+    const rows: readonly {
+      readonly label: string;
+      readonly service: string | undefined;
+      readonly command: string;
+      readonly warns: boolean;
+    }[] = [
+      { label: "older minor", service: "26.13.0", command: "26.15.1", warns: true },
+      { label: "same Node", service: "26.15.1", command: "26.15.1", warns: false },
+      { label: "newer service", service: "26.15.1", command: "26.13.0", warns: false },
+      { label: "another major, a pin", service: "24.9.0", command: "26.15.1", warns: false },
+      { label: "unreadable", service: undefined, command: "26.15.1", warns: false },
+      // why: compared as text, "22.9.0" is above "22.22.2" and the warning would stay silent.
+      { label: "older, one digit fewer", service: "22.9.0", command: "22.22.2", warns: true },
+      { label: "older, in a later major", service: "26.9.0", command: "26.13.0", warns: true },
+    ];
+    const warning = (name: string, service: string, command: string): string =>
+      `Warning: service ${name} runs Node ${service}, this command runs ${command}. Run simlock daemon install to move it to this Node.`;
+
+    function environmentFor(
+      output: ReturnType<typeof outputCapture>,
+      row: (typeof rows)[number],
+      state: ServiceState,
+      doctor?: boolean,
+    ) {
+      const manager = new FakeServiceManager({
+        state,
+        ...(row.service === undefined ? {} : { nodeVersion: row.service }),
+      });
+      return output.environmentWith({
+        daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
+        connectExistingAdmin: async () => {
+          throw new IpcError("connection-refused", "connect ECONNREFUSED", undefined);
+        },
+        ...(doctor === true
+          ? {
+              connectAdmin: async () =>
+                fakeClient({ runDoctor: () => Promise.resolve({ findings: [], sources: [] }) }),
+            }
+          : {}),
+        service: {
+          manager,
+          platform: "darwin",
+          user: () => "me",
+          checkConfig: async () => {},
+          home: "/Users/me",
+          windowSettings: async () => [],
+          nodeVersion: row.command,
+          definition: async () =>
+            serviceDefinition({
+              role: "worker",
+              root: join("/Users/me", ".simlock"),
+              dataDirectory: "/simlock",
+              home: "/Users/me",
+              nodePath: "/Users/me/.nvm/versions/node/v22.13.0/bin/node",
+              mainPath: "/Users/me/simlock/dist/daemon/main.js",
+              env: {},
+            }),
+        },
+      });
+    }
+
+    it("daemon status warns in text and --json only for an older Node of the command's major, names a boot service by its installed name, and still prints the service", async () => {
+      for (const row of rows) {
+        for (const [kind, state, name] of [
+          ["login", agent, worker],
+          ["boot", boot, `${worker}.u501`],
+        ] as const) {
+          const label = `${row.label}, ${kind}`;
+          const text = outputCapture();
+          await expect(
+            runCli(["daemon", "status"], environmentFor(text, row, state)),
+          ).resolves.toBe(0);
+          const lines = text.stdout.split("\n");
+          expect(lines, label).toContain("Daemon stopped");
+          expect(
+            lines.some((line) => line.startsWith("Service: installed")),
+            label,
+          ).toBe(true);
+          expect(
+            lines.filter((line) => line.startsWith("Warning")),
+            label,
+          ).toEqual(row.warns ? [warning(name, row.service ?? "", row.command)] : []);
+
+          const json = outputCapture();
+          await expect(
+            runCli(["daemon", "status", "--json"], environmentFor(json, row, state)),
+          ).resolves.toBe(0);
+          const { service } = JSON.parse(json.stdout) as { service: Record<string, unknown> };
+          expect(service.state, label).toBe("installed");
+          expect(service.outdatedNode, label).toEqual(
+            row.warns ? { service: row.service, command: row.command } : undefined,
+          );
+        }
+      }
+    });
+
+    it("doctor warns on stderr with the same words and leaves its JSON report as the daemon sent it", async () => {
+      for (const row of rows) {
+        const output = outputCapture();
+
+        await expect(runCli(["doctor"], environmentFor(output, row, boot, true))).resolves.toBe(0);
+
+        expect(
+          output.stderr.split("\n").filter((line) => line.startsWith("Warning")),
+          row.label,
+        ).toEqual(row.warns ? [warning(`${worker}.u501`, row.service ?? "", row.command)] : []);
+        expect(JSON.parse(output.stdout), row.label).toEqual({ findings: [], sources: [] });
+      }
+    });
+
+    it("a service that is not installed warns of nothing and has no node field", async () => {
+      const output = outputCapture();
+
+      await expect(
+        runCli(
+          ["daemon", "status", "--json"],
+          environmentFor(output, rows[0]!, { state: "not-installed" }),
+        ),
+      ).resolves.toBe(0);
+
+      const { service } = JSON.parse(output.stdout) as { service: Record<string, unknown> };
+      expect(service).toEqual({ state: "not-installed", manager: "launchd", name: worker });
+    });
+  });
+
   it("daemon status fails with the service manager's error instead of printing Daemon stopped", async () => {
     const output = outputCapture();
     const environment = output.environmentWith({
