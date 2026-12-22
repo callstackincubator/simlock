@@ -28,10 +28,10 @@ async function expectLeaseEnded(env: TestEnv, leaseId: string): Promise<void> {
   expect((leases.json as { id: string }[]).map((lease) => lease.id)).not.toContain(leaseId);
 }
 
-// why: this lane needs the real simctl toolchain, hence darwin-only; it never installs a runtime.
 /** why: an app every Android system image carries and nothing in this flow opens. */
 const SAVED_DISABLED_APP = "com.android.dreams.basic";
 
+// why: this lane needs the real simctl toolchain, hence darwin-only; it never installs a runtime.
 describe.skipIf(process.platform !== "darwin")(
   "baseline save (real simctl)",
   { tags: ["slow", "ios"] },
