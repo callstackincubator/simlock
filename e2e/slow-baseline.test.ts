@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { SAVE_MARKER } from "../src/drivers/android/testing.js";
 import { IOS } from "./helpers/agent-device-targets.js";
 import { ANDROID_SDK } from "./helpers/test-android-sdk.js";
 import { withDaemon } from "./helpers/index.js";
@@ -27,6 +28,9 @@ async function expectLeaseEnded(env: TestEnv, leaseId: string): Promise<void> {
   expect(leases.code, `list failed: ${leases.stderr}`).toBe(0);
   expect((leases.json as { id: string }[]).map((lease) => lease.id)).not.toContain(leaseId);
 }
+
+/** why: an app every Android system image carries and nothing in this flow opens. */
+const SAVED_DISABLED_APP = "com.android.dreams.basic";
 
 // why: this lane needs the real simctl toolchain, hence darwin-only; it never installs a runtime.
 describe.skipIf(process.platform !== "darwin")(
@@ -166,7 +170,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
   { tags: ["slow", "android"] },
   () => {
     it(
-      "saves a leased emulator as baseline version 1 after writing a setting, ends the lease, and keeps a simlock_boot snapshot in the source",
+      "saves a leased emulator as baseline version 1 right after disabling an app and writing a setting, ends the lease, and keeps a simlock_boot snapshot in the source",
       { timeout: 900_000 },
       async () => {
         const env = await withDaemon({ driver: "real" });
@@ -180,6 +184,23 @@ describe.skipIf(ANDROID_SDK === undefined)(
           // why: a worker's `simlock adb` has no lease to aim at, so each call names the lease's serial.
           const adbOn = (address: string, ...args: string[]) =>
             env.cli(["adb", "-s", address, ...args]);
+          // why: Android writes an app's enabled state up to 10 s after the change and a setting 0.2 s after it, so both are changed right before the save, the setting last (#2749, #2782).
+          const disabled = await adbOn(
+            grant.device.address,
+            "shell",
+            "pm",
+            "disable-user",
+            "--user",
+            "0",
+            SAVED_DISABLED_APP,
+          );
+          expect(disabled.code, `pm disable-user failed: ${disabled.stderr}`).toBe(0);
+          const file = await adbOn(
+            grant.device.address,
+            "shell",
+            "echo saved > /data/local/tmp/simlock-baseline.txt",
+          );
+          expect(file.code, `writing the file failed: ${file.stderr}`).toBe(0);
           const written = await adbOn(
             grant.device.address,
             "shell",
@@ -190,18 +211,17 @@ describe.skipIf(ANDROID_SDK === undefined)(
             "1",
           );
           expect(written.code, `settings put failed: ${written.stderr}`).toBe(0);
-          const file = await adbOn(
-            grant.device.address,
-            "shell",
-            "echo saved > /data/local/tmp/simlock-baseline.txt",
-          );
-          expect(file.code, `writing the file failed: ${file.stderr}`).toBe(0);
 
           const saved = await env.cli(
             ["baseline", "save", "slow-android", "--lease", grant.lease.id],
             { timeout: 900_000 },
           );
           expect(saved.code, `baseline save failed: ${saved.stderr}`).toBe(0);
+
+          // why: a save that gave up waiting for Android still succeeds and may keep the change by luck, so only its warning tells.
+          expect(await readFile(env.logPath, "utf8")).not.toMatch(
+            /did not report writing|could not wait for Android/,
+          );
 
           await expectLeaseEnded(env, grant.lease.id);
           const [listed] = await baselines(env);
@@ -246,6 +266,15 @@ describe.skipIf(ANDROID_SDK === undefined)(
             );
             return read.stdout.trim();
           };
+          const disabledApps = async (address: string): Promise<string[]> => {
+            const read = await adbOn(address, "shell", "pm", "list", "packages", "-d");
+            return read.stdout.split(/\r?\n/).map((line) => line.trim());
+          };
+          // why: the save changes a marker setting of its own to see Android write the file; a copy must not hold it.
+          const marker = async (address: string): Promise<string> => {
+            const read = await adbOn(address, "shell", "settings", "get", "global", SAVE_MARKER);
+            return read.stdout.trim();
+          };
           // why: a missing file prints nothing to stdout, so the read answers an empty string for it.
           const fileText = async (address: string, name: string): Promise<string> => {
             const read = await adbOn(address, "shell", `cat /data/local/tmp/${name} 2>/dev/null`);
@@ -253,6 +282,8 @@ describe.skipIf(ANDROID_SDK === undefined)(
           };
           const copyId = await copyLease();
           expect(await setting(copyId.address)).toBe("1");
+          expect(await disabledApps(copyId.address)).toContain(`package:${SAVED_DISABLED_APP}`);
+          expect(await marker(copyId.address)).toBe("null");
           expect(await fileText(copyId.address, "simlock-baseline.txt")).toBe("saved");
           const changed = await adbOn(
             copyId.address,
