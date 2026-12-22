@@ -304,6 +304,40 @@ describe("HttpGateway", () => {
     }
   });
 
+  it("a client that finishes an upload answered early gets its next request answered on the same connection, since the rest of the upload is read and dropped", async () => {
+    const answerAfterFirstChunk = async (request: Request) => {
+      if (request.method === "GET") return new Response("next");
+      await request.body?.getReader().read();
+      return new Response("resume", { status: 308 });
+    };
+    const { gateway, port } = await started(await emptyRoot(), undefined, answerAfterFirstChunk);
+    const client = connect({ host: "127.0.0.1", port });
+    try {
+      let received = "";
+      client.on("data", (chunk: Buffer) => (received += chunk.toString()));
+      client.on("error", () => undefined);
+      const closed = new Promise<string>((resolve) =>
+        client.once("close", () => resolve("the connection was cut")),
+      );
+      const half = Buffer.alloc(4 * 1024 * 1024);
+      client.write(
+        `PUT /v1/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: ${String(half.length * 2)}\r\n\r\n`,
+      );
+      client.write(half);
+      await vi.waitFor(() => expect(received).toContain("resume"));
+
+      client.write(half);
+      client.write("GET /v1/healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+      const answered = vi.waitFor(() => expect(received).toContain("next"), 5_000);
+      const outcome = await Promise.race([answered.then(() => "answered"), closed]);
+
+      expect(outcome).toBe("answered");
+    } finally {
+      client.destroy();
+      await gateway.stop();
+    }
+  });
+
   it("a request whose whole body arrived keeps its connection open for the next request, though the app never read the body", async () => {
     const { clock, gateway, port } = await started(await emptyRoot());
     const client = connect({ host: "127.0.0.1", port });

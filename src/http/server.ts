@@ -250,6 +250,9 @@ function cutUnreadBody(request: IncomingMessage, clock: Clock): void {
   });
   socket.once("close", settle);
   request.once("end", settle);
+  // why: a body the app began to read keeps the web stream's listener, which pauses the request once its queue is full, so the rest would never be read and the client's next request on this connection (an upload resumed after a 308) would be cut with it.
+  request.removeAllListeners("data");
+  request.resume();
 }
 
 // why: the node adapter answers a body that fails mid-stream by ending the response cleanly with an error line, so a client would take a cut-short download for a whole one; this makes the client see the failure.
