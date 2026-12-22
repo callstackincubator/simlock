@@ -138,10 +138,13 @@ The shapes, messages and tests belong to the feature (#2733).
   gateway's update brings the worker back.
 - Simulators booted by a daemon at boot never show in DeviceHub or
   Simulator.app. Nothing in a headless worker reads them there.
-- Not measured: a start without root on a macOS older than 27.0.1, a real
-  reboot on the current version, and what needs the login keychain, such as
-  signing for a physical iPhone. The feature's completion conditions hold
-  the first two.
+- Measured on a macOS 26.4 virtual machine with FileVault off, rebooted
+  with nobody logged in: the worker answered within half a minute of boot,
+  stops, starts and restarts needed no password, and an iOS lease was granted
+  and drew an app's screen.
+- Not measured: a macOS older than 26.4, the ways past FileVault, an
+  Android lease, and what needs the login keychain, such as signing for a
+  physical iPhone. The feature's completion conditions hold the first three.
 
 ## Alternatives considered
 
