@@ -4,7 +4,8 @@
  */
 export type Platform = "ios" | "android";
 
-export { AVD_BACKEND } from "../shared/android-backends/index.js";
+/** why: the Android emulator backend, as a spec and a record name it. */
+export const AVD_BACKEND = "avd";
 
 export const DEVICE_CLASSES = [
   "phone",
@@ -44,7 +45,7 @@ export interface VirtualSpec {
    */
   readonly imageTag?: string;
   /**
-   * why: the Android backend that made this device (one of `ANDROID_BACKENDS`), part of spec
+   * why: the Android backend that made this device (`avd` or `redroid`), part of spec
    * identity so devices of two backends never share a pool; absent on iOS.
    */
   readonly backend?: string;
