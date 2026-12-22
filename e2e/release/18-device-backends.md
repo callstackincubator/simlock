@@ -8,7 +8,8 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
 1. `$WORKER` serves iOS and Android with `ios.virtualDevices` and `android.virtualDevices` unset. Save `$SL doctor`.
    `$OLD` is `$RUN/old/node_modules/.bin/simlock`, which brief 01 installed; without it,
    `npm install --prefix $RUN/old simlock@$PREVIOUS` from /tmp.
-2. From the checkout: `ls src/drivers/ios/backends src/drivers/android/backends`.
+2. `~/.simlock-rc-old` does not exist yet; else BLOCKED: it is not this run's, so leave it alone.
+3. From the checkout: `ls src/drivers/ios/backends src/drivers/android/backends`.
 
 ## Steps
 
@@ -36,13 +37,14 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
    restart, and lease and release once with `--requires avd` and once with `--requires redroid`.
 8. `config set android.virtualDevices '["avd","redroid"]'` and `android.redroid.context simlock-no-such-context`, restart. `$SL events --since 5m`;
    lease and release Android with `--requires avd`, and a phone with `--physical`.
-9. Restore every key, restart, `$SL doctor --purge-orphans --yes`. Remove the phones this brief enrolled, then `$SL doctor`.
+9. Delete `simlock-orphan-18` with `avdmanager` as step 6 made it, never with `--purge-orphans`, which takes every orphan.
+   Restore every key, restart. Remove the phones this brief enrolled, then `$SL doctor`.
 10. From the checkout: `pnpm exec vitest run --project unit src/daemon/platform-backends.test.ts src/backend-names.repo.test.ts`
     and `pnpm exec vitest run --project unit backend-contract`.
 
 ## Must see
 
-- Setup 2: `simctl` and `devicectl`; `avd`, `redroid` and `adb`; nothing else.
+- Setup 3: `simctl` and `devicectl`; `avd`, `redroid` and `adb`; nothing else.
 - Step 1: The same devices and leases after the update, now with `backend`: `simctl` on the simulator, `avd` on the
   emulator, `devicectl` and `adb` on the phones. The last lease is granted.
 - Step 2: Both granted, with `simctl` and `avd` as `backend` in the grant and in `status`; the catalog's virtual tags hold the same ids.
@@ -59,4 +61,4 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
 
 ## Failure
 
-- A device or lease lost by the update, a record with no `backend`, a phone lost with the virtual devices, an orphan deleted without `--purge-orphans`, or `INTERNAL`.
+- A device or lease lost by the update, a record with no `backend`, a phone lost with the virtual devices, an orphan deleted by the worker, or `INTERNAL`.

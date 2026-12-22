@@ -145,11 +145,11 @@ its registration lines, and nothing else.
   `backendContract` (`src/driver-api/testing.ts`) for the parts it has, as
   the backends there do. `src/daemon/platform-backends.test.ts` shows, with
   a test backend, that the folder and the lines above are enough to lease a
-  device: a new backend that needs another file edited has found a leak in
-  the contract.
+  device: a new backend that needs another file edited (but for the id
+  list below) has found a leak in the contract.
 - Four checks fail and name the file: `src/backend-names.repo.test.ts` (the
-  id is written outside its folder, the registration lines and the schema
-  files; add the new id to its list) and the dependency rules
+  id is written outside the backends' folders, the registration lines and
+  the schema files; add the new id to its list) and the dependency rules
   `backends-not-each-other`, `backend-by-its-index` and
   `definition-is-light`.
 
