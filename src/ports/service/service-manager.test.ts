@@ -458,6 +458,120 @@ describe("LaunchdServiceManager (#830)", () => {
     expect(runner.calls).toHaveLength(1);
     expect(runner.calls[0]?.options.timeoutMs).toBe(10_000);
   });
+
+  // why: #2788: the Node the service runs is read from its plist with the worker stopped, from the
+  // LaunchDaemon when one is there, and anything unreadable is `undefined`, never an error.
+  it("nodeVersion runs the Node the plist names, from the agent or the LaunchDaemon, and answers undefined for a plist, a program or an answer it cannot read", async () => {
+    const definition = definitionFor("worker");
+    const bootPath = `/Library/LaunchDaemons/${definition.name}.u501.plist`;
+    const stub = "/opt/node-v22.9.0/bin/node";
+    const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
+    const plutil = (path: string) => ({
+      command: "plutil",
+      args: ["-convert", "json", "-o", "-", path],
+    });
+    const plistOf = (...args: string[]) => ok(JSON.stringify({ ProgramArguments: args }));
+    const version = (program: string) => ({ command: program, args: ["--version"] });
+    const cases: readonly {
+      readonly label: string;
+      readonly at: string | undefined;
+      readonly script: ConstructorParameters<typeof ScriptedProcessRunner>[0];
+      readonly expected: string | undefined;
+    }[] = [
+      {
+        label: "agent, env shape",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/usr/bin/env", stub, "/m.js") },
+          { match: version(stub), result: ok("v22.9.0\n") },
+        ],
+        expected: "22.9.0",
+      },
+      {
+        label: "agent, a path with = runs directly",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/opt/a=b/node", "/m.js") },
+          { match: version("/opt/a=b/node"), result: ok("v26.13.0\n") },
+        ],
+        expected: "26.13.0",
+      },
+      {
+        label: "LaunchDaemon, read instead of the agent",
+        at: bootPath,
+        script: [
+          { match: plutil(bootPath), result: plistOf("/usr/bin/env", stub, "/m.js") },
+          { match: version(stub), result: ok("v24.9.0\n") },
+        ],
+        expected: "24.9.0",
+      },
+      { label: "no plist", at: undefined, script: [], expected: undefined },
+      {
+        label: "plutil cannot read it",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: { code: 1, stdout: "", stderr: "bad" } },
+        ],
+        expected: undefined,
+      },
+      {
+        label: "no program in the plist",
+        at: definition.path,
+        script: [{ match: plutil(definition.path), result: plistOf() }],
+        expected: undefined,
+      },
+      {
+        label: "the Node is gone or cannot be run",
+        at: definition.path,
+        script: [{ match: plutil(definition.path), result: plistOf("/usr/bin/env", stub) }],
+        expected: undefined,
+      },
+      {
+        label: "the Node exits with an error",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/usr/bin/env", stub) },
+          { match: version(stub), result: { code: 126, stdout: "", stderr: "denied" } },
+        ],
+        expected: undefined,
+      },
+      {
+        label: "the Node hangs",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/usr/bin/env", stub) },
+          { match: version(stub), result: { code: null, stdout: "", stderr: "" } },
+        ],
+        expected: undefined,
+      },
+      {
+        label: "the answer is no version",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/usr/bin/env", stub) },
+          { match: version(stub), result: ok("hello\n") },
+        ],
+        expected: undefined,
+      },
+    ];
+    for (const testCase of cases) {
+      const filesystem = new MemoryFilesystem();
+      if (testCase.at !== undefined) {
+        await filesystem.mkdirp(dirname(testCase.at));
+        await filesystem.writeFileAtomic(testCase.at, "<plist/>");
+      }
+      const runner = new ScriptedProcessRunner(testCase.script);
+
+      const found = await new LaunchdServiceManager({ runner, filesystem, uid: 501 }).nodeVersion(
+        definition,
+      );
+
+      expect(found, testCase.label).toBe(testCase.expected);
+      for (const call of runner.calls) expect(call.options.timeoutMs, testCase.label).toBeTruthy();
+      const asked = runner.calls.filter((call) => call.args[0] === "--version");
+      for (const call of asked) expect(call.options.env, testCase.label).toEqual({});
+    }
+  });
 });
 
 const linuxHome = "/home/me";

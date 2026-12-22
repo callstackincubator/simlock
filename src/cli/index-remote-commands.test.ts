@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { FakeServiceManager } from "../ports/service/index.js";
 import { runCli, type CliEnvironment } from "./index.js";
 import {
   EMPTY_STATUS,
@@ -84,6 +85,26 @@ const stderrCode = (stderr: string) =>
     .code;
 
 describe("CLI: commands in remote mode", () => {
+  it("doctor on a farm says nothing about the older Node of this machine's own service", async () => {
+    const definition = vi.fn(() => Promise.reject(new Error("read this machine's service")));
+    const service = {
+      manager: new FakeServiceManager({ nodeVersion: "26.13.0" }),
+      platform: "darwin" as const,
+      user: () => "me",
+      checkConfig: async () => {},
+      home: "/Users/me",
+      windowSettings: async () => [],
+      nodeVersion: "26.15.1",
+      definition,
+    };
+
+    const { code, output } = await remote(["doctor"], { overrides: { service } });
+
+    expect(code).toBe(0);
+    expect(output.stderr).toBe("");
+    expect(definition).not.toHaveBeenCalled();
+  });
+
   it("runs each daemon command on the farm with the token's role, refuses the commands that act on this machine, replays events from the farm, runs simctl and adb as device.exec on the lease of this requester, and notices a lease whose requester is the process", async () => {
     const daemonCommands: [string[], string, string][] = [
       [["status", "--json"], "status.get", "cliVersion"],

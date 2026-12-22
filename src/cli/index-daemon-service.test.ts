@@ -1132,6 +1132,7 @@ describe("CLI: daemon service on Windows (#1698)", () => {
       uninstall: (definition) => tasks.uninstall(definition),
       start: (definition) => tasks.start(definition),
       isAtBoot: async () => false,
+      nodeVersion: async () => undefined,
       prepare: () => tasks.prepare(),
       install: async (definition) => {
         const installed = await tasks.install(definition);
