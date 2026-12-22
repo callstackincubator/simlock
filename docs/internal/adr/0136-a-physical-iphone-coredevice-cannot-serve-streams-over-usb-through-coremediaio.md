@@ -70,8 +70,8 @@ parent's: a terminal's, or `node`'s under launchd. The daemon never asks for the
 permission: a person at the Mac runs `simlock device allow-camera`, and `doctor`
 warns while a cabled iPhone needs it. The build signs the finished file whole,
 with the certificate `SIMLOCK_CODESIGN_IDENTITY` names, or ad hoc. The release
-workflow signs with a Developer ID when its secrets are set, and otherwise ships
-ad hoc with a warning.
+workflow signs with a Developer ID, and fails without its secrets since
+[ADR 0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md).
 
 ### 4. It takes turns with every other USB capture on the Mac
 
