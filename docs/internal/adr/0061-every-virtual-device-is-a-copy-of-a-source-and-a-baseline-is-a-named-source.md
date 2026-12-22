@@ -184,7 +184,7 @@ or system image destroys the seeds made from it.
 `baseline.save {leaseId, name, note?}` is an admin operation. It ends the
 lease. On iOS the device is shut down (`simctl shutdown`), copied into a
 `making` source by `saveSource`, the source is marked `ready`, and the leased
-device is destroyed. On Android: `adb shell sync`, `adb shell reboot -p`
+device is destroyed. On Android: a wait for Android to write what was changed just before the save (#2749), `adb shell sync`, `adb shell reboot -p`
 (the ownership check and `emu kill` if it has not stopped in 60 s), copy into
 a `making` source, one cold boot of the source with `-no-snapshot-load`, save
 `simlock_boot`, kill, mark `ready`, then destroy the leased device. The baseline carries the

@@ -178,6 +178,15 @@ describe("waitForGuestWrites", () => {
     },
   );
 
+  it("waits for each change's own write, not for the one an earlier change of the same file left in the log", async () => {
+    const { save } = setup({ writesAfterMs: 2_000 });
+
+    const tookMs = await save();
+
+    // why: three settings files put and delete a marker, and the app state changes once: seven writes, each 2 s after its change.
+    expect(tookMs).toBeGreaterThanOrEqual(7 * 2_000);
+  });
+
   it("changes the marker even when an earlier save left its own on the device", async () => {
     const { clock, guest, save, warnings } = setup({
       refuses: (args, nth) => args.startsWith("shell settings delete global") && nth < 2,
