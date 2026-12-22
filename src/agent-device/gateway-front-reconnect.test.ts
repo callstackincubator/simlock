@@ -282,14 +282,12 @@ describe(
       expectUnreachable(await envelopeOf(await running.promise));
 
       rig.clock.advance(10_000);
-      await sleep(50);
 
-      expect(tap.operations).toContain("lease.renew");
+      await expect.poll(() => tap.operations).toContain("lease.renew");
       expect(tap.operations).not.toContain("lease.release");
       expect((await fleetLeases(rig)).map((lease) => lease.id)).toEqual([hex(1)]);
       await untilConnected(rig, member);
       await advance(rig, 10_000, 5_000);
-      await sleep(50);
       expect(before).toBe(31_000);
       expect(await deadlineOf(member, 1)).toBe(before);
       expect((await envelopeOf(await heartbeat(rig, 1))).result).toMatchObject({ ok: true });

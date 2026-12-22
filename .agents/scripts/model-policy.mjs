@@ -7,6 +7,7 @@
 // ignores. It is read from this checkout, else from the main checkout of the clone, so every
 // worktree on the machine shares it. `SIMLOCK_MODEL_LOCAL` names another file ("" for none).
 //   profile   the default profile for new runs (after --route and SIMLOCK_MODEL_PROFILE)
+//   routes   named single-provider profiles with an exact T3 instance and optional fallback
 //   prefer    providers in the order to try them, ahead of the family's order
 //   exclude   model keys or providers never to pick
 //   approve   providers outside the profile the maintainer allows; tried after the profile's
@@ -46,16 +47,46 @@ const list = (value, what) => {
   return value;
 };
 
+function pinnedProfiles(base, routes) {
+  const profiles = { ...base.profiles };
+  for (const [name, route] of Object.entries(routes)) {
+    const source = base.profiles[route?.profile];
+    if (
+      !/^[a-z][a-z0-9-]*$/.test(name) ||
+      Object.hasOwn(profiles, name) ||
+      Object.hasOwn(base.aliases, name)
+    )
+      throw new Error("use a unique route name for " + name);
+    if (
+      source?.providers?.length !== 1 ||
+      typeof route.instance !== "string" ||
+      !route.instance.trim()
+    )
+      throw new Error("use a single-provider profile and exact instance for " + name);
+    profiles[name] = { ...source, instance: route.instance, fallback: fallbackFor(name, routes) };
+  }
+  return profiles;
+}
+
+function fallbackFor(name, routes) {
+  const { fallback } = routes[name];
+  if (fallback !== undefined && (fallback === name || !Object.hasOwn(routes, fallback)))
+    throw new Error("name another pinned route for fallback from " + name);
+  return fallback;
+}
+
 function overlay(base, path) {
   if (!path || !existsSync(path)) return { ...base, local: null };
   const local = read(path);
-  const known = ["profile", "prefer", "exclude", "approve", "models", "families"];
+  const known = ["profile", "prefer", "exclude", "approve", "models", "families", "routes"];
   const unknown = Object.keys(local).filter((key) => !known.includes(key));
   if (unknown.length)
     throw new Error(`${LOCAL}: unknown key ${unknown[0]}; use ${known.join(", ")}`);
   for (const key of ["prefer", "exclude", "approve"]) list(local[key], key);
+  const profiles = pinnedProfiles(base, local.routes ?? {});
   return {
     ...base,
+    profiles,
     models: { ...base.models, ...local.models },
     families: { ...base.families, ...local.families },
     local,
@@ -79,6 +110,7 @@ export function catalog(file) {
     !latest ||
     raw.some(
       (c) =>
+        c.environmentId !== latest.environmentId ||
         c.parentThreadId !== latest.parentThreadId ||
         c.inheritedProviderInstanceId !== latest.inheritedProviderInstanceId,
     )
@@ -120,7 +152,9 @@ function candidatesFor(table, tierName, effort) {
   const tier = policy.tiers[tierName];
   const local = policy.local ?? {};
   const allowed = table.tiers?.[tierName] ?? table.providers;
-  const approved = list(local.approve, "approve").filter((p) => !allowed.includes(p));
+  const approved = table.instance
+    ? []
+    : list(local.approve, "approve").filter((p) => !allowed.includes(p));
   const order = [...list(local.prefer, "prefer"), ...allowed];
   const exclude = list(local.exclude, "exclude");
   const family = policy.families[tier.family];
@@ -173,7 +207,14 @@ export function resolveRole(profile, role, tierOverride) {
   }
   if (!candidates.length) throw new Error(`no ${profile} route for ${role}${hint(outside)}`);
   const [first] = candidates;
-  return { profile, tier, ...strip(first), candidates: candidates.map(strip), outside };
+  return {
+    profile,
+    tier,
+    instance: table.instance,
+    ...strip(first),
+    candidates: candidates.map(strip),
+    outside,
+  };
 }
 
 const strip = ({ driverKind, model, localModel, effort, approved }) => ({
@@ -196,7 +237,11 @@ function offers(provider, candidate, caps, parent) {
 
 export function select(route, caps, parent = false) {
   for (const candidate of route.candidates ?? [route]) {
-    const choices = caps.providers.filter((p) => offers(p, candidate, caps, parent));
+    const choices = caps.providers.filter(
+      (p) =>
+        (!route.instance || p.providerInstanceId === route.instance) &&
+        offers(p, candidate, caps, parent),
+    );
     const selected =
       choices.find((p) => p.providerInstanceId === caps.inheritedProviderInstanceId) ??
       (choices.length === 1 ? choices[0] : null);
@@ -209,6 +254,8 @@ export function select(route, caps, parent = false) {
       options: { [policy.adapters[driverKind].effortOption]: effort },
     };
   }
+  if (route.instance)
+    throw new Error("required provider instance unavailable or incompatible: " + route.instance);
   unavailable(route, caps, parent);
 }
 

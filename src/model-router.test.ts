@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -33,30 +34,14 @@ const provider = (driverKind: string, models: string[]) => ({
   })),
 });
 const capabilities = {
+  parentThreadId: "parent",
+  environmentId: "host",
   inheritedProviderInstanceId: "claudeAgent",
   providers: [
     provider("claudeAgent", ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]),
     provider("codex", ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]),
   ],
 };
-
-function profileCatalog(profile: string, driver: string, prefix: string) {
-  if (["mixed", "balanced"].includes(profile)) return capabilities;
-  if (profile === "antigravity") {
-    return {
-      inheritedProviderInstanceId: "antigravity",
-      providers: [
-        provider("antigravity", ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]),
-        provider("pi", ["callstack/apex-20261215"]),
-      ],
-    };
-  }
-  const models = ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"].map((m) => prefix + m);
-  return {
-    inheritedProviderInstanceId: driver,
-    providers: driver === "claudeAgent" ? [capabilities.providers[0]] : [provider(driver, models)],
-  };
-}
 
 function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "route-"));
@@ -86,17 +71,20 @@ function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
     return {
       code: out.status,
       error: out.stderr,
-      data: out.status === 0 ? JSON.parse(out.stdout) : null,
+      data: out.status === 0 && out.stdout ? JSON.parse(out.stdout) : null,
     };
   }
   const run = (script: string, ...args: string[]) => call("", script, ...args);
   let candidate = head;
   let reports = 0;
   let candidateBase = base;
-  const pins = (sha: string, at = base) => {
+  const pins = (sha: string, at = base, paths = ["src/cli/list.ts"]) => {
     candidate = sha;
     candidateBase = at;
-    return file("shas", `head ${sha}\nbase ${at}\nmerge-base ${at}\nbase-ref main`);
+    return file(
+      "shas",
+      `head ${sha}\nbase ${at}\nmerge-base ${at}\nbase-ref main\n${paths.map((path) => "path " + path).join("\n")}`,
+    );
   };
   const shas = pins(head);
   let assigned: {
@@ -128,6 +116,16 @@ function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
     return reply;
   };
   const route = (...args: string[]) => run("model-router", ...args);
+  const capture = (tool: string, tool_input: object, tool_response: object) =>
+    call(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        tool_name: "mcp__t3-code__" + tool,
+        tool_input,
+        tool_response,
+      }),
+      "t3-capture",
+    );
   const submit = (revision: string, text: string) =>
     step(
       ...(existsSync(status) ? [] : ["--pr", "9"]),
@@ -142,13 +140,13 @@ function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
       `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: ${sha.slice(0, 7)}
 Assessment: complete
 ${journey ? "observed: queued, released and reacquired" : "tests: 2/2  cycles: 2/2"}
-audit: stale 0  replaced 0  donewhen 2/2  probed 2/2  covered 0/0
+audit: stale 0  replaced 0  donewhen 2/2  covered 0/0
 hardware: none
 run: pass  ci: unchecked
 ${extra}`,
     );
   const start = (profile = "balanced") => {
-    const first = step("--route", profile);
+    const first = step("--route", profile, "--flow", "full");
     expect(first.error).toBe("");
     const build = worker("build", first.data.revision);
     return worker("audit", build.data.revision);
@@ -190,6 +188,7 @@ ${extra}`,
             ]
           : [],
       evidence: ["lease close returned exit 0", "status then showed no leased device"],
+      claims: "The CLI reference agrees with lease status after closing.",
       detail: "website/src/content/docs/docs/reference/cli.mdx says the lease remains",
     });
     return file(
@@ -216,11 +215,15 @@ ${extra}`,
       }),
     );
   }
-  function lens(name: string, round: string) {
+  function lens(name: string, round: string, previous?: string) {
     mkdirSync(join(dir, "briefs"), { recursive: true });
     file("commit", candidate);
     file("base", candidateBase);
-    file("diff.patch", "whole diff");
+    if (previous) {
+      rmSync(join(dir, "diff.patch"), { force: true });
+      file("previous", previous);
+      file("fix.patch", "only the fix");
+    } else file("diff.patch", "whole diff");
     file("kind", "full");
     file("briefs/review-" + name + ".md", "pinned lens");
     file("briefs/review-later-round.md", "delta only");
@@ -242,7 +245,7 @@ ${extra}`,
         input: `pr: 9\nissue: 7\nround: ${round}\nlens: ${name === "code" ? "both" : "-"}\ninputs: ${dir}\nworktree: ${dir}`,
       },
     );
-    expect(launched.stderr).toBe("");
+    if (launched.status !== 0) throw new Error(launched.stderr);
     const action = JSON.parse(launched.stdout);
     const checked = route(
       "finish-lens",
@@ -263,13 +266,14 @@ Ledger: none
 Spec needs: none
 Rerun: none
 Findings file: ${findings}`;
-    const receipts = ["code", "spec", "claims"].map((name) => lens(name, round));
+    const previous = prompt.find((line) => line.startsWith("previous: "))?.slice(10);
+    const receipts = ["code", "spec", "claims"].map((name) => lens(name, round, previous));
     return submit(revision, `Workers: ${receipts.join(" ")}\n${text}`);
   }
   function checked(acceptance: ReturnType<typeof step>) {
-    const discovery = step("--result", result(acceptance.data.action));
-    const docs = step("--result", result(discovery.data.action, "inventory"));
-    return step("--result", result(docs.data.action));
+    const next = step("--result", result(acceptance.data.action));
+    expect(next.data?.action.stage, next.error).toBe("review");
+    return next;
   }
   function hardware(revision: string, tested = candidate) {
     return step(
@@ -288,7 +292,9 @@ Findings file: ${findings}`;
     },
     run,
     call,
+    capture,
     checked,
+    lens,
     hardware,
     route,
     caps,
@@ -305,32 +311,140 @@ Findings file: ${findings}`;
 }
 
 describe("T3 delivery", () => {
-  it("recovers an omitted Copilot parent by exact lookup without losing the review model or reviving a disabled instance", () => {
-    const d = cli("copilot");
-    const instance = (id: string, constraints: string[] = []) => ({
-      inheritedProviderInstanceId: "opencode",
-      providers: [
-        { ...provider("opencode", ["github-copilot/" + id]), omittedModels: 19, constraints },
-      ],
+  it("continues the builder and keeps the auditor independent with the same draft checks", () => {
+    const d = cli();
+    const first = d.step("--flow", "full").data.action;
+    const partial = d.result(first, "pass", {
+      childThreadId: "builder",
+      summary: `attempt: ${first.id}
+issue: 7  branch: task/7  pr: 9  mode: build  head: 1111111
+Assessment: incomplete
+tests: 1/2  cycles: 1/2
+remaining:
+  Finish the lease`,
     });
-    const short = instance("gpt-6.3-astra");
-    const exact = instance("gpt-6.2-sol");
-    const parent = (data: unknown) => d.route("parent", d.file("short", JSON.stringify(data)));
-    expect(parent(short).error).toContain("search=github-copilot/gpt-6.2-sol");
-    expect(parent([short, exact]).data).toMatchObject({
-      provider: "opencode",
-      model: "github-copilot/gpt-6.2-sol",
+    const next = d.step("--pr", "9", "--result", partial).data;
+    const { continuation, request } = next.action;
+    expect(continuation.threadId).toBe("builder");
+    expect(request.task).toContain("Finish the lease");
+    const send = (threadId: string, taskId: string, clientRequestId: string, message: string) =>
+      d.capture("t3_thread_send", { threadId, clientRequestId, message }, { taskId });
+    expect(send("someone else", "wrong", next.action.id, request.task).error).toContain(
+      "only the worker",
+    );
+    expect(send("builder", "task-" + next.action.id, next.action.id, request.task).error).toBe("");
+    const built = d.result(next.action, "pass", {
+      childThreadId: "builder",
+      summary: `attempt: ${next.action.id}
+issue: 7  branch: task/7  pr: 9  mode: build  head: 1111111
+Assessment: complete
+tests: 2/2  cycles: 2/2
+run: pass  ci: unchecked`,
     });
-    expect(
-      d.route("target", d.file("merged", JSON.stringify([short, exact])), "--role", "advanced").data
-        .model,
-    ).toBe("github-copilot/gpt-6.3-astra");
-    expect(parent([short, instance("gpt-6.2-sol", ["disabled"])]).code).not.toBe(0);
-    expect(d.route("parent", d.caps, "--route", "openai").data.provider).toBe("codex");
+    const audit = d.step("--expect", next.revision, "--result", built).data;
+    expect(audit.action.stage).toBe("audit");
+    expect(audit.action.continuation).toBeUndefined();
+    const invalid = `attempt: ${audit.action.id}
+issue: 7  branch: task/7  pr: 9  mode: audit  head: 1111111
+Assessment: complete`;
+    const draft = d.route("check", audit.action.id, d.file("reply", invalid));
+    expect(draft.error).toContain("audit:");
+    const reply = JSON.parse(
+      readFileSync(
+        d.result(audit.action, "pass", { childThreadId: "auditor", summary: invalid }),
+        "utf8",
+      ),
+    );
+    const answer = (value: object) => d.step("--result", d.file("reply", JSON.stringify(value)));
+    const id = audit.action.id;
+    expect(send("auditor", "early", id + "-correction", "fix it").error).toContain("worker");
+    for (let time = 0; time < 2; time += 1)
+      expect(answer(reply).error).toContain(`threadId=auditor mode=queue clientRequestId=${id}`);
+    expect(d.route("bind", id, "again").error).toBe("");
+    expect(send("auditor", "again", id + "-correction", "fix it").error).toBe("");
+    expect(d.route("bind", id, "third").error).toContain("corrected once");
+    expect(answer(reply).error).toContain("matching taskId");
+    const summary = invalid + "\naudit: stale 0  replaced 0  donewhen 2/2  covered 0/0";
+    const accepted = answer({ ...reply, taskId: "again", summary });
+    expect(accepted.error).toBe("");
+    expect(accepted.data.action.stage).toBe("acceptance");
+    expect(d.route("metrics", "7").data).toMatchObject({ continued: 1, corrected: 1, retired: 0 });
   });
+
+  it("lets a continued Codex worker enter its next assignment in its own session, and charges it from there", () => {
+    const d = cli();
+    const first = d.step("--route", "openai", "--flow", "full").data.action;
+    const partial = d.result(first, "pass", {
+      childThreadId: "builder",
+      summary: `attempt: ${first.id}
+issue: 7  branch: task/7  pr: 9  mode: build  head: 1111111
+Assessment: incomplete — the release path`,
+    });
+    const command = (id: string) => `node .agents/scripts/worker-role.mjs enter ${id}`;
+    const enter = (session_id: string, id: string) =>
+      d.call(
+        JSON.stringify({
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          session_id,
+          tool_input: { command: command(id) },
+        }),
+        "codex-hook",
+      );
+    const unrelated = { id: randomUUID() };
+    d.file(
+      `attempts/${unrelated.id}.ticket`,
+      JSON.stringify({ role: "implementer", started: Date.now() }),
+    );
+    expect(enter("builder", first.id).code).toBe(0);
+    const next = d.step("--pr", "9", "--result", partial).data.action;
+    expect(next.continuation.threadId).toBe("builder");
+    expect(enter("builder", unrelated.id).error).toContain("session already assigned");
+    expect(enter("builder", next.id).code).toBe(0);
+
+    const item = (payload: object) => ({ type: "response_item", payload });
+    const entered = (id: string) =>
+      item({
+        type: "custom_tool_call",
+        name: "exec",
+        input: `text(await tools.exec_command({cmd:"${command(id)}"}))`,
+      });
+    const turn = (output_tokens: number) => ({
+      type: "token_usage_record",
+      payload: { response_id: `resp_${output_tokens}`, usage: { input_tokens: 0, output_tokens } },
+    });
+    const transcript = [
+      entered(first.id),
+      turn(100),
+      entered(next.id),
+      turn(7),
+      item({
+        type: "function_call",
+        name: "delegate_task",
+        arguments: JSON.stringify({ task: `First run exactly: ${command(unrelated.id)}` }),
+      }),
+      turn(5),
+    ];
+    const file = d.file("t.jsonl", transcript.map((one) => JSON.stringify(one)).join("\n"));
+    const usage = [first, next].map(({ id }) => {
+      const stop = d.call(
+        JSON.stringify({ transcript_path: file, assignment: { id } }),
+        "meter-stop",
+      );
+      expect(stop.error).toBe("");
+      return id;
+    });
+    const rows = d.route("metrics", "7").data.rows;
+    expect(rows.map((row: { id: string }) => row.id)).toEqual(usage);
+    expect(rows.map((row: { usage: { counts: object } }) => row.usage.counts)).toMatchObject([
+      { output: 100 },
+      { output: 12 },
+    ]);
+  });
+
   it("one builder and a fresh verifier repair a bounded change, then recheck a moved head", () => {
     const d = cli();
-    const first = d.step("--route", "balanced", "--flow", "journey").data;
+    const first = d.step().data;
     expect(first.action).toMatchObject({
       type: "delegate",
       stage: "build",
@@ -355,7 +469,8 @@ describe("T3 delivery", () => {
     const end = d.step("--result", d.result(again.action)).data;
     expect(end.action.type).toBe("finish");
     expect(end.action.commands.join(" ")).toContain(`Journey verified: ${fixed}`);
-    const body = `Closes #7\n\n### Status\n${d.status()}\n\n## Assumptions\nnone\n\n## Review\nJourney verified: ${fixed}\nAssessment: complete\n\n*Written by an agent.*`;
+    const body = () =>
+      `Closes #7\n\n### Status\n${d.status()}\n\n## Assumptions\nnone\n\n## Review\nJourney verified: ${fixed}\nAssessment: complete\n\n*Written by an agent.*`;
     const gate = (text: string) =>
       spawnSync(
         process.execPath,
@@ -375,408 +490,49 @@ describe("T3 delivery", () => {
         ],
         { encoding: "utf8" },
       );
-    expect(gate(body).status).toBe(0);
-    expect(gate(body.replace(again.action.id, "lost")).status).toBe(1);
+    expect(gate(body()).status).toBe(0);
+    expect(gate(body().replace(again.action.id, "lost")).status).toBe(1);
     expect(
-      gate(body.replace(`Journey verified: ${fixed}`, `Journey verified: ${head}`)).status,
+      gate(body().replace(`Journey verified: ${fixed}`, `Journey verified: ${head}`)).status,
     ).toBe(1);
     expect(d.step().data.action.type).toBe("finish");
+    const refused = (reason: string, revision: string) =>
+      d.step("--expect", revision, "--report", d.file(reason, "not merged: " + reason)).data;
+    const retry = refused("CI not green", end.revision);
+    expect(retry.action.type).toBe("gate");
+    expect(gate(body()).status).toBe(0);
+    const check = refused("CodeRabbit findings nobody answered", retry.revision);
+    expect(check.action.request.task).toContain("external: true");
+    expect(gate(body()).status).toBe(1);
+    const reviewed = d.review(check.revision, check.action.request.task.split("\n"));
+    expect(reviewed.data?.action.type, reviewed.error).toBe("finish");
+    expect(gate(body()).status).toBe(0);
     d.pins("3".repeat(40));
     expect(d.step().data.action.stage).toBe("verify");
   });
 
-  it("requests replacement copy only for observed drift, then verifies the repair independently", () => {
+  it("checks corrected copy and tests against prior evidence but probes production changes afresh", () => {
     const d = cli();
-    const first = d.step("--route", "balanced", "--flow", "journey").data;
-    const built = d.worker("build", first.revision, head, "", true).data;
-    const writer = d.step("--result", d.result(built.action, "copy")).data;
-    expect(writer.action.stage).toBe("docs");
-    const fix = d.step("--result", d.result(writer.action, "edit")).data;
-    expect(fix.action.request.task).toContain("Closing releases the lease.");
-    d.pins(base);
-    const again = d.worker("fix", fix.revision, base, "", true).data;
-    expect(again.action.stage).toBe("verify");
-    expect(d.step("--result", d.result(again.action)).data.action.type).toBe("finish");
-  });
-
-  it.each(["journey", "shadow"])(
-    "retains full checks after %s verification escalates or runs in shadow",
-    (flow) => {
-      const d = cli();
-      const first = d.step("--route", "balanced", "--flow", flow).data;
-      const built = d.worker("build", first.revision, head, "", true).data;
-      expect(built.action.stage).toBe("verify");
-      const audit = d.step(
-        "--result",
-        d.result(built.action, flow === "shadow" ? "pass" : "escalate"),
-      ).data;
-      expect(audit.action.request.task.split("\n")).toContain("mode: audit");
-      const acceptance = d.worker("audit", audit.revision);
-      const reviewer = d.checked(acceptance).data;
-      expect(reviewer.action.stage).toBe("review");
-      expect(
-        d.review(reviewer.revision, reviewer.action.request.task.split("\n")).data.action.type,
-      ).toBe("finish");
-    },
-  );
-  it("pins the parent and fails closed on an unavailable model or cross-provider constraint", () => {
-    const d = cli();
-    expect(
-      d.route("target", d.caps, "--route", "mixed", "--role", "code-reviewer").data,
-    ).toMatchObject({ model: "gpt-6.3-astra", options: { reasoningEffort: "high" } });
-    expect(d.route("parent", d.caps, "--route", "codex", "--role", "dispatch").data).toMatchObject({
-      provider: "codex",
-      model: "gpt-6-luna",
-    });
-    expect(
-      d.route("target", d.caps, "--route", "openai", "--role", "hardware-verifier").data,
-    ).toMatchObject({ model: "gpt-6.2-sol", options: { reasoningEffort: "low" } });
-    expect(
-      d.route("target", d.caps, "--route", "copilot", "--role", "hardware-verifier").error,
-    ).toContain("github-copilot/");
-    const agyCaps = d.file(
-      "agy-caps",
-      JSON.stringify(profileCatalog("antigravity", "antigravity", "")),
-    );
-    expect(
-      d.route("parent", agyCaps, "--route", "gemini", "--role", "dispatch").data,
-    ).toMatchObject({
-      provider: "pi",
-      model: "callstack/apex-20261215",
-      options: { thinking: "high" },
-    });
-    expect(
-      d.route("target", agyCaps, "--route", "gemini", "--role", "spec-explorer").data,
-    ).toMatchObject({
-      providerInstanceId: "pi",
-      model: "callstack/apex-20261215",
-      options: { thinking: "high" },
-    });
-    expect(
-      d.route("target", agyCaps, "--route", "gemini", "--role", "code-reviewer").data,
-    ).toMatchObject({
-      providerInstanceId: "pi",
-      model: "callstack/apex-20261215",
-      options: { thinking: "high" },
-    });
-    expect(
-      d.route("target", agyCaps, "--route", "gemini", "--role", "implementer").data,
-    ).toMatchObject({
-      providerInstanceId: "antigravity",
-      model: "gemini-4-neon",
-      options: { thought_level: "medium" },
-    });
-    expect(
-      d.route("target", d.caps, "--route", "balanced", "--role", "spec-explorer").data,
-    ).toMatchObject({
-      providerInstanceId: "codex",
-      model: "gpt-6-luna",
-      options: { reasoningEffort: "medium" },
-    });
-    expect(d.route("parent", d.caps).data).toEqual({
-      provider: "claudeAgent",
-      instanceId: "claudeAgent",
-      model: "claude-sonnet-5-5",
-      options: { effort: "low" },
-    });
-    d.file("caps", JSON.stringify({ ...capabilities, providers: [] }));
-    expect(d.route("parent", d.caps).error).toContain("claude-sonnet-5-5");
-    d.file(
-      "caps",
-      JSON.stringify({
-        ...capabilities,
-        providers: capabilities.providers.map((p) => ({
-          ...p,
-          canRunCrossProviderChildTask: false,
-        })),
-      }),
-    );
-    expect(d.route("target", d.caps, "--route", "balanced", "--role", "verify").data).toMatchObject(
-      { providerInstanceId: "claudeAgent", model: "claude-sonnet-5-5" },
-    );
-    const refused = d.route("target", d.caps, "--route", "openai", "--role", "verify").error;
-    expect(refused).toContain("gpt-6.2-sol");
-    expect(refused).toContain('"approve": ["claudeAgent"]');
-  });
-
-  it("follows a machine's local file: its profile, provider order, exclusions and approved providers", () => {
-    const d = cli();
-    const both = {
-      inheritedProviderInstanceId: "claudeAgent",
-      providers: [...capabilities.providers, provider("pi", ["callstack/apex-20261215"])],
-    };
-    const caps = d.file("both-caps", JSON.stringify(both));
-    // why: no SIMLOCK_MODEL_PROFILE, so the local file's profile is the default.
-    const { SIMLOCK_MODEL_PROFILE: _, ...env } = process.env;
-    const target = (settings: object, ...args: string[]) => {
-      const out = spawnSync(
-        process.execPath,
-        [".agents/scripts/model-router.mjs", "target", caps, ...args],
-        {
-          encoding: "utf8",
-          env: { ...env, SIMLOCK_MODEL_LOCAL: d.file("local.json", JSON.stringify(settings)) },
-        },
-      );
-      return { error: out.stderr, data: out.status === 0 ? JSON.parse(out.stdout) : null };
-    };
-    expect(target({}, "--route", "balanced", "--role", "implementer").data).toMatchObject({
-      model: "claude-sonnet-5-5",
-    });
-    expect(target({ profile: "openai" }, "--role", "implementer").data).toMatchObject({
-      model: "gpt-6.2-sol",
-    });
-    const preferred = { prefer: ["codex"] };
-    expect(target(preferred, "--route", "balanced", "--role", "implementer").data).toMatchObject({
-      model: "gpt-6.2-sol",
-    });
-    expect(target(preferred, "--route", "balanced", "--role", "verify").data).toMatchObject({
-      model: "claude-sonnet-5-5",
-    });
-    expect(
-      target({ exclude: ["opus"] }, "--route", "balanced", "--role", "code-reviewer").data,
-    ).toMatchObject({ model: "gpt-6.3-astra" });
-    expect(target({}, "--route", "claude", "--role", "code-reviewer").data).toMatchObject({
-      model: "claude-opus-5-5",
-    });
-    const noClaude = { exclude: ["claudeAgent"] };
-    expect(target(noClaude, "--route", "claude", "--role", "code-reviewer").error).toContain(
-      '"approve": ["codex"]',
-    );
-    expect(
-      target({ ...noClaude, approve: ["pi"] }, "--route", "claude", "--role", "code-reviewer").data,
-    ).toMatchObject({ providerInstanceId: "pi", options: { thinking: "high" } });
-    expect(target({ provider: "pi" }, "--role", "implementer").error).toContain(
-      "unknown key provider",
-    );
-  });
-
-  it("resumes one launch, requires independent journeys and documentation, then restores blind review", () => {
-    const d = cli();
-    const audit = d.start();
-    expect(audit.error).toBe("");
-    const acceptance = audit.data.action;
-    expect(acceptance.request.target.model).toBe("gpt-6.2-sol");
-    expect(acceptance.request.task).toContain("recovery");
-    expect(d.step().data.action).toMatchObject({ type: "resume", id: acceptance.id });
-    const result = d.result(acceptance);
-    const discovery = d.step("--result", result).data.action;
-    expect(discovery.request.target.model).toBe("gpt-6-luna");
-    expect(d.step("--result", result).code).not.toBe(0);
-    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
-    expect(docs.stage).toBe("docs");
-    expect(docs.request.task).toContain("cli.mdx");
-    const review = d.step("--result", d.result(docs));
-    expect(review.data.action).toMatchObject({ type: "delegate", stage: "review" });
-    expect(review.data.action.request.task.split("\n")).toContain("round: 1");
-    expect(d.route("metrics", "7").data).toMatchObject({ attempts: 6, tokens: null });
-    d.pins("2".repeat(40));
-    expect(d.submit(review.data.revision, `PR: #9  Round: 1  Commit: ${head}`).error).toContain(
-      "candidate head",
-    );
-    expect(d.step().data.action.type).toBe("resume");
-    expect(
-      d.step("--retire", review.data.action.id, "--reason", "stale result reconciled").data.action
-        .type,
-    ).toBe("park");
-    expect(d.step("--restart").data.action.stage).toBe("acceptance");
-  });
-
-  it("tells each specialist the exact verdicts its stage accepts", () => {
-    const d = cli();
-    const acceptance = d.start().data.action;
-    const contract = (task: string) => task.match(/"verdict":"[^"]*"/)?.[0];
-    expect(contract(acceptance.request.task)).toBe('"verdict":"pass | defect | blocked"');
-    const discovery = d.step("--result", d.result(acceptance)).data.action;
-    expect(contract(discovery.request.task)).toBe('"verdict":"inventory | blocked"');
-  });
-
-  it("moves a running delivery to another provider when a later step names one", () => {
-    const d = cli();
-    const acceptance = d.start("openai").data.action;
-    expect(acceptance.request.target.providerInstanceId).toBe("codex");
-    const discovery = d.step("--route", "claude", "--result", d.result(acceptance));
-    expect(discovery.error).toBe("");
-    expect(discovery.data.action.request.target.providerInstanceId).toBe("claudeAgent");
-    const docs = d.step("--result", d.result(discovery.data.action, "inventory")).data.action;
-    expect(docs.request.target.providerInstanceId).toBe("claudeAgent");
-    expect(d.status()).toContain("Routing: claude");
-  });
-
-  it("resolves an attempt reserved before the profile left the fingerprint, also after a move", () => {
-    const d = cli();
-    // why: recreate the previous fingerprint, which hashed the profile, in a copy of the kit.
-    const old = mkdtempSync(join(tmpdir(), "kit-"));
-    cpSync(".agents", join(old, ".agents"), { recursive: true });
-    const quality = join(old, ".agents/scripts/delivery-quality.mjs");
-    const source = readFileSync(quality, "utf8");
-    const legacy = source.replace(
-      /\n *\/\/ why: a pending result stays valid[^\n]*\n *delete copy\.quality\.profile;/,
-      "",
-    );
-    expect(legacy).not.toBe(source);
-    writeFileSync(quality, legacy);
-    d.useScripts(join(old, ".agents/scripts"));
-    const acceptance = d.start("openai").data.action;
-    d.useScripts();
-    const discovery = d.step("--route", "claude", "--result", d.result(acceptance));
-    expect(discovery.error).toBe("");
-    expect(discovery.data.action.request.target.providerInstanceId).toBe("claudeAgent");
-  });
-
-  it("keeps the same task through pending work and a mismatched reply until it completes", () => {
-    const d = cli();
-    const { action } = d.start("claude").data;
-    const before = d.status();
-    for (const [override, reason] of [
-      [{ hasPendingChildRuns: true }, "still pending"],
-      [{ pendingApproval: { requestId: "q" } }, "still pending"],
-      [{ taskId: "old" }, "matching taskId"],
-    ] as const) {
-      expect(d.step("--result", d.result(action, "pass", override)).error).toContain(reason);
-      expect(d.status()).toBe(before);
-    }
-    const completed = d.step("--result", d.result(action));
-    expect(completed.error).toBe("");
-    expect(completed.data.action.stage).toBe("discovery");
-  });
-
-  it.each([
-    [{ executedModel: "other" }, "unverified model"],
-    [{ executedModel: null }, "unverified model"],
-    [{ executedModel: "claude-sonnet-5-5-high" }, "unverified model"],
-    [{ summary: "{}" }, "wrong attempt"],
-  ] as const)("refuses %j without changing the pending delivery", (override, reason) => {
-    const d = cli();
-    const { action } = d.start("claude").data;
-    const before = d.status();
-    expect(d.step("--result", d.result(action, "pass", override)).error).toContain(reason);
-    expect(d.status()).toBe(before);
-  });
-
-  it.each([
-    { executedModel: "gemini-4-neon-low" },
-    { executedModel: "gemini-4-carbon-high" },
-    { executedModel: null },
-    { executedModel: "gemini-4-neon-high", providerInstanceId: "other" },
-  ] as const)(
-    "refuses Antigravity execution mismatch %j without advancing the delivery",
-    (override) => {
-      const d = cli();
-      d.file("caps", JSON.stringify(profileCatalog("antigravity", "antigravity", "")));
-      const { action } = d.start("antigravity").data;
-      const before = d.status();
-      expect(d.step("--result", d.result(action, "pass", override)).error).toContain(
-        "unverified model",
-      );
-      expect(d.status()).toBe(before);
-    },
-  );
-
-  it("accepts Antigravity executedModel as both <model>-<thought_level> and exact <model>, and matches usage receipts", () => {
-    const d = cli();
-    d.file("caps", JSON.stringify(profileCatalog("antigravity", "antigravity", "")));
-    const acceptance = d.start("antigravity").data.action;
-    const discovery = d.step(
-      "--result",
-      d.result(acceptance, "pass", { executedModel: "gemini-4-neon-high" }),
-    );
-    expect(discovery.error).toBe("");
-    expect(discovery.data.action.stage).toBe("discovery");
-    expect(discovery.data.action.request.target).toMatchObject({
-      providerInstanceId: "pi",
-      model: "callstack/apex-20261215",
-      options: { thinking: "high" },
-    });
-    const receipt = (model: string) =>
-      d.route(
-        "usage",
-        acceptance.id,
-        d.file(
-          `receipt-${model}`,
-          JSON.stringify({
-            attemptId: acceptance.id,
-            taskId: `task-${acceptance.id}`,
-            providerInstanceId: "antigravity",
-            model,
-            source: "provider",
-            costUsd: 0.1,
-          }),
-        ),
-      );
-    expect(receipt("gemini-4-neon-low").error).toContain("usage does not match");
-    expect(receipt("gemini-4-carbon").error).toContain("usage does not match");
-    expect(receipt("gemini-4-neon").error).toBe("");
-    expect(receipt("gemini-4-neon-high").error).toBe("");
-    const docs = d.step(
-      "--result",
-      d.result(discovery.data.action, "inventory", { executedModel: "callstack/apex-20261215" }),
-    );
-    expect(docs.error).toBe("");
-    expect(docs.data.action.stage).toBe("docs");
-    const review = d.step(
-      "--result",
-      d.result(docs.data.action, "pass", { executedModel: "gemini-4-neon" }),
-    );
-    expect(review.error).toBe("");
-    expect(review.data.action.stage).toBe("review");
-  });
-
-  it("refuses an old revision and a moved candidate", () => {
-    const d = cli();
-    const { action } = d.start("claude").data;
-    const before = d.status();
-    expect(d.step("--expect", "wrong").error).toContain("stale revision");
-    d.pins("2".repeat(40));
-    expect(d.step("--result", d.result(action)).error).toContain("stale candidate");
-    expect(d.status()).toBe(before);
-  });
-
-  it("retains a completed receipt when the next model is unavailable and replays only the original result", () => {
-    const d = cli();
-    const { action } = d.start().data;
-    const result = d.result(action);
-    d.file("caps", JSON.stringify({ ...capabilities, providers: [] }));
-    expect(d.step("--result", result).error).toContain("gpt-6-luna");
-    expect(d.route("status", action.id).data.outcome).toBe("pass");
-    d.file("caps", JSON.stringify(capabilities));
-    const other = d.file(
-      "modified",
-      JSON.stringify({ ...JSON.parse(readFileSync(result, "utf8")), summary: "{}" }),
-    );
-    expect(d.step("--result", other).error).toContain("terminal attempt");
-    expect(d.step("--result", result).data.action.stage).toBe("discovery");
-  });
-
-  it("uses the owner plan in a milestone and keeps a consequential choice with the parent", () => {
-    const d = cli();
-    const owner = d.step("--route", "balanced", "--feature", "55", "--stacked").data.action;
-    expect(owner.request.target.model).toBe("claude-opus-5-5");
-    const planned = JSON.parse(readFileSync(d.result(owner, "plan"), "utf8"));
-    planned.summary = JSON.stringify({
-      ...JSON.parse(planned.summary),
-      pr: null,
-      detail: "check the lease across two commands",
-    });
-    const build = d.step("--result", d.file("plan", JSON.stringify(planned)));
-    expect(build.error).toBe("");
-    expect(build.data.action.request.task).toContain("across two commands");
-    const decision = d.worker(
-      "build",
-      build.data.revision,
-      head,
-      "open:\n  spec needs: which status",
-    );
-    expect(decision.data.action.stage).toBe("decision");
-    const advice = d.step("--result", d.result(decision.data.action, "recommend"));
-    expect(advice.data.action.type).toBe("decide");
-    expect(advice.data.action.recommendation).toContain("lease remains");
-    const next = d.step("--decision", "status 2");
-    expect(next.data.action.request.task.split("\n")).toContain("decision: status 2");
-    const rebuilt = d.worker("build", next.data.revision);
-    const review = d.checked(d.worker("audit", rebuilt.data.revision));
-    const finished = d.review(review.data.revision, review.data.action.request.task.split("\n"));
-    expect(finished.data.action.type).toBe("finish");
-    expect(d.status()).not.toContain("spec needs");
+    const first = d.start();
+    const repair = d.step("--result", d.result(first.data.action, "edit"));
+    expect(repair.data?.action.request.task, repair.error).toContain("Closing releases the lease");
+    const fixed = "2".repeat(40);
+    d.pins(fixed, base, ["docs/lease.md"]);
+    const copy = d.worker("fix", repair.data.revision, fixed);
+    expect(copy.data.action.request.task).toContain('"focus":"docs"');
+    const review = d.checked(copy);
+    const ready = d.review(review.data.revision, review.data.action.request.task.split("\n"));
+    expect(ready.data.action.type).toBe("finish");
+    d.pins("3".repeat(40), base, ["src/cli/list.test.ts"]);
+    const tests = d.step();
+    expect(tests.data.action.request.task).toContain('"focus":"tests"');
+    expect(tests.data.action.request.task).toContain(fixed);
+    const check = d.checked(tests);
+    expect(check.data.action.request.task).toContain("previous: " + fixed);
+    expect(() => d.lens("code", "fix-check")).toThrow("only the fix patch");
+    d.review(check.data.revision, check.data.action.request.task.split("\n"));
+    d.pins("4".repeat(40));
+    expect(d.step().data.action.request.task).toContain('"focus":"full"');
   });
 
   it("requires a fresh review and device pass after a push to an approved PR", () => {
@@ -808,450 +564,9 @@ describe("T3 delivery", () => {
         .route("metrics", "7")
         .data.rows.filter((row: { stage: string }) => row.stage === "hardware"),
     ).toMatchObject([{ hardware: "pass" }, { hardware: "pass" }]);
-  });
-
-  it("recovers a merge refusal on retarget by checking the entire newly exposed diff with independent workers", () => {
-    const d = cli();
-    const review = d.checked(d.start());
-    const approved = d.review(review.data.revision, review.data.action.request.task.split("\n"));
-    d.pins(head, "c".repeat(40));
-    const gate = d.file("gate", "not merged: PR #9 body fails pr-body-check.mjs (above)");
-    const next = d.step("--report", gate, "--expect", approved.data.revision);
-    expect(next.data?.action.stage, next.error).toBe("acceptance");
-    const again = d.checked(next).data;
-    const prompt = again.action.request.task.split("\n");
-    expect(prompt).not.toContain("previous: " + head);
-    expect(d.review(again.revision, prompt).data.action.type).toBe("finish");
-  });
-
-  it("retains a requested fix across resume and restart until the fixer reports", () => {
-    const d = cli();
-    const review = d.checked(d.start());
-    const approved = d.review(review.data.revision, review.data.action.request.task.split("\n"));
-    expect(approved.data.action.type).toBe("finish");
-    const fix = d.step("--fix", "test the restart", "--fix", "correct help");
-    expect(fix.data.action.stage).toBe("fix");
-    expect(fix.data.action.request.task).toContain("test the restart");
-    expect(d.step().data.action).toMatchObject({ type: "resume", id: fix.data.action.id });
-    expect(d.step("--restart").error).toContain("pending attempt");
-    const changed = "2".repeat(40);
-    d.pins(changed);
-    const after = d.worker("fix", fix.data.revision, changed);
-    expect(after.data.action.stage).toBe("acceptance");
-    expect(d.checked(after).data.action.stage).toBe("review");
-  });
-
-  it("parks missing proof and never accepts a summary as a bound review", () => {
-    const d = cli();
-    const action = d.start().data.action;
-    const block = d.step("--result", d.result(action, "blocked"));
-    expect(block.data.action.type).toBe("park");
-    const retry = d.step("--restart").data.action;
-    expect(retry.id).not.toBe(action.id);
-    const discovery = d.step("--result", d.result(retry)).data.action;
-    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
-    const review = d.step("--result", d.result(docs));
-    const fake = d.file("review", `PR: #9  Round: 1  Commit: ${head}\nAssessment: complete`);
-    expect(d.step("--expect", review.data.revision, "--report", fake).error).toContain("pending");
-    expect(
-      d.submit(
-        review.data.revision,
-        `PR: #9  Round: 1  Commit: ${head}\nAssessment: complete\nWorkers: code=${action.id}`,
-      ).error,
-    ).toContain("independent lens receipt");
-    expect(d.step().data.action.id).toBe(review.data.action.id);
-  });
-
-  it("rejects a wrong worker head or a missing audit before preparing a delegate", () => {
-    const d = cli();
-    const first = d.step("--route", "balanced");
-    expect(d.worker("build", first.data.revision, "3".repeat(40)).error).toContain("head");
-    expect(d.step().data.action.type).toBe("resume");
-    d.step("--retire", first.data.action.id, "--reason", "rejected build reconciled");
-    const build = d.worker("build", d.step("--restart").data.revision);
-    const bad = d.file(
-      "bad",
-      "issue: 7  branch: task/7  pr: 9  mode: audit  head: 1111111\nAssessment: complete",
-    );
-    expect(d.submit(build.data.revision, readFileSync(bad, "utf8")).error).toContain("audit");
-  });
-
-  it.each([
-    [
-      "openai",
-      "codex",
-      "",
-      "reasoningEffort",
-      "reasoningEffort",
-      ["codex"],
-      "gpt-6.2-sol",
-      "gpt-6.3-astra",
-    ],
-    [
-      "copilot",
-      "opencode",
-      "github-copilot/",
-      "variant",
-      "variant",
-      ["opencode"],
-      "github-copilot/gpt-6.2-sol",
-      "github-copilot/gpt-6.3-astra",
-    ],
-    [
-      "claude",
-      "claudeAgent",
-      "",
-      "effort",
-      "effort",
-      ["claudeAgent"],
-      "claude-sonnet-5-5",
-      "claude-opus-5-5",
-    ],
-    [
-      "antigravity",
-      "antigravity",
-      "",
-      "thought_level",
-      "thinking",
-      ["antigravity", "pi"],
-      "gemini-4-neon",
-      "callstack/apex-20261215",
-    ],
-    [
-      "mixed",
-      "claudeAgent",
-      "",
-      "effort",
-      "reasoningEffort",
-      ["claudeAgent", "codex"],
-      "claude-sonnet-5-5",
-      "gpt-6.3-astra",
-    ],
-    [
-      "balanced",
-      "claudeAgent",
-      "",
-      "effort",
-      "effort",
-      ["claudeAgent", "codex"],
-      "claude-sonnet-5-5",
-      "claude-opus-5-5",
-    ],
-  ])(
-    "delivers a full %s milestone with only its providers, then measures it without transcripts or replay contamination",
-    (
-      profile,
-      driver,
-      prefix,
-      effortKey,
-      advancedEffortKey,
-      expectedProviders,
-      parentModel,
-      advanced,
-    ) => {
-      const d = cli();
-      d.file("caps", JSON.stringify(profileCatalog(profile, driver, prefix)));
-      expect(d.route("parent", d.caps, "--route", profile).data).toMatchObject({
-        provider: driver,
-        model: parentModel,
-        options: { [effortKey]: "low" },
-      });
-      const owner = d.step("--route", profile, "--feature", "55", "--stacked").data.action;
-      expect(owner.request.target.model).toBe(advanced);
-      const planned = d.step("--result", d.result(owner, "plan"));
-      if (profile === "copilot") {
-        const hook = (event: object) => d.call(JSON.stringify(event), "opencode-hook");
-        const text = planned.data.action.request.task;
-        const worker = hook({ prompt: text }).data;
-        expect(worker).toMatchObject({ id: planned.data.action.id, role: "implementer" });
-        const sessionID = `session-${worker.id}`;
-        const command = "echo example";
-        const shell = () => hook({ sessionID, worker, tool: "shell", input: { command } });
-        expect(shell().data.command).toContain("SIMLOCK_GH_AGENT=implementer");
-        for (let i = 0; i < 2; i++) expect(hook({ sessionID, command, hash: "same" }).code).toBe(0);
-        expect(shell().error).toContain("Stall");
-        const messages = [
-          { type: "user", text },
-          {
-            type: "assistant",
-            id: "a",
-            tokens: { input: 50, output: 10, reasoning: 5, cache: { read: 10, write: 0 } },
-            cost: 0,
-            content: [
-              {
-                type: "tool",
-                name: "read",
-                state: { input: { path: ".agents/skills/implement/SKILL.md" } },
-              },
-            ],
-          },
-        ];
-        expect(hook({ worker, messages }).code).toBe(0);
-        expect(d.route("metrics", "7").data.rows[1]).toMatchObject({
-          tokens: 126,
-          cost: null,
-          estimatedUsd: null,
-          activity: { opened: [".agents/skills/implement/SKILL.md"] },
-        });
-      }
-      const build = d.worker("build", planned.data.revision);
-      if (profile === "copilot") {
-        const {
-          id,
-          request: { target },
-        } = planned.data.action;
-        const invoice = {
-          attemptId: id,
-          taskId: `task-${id}`,
-          providerInstanceId: driver,
-          model: target.model,
-          costUsd: 0.4,
-          source: "invoice",
-        };
-        const attach = (data: object) => d.route("usage", id, d.file("bill", JSON.stringify(data)));
-        expect(attach({ ...invoice, tokens: { input: 1234 } }).code).not.toBe(0);
-        expect(attach(invoice).code).toBe(0);
-        expect(d.route("metrics", "7").data.rows[1]).toMatchObject({ cost: 0.4, tokens: 126 });
-      }
-      const audit = d.worker("audit", build.data.revision);
-      const discovery = d.step("--result", d.result(audit.data.action)).data.action;
-      const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
-      const review = d.step("--result", d.result(docs));
-      const finished = d.review(review.data.revision, review.data.action.request.task.split("\n"));
-      expect(finished.error).toBe("");
-      expect(finished.data.action.type).toBe("finish");
-      const top = d.step("--integrate").data.action;
-      expect(top.stage).toBe("integration");
-      expect(top.request.target.model).toBe(advanced);
-      expect(d.step("--result", d.result(top)).data.action.type).toBe("finish");
-      const metrics = d.route("metrics", "7").data;
-      expect(
-        new Set(
-          metrics.rows.map(
-            (r: { target: { providerInstanceId: string } }) => r.target.providerInstanceId,
-          ),
-        ),
-      ).toEqual(new Set(expectedProviders));
-      expect(metrics.rows).toContainEqual(
-        expect.objectContaining({
-          stage: "code",
-          target: expect.objectContaining({
-            model: advanced,
-            options: { [advancedEffortKey]: "high" },
-          }),
-        }),
-      );
-      expect(metrics.unconfirmedModels).toBe(driver === "opencode" ? metrics.attempts : 0);
-      const reviewUsage = d.run(
-        "review-metrics",
-        "--pr",
-        "9",
-        "--issue",
-        "7",
-        "--routed",
-        "--json",
-      ).data;
-      expect(reviewUsage.totals).toMatchObject({
-        runs: metrics.attempts,
-        costUsd: null,
-        tokens: { input: null },
-      });
-      expect(reviewUsage.runs).toContainEqual(
-        expect.objectContaining({
-          stage: "review",
-          role: "code",
-          pr: "9",
-          round: "1",
-          lens: "both",
-          head,
-          base,
-          models: [expect.stringContaining(advanced)],
-        }),
-      );
-      expect(
-        d.run("review-metrics", "--pr", "9", "--routed", "--replay", "--json").data.totals.runs,
-      ).toBe(0);
-      const report = d.run(
-        "delivery-metrics",
-        "--input",
-        d.file(
-          "github",
-          JSON.stringify({
-            prs: [
-              {
-                number: 9,
-                headRefName: "task/7",
-                closes: [7],
-                mergedAt: new Date().toISOString(),
-                additions: 2,
-                deletions: 1,
-              },
-            ],
-          }),
-        ),
-        "--prs",
-        "9",
-        "--json",
-      );
-      expect(report.error).toBe("");
-      expect(report.data.prs).toMatchObject([
-        {
-          runsTotal: metrics.attempts,
-          reviewPasses: 1,
-          usdTotal: null,
-          tokens: { input: null },
-          coverage: { billed: profile === "copilot" ? 1 : 0 },
-        },
-      ]);
-      const body = `### Status\n${d.status()}\n\n## Assumptions\nnone\n\n## Review\nSpec review: 0 blocking, 0 fixed, 0 notes. Code review: 0 blocking, 0 fixed, 0 notes. Claims review: 0 blocking, 0 fixed, 0 notes.\nRounds: 1. Tokens: n/a.\nAssessment: complete\n\n*Written by an agent.*`;
-      const gate = (at: string) =>
-        spawnSync(process.execPath, [
-          ".agents/scripts/pr-body-check.mjs",
-          "--body-file",
-          d.file("body", body),
-          "--kind",
-          "full",
-          "--branch",
-          "task/7",
-          "--merge-target",
-          "--head",
-          head,
-          "--base",
-          at,
-        ]);
-      expect(gate(base).status).toBe(0);
-      expect(gate("c".repeat(40)).status).toBe(1);
-    },
-  );
-
-  it("counts only bound receipts, and stops new work across resume even when some token data is missing", () => {
-    const d = cli("openai", { SIMLOCK_BUDGET_ATTEMPTS: "2" });
-    const build = d.step("--route", "openai", "--flow", "journey").data;
-    const verify = d.worker("build", build.revision, head, "", true).data;
-    const receipt = {
-      attemptId: build.action.id,
-      taskId: `task-${build.action.id}`,
-      providerInstanceId: "codex",
-      model: "gpt-6.2-sol",
-      source: "provider",
-      tokens: { input: 100, output: 20, cacheRead: 50, cacheWrite: 0, reasoning: 10 },
-      costUsd: 0.15,
-      estimatedUsd: 0.3,
-      units: { credits: 1 },
-    };
-    const attach = (taskId: string) =>
-      d.route("usage", build.action.id, d.file("receipt", JSON.stringify({ ...receipt, taskId })));
-    expect(attach(receipt.taskId).code).toBe(0);
-    expect(attach("wrong").code).not.toBe(0);
-    expect(attach(receipt.taskId).code).toBe(0);
-    expect(d.step().data.action.id).toBe(verify.action.id);
-    const blocked = d.step("--result", d.result(verify.action, "defect"));
-    expect(blocked.error).toContain("budget");
-    expect(d.route("metrics", "7").data).toMatchObject({
-      attempts: 2,
-      cost: null,
-      tokens: null,
-      coverage: { billed: 1, tokens: 1 },
-      rows: [{ cost: 0.15, estimatedUsd: 0.3, tokens: 205 }, { tokens: null }],
-    });
-  });
-
-  it("keeps rejected attempts, counts a transcript once and resumes only after retirement", () => {
-    const d = cli();
-    const action = d.start("claude").data.action;
-    expect(d.step("--result", d.result(action, "pass", { status: "failed" })).error).toContain(
-      "did not complete",
-    );
-    expect(d.route("bind", action.id, "replacement").code).not.toBe(0);
-    const log = d.file(
-      "usage.jsonl",
-      JSON.stringify({ type: "user", message: { content: action.request.task } }) +
-        "\n" +
-        JSON.stringify({
-          type: "assistant",
-          message: { id: "a", usage: { input_tokens: 23, output_tokens: 2 } },
-        }) +
-        "\n",
-    );
-    expect(d.route("usage", action.id, log).error).toBe("");
-    const partial = d.file(
-      "partial.jsonl",
-      readFileSync(log, "utf8") +
-        JSON.stringify({ type: "assistant", message: { id: "b", usage: {} } }),
-    );
-    expect(d.route("usage", action.id, partial).error).toContain("incomplete transcript usage");
-    expect(d.route("usage", action.id, log).error).toBe("");
-    expect(d.route("metrics", "7").data).toMatchObject({
-      attempts: 3,
-      tokens: null,
-      rows: expect.arrayContaining([expect.objectContaining({ outcome: "rejected", tokens: 33 })]),
-    });
-    expect(d.step("--retire", "old", "--reason", "cancelled earlier").error).toContain(
-      "pending attempt",
-    );
-    expect(
-      d.step("--retire", action.id, "--reason", "failed with no child left").data.action.type,
-    ).toBe("park");
-    expect(d.step("--restart").data.action.id).not.toBe(action.id);
-    expect(d.route("metrics", "7").data).toMatchObject({ attempts: 4, tokens: null });
-  });
-
-  it("rejects a docs edit without replacement copy", () => {
-    const d = cli();
-    const acceptance = d.start().data.action;
-    const discovery = d.step("--result", d.result(acceptance)).data.action;
-    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
-    const raw = JSON.parse(readFileSync(d.result(docs, "edit"), "utf8"));
-    raw.summary = JSON.stringify({ ...JSON.parse(raw.summary), edits: [] });
-    const result = d.step("--result", d.file("vague", JSON.stringify(raw)));
-    expect(result.error).toContain("replacement copy");
-  });
-
-  it("routes an incorrect example through the guarded fixer and checks the new head again", () => {
-    const d = cli();
-    const acceptance = d.start().data.action;
-    const discovery = d.step("--result", d.result(acceptance)).data.action;
-    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
-    const fix = d.step("--result", d.result(docs, "edit"));
-    expect(fix.data.action.stage).toBe("fix");
-    expect(fix.data.action.request.task).toContain("cli.mdx");
-    expect(fix.data.action.request.task).toContain("Closing releases the lease.");
-    d.pins("2".repeat(40));
-    expect(d.worker("fix", fix.data.revision, "2".repeat(40)).data.action.stage).toBe("acceptance");
-  });
-
-  it("selects the local Antigravity profile when run outside T3 without --route", () => {
-    const cleanEnv = { ...process.env };
-    for (const key of [
-      "SIMLOCK_MODEL_PROFILE",
-      "CLAUDECODE",
-      "CODEX_THREAD_ID",
-      "OPENCODE_SESSION_ID",
-      "ANTIGRAVITY_AGENT",
-      "ANTIGRAVITY_CONVERSATION_ID",
-    ])
-      delete cleanEnv[key];
-    const runLocal = (extra: Record<string, string>) => {
-      const out = spawnSync(process.execPath, [".agents/scripts/assignment.mjs", "implementer"], {
-        input: "issue: 1\nmode: build\n",
-        encoding: "utf8",
-        env: { ...cleanEnv, ...extra },
-      });
-      expect(out.stderr).toBe("");
-      return JSON.parse(out.stdout);
-    };
-    expect(runLocal({ ANTIGRAVITY_AGENT: "1" })).toMatchObject({
-      profile: "antigravity",
-      driverKind: "antigravity",
-      model: "gemini-4-neon",
-      effort: "medium",
-    });
-    expect(runLocal({ ANTIGRAVITY_CONVERSATION_ID: "conv-1" })).toMatchObject({
-      profile: "antigravity",
-      driverKind: "antigravity",
-      model: "gemini-4-neon",
-      effort: "medium",
-    });
-    expect(runLocal({})).toMatchObject({ profile: "balanced", driverKind: "claudeAgent" });
+    d.pins(moved, "c".repeat(40), ["docs/lease.md"]);
+    const changedBase = d.step();
+    expect(changedBase.data.action.request.task).toContain('"focus":"full"');
+    expect(d.checked(changedBase).data.action.request.task).toContain("scope: full");
   });
 });

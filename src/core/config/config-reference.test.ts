@@ -71,18 +71,12 @@ function documentedKeys(): string[] {
     .flatMap((line) => [...(line.split("|")[1] ?? "").matchAll(/`([^`]+)`/g)].map((m) => m[1]!));
 }
 
-// why: the old top-level spelling of `capacity.config.limits` and `.ramBudget`; the page names
-// it once and documents each key under `capacity.config`.
-const LEGACY = new Set(["limits", "ramBudget"]);
-
 // why: the keys a validator accepts live in the closures config.ts and validation.ts build, and
 // no index exports them; this test reads them where they are made to hold the website to them.
 describe("website reference/configuration.mdx", () => {
   it("names every key the config validator accepts in the first cell of a table row", () => {
     const documented = documentedKeys();
     const covered = (key: string): boolean => {
-      const top = key.split(".")[0]!;
-      if (LEGACY.has(top) && documented.includes(top)) return covered(`capacity.config.${key}`);
       return documented.some((d) => d === key || d.startsWith(`${key}.`));
     };
 

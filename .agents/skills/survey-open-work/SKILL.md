@@ -65,15 +65,15 @@ test.
 
 Tasks on one `runnable:` line do not wait on each other. How many of them
 a delivery builds at once is in `.agents/skills/deliver/feature.md`; the
-number of deliveries at once has its own limit (step 4), and the slow lane
+machine picker limits concurrent deliveries on each host, and the slow lane
 runs one at a time on the machine (rule 16).
 
 ## 4. Ask whether one may start now
 
 - `node .agents/scripts/runnable.mjs --start <n>`: prints `run`, or
   `held:` with the reason. It covers a planned feature, a ready task
-  outside a feature, a ready refactor and a ready bug, and counts the
-  deliveries already running against the limit its header gives.
+  outside a feature, a ready refactor and a ready bug. Use dispatch to
+  check per-machine capacity before launching.
 - `node .agents/scripts/runnable.mjs --bug <n>`: the same answer for an
   unattended run on one bug, new or ready.
 - `node .agents/scripts/runnable.mjs --next`: the lowest number that may

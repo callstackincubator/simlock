@@ -524,6 +524,8 @@ export class LeaseFolders {
     if (stored + others() + (contentLength ?? 0) > this.#limits.leaseBytes) {
       throw leaseFull(grant, stored + others());
     }
+    // why: a lease that ended during the checks above aborted only the uploads it knew; one registered now would run on until its body ends, stalls or passes a limit.
+    if (state.ended) throw unknownLease(grant);
     state.uploads.add(upload);
     const temporary = join(folder, `.upload-${this.#deps.idGenerator.generate()}`);
     try {

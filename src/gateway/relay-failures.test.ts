@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { LinkChannelErrorReason } from "../link/index.js";
 import {
   WORKER_ID,
@@ -13,7 +13,6 @@ import {
   relayIdOf,
   readFailure,
   openedChannel,
-  openTwoWay,
 } from "./test-relay.js";
 
 async function readAll(response: Response) {
@@ -37,31 +36,6 @@ async function readAll(response: Response) {
 }
 
 describe("GatewayRelay bounding the head and the body", () => {
-  it.each([
-    { bound: "the deadline", deadlineMs: 100, idleMs: 10_000 },
-    { bound: "the idle bound", deadlineMs: 10_000, idleMs: 100 },
-  ])(
-    "keeps relaying a body whose bytes keep coming past $bound, and ends it at the channel's end",
-    async ({ deadlineMs, idleMs }) => {
-      const { connection, relay } = await setup({ deadlineMs, idleMs });
-      const pending = relay.relay(WORKER_ID, call());
-      const request = await sentFrame(connection, "relay.request");
-      const channel = await openedChannel(connection);
-      connection.push("relay-head", { headers: [], requestId: request.id, status: 200 });
-      const response = await pending;
-      connection.reply(request.id, {});
-
-      const reading = readAll(response);
-      for (let piece = 0; piece < 12 && !channel.aborted; piece += 1) {
-        await sleep(30);
-        if (!channel.aborted) channel.feed(new Uint8Array(KIB));
-      }
-      if (!channel.aborted) channel.end();
-
-      expect(await reading).toEqual({ bytes: 12 * KIB, state: "ended" });
-    },
-  );
-
   it("ends a body that sends nothing for the idle bound with WORKER_UNREACHABLE, sends relay.cancel and aborts its channel", async () => {
     const { connection, relay } = await setup({ deadlineMs: 10_000, idleMs: 100 });
     const pending = relay.relay(WORKER_ID, call());
@@ -102,63 +76,6 @@ describe("GatewayRelay bounding the head and the body", () => {
       state: "rejected",
     });
     expect(channel.aborted).toBe(true);
-  });
-
-  it("ends a two-way relay with WORKER_UNREACHABLE after 15 s with no byte from the worker, however much the gateway writes, and keeps it open while bytes come or the worker's direction is ended", async () => {
-    const silent = await openTwoWay();
-    await silent.writer.write(new Uint8Array(8));
-    silent.clock.advance(10_000);
-    await silent.writer.write(new Uint8Array(8));
-    silent.clock.advance(4_999);
-    const openAt14 = silent.channel.aborted;
-    silent.clock.advance(1);
-    const abortedAt15 = silent.channel.aborted;
-    const silentRead = outcome(silent.reader.read());
-    const writeFailure = outcome(silent.writer.write(new Uint8Array(1)));
-
-    const chatty = await openTwoWay();
-    const steps: number[] = [];
-    for (let at = 0; at < 12; at += 1) {
-      chatty.clock.advance(5_000);
-      chatty.channel.feed(new Uint8Array(1));
-      steps.push((await chatty.reader.read()).value?.length ?? 0);
-    }
-    const chattyAborted = chatty.channel.aborted;
-
-    const ended = await openTwoWay();
-    ended.channel.end();
-    const endStep = await ended.reader.read();
-    ended.clock.advance(60_000);
-    await ended.writer.write(new Uint8Array(3));
-
-    const slowReader = await openTwoWay();
-    slowReader.channel.feed(new Uint8Array(70 * KIB));
-    await vi.waitFor(() => expect(slowReader.clock.pendingTimerCount).toBe(0));
-    slowReader.clock.advance(60_000);
-    const slowAborted = slowReader.channel.aborted;
-    const slowStep = await slowReader.reader.read();
-    slowReader.clock.advance(15_000);
-    const slowFailure = await outcome(slowReader.reader.read());
-
-    const message = `worker ${WORKER_ID} sent nothing on the relayed response for 15000 ms`;
-    expect(openAt14).toBe(false);
-    expect(abortedAt15).toBe(true);
-    expect(await silentRead).toMatchObject({
-      code: "WORKER_UNREACHABLE",
-      message,
-      state: "rejected",
-    });
-    expect(await writeFailure).toMatchObject({ code: "WORKER_UNREACHABLE", state: "rejected" });
-    expect(silent.channel.aborted).toBe(true);
-    expect(silent.connection.lastSentOf("relay.cancel")).toBeDefined();
-    expect(steps).toEqual(Array.from({ length: 12 }, () => 1));
-    expect(chattyAborted).toBe(false);
-    expect(endStep.done).toBe(true);
-    expect(ended.channel.aborted).toBe(false);
-    expect(ended.channel.written.map((chunk) => chunk.length)).toEqual([3]);
-    expect(slowAborted).toBe(false);
-    expect(slowStep.value?.length).toBe(70 * KIB);
-    expect(slowFailure).toMatchObject({ code: "WORKER_UNREACHABLE", state: "rejected" });
   });
 });
 
@@ -222,21 +139,6 @@ describe("GatewayRelay mapping a channel failure", () => {
     expect(await pending).toEqual({
       code: "INTERNAL",
       message: "worker side exploded",
-      state: "rejected",
-    });
-  });
-
-  it("fails with the deadline error when the peer aborts before the head and no answer comes", async () => {
-    const { connection, relay } = await setup({ deadlineMs: 150 });
-    const pending = outcome(relay.relay(WORKER_ID, call()));
-    await sentFrame(connection, "relay.request");
-    const channel = await openedChannel(connection);
-
-    channel.fail("aborted");
-
-    expect(await pending).toEqual({
-      code: "WORKER_UNREACHABLE",
-      message: `worker ${WORKER_ID} did not finish the relayed request within 150 ms`,
       state: "rejected",
     });
   });

@@ -57,7 +57,7 @@ function withDatabase<T>(env: Pick<TestEnv, "home">, work: (database: DatabaseSy
   }
 }
 
-export function readPhysicalRecords(env: Pick<TestEnv, "home">): Record<string, unknown>[] {
+function readPhysicalRecords(env: Pick<TestEnv, "home">): Record<string, unknown>[] {
   return withDatabase(env, (database) => {
     const rows = database.prepare("SELECT * FROM devices WHERE physical = 1 ORDER BY id").all();
     return rows.map((row) => {

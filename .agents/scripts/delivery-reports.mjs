@@ -1,5 +1,7 @@
 // Stage reports accepted by deliver-step.mjs after transport checks. Older transcripts
 // list lens starts rather than the completed assignments in the Workers line.
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { parsed } from "./transcripts.mjs";
 
 const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
@@ -185,4 +187,78 @@ export function parseReport(text) {
     if (at !== -1) return { kind, ...read(text, at) };
   }
   return null;
+}
+
+export function parseShas(text) {
+  const value = (key) => new RegExp(`^${key} (\\S+)`, "m").exec(text)?.[1] ?? "unknown";
+  return {
+    base: value("base"),
+    mergeBase: value("merge-base"),
+    head: value("head"),
+    baseRef: value("base-ref"),
+    mergeable: value("mergeable"),
+    top: /^stack .*#(\d+)\s*$/m.exec(text)?.[1] ?? null,
+  };
+}
+
+// why: after a `stale:` line the lines describe an older commit, and nobody acts on them.
+export function parseTriage(text) {
+  const out = { stale: null, reach: [], unknown: [], inherited: [], reruns: [] };
+  let into = null;
+  for (const line of text.split("\n")) {
+    const stale = /^stale: .* are (pending|missing)$/.exec(line);
+    if (stale) return { ...out, stale: stale[1] };
+    const classed = /^(reach|unknown|base|flaky) (.+)$/.exec(line);
+    const rerun = /^rerun (\d+)$/.exec(line);
+    if (rerun) out.reruns.push(rerun[1]);
+    if (classed) {
+      into = { reach: out.reach, unknown: out.unknown, base: out.inherited }[classed[1]] ?? null;
+      into?.push(classed[2]);
+    } else if (/^\s{2}\S/.test(line) && into !== null) {
+      into.push(`  ${line.trim()}`);
+    }
+  }
+  return out;
+}
+
+export function reportOf(raw) {
+  if (raw === null) return { report: null, lenses: null };
+  const { text, lenses } = readReport(raw);
+  const report = parseReport(text);
+  if (report === null)
+    throw new Error("the report holds no report block: ask the agent for it with SendMessage");
+  return { report, lenses };
+}
+
+// why: an ADR PR's branch names its feature; a delivery branch names its issue.
+export function issueOf(branch) {
+  return Number(
+    /^(?:bug|task|refactor)\/(\d+)$|^feature\/(\d+)-adr/
+      .exec(branch ?? "")
+      ?.slice(1)
+      .find(Boolean) ?? NaN,
+  );
+}
+
+export function runGuard(input, report) {
+  const agent_type = {
+    implementer: "implementer",
+    review: "reviewer",
+    hardware: "hardware-verifier",
+  }[report.kind];
+  const check = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL("report-guard.mjs", import.meta.url))],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({
+        agent_type,
+        assignment: input.worker,
+        agent_transcript_path: input.source,
+        last_assistant_message: input.text,
+      }),
+    },
+  );
+  if (check.status !== 0 || check.stdout.trim())
+    throw new Error(check.stdout.trim() || "report guard unavailable");
 }
