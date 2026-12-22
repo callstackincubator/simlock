@@ -55,7 +55,7 @@ Components:
 
 Baselines (ADR 0061 §4):
 
-- One save or remove at a time. A save: leasing's `releaseToSave` ends the lease, then `ReclaimCoordinator.retireSaved` calls `driver.saveSource` under the `reclaim` claim. A driver failure quarantines the device and answers `BASELINE_SAVE_FAILED`.
+- One save or remove at a time, in arrival order. A save takes its place in line when asked for and ends its lease at once, then waits for its turn with the device held, so a TTL or idle end cannot delete the device meanwhile (#2801). A save: leasing's `releaseToSave` ends the lease, then `ReclaimCoordinator.retireSaved` calls `driver.saveSource` under the `reclaim` claim. A driver failure quarantines the device and answers `BASELINE_SAVE_FAILED`.
 - A replace keeps the leased devices of older versions. An older version is dropped only when no device record and no provision (`hold`) has it, checked after a save, on every `device.deleted` and at startup.
 - `remove` refuses in-use baselines and deletes sources first. Nuke deletes rows first for active drivers and preserves refused drivers' rows on failure.
 - `checkStale` runs before `list` and `doctor`, after `component.removed`, after a save, and at startup. A failure is logged and goes on, except before `list`, which fails with it.

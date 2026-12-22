@@ -210,6 +210,8 @@ describe("Dispatcher: baseline.save and nuke", () => {
 
     const nuking = dispatcher.dispatch("nuke.run", { deleteDevices: true }, admin);
     const nukeState = outcome(nuking);
+    // why: a save asked for before maintenance begins is admitted, ends its lease and is saved before nuke removes it; the row needs it asked for during maintenance.
+    await new Promise<void>((resolve) => setImmediate(resolve));
     const blocked = dispatcher.dispatch(
       "baseline.save",
       { leaseId: queued, name: "second" },
