@@ -72,7 +72,8 @@ each tool's grammar and refusal list (drivers rule 6).
    device in, an argument that names a different device is refused with
    `PASSTHROUGH_REFUSED` before anything runs. The message names both the
    device the arguments named, as the caller wrote it, and the lease's
-   own. For `simctl` that is another UUID-shaped operand or `booted`
+   own. For `simctl` that is another UUID-shaped operand or `booted`,
+   or after `shutdown` any word but the lease's UDID
    (`booted`, `0A1B…`). For an emulator's `adb` it is `-s <other serial>`,
    `-d`, `-e` or `-t <id>` (`-s emulator-5556`, `-e`, `-t 3`). For
    `devicectl` it is a `--device` / `-d` whose value is not the lease's

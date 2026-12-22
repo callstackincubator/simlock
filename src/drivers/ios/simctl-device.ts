@@ -4,7 +4,8 @@ import { otherDeviceRefusal } from "../other-device-refusal.js";
 /**
  * why: ADR 0047 §1. `xcrun simctl help` (Xcode 27.0) puts the device first among a verb's
  * operands for these verbs. `DEVICELESS_VERBS` names the verbs that can run
- * without a device. Other unfilled verbs need the lease's UDID in a device operand.
+ * without a device, and `NO_OWN_FORM_VERBS` the verbs that are always refused. Other
+ * unfilled verbs need the lease's UDID in a device operand.
  */
 const DEVICE_FIRST_VERBS: ReadonlySet<string> = new Set([
   "addmedia",

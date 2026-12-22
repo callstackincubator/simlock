@@ -124,7 +124,7 @@ describe("a sandboxed worker's simctl passthrough (ADR 0103 section 5)", () => {
     await expect(
       sandboxed.passthrough("simctl", simulator, ["install", "booted", "App.ipa"], context),
     ).rejects.toMatchObject({ message: expect.stringContaining("it names device booted") });
-    // why: a verb the sandbox refuses whatever its device never advises naming one.
+    // why: the sandbox refuses these with any device, so the advice to name one would not help.
     for (const [args, reason] of [
       [["diagnose"], workerFile],
       [["pbsync", "booted", "host"], "it reaches the worker's pasteboard."],

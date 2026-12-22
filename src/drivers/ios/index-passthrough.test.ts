@@ -132,7 +132,7 @@ describe("IosSimctlDriver", () => {
     });
   });
 
-  it("refuses a simctl verb off the fill lists unless it names the lease's own device, except list, help and runtime", async () => {
+  it("lets a simctl command that takes a device reach only the lease's own, and refuses the pairing verbs and personalization", async () => {
     const driver = await createDriver(new ScriptedProcessRunner([]));
     const udid = "6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90";
     const other = "0A1B2C3D-0000-4000-8000-123456789ABC";
