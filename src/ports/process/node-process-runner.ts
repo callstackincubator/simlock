@@ -7,6 +7,7 @@ import { sharedHeadlessStdin, type StdinPairSource, type StdinPipePair } from ".
 import { LineBuffer, captureLines } from "./process-line-buffer.js";
 import {
   isRunning,
+  killLeftoverGroup,
   killProcessTree,
   reportsKillSignal,
   runLimits,
@@ -402,6 +403,7 @@ class NodeStreamingProcessHandle implements StreamingProcessHandle {
         settleWhenDrained(Date.now() + this.exitDeferralCapMs, () => settle(code, signal));
       });
       child.once("exit", (code, signal) => {
+        if (this.#killedWith !== undefined) killLeftoverGroup(pid);
         const deadline = Date.now() + this.exitDeferralCapMs;
         const armGrace = (chunksAtArm: number): void => {
           const timer = setTimeout(() => {

@@ -95,6 +95,7 @@ How to run commands on a device: [Run simctl or adb on a device](/simlock/docs/u
 | `USAGE` | 2 | `simlock simctl` or `simlock adb` refused a command that would break the device or affect every agent, such as `erase` or `kill-server`. Over HTTP and the Node client the code is `PASSTHROUGH_REFUSED` (`422`). | Do what the message says: name your lease's UDID when it asks for one, otherwise `simlock release` and lease a clean device (with `--os` for another iOS version). |
 | `UNKNOWN_PASSTHROUGH_TOOL` | 2 | `exec` named a tool no platform on that machine has, such as `xcodebuild`. The CLI reports it as `USAGE`. | Use `simctl` or `adb`, or `devicectl` on a physical iPhone or iPad. `simctl` on a physical lease and `devicectl` on a simulator are refused with `PASSTHROUGH_REFUSED`. |
 | `EXEC_TIMEOUT` | 10 | The command ran longer than the machine allows (10 minutes by default) and was stopped. | Split the work, or ask an operator to raise `exec.timeoutMs`. |
+| `EXEC_LEASE_ENDED` | 13 | The lease was released, expired, went idle or lost its device while a command sent through a gateway or a farm URL ran, so the command was stopped. The message says why the lease ended. | Lease again, and renew the lease while a long command runs. |
 
 ## The CLI cannot reach the daemon
 

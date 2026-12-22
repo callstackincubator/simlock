@@ -53,6 +53,7 @@ Runs the command on the machine that owns the device and streams its output back
    read again: a slow reader slows the command. Nothing is buffered; no size cap.
 8. Wait, raced against `exec.timeoutMs` (10 min). Exit first → `{ exitCode }`.
    Timeout first → SIGTERM, SIGKILL after 10 s, answer `EXEC_TIMEOUT`.
+   Lease end first → see "When the lease ends".
 
 ### Resolution per platform
 
@@ -86,14 +87,30 @@ no argument beyond these lists; the driver (not the daemon) fills in and checks 
 ## Detach
 
 A closed connection only stops the pushes (`DaemonServer`). The command runs on
-to its exit or its timeout; the exit code is lost with the connection. A
+to its exit, its timeout or its lease's end; the exit code is lost with the connection. A
 gateway that gives up the same way leaves the worker's command running.
+
+## When the lease ends
+
+ADR 0139. `ExecRuns` (`src/daemon/exec-runs.ts`) holds every command from the read of its
+lease to its answer, and is a lease-end participant ([leasing](../../../src/leasing/AGENTS.md)).
+
+| What ends | Signals | Answer |
+|---|---|---|
+| The lease: release, expiry, idle, `baseline save`, device lost | SIGTERM, SIGKILL after 10 s | `EXEC_LEASE_ENDED`; the reclaim waits, at most 15 s |
+| The lease, by `nuke`, or a daemon stop during the wait | SIGTERM, SIGKILL after 1 s | `EXEC_LEASE_ENDED`; `nuke` does not wait, the stop does |
+| The daemon: stop, restart, update | SIGTERM, SIGKILL after 1 s | `DAEMON_STOPPING`; the stop waits, at most 6 s |
+
+- The signal goes to the process group. What is left of a stopped command's group is
+  killed when the command itself exits.
+- A command still being resolved starts no process: a plain `409` over HTTP.
+- An exit before the lease's end keeps its exit code; a timeout before it keeps `EXEC_TIMEOUT`.
+- Through a gateway the worker does this; the gateway puts its own lease id in the error.
 
 ## Known gaps
 
-- **Authorized once, at the start.** A command still running when its lease ends
-  keeps running, maybe against a device reclaimed and granted again. Bounded by
-  `exec.timeoutMs` and by `reclaiming` coming first; refused verbs stay refused.
+- **A crashed daemon stops nothing.** Its commands run on to their own end.
+- **On Windows only a batch file's whole tree is killed**, any other command alone.
 - **An `agent` token on a worker is a host-level credential.** Commands run as the
   daemon's uid (`simctl spawn` runs any program on the host); `adb pull <device path>
   <host path>` writes any path the daemon can. Arguments are an accident boundary, not
