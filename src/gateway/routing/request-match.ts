@@ -162,11 +162,8 @@ function withDefaultImageTag(
   request: RoutableRequest,
 ): { readonly request: RoutableRequest; readonly catalog: PlatformEntry } {
   const asCame = { request, catalog };
-  const { defaultImageTag } = catalog;
-  if (request.platform !== "android" || request.imageTag !== undefined) return asCame;
-  if (request.baseline !== undefined || defaultImageTag === undefined) return asCame;
-  // why: ADR 0102 §5: the default tag is the emulator's; no other backend takes an image tag.
-  if ((requiredBackend(request) ?? AVD_BACKEND) !== AVD_BACKEND) return asCame;
+  const defaultImageTag = appliedDefaultTag(catalog, request);
+  if (defaultImageTag === undefined) return asCame;
   const abi = worker.host === undefined ? undefined : hostAbiOf(worker.host.arch);
   const hostCatalog =
     abi === undefined
@@ -176,6 +173,14 @@ function withDefaultImageTag(
   return servingModel(hostCatalog, tagged) === undefined
     ? asCame
     : { request: tagged, catalog: hostCatalog };
+}
+
+/** why: ADR 0102 §5: the default tag is the emulator's; no other backend takes an image tag. */
+function appliedDefaultTag(catalog: PlatformEntry, request: RoutableRequest): string | undefined {
+  if (request.platform !== "android" || request.imageTag !== undefined) return undefined;
+  if (request.baseline !== undefined) return undefined;
+  const backend = requiredBackend(request) ?? AVD_BACKEND;
+  return backend === AVD_BACKEND ? catalog.defaultImageTag : undefined;
 }
 
 /** why: the worker's `hostAbiFor` (src/drivers/android/index.ts:898), which the gateway cannot import: arm64 runs `arm64-v8a` images, any other CPU `x86_64`. */
