@@ -128,7 +128,7 @@ The console shows a device's live screen only when screen streaming is on for th
 | `stream off` | The setting is not on for that worker. |
 | `stream unavailable: <reason>` | No platform on that worker can stream, and why. |
 
-A physical iPhone streams only when the worker runs Xcode 27 or later and the iPhone runs iOS 27 or later. Simulators stream on any Xcode the worker supports.
+A physical iPhone on iOS 27 or later streams when the worker runs Xcode 27 or later. Any other iPhone streams over USB, once someone at the Mac runs `simlock device allow-camera`. Simulators stream on any Xcode the worker supports.
 
 To turn streaming off, set `capabilities.stream.enabled` to `false` and restart the daemon. How to watch a screen: [Watch a device's screen](/simlock/docs/using-devices/watch-the-screen).
 

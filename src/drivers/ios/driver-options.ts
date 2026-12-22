@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { DriverAdvisory } from "../../driver-api/index.js";
 import { OwnedRootError } from "../device-root/index.js";
 import { type ScreenCapture } from "../../driver-api/io/screen/index.js";
 import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
@@ -19,6 +20,8 @@ import type { SlimmedFact, SlimSkippedFact } from "./slim-boot.js";
 import { defaultIosDeviceRoot, type IosDriverConfig } from "./definition.js";
 import { headlessNeedsDefaultSet } from "./device-set-leftovers.js";
 import { createIosDeviceInput } from "./input/index.js";
+import { type AttachedPhone, cameraAdvisories } from "./camera-advisory.js";
+import type { PhoneFacts } from "./phone-screen.js";
 import { createIosScreenCapture } from "./screen-capture.js";
 
 export interface IosSimctlDriverOptions {
@@ -71,6 +74,7 @@ export interface IosSimctlDriverOptions {
   readonly screenCapture?: {
     readonly command: string;
     readonly deviceCommand?: string;
+    readonly usbCommand?: string;
     readonly launcher: BytePipeLauncher;
     readonly baseEnvironment: NodeJS.ProcessEnv;
     readonly onLog?: (line: string) => void;
@@ -150,20 +154,37 @@ export function createScreenCaptureFor(
   options: IosSimctlDriverOptions,
   deviceRoot: string,
   ownsDeviceSet: boolean,
-  deviceOsVersion: (udid: string) => Promise<string | undefined>,
+  phoneFacts: (udid: string) => Promise<PhoneFacts>,
 ): ScreenCapture | undefined {
   const capture = options.screenCapture;
   if (capture === undefined) return undefined;
-  const { deviceCommand } = capture;
+  const { deviceCommand, usbCommand } = capture;
   return createIosScreenCapture({
     baseEnvironment: capture.baseEnvironment,
     clock: options.clock,
     command: capture.command,
     ...(deviceCommand === undefined ? {} : { deviceCommand }),
-    deviceOsVersion,
+    phoneFacts,
+    ...(usbCommand === undefined ? {} : { usbCommand }),
     ...(ownsDeviceSet ? { deviceSet: deviceRoot } : {}),
     filesystem: options.filesystem,
     launcher: capture.launcher,
     ...(capture.onLog === undefined ? {} : { onLog: capture.onLog }),
+  });
+}
+
+export async function cameraAdvisoriesFor(
+  options: IosSimctlDriverOptions,
+  attachedPhones: () => Promise<readonly AttachedPhone[]>,
+): Promise<readonly DriverAdvisory[]> {
+  const { deviceCommand, usbCommand } = options.screenCapture ?? {};
+  return cameraAdvisories({
+    attachedPhones,
+    clock: options.clock,
+    ...(deviceCommand === undefined ? {} : { deviceCommand }),
+    environment: options.screenCapture?.baseEnvironment ?? {},
+    filesystem: options.filesystem,
+    processRunner: options.processRunner,
+    ...(usbCommand === undefined ? {} : { usbCommand }),
   });
 }

@@ -69,6 +69,7 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
     );
     write(join(dir, "dist/bin/simlock-screen-capture"), "binary\n", 0o755);
     write(join(dir, "dist/bin/simlock-device-capture"), "binary\n", 0o755);
+    write(join(dir, "dist/bin/simlock-usb-capture"), "binary\n", 0o755);
     write(join(dir, "dist/vendor/scrcpy/NOTICE.md"), "notice\n", 0o644);
     for (const [name, mode] of Object.entries(JAIL_FILES)) {
       if (name !== without) write(join(dir, "dist/jail", name), "jail\n", mode);
@@ -156,7 +157,7 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
   // why: NTFS has no executable bit, so a Windows host cannot make the tarball's modes; the
   // Release workflow packs on a macOS runner.
   it.skipIf(process.platform === "win32")(
-    "keeps both iOS capture programs executable in the tarball, as it keeps the CLI entry",
+    "keeps the iOS capture programs executable in the tarball, as it keeps the CLI entry",
     () => {
       const modes = Object.fromEntries(
         listing(join(pack(), `simlock-${VERSION}.tgz`))
@@ -169,10 +170,12 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
         cli: modes["package/dist/cli/main.js"],
         deviceCapture: modes["package/dist/bin/simlock-device-capture"],
         screenCapture: modes["package/dist/bin/simlock-screen-capture"],
+        usbCapture: modes["package/dist/bin/simlock-usb-capture"],
       }).toEqual({
         cli: "-rwxr-xr-x",
         deviceCapture: "-rwxr-xr-x",
         screenCapture: "-rwxr-xr-x",
+        usbCapture: "-rwxr-xr-x",
       });
     },
   );

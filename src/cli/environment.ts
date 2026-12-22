@@ -391,13 +391,14 @@ function adbCandidatesFor(
   return [adb, ...roots.map((root) => join(root, "platform-tools", adb))];
 }
 
-function callerAdbPorts(
+function hostToolPorts(
   ports: CliEnvironmentPorts,
   env: NodeJS.ProcessEnv,
-): Pick<CliEnvironment, "adbCandidates" | "processRunner"> {
+): Pick<CliEnvironment, "adbCandidates" | "processRunner" | "usbCaptureProgram"> {
   return {
     adbCandidates: adbCandidatesFor(env, ports.homeDirectory, ports.hostPlatform),
     processRunner: ports.processRunner,
+    usbCaptureProgram: ports.usbCaptureProgram,
   };
 }
 
@@ -580,7 +581,7 @@ export function buildCliEnvironment(
     httpStream: httpStreamOf(ports.httpStream),
     archive: ports.archive ?? lazyArchive(filesystem),
     ...tcpPorts(ports),
-    ...callerAdbPorts(ports, env),
+    ...hostToolPorts(ports, env),
     ...(env.SIMLOCK_BASELINE === undefined ? {} : { baselineFromEnv: env.SIMLOCK_BASELINE }),
     ...runFieldsFromEnv(env),
     ...farmFieldsFromEnv(env),
