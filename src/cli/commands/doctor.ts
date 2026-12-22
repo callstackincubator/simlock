@@ -54,10 +54,10 @@ function writeDoctorFindings(
   writeModuleAdvisories(environment, report);
 }
 
-/** why: #2788: the CLI computes this itself, as the daemon cannot know which Node a command runs; a service it cannot read is no finding. */
+/** why: #2788: the CLI computes this itself, as the daemon cannot know which Node a command runs; a service it cannot read is no finding. With --url the report is another machine's, and this one's service is no part of it. */
 async function writeOutdatedNode(environment: CommandContext["environment"]): Promise<void> {
-  const { service } = environment;
-  if (service?.manager === undefined) return;
+  const { remote, service } = environment;
+  if (remote !== undefined || service?.manager === undefined) return;
   try {
     const definition = await service.definition();
     const state = await service.manager.state(definition);

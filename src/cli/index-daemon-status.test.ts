@@ -7,7 +7,7 @@ import {
   type ServiceState,
 } from "../ports/service/index.js";
 import { IpcError, MemoryIpcTransport, type IpcConnector } from "../ports/link/index.js";
-import { runCli } from "./index.js";
+import { runCli, type CliEnvironment } from "./index.js";
 import { fakeClient, outputCapture, realCliEnvironmentPorts, simlockError } from "./test-index.js";
 
 async function runDaemonStatus(
@@ -514,6 +514,33 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         ).toEqual(row.warns ? [warning(`${worker}.u501`, row.service ?? "", row.command)] : []);
         expect(JSON.parse(output.stdout), row.label).toEqual({ findings: [], sources: [] });
       }
+    });
+
+    it("doctor names the gateway's own install command, and says nothing when the service lookup fails", async () => {
+      const older = rows[0]!;
+      const doctor = async (change: (environment: CliEnvironment) => CliEnvironment) => {
+        const output = outputCapture();
+        const environment = change(environmentFor(output, older, agent, true));
+        await expect(runCli(["doctor"], environment)).resolves.toBe(0);
+        expect(JSON.parse(output.stdout)).toEqual({ findings: [], sources: [] });
+        return output.stderr;
+      };
+
+      expect(
+        await doctor((environment) => ({
+          ...environment,
+          daemonHome: { role: "gateway", dataDirectory: "/simlock", gatewayPresent: true },
+        })),
+      ).toContain("Run simlock --gateway daemon install to move it");
+      expect(
+        await doctor((environment) => ({
+          ...environment,
+          service: {
+            ...environment.service!,
+            definition: () => Promise.reject(new Error("no plist")),
+          },
+        })),
+      ).not.toContain("Warning");
     });
 
     it("a service that is not installed warns of nothing and has no node field", async () => {

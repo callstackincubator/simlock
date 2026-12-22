@@ -568,6 +568,8 @@ describe("LaunchdServiceManager (#830)", () => {
 
       expect(found, testCase.label).toBe(testCase.expected);
       for (const call of runner.calls) expect(call.options.timeoutMs, testCase.label).toBeTruthy();
+      const asked = runner.calls.filter((call) => call.args[0] === "--version");
+      for (const call of asked) expect(call.options.env, testCase.label).toEqual({});
     }
   });
 });

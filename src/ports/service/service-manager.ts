@@ -447,7 +447,10 @@ export class LaunchdServiceManager implements ServiceManager {
       if (converted.code !== 0) return undefined;
       const program = savedProgram(converted.stdout);
       if (program === undefined) return undefined;
+      // why: with the caller's NODE_OPTIONS an older Node can refuse a flag it does not know, and
+      // the service never runs with them.
       const answer = await this.options.runner.run(program, ["--version"], {
+        env: {},
         timeoutMs: NODE_VERSION_TIMEOUT_MS,
       });
       return answer.code === 0 ? NODE_VERSION_PATTERN.exec(answer.stdout)?.[1] : undefined;

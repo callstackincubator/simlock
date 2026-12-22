@@ -216,7 +216,7 @@ On macOS a second line follows when the service runs an older Node than the comm
 Warning: service com.callstack.simlock.worker runs Node 26.13.0, this command runs 26.15.1. Run simlock daemon install to move it to this Node.
 ```
 
-Run `simlock daemon install`; the line is gone after it. A service on another major version is left alone, as is one whose Node cannot be read. The line shows with the daemon stopped too. A service that starts at boot is named by the name it is installed under, such as `com.callstack.simlock.worker.u501`. `simlock doctor` prints the same line on stderr.
+Run `simlock daemon install`; the line is gone after it. A service on another major version is left alone, as is one whose Node cannot be read. After a Node upgrade that replaced the file in place, the line does not show: run `simlock daemon restart` to use the new one. The line shows with the daemon stopped too. A service that starts at boot is named by the name it is installed under, such as `com.callstack.simlock.worker.u501`. `simlock doctor` prints the same line on stderr.
 
 `Daemon: starting` means the daemon still reads the machine's devices. Devices, leases and capacity appear once it finishes.
 
