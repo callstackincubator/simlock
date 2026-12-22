@@ -53,6 +53,12 @@ export interface ProcessRunOptions {
    * supervisor ends it (ADR 0086 section 2).
    */
   readonly outlivesCaller?: boolean;
+  /**
+   * why: off Windows every child leads a session of its own, so it has no terminal and `sudo` cannot
+   * ask for a password there, nor find the approval it got on one. With this the child stays in the
+   * caller's session, and `kill` ends the child alone: its process group is the caller's own.
+   */
+  readonly keepsTerminal?: boolean;
 }
 
 export type LineEnd = "newline" | "carriage-return-too";

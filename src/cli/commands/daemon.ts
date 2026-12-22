@@ -10,6 +10,7 @@ import type {
   AtBootAccount,
   ServiceDefinition,
   ServiceManager,
+  ServiceState,
 } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
 
@@ -43,7 +44,27 @@ function serviceAccess(
   };
 }
 
-/** why: ADR 0134 §1, §2 and §6: the refusals of `install --at-boot`, all before anything changes. */
+/** why: a macOS service that starts at boot goes by a name of its own. */
+function nameOf(state: ServiceState, definition: ServiceDefinition): string {
+  return ("name" in state ? state.name : undefined) ?? definition.name;
+}
+
+/** why: ADR 0134 §3: a flag picks the kind of service; without one install keeps the kind that is there. */
+async function wantsAtBoot(
+  access: ReturnType<typeof serviceAccess>,
+  service: ServiceDefinition,
+  flags: { readonly atBoot: boolean; readonly atLogin: boolean },
+): Promise<boolean> {
+  if (flags.atBoot && flags.atLogin) throw new UsageError("Pass --at-boot or --at-login, not both");
+  if (flags.atLogin && access.manager.manager !== "launchd") {
+    throw new UsageError("--at-login is supported on macOS only");
+  }
+  if (flags.atBoot || flags.atLogin || access.manager.manager !== "launchd") return flags.atBoot;
+  const state = await access.manager.state(service);
+  return "atBoot" in state && state.atBoot === true;
+}
+
+/** why: ADR 0134 §1, §2 and §6: the refusals of a service that starts at boot, all before anything changes. */
 async function atBootAccount(
   access: ReturnType<typeof serviceAccess>,
   service: ServiceDefinition,
@@ -83,7 +104,7 @@ async function serviceReport(
   if (service?.manager === undefined) return undefined;
   const definition = await service.definition();
   const state = await service.manager.state(definition);
-  return { ...state, manager: service.manager.manager, name: definition.name };
+  return { ...state, manager: service.manager.manager, name: nameOf(state, definition) };
 }
 
 type DaemonRead =
@@ -185,20 +206,21 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const { command, flagArgs } = subcommand(argv, context.path);
   const values = commandArgs(flagArgs, {
     "at-boot": { type: "boolean" },
+    "at-login": { type: "boolean" },
     follow: { type: "boolean" },
     help: { type: "boolean", short: "h" },
     json: { type: "boolean" },
   });
   if (command === undefined || isHelp(command) || values.help) {
     environment.stdout.write(
-      "Usage: simlock daemon <start|stop|restart|status|logs [--follow]|install [--at-boot]|uninstall>\n",
+      "Usage: simlock daemon <start|stop|restart|status|logs [--follow]|install [--at-boot|--at-login]|uninstall>\n",
     );
     return 0;
   }
   if (values.positionals.length > 0) throw new UsageError("daemon accepts exactly one subcommand");
   if (values.follow && command !== "logs") throw new UsageError("--follow applies only to logs");
-  if (values["at-boot"] && command !== "install") {
-    throw new UsageError("--at-boot applies only to install");
+  if ((values["at-boot"] || values["at-login"]) && command !== "install") {
+    throw new UsageError(`--at-${values["at-boot"] ? "boot" : "login"} applies only to install`);
   }
   if (command === "start") {
     const status = await startDaemon(context);
@@ -210,10 +232,15 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const access = serviceAccess(environment, "install");
     const { manager, definition, user: lookupUser, checkConfig } = access;
     const service = await definition();
-    const atBoot = values["at-boot"] === true ? await atBootAccount(access, service) : undefined;
+    const wanted = await wantsAtBoot(access, service, {
+      atBoot: values["at-boot"] === true,
+      atLogin: values["at-login"] === true,
+    });
+    const options = wanted ? { atBoot: await atBootAccount(access, service) } : {};
     await checkConfig();
+    await manager.prepare(service, "install", options);
     const stopped = await stopRunningDaemon(environment, token);
-    await manager.install(service, atBoot === undefined ? undefined : { atBoot });
+    const installed = await manager.install(service, options);
     const status = await startDaemon(context);
     if (values.json) {
       writeResult((value) => environment.stdout.write(value), {
@@ -222,18 +249,20 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
         service: {
           state: "installed",
           manager: manager.manager,
-          name: service.name,
-          path: atBoot === undefined ? service.path : (service.bootPath ?? service.path),
-          ...(atBoot === undefined ? {} : { atBoot: true }),
+          name: installed.name,
+          path: installed.path,
+          ...(wanted ? { atBoot: true } : {}),
         },
       });
     } else {
       if (stopped) environment.stdout.write("Stopped the running daemon; leases are kept.\n");
-      const kind = atBoot === undefined ? "" : " at boot";
-      environment.stdout.write(`Service installed: ${service.name} (${manager.manager}${kind})\n`);
+      const kind = wanted ? " at boot" : "";
+      environment.stdout.write(
+        `Service installed: ${installed.name} (${manager.manager}${kind})\n`,
+      );
       environment.stdout.write(runningLines(status));
       environment.stdout.write(
-        atBoot !== undefined
+        wanted
           ? "It starts after a reboot, before anyone logs in.\n"
           : manager.manager === "systemd"
             ? `To start after a reboot without logging in, run: loginctl enable-linger ${userForHint(lookupUser)}\n`
@@ -246,6 +275,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const { manager, definition } = serviceAccess(environment, "uninstall");
     const service = await definition();
     const state = await manager.state(service);
+    const name = nameOf(state, service);
     const writeJson = (status: string, extra: Record<string, unknown>): void =>
       writeResult((value) => environment.stdout.write(value), {
         status,
@@ -253,7 +283,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
         service: {
           state: "not-installed",
           manager: manager.manager,
-          name: service.name,
+          name,
         },
       });
     if (state.state === "not-installed") {
@@ -261,12 +291,13 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       else environment.stdout.write(`Service not installed: ${service.name}\n`);
       return 0;
     }
+    await manager.prepare(service, "uninstall");
     const stopped = await stopRunningDaemon(environment, token);
     await manager.uninstall(service);
     if (values.json) writeJson("removed", stopped ? { stopped: true } : {});
     else {
       if (stopped) environment.stdout.write("Daemon stopping\n");
-      environment.stdout.write(`Service removed: ${service.name} (${manager.manager})\n`);
+      environment.stdout.write(`Service removed: ${name} (${manager.manager})\n`);
     }
     return 0;
   }

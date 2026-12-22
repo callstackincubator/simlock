@@ -110,12 +110,13 @@ export type DoctorFinding =
 
 /**
  * why: the service manager's answer for this role's service, injected so the core checks no path
- * itself; `check` returns the paths the service names that are gone, none when whole or absent.
+ * itself; `check` returns the paths the service names that are gone, none when whole or absent,
+ * and the name of the service it found, which a macOS service that starts at boot has of its own.
  */
 export interface ServiceCheck {
   readonly manager: "launchd" | "systemd" | "task-scheduler";
   readonly name: string;
-  readonly check: () => Promise<readonly string[]>;
+  readonly check: () => Promise<{ readonly name: string; readonly missing: readonly string[] }>;
 }
 
 export type OptionalModuleFinding = Extract<

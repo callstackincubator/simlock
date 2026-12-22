@@ -129,7 +129,10 @@ export class NodeProcessRunner implements ProcessRunner {
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.env === undefined ? {} : { env: options.env }),
         // why: on Windows only a detached child leaves Node's kill-on-exit job (see `outlivesCaller`).
-        detached: process.platform !== "win32" || options.outlivesCaller === true,
+        detached:
+          process.platform === "win32"
+            ? options.outlivesCaller === true
+            : options.keepsTerminal !== true,
         stdio: childStdio(options.stdio, logFd, stdinPair),
         // why: the daemon has no console, so on Windows a console program it starts (adb, the
         // emulator, node) would otherwise get a new, visible one.
@@ -163,7 +166,7 @@ export class NodeProcessRunner implements ProcessRunner {
       this.exitGraceMs,
       windowsKillOf(
         launch.windowsVerbatimArguments,
-        options.killChildren === true,
+        options.killChildren === true || options.keepsTerminal === true,
         options.outlivesCaller === true,
       ),
       runLimits(options),

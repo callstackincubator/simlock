@@ -10,6 +10,7 @@ import {
   LaunchdServiceManager,
   resolveDaemonSocketPath,
   serviceDefinition,
+  ServiceFailedError,
   type ServiceManager,
   type ServiceState,
   TaskSchedulerServiceManager,
@@ -252,6 +253,7 @@ describe("CLI: daemon install (#830)", () => {
     readonly role?: "worker" | "gateway";
     readonly user?: string;
     readonly iosHeadless?: boolean;
+    readonly refusal?: string;
   }): Promise<{
     readonly exitCode: number;
     readonly output: ReturnType<typeof outputCapture>;
@@ -264,6 +266,9 @@ describe("CLI: daemon install (#830)", () => {
     const serviceManager = new FakeServiceManager({
       ...(options.state === undefined ? {} : { state: options.state }),
       ...(options.manager === undefined ? {} : { manager: options.manager }),
+      onPrepare: () => {
+        if (options.refusal !== undefined) throw new ServiceFailedError(options.refusal);
+      },
     });
     let stops = 0;
     let polls = 0;
@@ -428,7 +433,7 @@ describe("CLI: daemon install (#830)", () => {
       { atBoot: { user: "me", home: "/Users/me" } },
     ]);
     expect(text.output.stdout.split("\n")[0]).toBe(
-      "Service installed: com.callstack.simlock.worker (launchd at boot)",
+      "Service installed: com.callstack.simlock.worker.u501 (launchd at boot)",
     );
     expect(text.output.stdout.trimEnd().split("\n").at(-1)).toBe(
       "It starts after a reboot, before anyone logs in.",
@@ -445,9 +450,51 @@ describe("CLI: daemon install (#830)", () => {
         state: "installed",
         manager: "launchd",
         atBoot: true,
-        path: "/Library/LaunchDaemons/com.callstack.simlock.worker.plist",
+        name: "com.callstack.simlock.worker.u501",
+        path: "/Library/LaunchDaemons/com.callstack.simlock.worker.u501.plist",
       },
     });
+  });
+
+  it("daemon install with no flag keeps a service that starts at boot, and --at-login switches it back", async () => {
+    const state: ServiceState = {
+      state: "installed",
+      name: "com.callstack.simlock.worker.u501",
+      path: "/Library/LaunchDaemons/com.callstack.simlock.worker.u501.plist",
+      atBoot: true,
+    };
+    const again = { running: false, socketHeldPolls: 0, state };
+    const kept = await runWithService({ argv: ["daemon", "install"], ...again });
+    expect(kept.exitCode).toBe(0);
+    expect(kept.output.stdout).toContain("(launchd at boot)");
+    expect(kept.serviceManager.installOptions).toEqual([
+      { atBoot: { user: "me", home: "/Users/me" } },
+    ]);
+
+    const switched = await runWithService({ argv: ["daemon", "install", "--at-login"], ...again });
+    expect(switched.exitCode).toBe(0);
+    expect(switched.output.stdout).toContain(
+      "Service installed: com.callstack.simlock.worker (launchd)",
+    );
+    expect(switched.serviceManager.installOptions).toEqual([{}]);
+  });
+
+  it("an install or an uninstall the service manager refuses leaves the running daemon alone", async () => {
+    for (const command of ["install", "uninstall"]) {
+      const result = await runWithService({
+        argv: ["daemon", command],
+        running: true,
+        socketHeldPolls: 0,
+        state: { state: "installed", path: "/x.plist" },
+        refusal: "sudo -v failed: Sorry, try again.",
+      });
+      expect(result.exitCode, command).toBe(1);
+      expect(result.output.stderr, command).toContain("SERVICE_FAILED");
+      expect(result.output.stderr, command).toContain("Sorry, try again.");
+      expect(result.stops, `${command}: the daemon keeps running`).toBe(0);
+      expect(result.serviceManager.installs, command).toEqual([]);
+      expect(result.serviceManager.uninstalls, command).toEqual([]);
+    }
   });
 
   it("daemon install --at-boot is a usage error that changes nothing on Linux, for a gateway, as root, with simulator windows, and on another subcommand", async () => {
@@ -456,6 +503,18 @@ describe("CLI: daemon install (#830)", () => {
         label: "Linux",
         options: { manager: "systemd" as const },
         message: "--at-boot is supported on macOS only",
+      },
+      {
+        label: "--at-login on Linux",
+        argv: ["daemon", "install", "--at-login"],
+        options: { manager: "systemd" as const },
+        message: "--at-login is supported on macOS only",
+      },
+      {
+        label: "both",
+        argv: ["daemon", "install", "--at-boot", "--at-login"],
+        options: {},
+        message: "not both",
       },
       {
         label: "gateway",
@@ -471,7 +530,7 @@ describe("CLI: daemon install (#830)", () => {
     ];
     for (const testCase of cases) {
       const result = await runWithService({
-        argv: ["daemon", "install", "--at-boot"],
+        argv: testCase.argv ?? ["daemon", "install", "--at-boot"],
         running: true,
         socketHeldPolls: 0,
         ...testCase.options,
@@ -906,10 +965,12 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       match: { command: "launchctl", args: ["bootout", `gui/501/${name}`] },
       result: done(113),
     };
+    const screen = { match: { command: "launchctl", args: ["print", "gui/501"] }, result: done(0) };
     const bootstrap = { command: "launchctl", args: ["bootstrap", "gui/501", plist] };
     const failedLoad = await run({
       argv: ["daemon", "install"],
       script: [
+        screen,
         bootout,
         {
           match: bootstrap,
@@ -926,7 +987,7 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
 
     const stuckLoad = await run({
       argv: ["daemon", "install"],
-      script: [bootout, { match: bootstrap, result: done(null) }],
+      script: [screen, bootout, { match: bootstrap, result: done(null) }],
     });
     expect(stuckLoad.exitCode).toBe(1);
     expect(errorOf(stuckLoad.stderr)).toEqual({
@@ -1009,9 +1070,11 @@ describe("CLI: daemon service on Windows (#1698)", () => {
         state === undefined ? tasks.state(definition) : Promise.resolve(state),
       uninstall: (definition) => tasks.uninstall(definition),
       start: (definition) => tasks.start(definition),
+      prepare: () => tasks.prepare(),
       install: async (definition) => {
-        await tasks.install(definition);
+        const installed = await tasks.install(definition);
         if (options.startAfterInstall === true) await startDaemon();
+        return installed;
       },
     };
     const output = outputCapture(
