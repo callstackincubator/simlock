@@ -24,7 +24,7 @@ Auth and answers:
 - The ETag step buffers a body to hash it, so it runs only on a JSON answer under `/v1` that is not a mount's. A stream's or a mount's body is never read.
 - The `request` log line carries `code` on an answer `errorResponse` wrote, which records it on the context. The log step reads no body, so a mount's own answer and a worker's answer relayed by a gateway log their status alone.
 - `emptyBodyAsNone` runs before the validator on a route whose body is optional: an empty body is read as none, whatever the content type.
-- An answer sent before its request body ended (any early status, any method) is followed by `UNREAD_BODY_LINGER_MS` in which the rest is read and dropped; then `server.ts` destroys the socket unless the body ended. Until then it holds off `destroySoon`, by which Node and the adapter would close sooner. No other bound: `requestTimeout` is off.
+- After an answer sent before its request body ended (any status or method), `server.ts` reads and drops the rest for up to `UNREAD_BODY_LINGER_MS`, then destroys the socket if more still comes. It holds off `destroySoon`, by which Node and the adapter would close sooner. No other bound: `requestTimeout` is off.
 
 Route declarations:
 
