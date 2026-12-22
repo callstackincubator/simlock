@@ -12,7 +12,7 @@ const ok = (stdout = ""): ProcessResult => ({ code: 0, stderr: "", stdout });
 const refused: ProcessResult = { code: 1, stderr: "refused", stdout: "" };
 
 /**
- * why: a guest that answers a change from memory and logs the write of its file `writesAfterMs` later, as Android does, and writes nothing when a put gives the value already there; the limit, the order of the commands and what is left on the device are only visible against a clock and a guest that keeps state.
+ * why: a guest that answers a change from memory and logs the write of its file `writesAfterMs` later, as Android does, and writes nothing when a change gives the state already there; the limit, the order of the commands and what is left on the device are only visible against a clock and a guest that keeps state.
  */
 class Guest extends ScriptedProcessRunner {
   readonly markers = new Map<string, string>();
@@ -67,14 +67,20 @@ class Guest extends ScriptedProcessRunner {
   };
 
   #pm(enabled: boolean): string {
+    if (this.shellEnabled !== enabled) this.#written("package-user-0");
     this.shellEnabled = enabled;
-    this.#written("package-user-0");
     return "";
   }
 
   #clear(): string {
-    this.#events = [];
+    // why: `logcat -c` drops what was logged; a write still to come is logged after it.
+    this.#events = this.#events.filter((event) => event.at > this.clock.now());
     return "";
+  }
+
+  /** why: the changes Android answered and has not written, which a power-off now would drop. */
+  unwritten(): readonly string[] {
+    return this.#events.filter((event) => event.at > this.clock.now()).map((event) => event.file);
   }
 
   #log(): string {
@@ -157,6 +163,13 @@ describe("waitForGuestWrites", () => {
       },
     },
     {
+      exit: "an event log that cannot be cleared once the marker was put",
+      options: {
+        refuses: (args: string, nth: number) => args === "logcat -b events -c" && nth > 0,
+        writesAfterMs: 0,
+      },
+    },
+    {
       exit: "a refused command that puts the app state back",
       options: {
         refuses: (args: string, nth: number) =>
@@ -177,6 +190,16 @@ describe("waitForGuestWrites", () => {
       expect(guest.shellEnabled).toBe(false);
     },
   );
+
+  it("gives a change put back just before the limit up to 5 s more to reach the disk", async () => {
+    // why: six writes of 8.6 s, each seen at the next poll, leave the last one due 62.6 s in: past the limit, within the 5 s.
+    const { guest, save, warnings } = setup({ writesAfterMs: 8_600 });
+
+    await save();
+
+    expect(warnings()).toEqual([expect.stringContaining("did not report writing package-user-0")]);
+    expect(guest.unwritten()).toEqual([]);
+  });
 
   it("waits for each change's own write, not for the one an earlier change of the same file left in the log", async () => {
     const { save } = setup({ writesAfterMs: 2_000 });

@@ -93,8 +93,9 @@ export async function waitForGuestWrites(
         owed.set(flush.owes.key, { file: flush.file, undo: flush.owes.undo });
       }
       for (const change of flush.changes) await within(["shell", ...change]);
-      if (flush.repays !== undefined) owed.delete(flush.repays);
       if (!(await reported(tools, within, flush.file, within.deadline))) throw new LimitReached();
+      // why: repaid only once it is on the disk, so a limit that passes first leaves the put-back its own time to wait for the write.
+      if (flush.repays !== undefined) owed.delete(flush.repays);
     }
   } catch (error: unknown) {
     logger?.warn(
@@ -113,7 +114,7 @@ function boundedBy(
   deadline: number,
 ) {
   return Object.assign(
-    (args: Command) => {
+    async (args: Command) => {
       const left = deadline - tools.now();
       if (left <= 0) throw new LimitReached();
       return run(args, Math.min(COMMAND_TIMEOUT_MS, left));
@@ -130,8 +131,9 @@ async function putBack(
 ): Promise<void> {
   const within = boundedBy(tools, run, tools.now() + GUEST_UNDO_LIMIT_MS);
   for (const [key, { file, undo }] of owed) {
+    // why: the clear only keeps an older report from ending the wait below early, so its failure may not skip the undo.
+    await within(["logcat", "-b", "events", "-c"]).catch(() => undefined);
     try {
-      await within(["logcat", "-b", "events", "-c"]);
       for (const command of undo) await within(["shell", ...command]);
     } catch (error: unknown) {
       logger?.warn(
