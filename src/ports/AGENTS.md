@@ -12,8 +12,8 @@ Does: one interface per external API, each with a Node adapter and a fake.
   CLI and MCP environment builders), and injected.
 - A port is as small as its callers need. What the bytes mean is the caller's business
   (`TcpProbe.send` knows nothing of adb).
-- Every wait an adapter makes is bounded (architecture rule 11) but two: `copyTree`'s
-  fallback without a child, and `NodeStdinLine.read`, which awaits its writer.
+- Every adapter wait is bounded (architecture rule 11), but `copyTree`'s childless fallback
+  and a read awaiting its writer (`NodeStdinLine`, a pipe's `openFile`).
 - Each composition root that copies or clones a tree hands `NodeFilesystem` its own `ProcessRunner`.
 - `cloneTree` (ADR 0104) runs `/usr/bin/perl` for one `clonefileat` call, macOS only; elsewhere it
   rejects. Its caller falls back to a slower copy, never to `copyTree`.
