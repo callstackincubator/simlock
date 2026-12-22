@@ -151,6 +151,7 @@ describe("buildOpenApiDocument", () => {
             ["get", "/v1/leases/{id}/events", "404"],
             ["delete", "/v1/leases/{id}", "404"],
             ["post", "/v1/leases/{id}/exec", "404"],
+            ["post", "/v1/leases/{id}/exec", "409"],
             ["post", "/v1/leases/{id}/exec", "501"],
             ["post", "/v1/leases/{id}/exec", "504"],
           ] as const
@@ -167,6 +168,7 @@ describe("buildOpenApiDocument", () => {
       "get /v1/leases/{id} 404": ["UNKNOWN_LEASE"],
       "get /v1/leases/{id}/events 404": ["UNKNOWN_LEASE"],
       "post /v1/leases/{id}/exec 404": ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
+      "post /v1/leases/{id}/exec 409": ["NOT_A_FILE", "EXEC_LEASE_ENDED"],
       "post /v1/leases/{id}/exec 501": ["UNSUPPORTED_IN_GATEWAY_MODE"],
       "post /v1/leases/{id}/exec 504": ["EXEC_TIMEOUT"],
       "post /v1/leases/{id}/renew 404": ["UNKNOWN_LEASE"],
