@@ -21,6 +21,7 @@ import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
 import type { HttpStreamClient } from "../ports/http/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
+import { daemonCommand } from "./daemon-command.js";
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
 import { readPipedStdin } from "./stdio.js";
@@ -163,7 +164,7 @@ class AutoLaunchAdminConnector {
           throw new SimlockError(
             "DAEMON_STARTUP_FAILED",
             "transport",
-            `The daemon is still starting; check simlock ${this.role === "gateway" ? "--gateway " : ""}daemon status or daemon.log`,
+            `The daemon is still starting; check ${daemonCommand(this.role, "status")} or daemon.log`,
             {},
           );
         }

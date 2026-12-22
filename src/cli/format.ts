@@ -9,6 +9,7 @@ import type {
 } from "../admin/index.js";
 import type { BaselineEntry } from "../contract/index.js";
 import type { DaemonHome, ServiceManagerName, ServiceState } from "../ports/service/index.js";
+import { daemonCommand } from "./daemon-command.js";
 import { escapeControl as esc } from "./escape.js";
 import { formatWaitingRequests } from "./waiting-requests.js";
 
@@ -231,7 +232,7 @@ export function serviceLine(service: ServiceReport, role: DaemonHome["role"]): s
   const who = `(${service.manager}, ${service.name})`;
   if (service.state === "broken") {
     const verb = service.missing.length === 1 ? "is" : "are";
-    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run simlock ${role === "gateway" ? "--gateway " : ""}daemon install`;
+    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run ${daemonCommand(role, "install")}`;
   }
   if (service.state === "installed") return `Service: installed ${who}`;
   return `Service: not loaded ${who}: commands start the daemon without it`;
