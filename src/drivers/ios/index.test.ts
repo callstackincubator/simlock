@@ -411,7 +411,7 @@ describe("IosSimctlDriver", () => {
           message: expect.stringContaining("needs another platform's"),
           name: "RuntimeMissingError",
         });
-        expect(refusal).not.toHaveProperty("component");
+        expect((refusal as { component?: string }).component).toBeUndefined();
       },
     );
   });
