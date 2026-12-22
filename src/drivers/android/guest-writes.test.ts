@@ -163,13 +163,6 @@ describe("waitForGuestWrites", () => {
       },
     },
     {
-      exit: "an event log that cannot be cleared once the marker was put",
-      options: {
-        refuses: (args: string, nth: number) => args === "logcat -b events -c" && nth > 0,
-        writesAfterMs: 0,
-      },
-    },
-    {
       exit: "a refused command that puts the app state back",
       options: {
         refuses: (args: string, nth: number) =>
@@ -190,6 +183,19 @@ describe("waitForGuestWrites", () => {
       expect(guest.shellEnabled).toBe(false);
     },
   );
+
+  it("removes the marker from the disk too when the event log can no longer be cleared", async () => {
+    // why: the report of the marker's own put stays in that log, and says nothing about the write of its removal 300 ms later.
+    const { guest, save } = setup({
+      refuses: (args, nth) => args === "logcat -b events -c" && nth > 0,
+      writesAfterMs: 300,
+    });
+
+    await save();
+
+    expect([...guest.markers.keys()]).toEqual([]);
+    expect(guest.unwritten()).toEqual([]);
+  });
 
   it("gives a change put back just before the limit up to 5 s more to reach the disk", async () => {
     // why: six writes of 8.6 s, each seen at the next poll, leave the last one due 62.6 s in: past the limit, within the 5 s.

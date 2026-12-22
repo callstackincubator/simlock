@@ -132,13 +132,21 @@ async function putBack(
   const within = boundedBy(tools, run, tools.now() + GUEST_UNDO_LIMIT_MS);
   for (const [key, { file, undo }] of owed) {
     // why: the clear only keeps an older report from ending the wait below early, so its failure may not skip the undo.
-    await within(["logcat", "-b", "events", "-c"]).catch(() => undefined);
+    const cleared = await within(["logcat", "-b", "events", "-c"]).then(
+      () => true,
+      () => false,
+    );
     try {
       for (const command of undo) await within(["shell", ...command]);
     } catch (error: unknown) {
       logger?.warn(
         `could not put back what the save changed in ${key} before it: ${errorMessage(error)}`,
       );
+      continue;
+    }
+    if (!cleared) {
+      // why: the log still holds the report of the change being undone, so only the time left tells anything.
+      await tools.delay(Math.max(0, within.deadline - tools.now()));
       continue;
     }
     // why: the report only tells the file is on the disk; an unanswered log read or a limit passed leaves the change made.
