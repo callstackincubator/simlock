@@ -76,7 +76,14 @@ export default defineConfig({
     // why: a cleanup hook stops daemons and removes their folders, and `removeDirectory`
     // retries a busy folder for up to 10 s; the default 10 s would cut it short.
     hookTimeout: 20_000,
-    setupFiles: ["src/test-support/git-bash-env.ts", "src/test-support/real-processes.ts"],
+    // why: the default looks again every 50 ms, idle time in each of hundreds of polls.
+    expect: { poll: { interval: 5 } },
+    setupFiles: [
+      "src/test-support/git-bash-env.ts",
+      "src/test-support/model-policy-env.ts",
+      "src/test-support/real-processes.ts",
+      "src/test-support/quick-waits.ts",
+    ],
     projects: [
       {
         test: {

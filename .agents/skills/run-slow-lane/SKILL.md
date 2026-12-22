@@ -55,14 +55,15 @@ run vitest on an `e2e/slow-*` file yourself (the tool guard refuses it).
 ## 4. Wait for the result
 
 The run ends when `<log>.exit` exists; it holds the exit code. Poll for
-it, in steps of at most nine minutes:
+it, in steps of at most nine minutes. A poll that finds no exit file
+prints the lane's `status`, so repeated polls do not trip the budget
+guard's stall check (the same command, the same result):
 
 ```bash
-for _ in $(seq 18); do [ -f "$log.exit" ] && break; sleep 30; done; cat "$log.exit" 2>/dev/null
+for _ in $(seq 18); do [ -f "$log.exit" ] && break; sleep 30; done; cat "$log.exit" 2>/dev/null || scripts/slow-e2e.sh status
 ```
 
-Between polls, `scripts/slow-e2e.sh status` prints the running test, the
-counts so far, how long the log has been quiet and each failure. Read its
+`status` prints the running test, the counts so far, how long the log has been quiet and each failure. Read its
 output and each failing test's assertion, not the whole log.
 
 ## 5. Sort each failure

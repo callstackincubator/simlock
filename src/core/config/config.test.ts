@@ -155,7 +155,7 @@ describe("loadConfig", () => {
     ).rejects.toThrow("log.rotateBytes");
   });
 
-  it("loads a config with eventLog.rotateBytes with the unknown-key warning, and drops the key", async () => {
+  it("loads a config with eventLog.rotateBytes with no unknown-key warning, and drops the key", async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/home/agent/.simlock");
     await filesystem.writeFileAtomic(
@@ -166,7 +166,7 @@ describe("loadConfig", () => {
 
     const config = await loadConfig({ configPath, filesystem, systemStats: createStats(), warn });
 
-    expect(warn).toHaveBeenCalledWith('Unknown config key: "eventLog.rotateBytes"');
+    expect(warn).not.toHaveBeenCalled();
     expect(config.eventLog).toEqual({
       maxBytes: 256 * 1024 * 1024,
       retention: 7 * 24 * 60 * 60 * 1000,

@@ -127,6 +127,8 @@ export interface SharedParts {
   readonly eventBus: EventBus;
   readonly eventHistory: EventHistoryHandle;
   readonly filesystem: Filesystem;
+  /** why: told the history's start once the socket is claimed, so `startDaemon` can wait on it before it rewrites `config.json`. */
+  readonly historyStarted: (outcome: Promise<void>) => void;
   readonly hostSystem: HostSystem;
   readonly idGenerator: IdGenerator;
   readonly ipc: IpcConnector & IpcListenerFactory;
@@ -803,10 +805,12 @@ export async function composeWorker(
         () => undefined,
         (error: unknown) => error ?? new Error("worker lock check failed"),
       );
-      startHistory(
-        eventHistory,
-        logger,
-        stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+      parts.historyStarted(
+        startHistory(
+          eventHistory,
+          logger,
+          stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+        ),
       );
       moduleHost.afterSocketClaimed();
       // why: dialled here, once the socket is claimed and `#readyPromise` is set. The gateway's first

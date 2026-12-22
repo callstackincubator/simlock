@@ -98,7 +98,7 @@ async function shutdownDevice(
     harness.registry,
     ready.id,
     "shutdown",
-    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "lease-engine" }),
   );
 }
 
@@ -135,8 +135,12 @@ describe("ManagedDeviceLifecycle", () => {
     if (claim === undefined) throw new Error("expected boot claim");
     const booted = await harness.lifecycle.bootForLease(shutdown, claim);
     booted?.claim.release();
-    const stopped = await harness.lifecycle.shutdown(booted?.device ?? shutdown, "test", "cleanup");
-    await harness.lifecycle.destroy(stopped ?? shutdown, "test", "cleanup");
+    const stopped = await harness.lifecycle.shutdown(
+      booted?.device ?? shutdown,
+      "lease-engine",
+      "cleanup",
+    );
+    await harness.lifecycle.destroy(stopped ?? shutdown, "lease-engine", "cleanup");
 
     const handed = (operation: string) =>
       harness.driver.calls
@@ -231,15 +235,15 @@ describe("ManagedDeviceLifecycle", () => {
     expect(
       await harness.lifecycle.shutdown(
         { ...ready, driverDeviceId: "not-owned" },
-        "test",
+        "lease-engine",
         "cleanup",
       ),
     ).toBeUndefined();
     expect(harness.driver.calls.filter((call) => call.operation === "shutdown")).toHaveLength(0);
 
-    const shutdown = await harness.lifecycle.shutdown(ready, "test", "cleanup");
+    const shutdown = await harness.lifecycle.shutdown(ready, "lease-engine", "cleanup");
     expect(shutdown).toMatchObject({ state: "shutdown" });
-    const deleted = await harness.lifecycle.destroy(shutdown!, "test", "cleanup");
+    const deleted = await harness.lifecycle.destroy(shutdown!, "lease-engine", "cleanup");
     expect(deleted).toMatchObject({ state: "deleted" });
     expect(harness.eventBus.replay().map((event) => event.event)).toContain("device.deleted");
   });
@@ -254,16 +258,18 @@ describe("ManagedDeviceLifecycle", () => {
       ttlMs: 60_000,
       ttlDeadline: 2_000,
     });
-    expect(await harness.lifecycle.shutdown(ready, "test", "cleanup")).toBeUndefined();
+    expect(await harness.lifecycle.shutdown(ready, "lease-engine", "cleanup")).toBeUndefined();
     expect(harness.driver.calls.filter((call) => call.operation === "shutdown")).toHaveLength(0);
 
     const failureHarness = await createHarness();
     const failureReady = await readyDevice(failureHarness);
     failureHarness.driver.failOn("shutdown", 1, new DriverCrashError("failed to stop"));
     await expect(
-      failureHarness.lifecycle.shutdown(failureReady, "test", "cleanup"),
+      failureHarness.lifecycle.shutdown(failureReady, "lease-engine", "cleanup"),
     ).rejects.toThrow("failed to stop");
-    expect(await failureHarness.lifecycle.shutdown(failureReady, "test", "cleanup")).toMatchObject({
+    expect(
+      await failureHarness.lifecycle.shutdown(failureReady, "lease-engine", "cleanup"),
+    ).toMatchObject({
       state: "shutdown",
     });
   });
@@ -304,7 +310,7 @@ describe("ManagedDeviceLifecycle", () => {
       harness.registry,
       ready.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "lease-engine" }),
     );
     const claim = harness.claims.tryClaim(shutdown.id, "boot");
     if (claim === undefined) throw new Error("expected boot claim");
@@ -312,12 +318,12 @@ describe("ManagedDeviceLifecycle", () => {
     const handoff = await harness.lifecycle.bootForLease(shutdown, claim);
     expect(handoff).toMatchObject({ device: { state: "ready" } });
     await expect(
-      harness.lifecycle.shutdown(handoff!.device, "test", "cleanup"),
+      harness.lifecycle.shutdown(handoff!.device, "lease-engine", "cleanup"),
     ).resolves.toBeUndefined();
 
     handoff!.claim.release();
     await expect(
-      harness.lifecycle.shutdown(handoff!.device, "test", "cleanup"),
+      harness.lifecycle.shutdown(handoff!.device, "lease-engine", "cleanup"),
     ).resolves.toMatchObject({ state: "shutdown" });
   });
 
@@ -437,7 +443,7 @@ describe("ManagedDeviceLifecycle", () => {
         harness.registry,
         ready.id,
         "shutdown",
-        businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+        businessEvent("device.shutdown", { deviceId: ready.id, initiator: "lease-engine" }),
       );
       expect(await harness.lifecycle.recoverLeased(shutdown, "lse_anything")).toBeUndefined();
       expect(harness.driver.calls.filter((call) => call.operation === "makeReady")).toHaveLength(1);
@@ -598,7 +604,7 @@ describe("ManagedDeviceLifecycle", () => {
       harness.registry,
       ready.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "lease-engine" }),
     );
     expect(shutdown.mode).toBe("slim");
     const claim = harness.claims.tryClaim(shutdown.id, "boot");
@@ -710,7 +716,7 @@ describe("ManagedDeviceLifecycle", () => {
       if (provisioned === undefined) throw new Error("expected a ready device");
       provisioned.claim.release();
       const ready = provisioned.device;
-      await harness.lifecycle.shutdown(ready, "test", "cleanup");
+      await harness.lifecycle.shutdown(ready, "lease-engine", "cleanup");
       const shutdown = harness.registry.snapshot.virtualDevices[0];
       if (shutdown === undefined) throw new Error("expected the device");
       const claim = harness.claims.tryClaim(shutdown.id, "boot");
@@ -772,8 +778,8 @@ describe("the virtual-only lifecycle calls (ADR 0022 §4, §5)", () => {
     void lifecycle.bootForLease(virtualDevice, undefined as never);
     void lifecycle.bootWarm(virtualDevice, undefined as never);
     void lifecycle.readyProvisionedForLease(virtualDevice);
-    void lifecycle.shutdown(virtualDevice, "test", "cleanup");
-    void lifecycle.destroy(virtualDevice, "test", "cleanup");
+    void lifecycle.shutdown(virtualDevice, "lease-engine", "cleanup");
+    void lifecycle.destroy(virtualDevice, "lease-engine", "cleanup");
     void lifecycle.recoverLeased(virtualDevice, "lse_1");
   }
 

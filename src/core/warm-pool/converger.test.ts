@@ -247,12 +247,12 @@ describe("warm pool converger", () => {
     expect(rig.waitingDemand).toHaveBeenCalledTimes(1);
     rig.eventBus.emit(
       "device.shutdown",
-      eventPayload("device.shutdown", { deviceId: "x", initiator: "test" }),
+      eventPayload("device.shutdown", { deviceId: "x", initiator: "lease-engine" }),
       "test",
     );
     rig.eventBus.emit(
       "device.deleted",
-      eventPayload("device.deleted", { deviceId: "y", initiator: "test", physical: false }),
+      eventPayload("device.deleted", { deviceId: "y", initiator: "lease-engine", physical: false }),
       "test",
     );
     release();

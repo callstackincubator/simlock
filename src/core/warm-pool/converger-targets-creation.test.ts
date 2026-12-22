@@ -300,7 +300,7 @@ describe("warm pool targets", () => {
 
     rig.eventBus.emit(
       "device.shutdown",
-      eventPayload("device.shutdown", { deviceId: "d", initiator: "test" }),
+      eventPayload("device.shutdown", { deviceId: "d", initiator: "lease-engine" }),
       "test",
     );
     await rig.pool.settle();

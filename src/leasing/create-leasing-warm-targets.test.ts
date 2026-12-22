@@ -86,7 +86,7 @@ describe("createLeasing warm targets", () => {
     await harness.registry.transitionDevice(
       idle.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: idle.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: idle.id, initiator: "lease-engine" }),
     );
   }
 

@@ -62,18 +62,20 @@ export class AdbTools {
       readonly timeoutMs: number;
       readonly env?: NodeJS.ProcessEnv;
       readonly signal?: AbortSignal;
+      readonly accepts?: (result: ProcessResult) => boolean;
     },
   ): Promise<ProcessResult> {
     options.signal?.throwIfAborted();
+    const { accepts, ...runOptions } = options;
     // why: The scoped environment unless a caller supplies its own: destroyLegacy points avdmanager
     // at the legacy AVD home, and the seed avdmanager call at its scratch folder.
     const result = await this.#options.processRunner.run(command, args, {
-      ...options,
+      ...runOptions,
       env: options.env ?? this.env(),
     });
     // why: a child the runner ended on the abort answers a code that would read as the command's own failure.
     options.signal?.throwIfAborted();
-    if (result.code !== 0) {
+    if (result.code !== 0 && accepts?.(result) !== true) {
       throw new DriverCrashError(
         `${command} ${args.join(" ")} failed: ${(result.stderr || result.stdout).trimEnd()}`,
       );

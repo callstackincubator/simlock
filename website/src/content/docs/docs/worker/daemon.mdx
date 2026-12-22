@@ -231,6 +231,7 @@ $env:SIMLOCK_HOME = "D:\simlock"
 | File | What it holds |
 | --- | --- |
 | `config.json` | Your settings. See [Change a setting](/simlock/docs/worker/change-a-setting). |
+| `config.json.before-<version>` | Your settings as they were before the daemon of that version renamed a setting in the file. Delete it when you no longer need it: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting). |
 | `state.db` | Devices, leases, enrolled phones, what the warm pool learned, and HTTP tokens. |
 | `history.db` | The event history and usage figures behind `simlock events` and `simlock stats`. |
 | `daemon.log`, `daemon.log.1` | The daemon's log, and one older file. |
@@ -313,6 +314,8 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 </Steps>
 
 **Check:** `simlock status` shows `Simlock: 0.7.0`.
+
+A release that renames a setting makes the new daemon rewrite `config.json` once it runs, and keep the old file beside it. To go back to an older version, put that file back first: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
 
 `--version 0.7.0` installs that exact version, older ones included. Admins can also update over HTTP with `POST /v1/update`. To update workers behind a gateway, see [Maintain workers](/simlock/docs/gateway/maintain-workers).
 

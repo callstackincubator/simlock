@@ -25,6 +25,8 @@ export interface OpenStateDatabaseOptions {
   readonly oldFiles: readonly string[];
   readonly upgradeStep: string;
   readonly logger: Logger;
+  /** why: a unit test that holds the lock waits this long; production leaves it out and waits 5 s. */
+  readonly busyTimeoutMs?: number;
 }
 
 export interface StateDatabase {
@@ -77,7 +79,7 @@ export async function openStateDatabase(options: OpenStateDatabaseOptions): Prom
   let database: SqliteDatabase | undefined;
   try {
     database = await options.sqlite.open(path, { readOnly: false });
-    configure(database);
+    configure(database, options.busyTimeoutMs ?? BUSY_TIMEOUT_MS);
     check(database, path);
     migrate(database, owners, path, options.logger);
   } catch (error: unknown) {
@@ -96,8 +98,8 @@ export async function openStateDatabase(options: OpenStateDatabaseOptions): Prom
   return stateDatabase(database);
 }
 
-function configure(database: SqliteDatabase): void {
-  database.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
+function configure(database: SqliteDatabase, busyTimeoutMs: number): void {
+  database.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
   database.exec("PRAGMA journal_mode=WAL");
   database.exec("PRAGMA synchronous=NORMAL");
 }

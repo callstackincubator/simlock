@@ -153,9 +153,11 @@ describe("a lease's files at lease end", () => {
       headers: r.headers,
       method: "PUT",
     } as RequestInit);
-    await vi.waitFor(async () =>
-      expect(await readdir(join(r.root, (await r.folders())[0] ?? ""))).toHaveLength(1),
-    );
+    await vi.waitFor(async () => {
+      const [folder] = await r.folders();
+      if (folder === undefined) throw new Error("the upload has made no folder yet");
+      expect(await readdir(join(r.root, folder))).toEqual([expect.stringMatching(/^\.upload-/)]);
+    });
 
     await r.release(id);
     // why: the lease end stops the upload itself; it does not wait for the caller to finish sending.
@@ -196,16 +198,18 @@ describe("a lease's files at lease end", () => {
   });
 });
 
-// why: the folder-level rules of `createLeaseFiles` that the worker's HTTP routes cannot force (`folderOf` is reached by exec, which has no held mkdir) or only by luck of timing: a held mkdir or listing, and grants whose lease ids differ only in case or in grant time.
+type GatedCall = "diskFree" | "mkdirp" | "readdir";
+
+// why: the folder-level rules of `createLeaseFiles` that the worker's HTTP routes cannot force (`folderOf` is reached by exec, which has no held mkdir) or only by luck of timing: a held mkdir, disk check or listing, and grants whose lease ids differ only in case or in grant time.
 class GatedFilesystem extends MemoryFilesystem {
   release: (() => void) | undefined;
-  #gate: "mkdirp" | "readdir" | undefined;
+  #gate: GatedCall | undefined;
 
-  hold(call: "mkdirp" | "readdir"): void {
+  hold(call: GatedCall): void {
     this.#gate = call;
   }
 
-  async #gated(call: "mkdirp" | "readdir"): Promise<void> {
+  async #gated(call: GatedCall): Promise<void> {
     if (this.#gate !== call) return;
     this.#gate = undefined;
     await new Promise<void>((resolve) => (this.release = resolve));
@@ -214,6 +218,11 @@ class GatedFilesystem extends MemoryFilesystem {
   override async mkdirp(path: string, options?: Parameters<MemoryFilesystem["mkdirp"]>[1]) {
     await this.#gated("mkdirp");
     return super.mkdirp(path, options);
+  }
+
+  override async diskFree(path: string) {
+    await this.#gated("diskFree");
+    return super.diskFree(path);
   }
 
   // why: the first listing that shows a finished upload's temporary file is the one before the upload is renamed into place.
@@ -276,6 +285,32 @@ describe("a lease's folder", () => {
     await making;
     expect(await filesystem.readdir("/data/lease-files")).toEqual([]);
     await expect(files.folderOf(grant("ci", 1))).rejects.toMatchObject({ code: "UNKNOWN_LEASE" });
+  });
+
+  it("an upload still in its disk check when the lease ends answers 404 UNKNOWN_LEASE and leaves no folder, though its body never ends", async () => {
+    const filesystem = new GatedFilesystem();
+    const files = leaseFilesOver(filesystem);
+    filesystem.hold("diskFree");
+
+    const uploading = files.handle(
+      new Request("http://worker/v1/leases/ci/files/a.bin", {
+        body: new ReadableStream<Uint8Array>(),
+        duplex: "half",
+        method: "PUT",
+      } as RequestInit),
+      { ambient: false, name: "agent", principal: "agent-1", role: "agent", via: "token" },
+      { deviceId: "dev-1", id: "ci" },
+      "a.bin",
+    );
+    await vi.waitFor(() => expect(filesystem.release).toBeDefined());
+    const ending = files.leaseEnd.leaseEnded(ended("ci", 1), new AbortController().signal);
+    filesystem.release?.();
+    await ending;
+
+    const answer = await uploading;
+    expect(answer.status).toBe(404);
+    expect(await answer.json()).toMatchObject({ error: { code: "UNKNOWN_LEASE" } });
+    expect(await filesystem.readdir("/data/lease-files")).toEqual([]);
   });
 
   it("an upload whose body is in but whose name is not yet taken when the lease ends answers 404 UNKNOWN_LEASE and leaves no folder", async () => {
