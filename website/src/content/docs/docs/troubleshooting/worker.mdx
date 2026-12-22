@@ -38,6 +38,8 @@ Missing [android] android-emulator: The Android emulator package is not installe
 Service broken: com.callstack.simlock.worker (launchd) names missing /Users/dana/.nvm/versions/node/v22.13.0/bin/node. Run `simlock daemon install` again.
 ```
 
+On macOS, `simlock doctor` also prints `Warning: service <name> runs Node <older>, this command runs <newer>. Run simlock daemon install to move it to this Node.` on stderr when the service runs an older Node of the same major version than the command. It is not in the JSON report, and `--fix` leaves it: run the command it names.
+
 `simlock doctor --fix` makes the fixes that are safe. It never touches a leased device, never installs anything, and never deletes a device Simlock has no record of.
 
 | Finding | What it means | What `--fix` does |

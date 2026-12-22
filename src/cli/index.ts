@@ -232,6 +232,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
         user: () => userInfo().username,
         root,
         nodePath: process.execPath,
+        nodeVersion: process.versions.node,
         mainPath,
       },
     },

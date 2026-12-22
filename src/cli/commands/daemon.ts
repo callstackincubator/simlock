@@ -5,12 +5,12 @@ import { callRunningDaemon } from "../daemon-call.js";
 import { stopRunningDaemon } from "../daemon-service.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
+import { nameOf, nodeWarningLine, outdatedNode } from "../service-node.js";
 import type { StatusGetOutput } from "../../admin/index.js";
 import type {
   AtBootAccount,
   ServiceDefinition,
   ServiceManager,
-  ServiceState,
 } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
 
@@ -42,11 +42,6 @@ function serviceAccess(
     home: service.home,
     windowSettings: service.windowSettings,
   };
-}
-
-/** why: a macOS service that starts at boot goes by a name of its own. */
-function nameOf(state: ServiceState, definition: ServiceDefinition): string {
-  return ("name" in state ? state.name : undefined) ?? definition.name;
 }
 
 /** why: ADR 0134 §3: a flag picks the kind of service; without one install keeps the kind that is there. */
@@ -104,7 +99,14 @@ async function serviceReport(
   if (service?.manager === undefined) return undefined;
   const definition = await service.definition();
   const state = await service.manager.state(definition);
-  return { ...state, manager: service.manager.manager, name: nameOf(state, definition) };
+  const outdated =
+    state.state === "not-installed" ? undefined : await outdatedNode(service, definition);
+  return {
+    ...state,
+    manager: service.manager.manager,
+    name: nameOf(state, definition),
+    ...(outdated === undefined ? {} : { outdatedNode: outdated }),
+  };
 }
 
 type DaemonRead =
@@ -170,7 +172,11 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
   );
   if (service !== undefined) {
     const { daemonCommand } = await import("../../ports/service/index.js");
-    write(`${serviceLine(service, daemonCommand(environment.daemonHome.role, "install"))}\n`);
+    const install = daemonCommand(environment.daemonHome.role, "install");
+    write(`${serviceLine(service, install)}\n`);
+    if (service.outdatedNode !== undefined) {
+      write(`${nodeWarningLine(service.name, service.outdatedNode, install)}\n`);
+    }
   }
   return 0;
 }
