@@ -4,6 +4,7 @@ import { ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
 import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import type { PhoneFacts } from "./phone-screen.js";
 import { createIosScreenCapture } from "./screen-capture.js";
 
 const settings = { bitrateKbps: 1500, fps: 30, maxDimension: 720 };
@@ -22,25 +23,28 @@ const physical = {
 } as const;
 const COMMAND = "/opt/simlock/simlock-screen-capture";
 const DEVICE_COMMAND = "/opt/simlock/simlock-device-capture";
+const USB_COMMAND = "/opt/simlock/simlock-usb-capture";
+const PHONE_COMMANDS = { deviceCommand: DEVICE_COMMAND, usbCommand: USB_COMMAND };
 
 async function setup(
   options: {
     deviceCommand?: string;
-    deviceOsVersion?: (udid: string) => Promise<string | undefined>;
+    usbCommand?: string;
+    phoneFacts?: (udid: string) => Promise<PhoneFacts>;
   } = {},
 ) {
   const filesystem = new MemoryFilesystem();
   await filesystem.mkdirp("/opt/simlock");
   await filesystem.writeFileAtomic(COMMAND, "");
   await filesystem.writeFileAtomic(DEVICE_COMMAND, "");
+  await filesystem.writeFileAtomic(USB_COMMAND, "");
   const launcher = new FakeBytePipeLauncher();
   const clock = new FakeClock();
   const capture = createIosScreenCapture({
     baseEnvironment: { PATH: "/usr/bin" },
     clock,
     command: COMMAND,
-    ...(options.deviceCommand === undefined ? {} : { deviceCommand: options.deviceCommand }),
-    ...(options.deviceOsVersion === undefined ? {} : { deviceOsVersion: options.deviceOsVersion }),
+    ...options,
     deviceSet: "/home/.simlock/devices/ios",
     filesystem,
     launcher,
@@ -93,7 +97,7 @@ describe("iOS screen capture", () => {
   });
 
   it("runs the capture program on the device's UDID, inside Simlock's device set, with the stream's settings, and never the device program", async () => {
-    const { capture, launcher } = await setup({ deviceCommand: DEVICE_COMMAND });
+    const { capture, launcher } = await setup(PHONE_COMMANDS);
     await capture.open(simulator, settings, new AbortController().signal);
     expect(launcher.starts).toEqual([
       {
@@ -115,7 +119,7 @@ describe("iOS screen capture", () => {
   });
 
   it("a physical iPhone starts the device program on its UDID with the stream's settings and without Simlock's device set", async () => {
-    const { capture, launcher } = await setup({ deviceCommand: DEVICE_COMMAND });
+    const { capture, launcher } = await setup(PHONE_COMMANDS);
     await capture.open(physical, settings, new AbortController().signal);
     expect(launcher.starts).toEqual([
       {
@@ -136,64 +140,186 @@ describe("iOS screen capture", () => {
     ]);
   });
 
-  it("refuses a physical open with the build's own reason when the device program is missing, starts nothing, and a simulator open still works", async () => {
-    const { capture, filesystem, launcher } = await setup({ deviceCommand: DEVICE_COMMAND });
-    await filesystem.rm(DEVICE_COMMAND);
-    await expect(
-      capture.open(physical, settings, new AbortController().signal),
-    ).rejects.toBeInstanceOf(ScreenUnavailableError);
-    await expect(capture.open(physical, settings, new AbortController().signal)).rejects.toThrow(
-      `Physical iPhone streams need simlock-device-capture, which did not build on this Mac (it needs Xcode 27 or later, CoreDevice 642 or later); there is none at ${DEVICE_COMMAND}`,
-    );
+  // why: the whole choice in one table: CoreDevice wherever it can serve the phone, USB where it cannot.
+  it.each([
+    { facts: { name: "iPhone", osVersion: "27.0" }, runs: DEVICE_COMMAND },
+    { facts: { name: "iPhone", osVersion: "28.1.2" }, runs: DEVICE_COMMAND },
+    { facts: { name: "iPhone", osVersion: "26.5" }, runs: USB_COMMAND },
+    { facts: { name: "iPhone", osVersion: "17.0" }, runs: USB_COMMAND },
+    { facts: { name: "iPhone", osVersion: "27.0" }, gone: DEVICE_COMMAND, runs: USB_COMMAND },
+    { facts: { name: "iPhone", osVersion: "27.0" }, gone: USB_COMMAND, runs: DEVICE_COMMAND },
+    { facts: { name: "iPhone", osVersion: "beta" }, runs: DEVICE_COMMAND },
+    { facts: {}, runs: DEVICE_COMMAND },
+    { facts: undefined, runs: DEVICE_COMMAND },
+  ])("a phone read as $facts, with $gone missing, streams through $runs", async (row) => {
+    const { capture, filesystem, launcher } = await setup({
+      ...PHONE_COMMANDS,
+      phoneFacts: () =>
+        row.facts === undefined
+          ? Promise.reject(new Error("devicectl failed"))
+          : Promise.resolve(row.facts),
+    });
+    if (row.gone !== undefined) await filesystem.rm(row.gone);
+    await capture.open(physical, settings, new AbortController().signal);
+    expect(launcher.starts.map((start) => start.command)).toEqual([row.runs]);
+  });
+
+  it("the USB program gets the phone's name and the UDIDs of the phones that have one, beside the settings every program gets", async () => {
+    const { capture, launcher } = await setup({
+      ...PHONE_COMMANDS,
+      phoneFacts: () =>
+        Promise.resolve({
+          name: "Ann's iPhone",
+          namedPhones: ["UDID-1", "UDID-2"],
+          osVersion: "18.4",
+        }),
+    });
+    await capture.open(physical, settings, new AbortController().signal);
+    expect(launcher.starts).toEqual([
+      {
+        args: [
+          "UDID-1",
+          "--device-name",
+          "Ann's iPhone",
+          "--named-phones",
+          "UDID-1,UDID-2",
+          "--codec",
+          "avcc",
+          "--fps",
+          "30",
+          "--bitrate",
+          "1500000",
+          "--max-dimension",
+          "720",
+        ],
+        command: USB_COMMAND,
+        env: { PATH: "/usr/bin" },
+      },
+    ]);
+  });
+
+  it.each([
+    {
+      facts: { name: "iPhone", osVersion: "26.5" },
+      gone: [USB_COMMAND],
+      says: [
+        "CoreDevice: it needs iOS 27 or later, and UDID-1 runs iOS 26.5.",
+        `USB: simlock-usb-capture did not build on this Mac; there is none at ${USB_COMMAND}.`,
+      ],
+    },
+    {
+      facts: { name: "iPhone", namesakes: ["UDID-2"], osVersion: "26.5" },
+      gone: [],
+      says: [
+        'UDID-1. USB: another connected iPhone is also named "iPhone" (UDID-2). macOS identifies',
+        "Give each iPhone its own name in Settings > General > About > Name, or unplug the others",
+      ],
+    },
+    {
+      facts: { name: "iPhone", namesakes: ["B", "C", "D", "E", "F"], osVersion: "26.5" },
+      gone: [],
+      says: ['other connected iPhones are also named "iPhone" (B, C, D, and 2 more)'],
+    },
+    {
+      facts: { osVersion: "26.5" },
+      gone: [],
+      says: ["USB: the iPhone's name could not be read; ask for the stream again."],
+    },
+    {
+      facts: { name: "iPhone", osVersion: "27.0" },
+      gone: [DEVICE_COMMAND, USB_COMMAND],
+      says: [
+        `CoreDevice: simlock-device-capture did not build on this Mac (it needs Xcode 27 or later, CoreDevice 642 or later); there is none at ${DEVICE_COMMAND}.`,
+      ],
+    },
+  ])("a phone no source can serve is refused with every source's reason: $says", async (row) => {
+    const { capture, filesystem, launcher } = await setup({
+      ...PHONE_COMMANDS,
+      phoneFacts: () => Promise.resolve(row.facts),
+    });
+    for (const command of row.gone) await filesystem.rm(command);
+    const refusal = await capture
+      .open(physical, settings, new AbortController().signal)
+      .catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(ScreenUnavailableError);
+    for (const reason of row.says) expect(String(refusal)).toContain(reason);
     expect(launcher.starts).toEqual([]);
     await expect(
       capture.open(simulator, settings, new AbortController().signal),
     ).resolves.toBeDefined();
   });
 
-  it.each([["26.5"], ["17.0"]])(
-    "refuses a physical open on an iPhone running iOS %s, naming the UDID and version, and starts nothing",
-    async (version) => {
-      const asked: string[] = [];
-      const { capture, launcher } = await setup({
-        deviceCommand: DEVICE_COMMAND,
-        deviceOsVersion: (udid) => {
-          asked.push(udid);
-          return Promise.resolve(version);
-        },
+  describe("a phone whose CoreDevice program ends", () => {
+    async function openedPhone(namesakes?: readonly string[]) {
+      const made = await setup({
+        ...PHONE_COMMANDS,
+        phoneFacts: () =>
+          Promise.resolve({
+            name: "iPhone",
+            osVersion: "27.0",
+            ...(namesakes === undefined ? {} : { namesakes }),
+          }),
       });
-      const open = capture.open(physical, settings, new AbortController().signal);
-      await expect(open).rejects.toBeInstanceOf(ScreenUnavailableError);
-      await expect(open).rejects.toThrow(
-        `Physical iPhone streams need iOS 27 or later on the iPhone; UDID-1 runs iOS ${version}. Update the iPhone and ask for the stream again.`,
+      const feed = await made.capture.open(physical, settings, new AbortController().signal);
+      return { ...made, feed };
+    }
+    const commands = (launcher: FakeBytePipeLauncher) =>
+      launcher.starts.map((start) => start.command);
+
+    it("with exit 69 before its first frame goes on over USB in the same stream, and its close stops the USB program", async () => {
+      const { feed, launcher } = await openedPhone();
+      const reader = feed.body.getReader();
+      const first = reader.read();
+      launcher.last.exit({ code: 69, signal: null });
+      await vi.waitFor(() => expect(commands(launcher)).toEqual([DEVICE_COMMAND, USB_COMMAND]));
+      launcher.last.write(new Uint8Array([7]));
+      expect((await first).value).toEqual(new Uint8Array([7]));
+      await feed.close();
+      expect(launcher.last.stdinClosed).toBe(true);
+    });
+
+    it("with exit 69, and another iPhone of the same name, says both and starts nothing more", async () => {
+      const { feed, launcher } = await openedPhone(["UDID-2"]);
+      launcher.last.stderr("this Mac has CoreDevice 641.9");
+      launcher.last.exit({ code: 69, signal: null });
+      const ended = await readAll(feed.body).catch((error: unknown) => String(error));
+      expect(ended).toContain('also named "iPhone" (UDID-2)');
+      expect(ended).toContain("this Mac has CoreDevice 641.9");
+      expect(commands(launcher)).toEqual([DEVICE_COMMAND]);
+    });
+
+    it.each([
+      { claim: "exit 1 before a frame", code: 1, frames: [] },
+      { claim: "exit 69 after a frame", code: 69, frames: [1] },
+    ])("with $claim fails the stream and never starts USB", async ({ code, frames }) => {
+      const { feed, launcher } = await openedPhone();
+      if (frames.length > 0) launcher.last.write(new Uint8Array(frames));
+      launcher.last.stderr("why it ended");
+      launcher.last.exit({ code, signal: null });
+      await expect(readAll(feed.body)).rejects.toThrow(
+        `exited with code ${String(code)}: why it ended`,
       );
-      expect(asked).toEqual(["UDID-1"]);
-      expect(launcher.starts).toEqual([]);
-    },
-  );
+      expect(commands(launcher)).toEqual([DEVICE_COMMAND]);
+    });
 
-  it.each([["27.0"], ["27.1.2"], ["28.0"], [undefined], [""], ["beta"], ["throws"]])(
-    "starts the device program on an iPhone whose iOS version reads %s",
-    async (version) => {
-      const { capture, launcher } = await setup({
-        deviceCommand: DEVICE_COMMAND,
-        deviceOsVersion: () =>
-          version === "throws"
-            ? Promise.reject(new Error("devicectl failed"))
-            : Promise.resolve(version),
-      });
-      await capture.open(physical, settings, new AbortController().signal);
-      expect(launcher.starts.map((start) => start.command)).toEqual([DEVICE_COMMAND]);
-    },
-  );
+    it("with exit 69 after the viewer closed starts nothing more", async () => {
+      const { feed, launcher } = await openedPhone();
+      launcher.last.exitOnStdinClose = false;
+      const closing = feed.close();
+      launcher.last.exit({ code: 69, signal: null });
+      await closing;
+      await expect(readAll(feed.body)).rejects.toThrow("exited with code 69");
+      expect(commands(launcher)).toEqual([DEVICE_COMMAND]);
+    });
+  });
 
-  it("a simulator open never asks for an iOS version", async () => {
+  it("a simulator open never asks about a phone", async () => {
     let asked = 0;
     const { capture, launcher } = await setup({
       deviceCommand: DEVICE_COMMAND,
-      deviceOsVersion: () => {
+      phoneFacts: () => {
         asked += 1;
-        return Promise.resolve("26.5");
+        return Promise.resolve({});
       },
     });
     await capture.open(simulator, settings, new AbortController().signal);
@@ -201,13 +327,13 @@ describe("iOS screen capture", () => {
     expect(launcher.starts.map((start) => start.command)).toEqual([COMMAND]);
   });
 
-  it("a stop during the iOS version read starts nothing", async () => {
-    let release: (version: string) => void = () => undefined;
+  it("a stop while the phone is read starts nothing", async () => {
+    let release: (facts: PhoneFacts) => void = () => undefined;
     let asking = false;
     const { capture, launcher } = await setup({
       deviceCommand: DEVICE_COMMAND,
-      deviceOsVersion: () =>
-        new Promise<string | undefined>((resolve) => {
+      phoneFacts: () =>
+        new Promise<PhoneFacts>((resolve) => {
           asking = true;
           release = resolve;
         }),
@@ -217,12 +343,12 @@ describe("iOS screen capture", () => {
     void open.catch(() => undefined);
     await vi.waitFor(() => expect(asking).toBe(true));
     stop.abort();
-    release("27.0");
+    release({ osVersion: "27.0" });
     await expect(open).rejects.toBeInstanceOf(ScreenUnavailableError);
     expect(launcher.starts).toEqual([]);
   });
 
-  it("starts either program without SIMLOCK_COREDEVICE_INFO_PLIST, even when the daemon's environment has it", async () => {
+  it("starts no program with the daemon's own SIMLOCK_COREDEVICE_INFO_PLIST or SIMLOCK_USB_CAPTURE_OWN_IDENTITY", async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/opt/simlock");
     await filesystem.writeFileAtomic(COMMAND, "");
@@ -232,6 +358,7 @@ describe("iOS screen capture", () => {
       baseEnvironment: {
         PATH: "/usr/bin",
         SIMLOCK_COREDEVICE_INFO_PLIST: "/tmp/another-coredevice.plist",
+        SIMLOCK_USB_CAPTURE_OWN_IDENTITY: "1",
       },
       clock: new FakeClock(),
       command: COMMAND,
@@ -252,13 +379,13 @@ describe("iOS screen capture", () => {
   // own for a worker that was never given a device program at all — which is not the same claim as a
   // program that did not build, and is the only thing standing between a physical open and a spawn of
   // the empty string.
-  it("refuses a physical open when the worker was given no device program at all, and a simulator open still works", async () => {
+  it("refuses a physical open when the worker was given no phone program at all, and a simulator open still works", async () => {
     const { capture, launcher } = await setup();
     await expect(
       capture.open(physical, settings, new AbortController().signal),
     ).rejects.toBeInstanceOf(ScreenUnavailableError);
     await expect(capture.open(physical, settings, new AbortController().signal)).rejects.toThrow(
-      "Physical iPhone streams need simlock-device-capture, which this worker was not given",
+      "USB: this worker was not given simlock-usb-capture. CoreDevice: this worker was not given simlock-device-capture.",
     );
     expect(launcher.starts).toEqual([]);
     await expect(
@@ -268,7 +395,7 @@ describe("iOS screen capture", () => {
   });
 
   it("reports streaming available when only the device program is missing", async () => {
-    const { capture, filesystem } = await setup({ deviceCommand: DEVICE_COMMAND });
+    const { capture, filesystem } = await setup(PHONE_COMMANDS);
     await filesystem.rm(DEVICE_COMMAND);
     expect(await capture.unavailable()).toBeUndefined();
   });

@@ -165,6 +165,8 @@ export interface CliEnvironment {
   readonly tcpListeners: TcpListenerFactory;
   /** why: `simlock tunnel emulator adb` runs the caller's own adb; absent, adb is not found. */
   readonly processRunner?: ProcessRunner | undefined;
+  /** why: `simlock device allow-camera` asks macOS for this program's Camera permission, so it runs the very file the daemon runs. */
+  readonly usbCaptureProgram?: string | undefined;
   /** why: the commands that may be the caller's adb, in the order they are tried: `adb` on the PATH, then each Android SDK folder's `platform-tools`. */
   readonly adbCandidates?: readonly string[] | undefined;
   /** why: `SIMLOCK_URL` and `SIMLOCK_TOKEN` name the farm every command reaches, and the credential it sends, when no `--url` or `--token` does. */
@@ -201,4 +203,5 @@ export interface CliEnvironmentPorts {
   readonly tcpStreams?: TcpStreamConnector;
   readonly tcpListeners?: TcpListenerFactory;
   readonly processRunner?: ProcessRunner;
+  readonly usbCaptureProgram?: string;
 }
