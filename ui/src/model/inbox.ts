@@ -13,6 +13,7 @@ import { eventsOfLease, leasePath } from "./leases";
 import { inboxPath, itemPath } from "./paths";
 import { formatAgo, formatDuration } from "./time";
 import type { Tone } from "./tones";
+import { withStop } from "./with-stop";
 import { type WorkerView, workerName, workerPath } from "./workers";
 
 // why: the item is the daemon's (`inbox.get`): the console decides nothing about what needs the operator.
@@ -206,9 +207,8 @@ const SAY: Say = {
   stalled: (item) => `${item.device.spec.model} has stayed in one state longer than expected.`,
   "update failed": (item) => {
     const failure = item.worker.lastUpdateFailure;
-    return failure === undefined || failure === null
-      ? ""
-      : `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${failure.message}. It runs ${failure.from} again.`;
+    if (failure === undefined || failure === null) return "";
+    return `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${withStop(failure.message)} It runs ${failure.from} again.`;
   },
   waiting: (item, now) =>
     `${item.request.requesterId} has waited ${formatDuration(waitedMs(item, now))} for a device.`,

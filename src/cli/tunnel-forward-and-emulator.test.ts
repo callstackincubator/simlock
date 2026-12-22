@@ -213,6 +213,13 @@ describe("simlock tunnel emulator adb", () => {
         out: "",
       },
       {
+        adb: new CallerAdb([
+          connect("adb", { stdoutLines: [`failed to authenticate to ${target}.`] }),
+        ]),
+        err: `warning: emulator adb: adb answered: failed to authenticate to ${target}; ${rerun}\n`,
+        out: "",
+      },
+      {
         adb: new CallerAdb([], []),
         err: `warning: emulator adb: adb was not found; ${rerun}\n`,
         out: "",

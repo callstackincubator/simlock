@@ -3,8 +3,8 @@
 For a bounded [T3 journey](../deliver/t3.md), one independent
 verifier exercises the promise blind before inspecting code and claims.
 The planner escalates consequential risk to the full protocol below. A
-shadow result never replaces it. Only direct or T3 issue work meeting the narrow
-editorial criteria may use the author check in [make-change](../make-change/SKILL.md#5-review-and-merge).
+shadow result never replaces it. Only direct or T3 issue work meeting its
+criteria may use the author check in [make-change](../make-change/SKILL.md#5-review-and-merge).
 
 Delivery rule 14 delegates its review procedure to this document. Review
 one immutable PR snapshot. Use `.agents/scripts/review-inputs.sh <PR>` for

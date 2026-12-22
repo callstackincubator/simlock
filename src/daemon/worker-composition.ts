@@ -43,7 +43,7 @@ import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig, type AndroidServices } from "../drivers/android/index.js";
-import { iosDriverConfig } from "../drivers/ios/index.js";
+import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { appFilesRefusal } from "./app-files-refusal.js";
@@ -132,6 +132,8 @@ export interface SharedParts {
   readonly eventBus: EventBus;
   readonly eventHistory: EventHistoryHandle;
   readonly filesystem: Filesystem;
+  /** why: told the history's start once the socket is claimed, so `startDaemon` can wait on it before it rewrites `config.json`. */
+  readonly historyStarted: (outcome: Promise<void>) => void;
   readonly hostSystem: HostSystem;
   readonly idGenerator: IdGenerator;
   readonly ipc: IpcConnector & IpcListenerFactory;
@@ -715,6 +717,10 @@ export async function composeWorker(
     baselines: core.baselines,
     seeds: {
       resolveSeedSpec: (request) => leasing.resolveSeedSpec(request),
+      iosDownloadFloor: IOS_DOWNLOAD_FLOOR_VERSION,
+      oldestRuntime: (platform, model) =>
+        drivers.find((driver) => driver.platform === platform)?.oldestRuntime?.(model) ??
+        Promise.resolve(undefined),
       settler: core.seedSettler,
     },
     stalls: { claims: core.claimReader, drivers },
@@ -812,10 +818,12 @@ export async function composeWorker(
         () => undefined,
         (error: unknown) => error ?? new Error("worker lock check failed"),
       );
-      startHistory(
-        eventHistory,
-        logger,
-        stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+      parts.historyStarted(
+        startHistory(
+          eventHistory,
+          logger,
+          stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+        ),
       );
       moduleHost.afterSocketClaimed();
       // why: dialled here, once the socket is claimed and `#readyPromise` is set. The gateway's first

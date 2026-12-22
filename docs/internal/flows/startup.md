@@ -6,7 +6,7 @@ Entry: `src/daemon/main.ts` `startDaemon` → `DaemonServer.start` (`src/daemon/
 ## Both modes, before the branch
 
 1. `prepareDataDirectory` creates the data directory `0700` when missing; an existing one keeps its mode, and one group or others can reach is a `warn` line once the logger exists.
-   `loadConfig` reads `config.json`; its warnings are logged once the logger exists.
+   `loadConfig` reads `config.json` and carries old setting names over in memory (ADR 0132); its warnings and one line for each rename or drop are logged once the logger exists.
 2. `Logger` → `daemon.log`. At `log.level: debug` the `ProcessRunner` is wrapped.
 3. Host info read once (`sw_vers` on macOS); bounded, never throws.
 4. `EventBus` → the event history is created (`createEventHistory`). It touches no file yet.
@@ -79,7 +79,7 @@ Arm (skipped when a stop already ran):
 
 23. Owner-routed push subscription.
 24. `daemon.started` (redacted config), then one event per driver rejection.
-25. Health monitor and physical device watcher start.
+25. Health monitor and physical device watcher start. Then `Settings.migrate()` rewrites `config.json` (ADR 0132) once the history has started, unless the daemon is stopping.
 
 Converge throws → health `failed`; parked requests get `DAEMON_STARTUP_FAILED`;
 stop `convergence-failed`; the start rejects.
@@ -116,7 +116,7 @@ A device of a backend the listing reports unreadable (ADR 0102 §7) keeps its le
    the event history starts → HTTP starts (uplink listener on the same server).
 4. Converge — `GatewayService.start`, then `FleetLeaseCoordinator.start`. A worker
    that dials before it ends is refused and redials.
-5. `daemon.started`. The gateway's dispatcher never parks a request.
+5. `daemon.started`, then `Settings.migrate()` rewrites `config.json` (ADR 0132) once the history has started, unless the daemon is stopping. The gateway's dispatcher never parks a request.
 
 ## Stop
 

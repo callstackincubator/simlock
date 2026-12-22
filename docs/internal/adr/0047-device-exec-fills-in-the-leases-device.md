@@ -50,7 +50,7 @@ each tool's grammar and refusal list (drivers rule 6).
      `get_app_container`, `getenv`, `icloud_sync`, `install`,
      `install_app_data`, `io`, `keychain`, `listapps`, `location`,
      `openurl`, `privacy`, `push`, `reboot`, `rename`, `shutdown`,
-     `status_bar`, `terminate`, `ui`, `uninstall`, `upgrade`; device after
+     `status_bar`, `terminate`, `ui`, `uninstall`; device after
      the verb's own options: `launch`, `spawn`, `pbcopy`, `pbpaste`. Among
      those options only `-a` takes a separate value.
    - **adb no-device subcommands**: `devices`, `help`, `version`,
@@ -58,16 +58,22 @@ each tool's grammar and refusal list (drivers rule 6).
      `kill-server`, `reconnect offline`, and `forward --list`. `reconnect`
      alone and `reverse --list` act on a device and get it filled in.
 
-   A `simctl` verb not on its list (`list`, `runtime`, `help`, `pair`,
-   `pbsync`, `clone`, …) passes as today, with nothing filled in and
-   nothing checked. An emulator whose address is empty gets nothing filled
-   in.
+   A device verb off the `simctl` fill lists must name the lease's UDID
+   in a device operand. `diagnose` takes the UDID in `--udid=` and the
+   driver refuses `diagnose --all-logs`. `list`, `runtime` and `help`
+   take no device. `pair`, `unpair`, `pair_activate` and
+   `personalization` have no form for the lease's device alone and are
+   refused. `simctl shutdown` stops every device it is given, so each of
+   its words must be the lease's UDID. The driver refuses `upgrade` with
+   or without a lease (#2612).
+   An emulator whose address is empty gets nothing filled in.
 
 2. **Naming another device is refused.** Where the table above fills a
    device in, an argument that names a different device is refused with
    `PASSTHROUGH_REFUSED` before anything runs. The message names both the
    device the arguments named, as the caller wrote it, and the lease's
-   own. For `simctl` that is another UUID-shaped operand or `booted`
+   own. For `simctl` that is another UUID-shaped operand or `booted`,
+   or after `shutdown` any word but the lease's UDID
    (`booted`, `0A1B…`). For an emulator's `adb` it is `-s <other serial>`,
    `-d`, `-e` or `-t <id>` (`-s emulator-5556`, `-e`, `-t 3`). For
    `devicectl` it is a `--device` / `-d` whose value is not the lease's
@@ -78,17 +84,18 @@ each tool's grammar and refusal list (drivers rule 6).
 3. **Every `device.exec` caller gets it.** HTTP, the gateway relay, the
    programmatic client and MCP all reach the same driver call, so there
    is no opt-in flag. A caller that already names the lease's own device
-   sees no change. Through a gateway the worker fills the device in, as
-   it resolves every other part of the command.
+   can keep passing it where the verb accepts it. The worker applies
+   these rules when it resolves the command.
 
 4. **No contract change.** `device.exec`'s input and output keep their
    shape and the protocol is not bumped. A worker older than this change
    runs the arguments as given.
 
-5. **The local path stays as it is until #948.** `driver.passthrough`
-   passes no device, so `simlock simctl` and `simlock adb` on a worker
-   are unchanged. #948 can pass the caller's lease's device to the same
-   driver call and get the same rule.
+5. **The local path passes no lease device.** `simlock simctl` and
+   `simlock adb` on a worker take the caller's device arguments as
+   given, subject to the driver's refusal rules. `logverbose` requires
+   an explicit UDID and `diagnose` requires `--udid=`. The worker also
+   refuses `diagnose --all-logs`.
 
 6. **The MCP tool built on it does not queue.** `run_on_device` (#951)
    reads the session's lease when it starts and runs beside the other
@@ -119,7 +126,7 @@ sequenceDiagram
 ## Consequences
 
 - A caller writes `["install", "App.app"]` or `["shell", "getprop"]` and
-  never copies a UDID or serial. The website's "name your device in the
+  copies a UDID only for a `simctl` verb off the fill lists. The website's "name your device in the
   arguments" advice and the Android serial lookup go away.
 - An HTTP caller that sends `booted` today, which the docs already tell
   it never to do, gets `PASSTHROUGH_REFUSED`. So does `simlock simctl`
@@ -127,11 +134,12 @@ sequenceDiagram
   the website's `simlock --gateway simctl install booted ./MyApp.app`
   example is refused until task #958 rewrites it.
 - Each driver keeps a device-verb list (iOS) or a no-device list
-  (Android). A new `simctl` verb is passed through unfilled until it is
-  added to the list.
+  (Android). A new `simctl` verb is refused unless it names the lease's
+  own device, until it is added to the list.
 - A caller that names its own device another way (a simctl device name,
   a devicectl ECID or name, adb `-t <own transport id>`) is refused or,
-  for a simctl name, gets the UDID put in front of it and simctl fails.
+  for a simctl name on a verb that takes one device, gets the UDID put
+  in front of it and simctl fails.
   The UDID or serial is the one form that passes.
 - In a fleet whose workers run mixed versions, a command that leaves the
   device out works only on workers that have this change.

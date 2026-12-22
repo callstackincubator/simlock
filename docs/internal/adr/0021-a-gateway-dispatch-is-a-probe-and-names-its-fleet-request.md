@@ -1,6 +1,7 @@
 # 0021. A gateway dispatch is a probe, and the gateway records every fleet request's outcome
 
-- **Status:** Accepted — partly implemented: §5 (usage figures) is not built
+- **Status:** Accepted — partly implemented: §5 (usage figures) is not built; §5's `requests` and requester-row bullets are narrowed by [ADR
+  0135](0135-a-gateway-request-a-worker-granted-counts-as-one-of-its-requests.md) for a probe a worker granted
 - **Date:** 2026-10-08
 - **Issue:** [#329](https://github.com/callstackincubator/simlock/issues/329)
 - **Supersedes:** [ADR

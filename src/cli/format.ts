@@ -226,12 +226,12 @@ export type ServiceReport = ServiceState & {
   readonly name: string;
 };
 
-export function serviceLine(service: ServiceReport): string {
+export function serviceLine(service: ServiceReport, installCommand: string): string {
   if (service.state === "not-installed") return "Service: not installed";
   const who = `(${service.manager}, ${service.name})`;
   if (service.state === "broken") {
     const verb = service.missing.length === 1 ? "is" : "are";
-    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run simlock daemon install`;
+    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run ${installCommand}`;
   }
   if (service.state === "installed") return `Service: installed ${who}`;
   return `Service: not loaded ${who}: commands start the daemon without it`;

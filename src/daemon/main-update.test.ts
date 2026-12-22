@@ -670,34 +670,48 @@ describe("startDaemon restart", () => {
     });
   });
 
-  it("a restart is refused, with nothing launched, while config.json does not load", async () => {
+  it("a restart is refused, with nothing launched, while config.json does not load, with one period between the config error and the refusal whether the error ends with one or not", async () => {
+    const files = [
+      { file: "{ not json", problem: (path: string) => `Invalid JSON in config file: ${path}.` },
+      {
+        file: '{"mode":"worker"}',
+        problem: () =>
+          '"mode" is no longer a config key. A daemon started with --gateway is a gateway; any other is a worker. Remove "mode" from config.json.',
+      },
+    ];
     const outcomes = [];
-    for (const role of ["worker", "gateway"] as const) {
-      const launcher = new FakeUpdaterLauncher();
-      const filesystem = new MemoryFilesystem();
-      const directory = await mkdtemp(join(tmpdir(), "simlock-main-restart-config-"));
-      temporaryDirectories.push(directory);
-      const daemon = await startRestartable(role, launcher, filesystem, directory);
-      await filesystem.writeFileAtomic(join(directory, "config.json"), "{ not json");
+    const expected = [];
+    for (const { file, problem } of files) {
+      for (const role of ["worker", "gateway"] as const) {
+        const launcher = new FakeUpdaterLauncher();
+        const filesystem = new MemoryFilesystem();
+        const directory = await mkdtemp(join(tmpdir(), "simlock-main-restart-config-"));
+        temporaryDirectories.push(directory);
+        const daemon = await startRestartable(role, launcher, filesystem, directory);
+        const configPath = join(directory, "config.json");
+        await filesystem.writeFileAtomic(configPath, file);
 
-      const refused = await daemon.dispatch("daemon.restart", {}, operator).then(
-        () => undefined,
-        (error: unknown) => error as { code: string; message: string },
-      );
+        const refused = await daemon.dispatch("daemon.restart", {}, operator).then(
+          () => undefined,
+          (error: unknown) => error as { code: string; message: string },
+        );
 
-      outcomes.push({
-        role,
-        code: refused?.code,
-        message: refused?.message,
-        launches: launcher.launches.length,
-      });
+        outcomes.push({
+          file,
+          role,
+          code: refused?.code,
+          message: refused?.message,
+          launches: launcher.launches.length,
+        });
+        expected.push({
+          file,
+          role,
+          code: "BAD_REQUEST",
+          message: `config.json does not load: ${problem(configPath)} The daemon was not restarted.`,
+          launches: 0,
+        });
+      }
     }
-    const refusal = expect.stringMatching(
-      /^config\.json does not load: .+\. The daemon was not restarted\.$/s,
-    );
-    expect(outcomes).toEqual([
-      { role: "worker", code: "BAD_REQUEST", message: refusal, launches: 0 },
-      { role: "gateway", code: "BAD_REQUEST", message: refusal, launches: 0 },
-    ]);
+    expect(outcomes).toEqual(expected);
   });
 });

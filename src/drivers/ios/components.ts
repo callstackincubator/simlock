@@ -293,7 +293,7 @@ export class RuntimeComponents {
     if (result.code === 0) {
       return;
     }
-    const message = result.stderr || result.stdout;
+    const message = (result.stderr || result.stdout).trimEnd();
     // why: Apple's downloader accepts `-buildVersion <marketing version>` only for whatever it
     // currently offers -- a pin naming a release Apple has since retired from its live catalog
     // (superseded by a newer point release), or one still ambiguous across several concurrent

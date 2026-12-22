@@ -1,3 +1,4 @@
+import { IOS_DOWNLOAD_FLOOR_VERSION } from "../drivers/ios/testing.js";
 import { testLeaseFiles } from "./test-lease-files.js";
 import {
   testConfig as configWithDefaults,
@@ -314,6 +315,8 @@ export async function createHarness(
     catalog: engine,
     seeds: {
       resolveSeedSpec: (request) => engine.leasing.resolveSeedSpec(request),
+      iosDownloadFloor: IOS_DOWNLOAD_FLOOR_VERSION,
+      oldestRuntime: async () => undefined,
       settler: engine.core.seedSettler,
     },
     ...(live === undefined
@@ -329,8 +332,10 @@ export async function createHarness(
               systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
             },
             live,
+            logger: { debug: () => {}, info: () => {}, warn: () => {} },
             role: "worker",
             running: config,
+            version: "0.0.0-test",
           }),
         }),
     ...(options.includeEnrollment === true ? { enrollment: engine.core.enrollment } : {}),
