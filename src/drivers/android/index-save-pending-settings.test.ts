@@ -6,9 +6,9 @@ import { advanceUntil } from "../../test-support/advance-until.js";
 import { avdDirectory, createDriver } from "./testing.js";
 import { seedWorld } from "./test-seed-world.js";
 
-/** why: Android answers these from memory and writes the file later, so `sync` cannot flush the change and `reboot -p` drops it. A setting is written 200 ms after the change, held off to 2 s at most while more changes arrive (AOSP `SettingsState.MAX_WRITE_SETTINGS_DELAY_MILLIS`); an app's enabled state 10 s after it (`PackageManagerService.WRITE_SETTINGS_DELAY`). Both were lost on an API 36 emulator (#2749, #2782). */
+/** why: Android answers these from memory and writes the file later, so `sync` cannot flush the change and `reboot -p` drops it: a setting 200 ms after the put (AOSP `SettingsState.WRITE_SETTINGS_DELAY_MILLIS`), an app's enabled state up to 10 s after the change (`PackageManagerService.WRITE_SETTINGS_DELAY`). Both were lost on an API 36 emulator (#2749, #2782). */
 const PENDING_WRITES = [
-  { change: "a setting put", file: "settings_global.xml", writtenAfterMs: 2_000 },
+  { change: "a setting put", file: "settings_global.xml", writtenAfterMs: 200 },
   { change: "an app disabled", file: "package-restrictions.xml", writtenAfterMs: 10_000 },
 ];
 
