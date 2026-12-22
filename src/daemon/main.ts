@@ -39,6 +39,7 @@ import { iosSourceDataOwner } from "../drivers/ios/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
+import { createTokenConnections } from "../http/token-connections.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
 import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
@@ -631,12 +632,13 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     leasing: { holdForUpdate: async () => {}, releaseUpdateHold: async () => {} },
     registry: { snapshot: { leases: [] } },
   });
+  const tokenConnections = createTokenConnections();
   const gatewayDispatcher = new GatewayDispatcher({
     awaitReady: () => Promise.resolve(),
     clock,
     errorCode: classifyError,
     closeUplinksForToken: (tokenId) => gatewayService.closeLinksForToken(tokenId),
-    closeSessionsForToken: (tokenId) => daemon.closeSessionsForToken(tokenId),
+    closeConnectionsForToken: (tokenId) => tokenConnections.closeForToken(tokenId),
     config,
     coordinator: fleetCoordinator,
     directory: gatewayService,
@@ -765,6 +767,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       },
       answerDownloadsEarly: false,
       auth,
+      tokenConnections,
     });
     const gateway = new HttpGateway(app, {
       clock,

@@ -1,7 +1,9 @@
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 
+import type { Identity } from "../auth/index.js";
 import { setTimerAt, type Clock } from "../ports/clock/index.js";
+import type { TokenConnections } from "./token-connections.js";
 
 /** why: ~15s per the issue spec, so idle tunnels don't close the stream. */
 const KEEPALIVE_MS = 15_000;
@@ -30,8 +32,16 @@ export interface SseSource {
  * why: Bridges an `SseSource` to a hono SSE response. Keepalive comments and the source's own
  * lifetime both go through the injected `Clock` -- no `stream.sleep` (real `setTimeout` under
  * the hood) and no bare timers. Client abort unsubscribes the source and cancels the timer.
+ * The stream also ends when the token that opened it is revoked.
  */
-export function pipeSse(c: Context, clock: Clock, source: SseSource, endsAt?: number): Response {
+export function pipeSse(
+  c: Context,
+  deps: { readonly clock: Clock; readonly tokenConnections: TokenConnections },
+  source: SseSource,
+  endsAt?: number,
+): Response {
+  const { clock, tokenConnections } = deps;
+  const identity = c.get("identity") as Identity;
   return streamSSE(c, async (stream) => {
     let resolveDone!: () => void;
     const done = new Promise<void>((resolve) => {
@@ -43,8 +53,11 @@ export function pipeSse(c: Context, clock: Clock, source: SseSource, endsAt?: nu
     // so a guard flipped by `end()` before the queued write actually runs would silently drop
     // that last write. `stream.closed` (set by the runtime only once this callback returns and
     // `run()`'s `finally` closes it -- see hono's `streaming/sse.ts`) is the only signal writes
-    // below check, and it can't go true until after `writeChain` has already been awaited.
+    // below check. It goes true only after `writeChain` has been awaited, except when the token is
+    // revoked: that end awaits nothing, and drops the writes still queued.
     const finish = () => resolveDone();
+    let revoked = false;
+    const unsettled = new Set<() => void>();
 
     // why: serializes writes: `send` can be invoked synchronously (an immediate current-state
     // event on subscribe) or later from an event-bus callback, and writes must land in order.
@@ -56,7 +69,7 @@ export function pipeSse(c: Context, clock: Clock, source: SseSource, endsAt?: nu
       () => undefined,
     );
     const send = (event: SseEvent): Promise<void> => {
-      if (stream.closed) return Promise.resolve();
+      if (stream.closed || revoked) return Promise.resolve();
       const written = writeChain.then(async () => {
         if (stream.closed) return;
         await stream.writeSSE({
@@ -65,8 +78,14 @@ export function pipeSse(c: Context, clock: Clock, source: SseSource, endsAt?: nu
           ...(event.id === undefined ? {} : { id: event.id }),
         });
       });
+      // why: a revoke settles a write its client never reads, as a client that leaves does, so the source is not held at it.
+      const settled = new Promise<void>((resolve, reject) => {
+        unsettled.add(resolve);
+        written.then(resolve, reject).finally(() => unsettled.delete(resolve));
+      });
       writeChain = written.catch(() => undefined);
-      return written;
+      settled.catch(() => undefined);
+      return settled;
     };
 
     let keepaliveTimer = clock.setTimer(KEEPALIVE_MS, tickKeepalive);
@@ -83,11 +102,19 @@ export function pipeSse(c: Context, clock: Clock, source: SseSource, endsAt?: nu
 
     const cancelEnd = endsAt === undefined ? undefined : setTimerAt(clock, endsAt, finish);
 
+    const untrack = tokenConnections.track(identity, () => {
+      revoked = true;
+      finish();
+    });
+
     const unsubscribe = source.subscribe(send, finish);
     await done;
     clock.cancel(keepaliveTimer);
     cancelEnd?.();
-    await writeChain;
+    untrack();
+    // why: a client that stopped reading never lets the queued writes finish, and a revoked token is owed none of them.
+    if (!revoked) await writeChain;
     unsubscribe();
+    for (const release of unsettled) release();
   });
 }
