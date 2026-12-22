@@ -761,6 +761,10 @@ export class IosSimctlDriver implements Driver {
     return { devices, processes };
   }
 
+  oldestRuntime(model: string): Promise<string | undefined> {
+    return this.#catalog.oldestRuntime(model);
+  }
+
   listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry> {
     return this.#catalog.listCatalog(options);
   }
@@ -854,6 +858,7 @@ export type { IosSimctlDriverOptions } from "./driver-options.js";
 export { supportsPersistentSlim, type SlimmedFact, type SlimSkippedFact } from "./slim-boot.js";
 export { type IosDriverConfig, defaultIosDeviceRoot, iosDriverConfig } from "./definition.js";
 export { iosDeviceDataTable } from "./device-data.js";
+export { IOS_DOWNLOAD_FLOOR_VERSION } from "./runtime-versions.js";
 export { iosSourceDataOwner } from "./source-data.js";
 export { iosPrerequisites } from "./prerequisites.js";
 export { labelsFor, SLIM_CATEGORIES, slimSignature } from "./slim-labels.js";

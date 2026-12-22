@@ -164,4 +164,8 @@ export function appDatabaseBytes(
 export { IosVersionOutOfRangeError } from "./runtime-versions.js";
 
 // why: the daemon's parity test holds the gateway's copy of the iOS download floor equal to the driver's, and may not import this file past its entry.
-export { belowDownloadFloor, IosDownloadFloorError } from "./runtime-versions.js";
+export {
+  belowDownloadFloor,
+  IOS_DOWNLOAD_FLOOR_VERSION,
+  IosDownloadFloorError,
+} from "./runtime-versions.js";
