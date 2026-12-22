@@ -33,6 +33,7 @@ const passthrough: NonNullable<Driver["passthrough"]> = async (tool, device, arg
 
 function phoneBackend(services: IosServices, phones: IosPhysicalHandler): PlatformBackend {
   return {
+    advisories: () => services.cameraAdvisories(() => phones.attachedPhones()),
     input: services.input,
     leaseEnvironment: (device) => ({ SIMLOCK_DEVICE_UDID: device.deviceId }),
     passthrough,
@@ -58,7 +59,7 @@ export const devicectlModule: BackendModule<IosServices> = {
       invoke: services.xcrun,
       simlockHome: services.simlockHome,
     });
-    services.readPhoneVersions((udid) => phones.osVersion(udid));
+    services.readPhoneFacts((udid) => phones.phoneFacts(udid));
     const backend = phoneBackend(services, phones);
     return { start: async () => backend };
   },

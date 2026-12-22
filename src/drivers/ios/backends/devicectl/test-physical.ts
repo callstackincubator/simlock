@@ -89,6 +89,7 @@ export const PROPERTIES_GROUP: Readonly<Record<string, string>> = {
   developerModeStatus: "state",
   ecid: "hardware",
   marketingName: "hardware",
+  name: "state",
   osVersionNumber: "software",
   pairingState: "connection",
   platform: "hardware",

@@ -10,6 +10,7 @@ import {
 } from "./backends/simctl/definition.js";
 import { prepareSandbox, simctlForCleanup, simctlPassthrough } from "./backends/simctl/index.js";
 import { runCommand } from "./command-run.js";
+import type { PhoneFacts } from "./phone-screen.js";
 import {
   refuseDefaultSourcesLeftovers,
   refuseOwnSetLeftovers,
@@ -17,6 +18,7 @@ import {
 } from "./device-set-leftovers.js";
 import { assertIosTool, IOS_PASSTHROUGH_TOOLS } from "./passthrough-refusals.js";
 import {
+  cameraAdvisoriesFor,
   configuredDeviceRoot,
   configuredDeviceSet,
   createInputFor,
@@ -128,7 +130,7 @@ async function servicesOver(
   const deviceRoot =
     rootOptions === undefined ? xcodeDeviceSetPath(options) : await ensureOwnedRoot(rootOptions);
   const owned = rootOptions !== undefined;
-  let phoneVersion: ((udid: string) => Promise<string | undefined>) | undefined;
+  let phoneFacts: ((udid: string) => Promise<PhoneFacts>) | undefined;
   const {
     driverConfig: _settings,
     pid: _pid,
@@ -138,17 +140,18 @@ async function servicesOver(
   } = options;
   const services: IosServices = {
     ...lent,
+    cameraAdvisories: (attachedPhones) => cameraAdvisoriesFor(options, attachedPhones),
     deviceRoot,
     input: createInputFor(options, deviceRoot, owned),
-    readPhoneVersions: (read) => {
-      phoneVersion = read;
+    readPhoneFacts: (read) => {
+      phoneFacts = read;
     },
     rootOptions,
     screenCapture: createScreenCaptureFor(
       options,
       deviceRoot,
       owned,
-      async (udid) => await phoneVersion?.(udid),
+      async (udid) => (await phoneFacts?.(udid)) ?? {},
     ),
     xcrun: (argv, timeoutMs) =>
       runCommand(options.processRunner, options.clock, "xcrun", argv, timeoutMs),
