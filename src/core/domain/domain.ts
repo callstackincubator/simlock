@@ -42,11 +42,9 @@ export type TargetResolution =
   | {
       readonly refusal: TargetRefusal;
       readonly message: string;
-      readonly withoutDownload?: WithoutDownload;
+      /** why: set when the advice for a missing runtime is to change the target, since no download supplies it and no version the target names is one to install by hand. */
+      readonly targetMustChange?: true;
     };
-
-/** why: set when no download supplies the missing runtime: `by-hand` when the platform's own tools can still install it, `none` when only another target can be met. */
-export type WithoutDownload = "by-hand" | "none";
 
 /** why: The mode a spec plans: `"slim"` when it says so, `"full"` otherwise. */
 export function specMode(spec: DeviceSpec): DeviceMode {

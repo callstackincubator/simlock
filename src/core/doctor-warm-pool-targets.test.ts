@@ -470,21 +470,22 @@ describe("Doctor: warm pool targets", () => {
     ]);
   });
 
-  it("gives the driver's own reason for an Android level no install supplies, and tells a target with no level to name one", async () => {
+  it("gives the driver's own reason for an Android level the model does not run, and tells a target with no level to name one", async () => {
     const found = await findings({
       figures: figuresOf([
         {
           model: "Pixel 9",
-          osVersion: "99",
+          osVersion: "34",
           platform: "android",
           short: "runtime-missing",
-          unmeetable: "Android 99 has no system image to install",
+          unmeetable:
+            "No installed system image fits Pixel 9 at Android 34: it needs Android 35 or newer",
         },
         {
           model: "Pixel 8",
           platform: "android",
           short: "runtime-missing",
-          unmeetable: "No installed Android system image fits Pixel 8",
+          unmeetable: "No installed system image fits Pixel 8: no system image is installed",
         },
       ]),
       refusals: {
@@ -500,7 +501,8 @@ describe("Doctor: warm pool targets", () => {
       ),
     ).toEqual([
       {
-        message: "Android 99 has no system image to install",
+        message:
+          "No installed system image fits Pixel 9 at Android 34: it needs Android 35 or newer",
         remedy: "change or remove the target in warmPool.targets",
       },
       {

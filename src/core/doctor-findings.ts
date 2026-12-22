@@ -211,7 +211,7 @@ function handInstallRemedy(platform: Platform, runtime: string, policy: Download
 }
 
 /**
- * why: what leasing learned and doctor cannot: the worker's `downloads.policy`, and the component the driver's refusal names for a target with no OS (`undefined` when it names none or was not asked).
+ * why: what a remedy depends on beyond the target: the worker's `downloads.policy`, and the component the driver's refusal names for a target with no OS (`undefined` when it names none or was not asked).
  */
 export interface RemedyAdvice {
   readonly component: string | undefined;

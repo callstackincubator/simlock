@@ -634,7 +634,7 @@ export class AcquisitionSpecResolver {
       return {
         message: asError(error).message,
         refusal: refusalOf(error),
-        ...withoutDownload(error, request),
+        ...(targetMustChange(error, request) ? { targetMustChange: true } : {}),
       };
     }
   }
@@ -671,14 +671,10 @@ function checkedSpec(resolved: VirtualSpec, request: DeviceRequest, mode: Device
   return mode === "slim" ? resolved : fullSpec(resolved);
 }
 
-// why: a request that names no version leaves none to install by hand, so only another target can be met.
-function withoutDownload(
-  error: unknown,
-  request: DeviceRequest,
-): Pick<Extract<TargetResolution, { refusal: unknown }>, "withoutDownload"> {
-  if (!(error instanceof RuntimeMissingError) || error.downloadable) return {};
-  const byHand = error.installableByHand && request.osVersion !== undefined;
-  return { withoutDownload: byHand ? "by-hand" : "none" };
+// why: a runtime the operator can install by hand meets a target that names its version; a target with no version names none to install.
+function targetMustChange(error: unknown, request: DeviceRequest): boolean {
+  if (!(error instanceof RuntimeMissingError) || error.downloadable) return false;
+  return !error.installableByHand || request.osVersion === undefined;
 }
 
 function refusalOf(error: unknown): Exclude<TargetResolution, { spec: VirtualSpec }>["refusal"] {

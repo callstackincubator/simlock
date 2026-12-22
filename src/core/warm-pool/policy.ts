@@ -9,7 +9,6 @@ import {
   specMode,
   type TargetRefusal,
   type WaitingDemand,
-  type WithoutDownload,
 } from "../domain/index.js";
 import { compareLeastRecentlyUsed } from "../domain/index.js";
 import type { LearnedKind } from "./learned.js";
@@ -70,7 +69,7 @@ export interface TargetReport {
   readonly booting: number;
   readonly short?: TargetShort;
   readonly message?: string;
-  readonly withoutDownload?: WithoutDownload;
+  readonly targetMustChange?: true;
 }
 
 export interface WarmPlan {
