@@ -12,13 +12,15 @@
 //     environment  variables set on top of the launcher's own
 //     stopLimitMs  how long a stop may take, above 0
 // - It keeps `service-node.pid` beside that file, mode 0600: its Node's pid and start time. Holding
-//   a lock on it is what makes a second launcher of the same folder end at once.
+//   a lock on it is what makes a second launcher of the same folder end at once. Nobody removes or
+//   replaces it while a launcher runs: the lock is on the file, so a new file allows a second Node.
 // - Node gets stdin, stdout, stderr and one more descriptor, whose number is in
 //   SIMLOCK_LAUNCHER_FD: the read end of a pipe the launcher never writes to. End of file means the
 //   launcher is gone, and the daemon stops as on SIGTERM. The daemon takes the variable out of its
 //   environment, because a process it starts has no such descriptor. It reads through `net.Socket`:
 //   a pending `fs.read` keeps `process.exit` from ending the process.
-// - SIGTERM is passed on. A Node still there `stopLimitMs` later is killed, so launchd's own
+// - The first SIGTERM is passed on, and later ones are not, so asking twice does not end a Node that
+//   is stopping. A Node still there `stopLimitMs` later is killed, so launchd's own
 //   ExitTimeOut has to be longer, or launchd kills the launcher first and leaves a hung Node.
 // - Exit code: Node's own; 128 and the signal's number when a signal ended Node; 0 for a SIGTERM
 //   before Node was started; 1 when it could not start Node, with the reason on stderr.
@@ -38,8 +40,11 @@ struct StartedNode: Equatable {
   let startTime: String
 }
 
+// why: a failed write is ignored, because under launchd stderr is `daemon.log` and a full disk must not
+// keep the launcher from ending a hung Node. `FileHandle.write` ends the process on such a failure.
 func say(_ message: String) {
-  FileHandle.standardError.write(Data("simlock-daemon: \(message)\n".utf8))
+  let bytes = Array("simlock-daemon: \(message)\n".utf8)
+  _ = write(STDERR_FILENO, bytes, bytes.count)
 }
 
 func fail(_ message: String) -> Never {
@@ -47,8 +52,12 @@ func fail(_ message: String) -> Never {
   exit(1)
 }
 
+// why: without a readable service file the launcher cannot tell a gateway from a worker, and the
+// worker's command would leave a gateway broken, so it names both.
 func failInstall(_ message: String) -> Never {
-  fail("\(message). Run `simlock daemon install` to set the service up again.")
+  fail(
+    "\(message). Run `simlock daemon install` (`simlock --gateway daemon install` for a gateway) to set the service up again."
+  )
 }
 
 func errorText(_ code: Int32 = errno) -> String {
@@ -85,7 +94,7 @@ func isRunning(_ node: StartedNode) -> Bool {
 }
 
 func openRecord(_ path: String) -> Int32 {
-  let record = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+  let record = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
   guard record >= 0 else { fail("cannot open \(path): \(errorText())") }
   if flock(record, LOCK_EX | LOCK_NB) == 0 { return record }
   if errno == EWOULDBLOCK { fail("another simlock-daemon already runs this service") }
@@ -123,8 +132,8 @@ func endPreviousNode(_ previous: StartedNode, stopLimitMs: UInt32) {
   guard isRunning(previous) else { return }
   say("waiting for the previous Node (pid \(previous.pid)) to stop")
   if waitUntilGone(previous, ms: stopLimitMs) { return }
-  say("the previous Node (pid \(previous.pid)) did not stop; killing it")
   kill(previous.pid, SIGKILL)
+  say("the previous Node (pid \(previous.pid)) did not stop; killing it")
   if !waitUntilGone(previous, ms: 10_000) {
     fail("the previous Node (pid \(previous.pid)) is still running")
   }
@@ -153,9 +162,14 @@ func startNode(_ service: ServiceFile) -> pid_t {
   var noSignals = sigset_t()
   sigemptyset(&noSignals)
   posix_spawnattr_setsigmask(&attributes, &noSignals)
+  var defaults = sigset_t()
+  sigemptyset(&defaults)
+  sigaddset(&defaults, SIGPIPE)
+  posix_spawnattr_setsigdefault(&attributes, &defaults)
   // why: CLOEXEC_DEFAULT keeps every other descriptor from Node, those launchd or a shell left open here included.
   posix_spawnattr_setflags(
-    &attributes, Int16(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT))
+    &attributes,
+    Int16(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT))
 
   var arguments = ([service.node, service.main] + service.args).map { strdup($0) } + [nil]
   var pid: pid_t = 0
@@ -175,11 +189,12 @@ func exitCode(_ status: Int32) -> Int32 {
 // why: blocked before anything else, so a SIGTERM that comes before Node runs waits instead of ending this process. macOS drops a blocked signal whose action is to ignore it, SIGCHLD's default and what a parent may have left for the others, so each gets a handler that never runs.
 var handled = sigset_t()
 sigemptyset(&handled)
-for signalNumber in [SIGTERM, SIGCHLD, SIGALRM] {
-  sigaddset(&handled, signalNumber)
-  signal(signalNumber) { _ in }
-}
+let waitedFor = [SIGTERM, SIGCHLD, SIGALRM]
+for signalNumber in waitedFor { sigaddset(&handled, signalNumber) }
 sigprocmask(SIG_BLOCK, &handled, nil)
+for signalNumber in waitedFor { signal(signalNumber) { _ in } }
+// why: a log pipe nobody reads must fail the write, not end this process.
+signal(SIGPIPE, SIG_IGN)
 
 // why: with one of these closed, the pipe or the record would take its number and Node would write its log there.
 while true {
@@ -212,16 +227,16 @@ while true {
   sigwait(&handled, &received)
   switch received {
   case SIGTERM:
-    kill(node, SIGTERM)
     if stopping { continue }
     stopping = true
+    kill(node, SIGTERM)
     let limit = timeval(
       tv_sec: Int(service.stopLimitMs / 1000), tv_usec: Int32(service.stopLimitMs % 1000) * 1000)
     var timer = itimerval(it_interval: timeval(), it_value: limit)
     setitimer(ITIMER_REAL, &timer, nil)
   case SIGALRM:
-    say("Node (pid \(node)) did not stop; killing it")
     kill(node, SIGKILL)
+    say("Node (pid \(node)) did not stop; killing it")
   default:
     var status: Int32 = 0
     if waitpid(node, &status, WNOHANG) == node { exit(exitCode(status)) }

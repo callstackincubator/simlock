@@ -202,13 +202,17 @@ jobs:
           rm "$certificate"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" login.keychain-db
-          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')"
+          found="$(security find-identity -v -p codesigning "$keychain" | grep -m 1 'Developer ID Application' || true)"
+          identity="$(awk '{ print $2 }' <<< "$found")"
           if [ -z "$identity" ]; then
             echo "::error::APPLE_DEVELOPER_ID_P12 holds no valid Developer ID Application certificate"
             exit 1
           fi
-          # why: a later step's log prints its environment, and this repository's logs are public.
-          echo "::add-mask::$identity"
+          # why: a later step's log prints its environment, codesign's warnings name the certificate's
+          # holder and team, and this repository's logs are public.
+          holder="$(sed -E 's/.*"Developer ID Application: (.*) \(([A-Z0-9]+)\)".*/\1/' <<< "$found")"
+          team="$(sed -E 's/.*"Developer ID Application: (.*) \(([A-Z0-9]+)\)".*/\2/' <<< "$found")"
+          for secret in "$identity" "$holder" "$team"; do echo "::add-mask::$secret"; done
           echo "SIMLOCK_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Build
         run: pnpm run build
