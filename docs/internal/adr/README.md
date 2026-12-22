@@ -162,4 +162,4 @@ the status is stale.
 | [0134](0134-a-macos-worker-may-run-as-a-launchdaemon-under-its-own-user.md) | A macOS worker may run as a LaunchDaemon under its own user | Accepted — not yet implemented; narrows 0041 §1, §2, §6, §7, §8 and an alternative, on macOS |
 | [0135](0135-a-gateway-request-a-worker-granted-counts-as-one-of-its-requests.md) | A gateway request a worker granted counts as one of its requests | Accepted; narrows 0021 §5 |
 | [0136](0136-a-physical-iphone-coredevice-cannot-serve-streams-over-usb-through-coremediaio.md) | A physical iPhone CoreDevice cannot serve streams over USB, through CoreMediaIO | Accepted; narrows 0031 §1 and §3 |
-| [0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md) | A macOS service runs a signed Simlock launcher that starts the installed Node | Accepted; supersedes 0112 once implemented; narrows 0041 §3 and §9 on macOS |
+| [0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md) | A macOS service runs a signed Simlock launcher that starts the installed Node | Accepted; supersedes 0112; narrows 0041 §3 and §9 on macOS |
