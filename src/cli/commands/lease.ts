@@ -18,6 +18,7 @@ import { commandArgs, requiredPositional, UsageError, withHelpHint, writeResult 
 import { parseDuration } from "../duration.js";
 import { checkedRunId } from "./run-id.js";
 import { writeError } from "../errors.js";
+import { followUp } from "../follow-up.js";
 import { reconnectToFarm } from "../remote-reconnect.js";
 import { waitForTermination } from "../termination.js";
 import type { CommandContext } from "../tree.js";
@@ -58,10 +59,8 @@ function parseMeta(flags: unknown): Record<string, string> | undefined {
 }
 
 // fallow-ignore-next-line complexity -- CLI command parsing remains intentionally local to its rendering boundary.
-async function runLease(
-  argv: readonly string[],
-  { environment, token }: CommandContext,
-): Promise<number> {
+async function runLease(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment, token } = context;
   const values = commandArgs(argv, {
     "agent-id": { type: "string" },
     "allow-download": { type: "boolean" },
@@ -181,7 +180,7 @@ async function runLease(
         `${JSON.stringify({
           error: {
             code,
-            message: `${withoutFinalStop(reason)}; lease ${ourLeaseId} is still yours until its ttlDeadline ${String(ourLeaseDeadline)} -- renew it with \`simlock lease renew ${ourLeaseId}\` or let it expire`,
+            message: `${withoutFinalStop(reason)}; lease ${ourLeaseId} is still yours until its ttlDeadline ${String(ourLeaseDeadline)} -- renew it with \`${followUp(context, `lease renew ${ourLeaseId}`)}\` or let it expire`,
           },
         })}\n`,
       );
@@ -406,7 +405,7 @@ async function runLease(
       );
     }
     const result = { ...grant, role: client.role };
-    if (values["export-env"] === true) writeExportEnv(environment, result);
+    if (values["export-env"] === true) writeExportEnv(context, result);
     else writeResult((value) => environment.stdout.write(value), result);
     // why: the hint is a courtesy that may wait up to 2 s for the catalog; the grant is already out.
     const writeHint = async (): Promise<void> => {
@@ -579,13 +578,14 @@ async function runHandover(
  * the case that actually produces this.
  */
 function writeExportEnv(
-  environment: CommandContext["environment"],
+  context: CommandContext,
   result: LeaseGrant & { readonly role: Role },
 ): void {
+  const { environment } = context;
   environment.stdout.write(exportEnvLines(result.environment));
   if (Object.keys(result.environment).length > 0) return;
   environment.stderr.write(
-    `simlock: lease ${result.lease.id} carries no environment, so there is nothing to export and the device may be unreachable from a bare simctl or adb. Release it with \`simlock release ${result.lease.id}\`.\n`,
+    `simlock: lease ${result.lease.id} carries no environment, so there is nothing to export and the device may be unreachable from a bare simctl or adb. Release it with \`${followUp(context, `release ${result.lease.id}`)}\`.\n`,
   );
 }
 

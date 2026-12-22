@@ -328,6 +328,20 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         service: { state: "installed", manager: "launchd", name: gateway, path: plist(gateway) },
       },
       {
+        label: "gateway, Node path gone",
+        role: "gateway",
+        running: true,
+        state: { state: "broken", path: plist(gateway), missing: [node] },
+        line: `Service: broken (launchd, ${gateway}): ${node} is gone; run simlock --gateway daemon install`,
+        service: {
+          state: "broken",
+          manager: "launchd",
+          name: gateway,
+          path: plist(gateway),
+          missing: [node],
+        },
+      },
+      {
         label: "unsupported platform",
         role: "worker",
         running: true,

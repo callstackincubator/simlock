@@ -184,7 +184,7 @@ It never starts the daemon. It prints `Daemon stopped`, or the report of `simloc
 | `Service: not installed` | You have not run `simlock daemon install`. | Install it if you want the daemon at login. |
 | `Service: installed (launchd, com.callstack.simlock.worker)` | The service is set up and works. | Nothing. |
 | `Service: not loaded (...): commands start the daemon without it` | Nobody is logged in at the screen, there is no Linux user session, or the Windows task is disabled. | Log in at the screen, or turn on linger on Linux. |
-| `Service: broken (...): <path> is gone; run simlock daemon install` | The Node or Simlock the service starts has moved, for example after an nvm or Homebrew upgrade. | Run `simlock daemon install` again. |
+| `Service: broken (...): <path> is gone; run simlock daemon install` | The Node or Simlock the service starts has moved, for example after an nvm or Homebrew upgrade. | Run the command it names. |
 
 `Daemon: starting` means the daemon still reads the machine's devices. Devices, leases and capacity appear once it finishes.
 

@@ -1665,7 +1665,7 @@ describe("CLI: a command that asks the running daemon, when the daemon drops the
         dropAt: "call",
         frames: ["hello", "settings.set"],
         error: lost(
-          "The daemon closed the connection. The change may still be made: read it with simlock config get, or run the command again.",
+          "The daemon closed the connection. The change may still be made: read it with simlock config get log.level, or run the command again.",
         ),
         ...failed,
       },

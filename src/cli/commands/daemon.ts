@@ -116,7 +116,10 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
       ? "Daemon stopped\n"
       : `${formatStatus(status, environment.clock.now())}\n`,
   );
-  if (service !== undefined) write(`${serviceLine(service)}\n`);
+  if (service !== undefined) {
+    const { daemonCommand } = await import("../../ports/service/index.js");
+    write(`${serviceLine(service, daemonCommand(environment.daemonHome.role, "install"))}\n`);
+  }
   return 0;
 }
 
