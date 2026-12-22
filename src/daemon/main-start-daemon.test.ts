@@ -425,6 +425,30 @@ describe("startDaemon", () => {
     }
   });
 
+  it("productionServiceCheck names a broken service that starts at boot by the name it is installed under", async () => {
+    const { serviceCheck } = productionServiceCheck("worker", {
+      manager: new FakeServiceManager({
+        state: {
+          state: "broken",
+          path: "/p",
+          name: "com.callstack.simlock.worker.u501",
+          missing: ["/gone/node"],
+          atBoot: true,
+        },
+      }),
+      root: join("/Users/me", ".simlock"),
+      home: "/Users/me",
+      nodePath: "/gone/node",
+      mainPath: "/here/main.js",
+      env: {},
+    });
+
+    expect(await serviceCheck?.check()).toEqual({
+      name: "com.callstack.simlock.worker.u501",
+      missing: ["/gone/node"],
+    });
+  });
+
   it("productionServiceCheck builds the service definition from the process facts and reads its state: the missing paths when broken, none otherwise, and no check on a gateway or without a manager", async () => {
     const seen: ServiceDefinition[] = [];
     const manager: ServiceManager = {
@@ -488,19 +512,6 @@ describe("startDaemon", () => {
         testCase.missing,
       );
     }
-    const atBoot = productionServiceCheck("worker", {
-      ...host,
-      manager: new FakeServiceManager({
-        state: {
-          state: "broken",
-          path: "/p",
-          name: "com.callstack.simlock.worker.u501",
-          missing: ["/gone/node"],
-          atBoot: true,
-        },
-      }),
-    });
-    expect((await atBoot.serviceCheck?.check())?.name).toBe("com.callstack.simlock.worker.u501");
     expect(
       productionServiceCheck("worker", {
         ...host,

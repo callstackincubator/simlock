@@ -28,7 +28,6 @@ export {
   productionServiceManager,
   ServiceFailedError,
   type AtBootAccount,
-  type InstalledService,
   type ServiceDefinition,
   type ServiceManager,
   serviceDefinition,

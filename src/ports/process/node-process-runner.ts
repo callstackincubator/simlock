@@ -128,11 +128,7 @@ export class NodeProcessRunner implements ProcessRunner {
       child = spawnChildProcess(launch.command, launch.args, {
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.env === undefined ? {} : { env: options.env }),
-        // why: on Windows only a detached child leaves Node's kill-on-exit job (see `outlivesCaller`).
-        detached:
-          process.platform === "win32"
-            ? options.outlivesCaller === true
-            : options.keepsTerminal !== true,
+        detached: startsDetached(options),
         stdio: childStdio(options.stdio, logFd, stdinPair),
         // why: the daemon has no console, so on Windows a console program it starts (adb, the
         // emulator, node) would otherwise get a new, visible one.
@@ -621,6 +617,12 @@ function launchOf(
  * why: only a child run under `conhost.exe --headless` needs the pair; a batch file's `cmd.exe`
  * wrapper is not one (`headlessLaunch`).
  */
+// why: on Windows only a detached child leaves Node's kill-on-exit job (see `outlivesCaller`).
+function startsDetached(options: ProcessRunOptions): boolean {
+  if (process.platform === "win32") return options.outlivesCaller === true;
+  return options.keepsTerminal !== true;
+}
+
 function underConhost(options: ProcessRunOptions, launch: ChildLaunch): boolean {
   return options.outlivesCaller === true && !launch.windowsVerbatimArguments;
 }
