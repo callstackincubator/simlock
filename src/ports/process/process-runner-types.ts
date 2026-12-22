@@ -33,8 +33,8 @@ export interface ProcessRunOptions {
    */
   readonly lineEnd?: LineEnd;
   /**
-   * why: `kill` ends the child's whole process group (a `keepsTerminal` child alone), or on Windows the child alone, and a
-   * grandchild can be a process others use (the first emulator's qemu starts the host's one
+   * why: `kill` ends the child's whole process group (off Windows a `keepsTerminal` child alone),
+   * or on Windows the child alone, and a grandchild can be a process others use (the first emulator's qemu starts the host's one
    * `netsimd`, and every emulator's network goes through it), and an `adb` client can start the
    * shared adb server, so no adb command sets this. With this, `kill` ends the child alone off
    * Windows, and on Windows also the child's own children (`emulator.exe` runs qemu). Under
@@ -54,9 +54,9 @@ export interface ProcessRunOptions {
    */
   readonly outlivesCaller?: boolean;
   /**
-   * why: off Windows any other child leads a session of its own, so it has no terminal and `sudo` cannot
-   * ask for a password there, nor find the approval it got on one. With this the child stays in the
-   * caller's session, and `kill` ends the child alone: its process group is the caller's own.
+   * why: off Windows any other child leads a session of its own, so it has no terminal and `sudo`
+   * cannot ask for a password there, nor find the approval it got on one. With this the child stays in the
+   * caller's session, and `kill` ends the child alone: its process group is the caller's own. On Windows it changes only `kill`, which then acts as under `killChildren`.
    */
   readonly keepsTerminal?: boolean;
 }

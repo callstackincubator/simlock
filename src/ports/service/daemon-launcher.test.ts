@@ -366,6 +366,19 @@ describe("launcherFor's fallback to spawning", () => {
         ],
       },
       {
+        label: "a broken service that starts at boot, which can run no daemon to collide with",
+        state: {
+          state: "broken",
+          path: plist,
+          name: `${name}.u501`,
+          missing: ["/old/node"],
+          atBoot: true,
+        },
+        notices: [
+          `Service ${name}.u501 is broken (/old/node is gone); started the daemon without it. Run simlock daemon install again.`,
+        ],
+      },
+      {
         label: "a gateway's broken service",
         role: "gateway",
         state: { state: "broken", path: plist, missing: ["/old/node"] },
