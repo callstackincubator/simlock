@@ -57,6 +57,8 @@ export class IosRuntimeUnpairedError extends RuntimeMissingError {
 }
 
 export class IosDownloadFloorError extends RuntimeMissingError {
+  override readonly installableByHand = true;
+
   constructor(requested: string) {
     super("ios", requested, { downloadable: false });
     this.message =
