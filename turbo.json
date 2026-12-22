@@ -44,6 +44,7 @@
         "vendor/**",
         "!vendor/screen-capture/.build/**",
         "src/drivers/ios/jail/**",
+        "src/ports/service/launcher/**",
         "scripts/build-capture.mjs"
       ],
       "outputs": ["dist/vendor/**", "dist/bin/**", "dist/jail/**"],
