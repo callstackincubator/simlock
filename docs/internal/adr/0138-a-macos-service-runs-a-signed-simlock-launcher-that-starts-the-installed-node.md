@@ -1,6 +1,6 @@
 # 0138. A macOS service runs a signed Simlock launcher that starts the installed Node
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Accepted:** by the maintainer on 2026-12-22
 - **Issue:** [#2733](https://github.com/callstackincubator/simlock/issues/2733),
