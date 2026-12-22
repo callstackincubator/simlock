@@ -8,7 +8,11 @@ const DEVICE_USAGE =
   "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
   "       simlock device tag <id> [<a,b>] [--json]\n" +
   "       simlock device remove <id> [--json]\n" +
-  "       simlock device attached [--json]\n";
+  "       simlock device attached [--json]\n" +
+  "       simlock device allow-camera [--json]\n";
+
+// why: macOS keeps its dialog up until someone answers, and the person may have to walk to the Mac.
+const CAMERA_ANSWER_LIMIT_MS = 5 * 60_000;
 
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
   const { environment, token } = context;
@@ -16,6 +20,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   if (parsedSubcommand === 0) return 0;
   const { command, flagArgs } = parsedSubcommand;
   if (command === "attached") return await runAttached(flagArgs, context);
+  if (command === "allow-camera") return await runAllowCamera(flagArgs, context);
   if (command !== "add" && command !== "remove" && command !== "tag") {
     throw new UsageError(withHelpHint(`Unknown device command: ${String(command)}`));
   }
@@ -64,6 +69,77 @@ async function runAttached(
   } finally {
     await client.close();
   }
+}
+
+// why: asks on this Mac and needs no daemon: the permission is the capture program's own, and macOS
+// shows its dialog on this Mac's screen only.
+async function runAllowCamera(
+  flagArgs: readonly string[],
+  { environment }: CommandContext,
+): Promise<number> {
+  const values = commandArgs(flagArgs, {
+    help: { type: "boolean", short: "h" },
+    json: { type: "boolean" },
+  });
+  if (values.help) {
+    environment.stdout.write(DEVICE_USAGE);
+    return 0;
+  }
+  if (values.positionals.length > 0) {
+    throw new UsageError(withHelpHint("device allow-camera takes no <id>"));
+  }
+  const askCamera = await cameraAsker(environment);
+  if (values.json !== true) {
+    environment.stdout.write(
+      "Asking for the Camera permission: answer the dialog on this Mac's screen.\n",
+    );
+  }
+  const camera = await askCamera();
+  if (camera !== "authorized") {
+    throw await noCamera(
+      CAMERA_REFUSALS.get(camera) ??
+        "Nobody answered the Camera dialog. Run the command again at the Mac.",
+    );
+  }
+  environment.stdout.write(
+    values.json === true ? `${JSON.stringify({ camera })}\n` : "Camera permission: allowed\n",
+  );
+  return 0;
+}
+
+async function cameraAsker(
+  environment: CommandContext["environment"],
+): Promise<() => Promise<string>> {
+  const { filesystem, processRunner, usbCaptureProgram: program } = environment;
+  const installed = program !== undefined && (await filesystem.exists(program));
+  if (processRunner === undefined || !installed) {
+    throw await noCamera(
+      "This install has no simlock-usb-capture, the program that streams an iPhone over USB. It is built on macOS only.",
+    );
+  }
+  return async () => {
+    const { code, stdout } = await processRunner.run(program, ["--camera-ask"], {
+      timeoutMs: CAMERA_ANSWER_LIMIT_MS,
+    });
+    return code === 0 ? stdout.trim() : "";
+  };
+}
+
+const CAMERA_REFUSALS: ReadonlyMap<string, string> = new Map([
+  [
+    "denied",
+    "The Camera permission is off for simlock-usb-capture. Turn it on in System Settings > Privacy & Security > Camera.",
+  ],
+  [
+    "not-determined",
+    "macOS showed no Camera dialog. Run the command in a terminal on the Mac itself, logged in to its desktop.",
+  ],
+  ["restricted", "A policy on this Mac forbids the Camera permission. Ask whoever manages it."],
+]);
+
+async function noCamera(message: string): Promise<Error> {
+  const { SimlockError } = await import("../../contract/errors/index.js");
+  return new SimlockError("CAPABILITY_MISSING", "domain", message, { capabilities: ["camera"] });
 }
 
 function describeAttached(result: {

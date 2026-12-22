@@ -19,7 +19,7 @@ import type {
 import type { Clock } from "../../../ports/clock/index.js";
 import type { Logger } from "../../../ports/logging/index.js";
 import type { ProcessRunner } from "../../../ports/process/index.js";
-import { stopProgram } from "../screen-capture.js";
+import { stopProgram } from "../capture-program.js";
 import { errorMessage } from "../../../shared/error-message/index.js";
 
 export interface IosDeviceInputOptions {
