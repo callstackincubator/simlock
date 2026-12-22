@@ -46,6 +46,7 @@ import { androidDriverConfig, type AndroidServices } from "../drivers/android/in
 import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
+import { createTokenConnections } from "../http/token-connections.js";
 import { appFilesRefusal } from "./app-files-refusal.js";
 import { createLeaseFiles, LeaseFilesError, type LeaseFilesLimits } from "../lease-files/index.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
@@ -630,7 +631,9 @@ export async function composeWorker(
     });
     leasing.announceQueueDepth();
   };
+  const tokenConnections = createTokenConnections();
   const daemon = new DaemonServer({
+    closeConnectionsForToken: (tokenId) => tokenConnections.closeForToken(tokenId),
     // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop.
     beginStop: () => {
       core.closeWarmPool();
@@ -868,6 +871,7 @@ export async function composeWorker(
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry,
       auth,
+      tokenConnections,
     });
     const gateway = new HttpGateway(app, {
       clock,
