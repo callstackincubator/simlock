@@ -49,6 +49,10 @@ Simlock clones it and never boots, changes, marks, renames or deletes it. A
 device that is not closed is refused, and one found open after the clone has
 its clone dropped. Every later step acts on the clone.
 
+The clone is a complete copy in Simlock's own sources folder, where saved
+baselines live. Nothing in it points back at the original, so the person can
+go on using, change or delete theirs without affecting the baseline.
+
 ### 3. An import that may have lost state is refused, not guessed
 
 It succeeds with the state the person last saw, or fails with the reason and
