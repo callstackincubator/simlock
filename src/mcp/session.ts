@@ -37,7 +37,7 @@ import type {
   RotateDeviceOutput,
   RunOnDeviceInput,
 } from "./contracts.js";
-import { errorMessage } from "../shared/error-message/index.js";
+import { errorMessage, withoutFinalStop } from "../shared/error-message/index.js";
 
 /**
  * why: How many ended leases `#announceLeaseLost` remembers, to keep one ending from reaching a
@@ -658,7 +658,7 @@ export class McpSession {
             this.#stopRenewal(leaseId);
             this.#notify({
               level: "warning",
-              message: `${error.message}; lease ${leaseId} is still yours until ${deadline}`,
+              message: `${withoutFinalStop(error.message)}; lease ${leaseId} is still yours until ${deadline}`,
             });
           },
         }),

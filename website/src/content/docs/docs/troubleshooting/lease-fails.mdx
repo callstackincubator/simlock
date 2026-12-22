@@ -92,7 +92,7 @@ How to run commands on a device: [Run simctl or adb on a device](/simlock/docs/u
 
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `USAGE` | 2 | `simlock simctl` or `simlock adb` refused a command that would break the device or affect every agent, such as `erase` or `kill-server`. Over HTTP and the Node client the code is `PASSTHROUGH_REFUSED` (`422`). | Do what the message says, usually `simlock release` and lease a clean device. |
+| `USAGE` | 2 | `simlock simctl` or `simlock adb` refused a command that would break the device or affect every agent, such as `erase` or `kill-server`. Over HTTP and the Node client the code is `PASSTHROUGH_REFUSED` (`422`). | Do what the message says: name your lease's UDID when it asks for one, otherwise `simlock release` and lease a clean device (with `--os` for another iOS version). |
 | `UNKNOWN_PASSTHROUGH_TOOL` | 2 | `exec` named a tool no platform on that machine has, such as `xcodebuild`. The CLI reports it as `USAGE`. | Use `simctl` or `adb`, or `devicectl` on a physical iPhone or iPad. `simctl` on a physical lease and `devicectl` on a simulator are refused with `PASSTHROUGH_REFUSED`. |
 | `EXEC_TIMEOUT` | 10 | The command ran longer than the machine allows (10 minutes by default) and was stopped. | Split the work, or ask an operator to raise `exec.timeoutMs`. |
 
@@ -105,7 +105,7 @@ How to run commands on a device: [Run simctl or adb on a device](/simlock/docs/u
 | `DAEMON_CONNECTION_LOST` | 1 | The daemon stopped or crashed while the command talked to it. A held lease is not released. | Run the command again; the daemon starts on demand. Renew a held lease with `simlock lease renew <lease-id>`. |
 | `DAEMON_STOPPING` | 1 | The daemon is shutting down. | Wait a moment and run the command again. |
 | `SERVICE_FAILED` | 1 | A start through the login service could not finish. The message names the command and its first error line. | See [Start, stop and update the daemon](/simlock/docs/worker/daemon#when-it-fails). |
-| `GATEWAY_NOT_PRESENT` | 2 | You passed `--gateway`, but no gateway has run on this machine. | Drop `--gateway`, or start one with `simlock --gateway daemon start`. |
+| `GATEWAY_NOT_PRESENT` | 2 | You passed `--gateway` to a command that requires a gateway, but no gateway has run on this machine (`daemon stop`, `restart` and `status` answer `Gateway not running` instead). | Drop `--gateway`, or start one with `simlock --gateway daemon start`. |
 | `PROTOCOL_VERSION_UNSUPPORTED` | 1 | The CLI and the running daemon are versions that cannot work together. | After an upgrade, restart the daemon: `simlock daemon stop`, then any command. |
 
 If the CLI cannot read the admin credential, it says so on stderr and connects as an agent. Admin-only commands then fail with `FORBIDDEN`.

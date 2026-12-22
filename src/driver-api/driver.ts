@@ -303,6 +303,8 @@ export interface Driver {
   readonly nameForLease?:
     | ((device: VirtualDriverDevice, label: string) => Promise<void>)
     | undefined;
+  /** why: the oldest runtime version the model's own range reaches, installed or not, so a refusal can tell a range the model pairs below from one no runtime of it could fill; `undefined` for an unknown model. */
+  oldestRuntime?(model: string): Promise<string | undefined>;
   /** why: ADR 0105 §4: a driver that can keep a lease's needs on answers whether a slim boot on this worker turns off a service of any of them, so a ready device is booted again only then. */
   readonly slimTurnsOff?: ((needs: readonly string[]) => boolean) | undefined;
   /** why: ADR 0061 §4: the words that refuse `baseline save` for a device of a backend that keeps no sources, asked before the lease ends so the lease goes on; absent or `undefined` saves. */
@@ -318,7 +320,8 @@ export interface Driver {
    * `doctor --purge-orphans` would destroy them. Only the driver can re-run the check,
    * because only it knows how its root was built (architecture rule 2).
    */
-  revalidateRoot(): Promise<void>;
+  /** why: a driver whose set has no owned root (iOS under `default`, ADR 0048 §2) proves a device ours by its durable mark, read again for the `device` given. */
+  revalidateRoot(device?: DriverDevice): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
   findComponent(component: string): Promise<InstalledComponent | undefined>;
   /** why: the OS version and backend a component supplies, so a model is checked against what the install makes; a driver that leaves it out has each component serve its own id as the version, on no named backend. */
@@ -358,6 +361,8 @@ export interface Driver {
   /** why: ready sources only; a source being made is never listed (ADR 0061 §1). */
   listSources(): Promise<readonly DriverSource[]>;
   destroySource(sourceId: string): Promise<void>;
+  /** why: a refused driver lists sources without deleting interrupted makes. Nuke retries those explicitly. */
+  cleanupInterruptedSources?(): Promise<void>;
   /**
    * why: the pid of the virtual device's topmost process in `processes`, so core can add up the CPU of its tree; pure, no I/O. `undefined` when none or more than one process fits, and a throw is read as `undefined`. A driver without it shows no CPU figure.
    */
@@ -747,8 +752,11 @@ function runtimeMissingFor(platform: Platform, osVersion: string): string {
 }
 
 export class RuntimeMissingError extends Error {
+  /** why: a runtime no download supplies may still be one the platform's own tools install, so advice can tell that from a request nothing meets. */
+  readonly installableByHand: boolean = false;
   readonly downloadable: boolean;
   readonly component?: string;
+  #beforeRemedy: string | undefined;
 
   constructor(
     readonly platform: Platform,
@@ -772,9 +780,32 @@ export class RuntimeMissingError extends Error {
     if (component !== undefined) {
       const joiner =
         this.message === runtimeMissingFor(this.platform, this.osVersion) ? ": " : ", or ";
-      this.message += `${joiner}install it with simlock component install ${this.platform} ${component}`;
+      this.withRemedy(
+        joiner,
+        `install it with simlock component install ${this.platform} ${component}`,
+      );
     }
     return this;
+  }
+
+  /** why: the one wording of the policy as the reason a download cannot supply the runtime; the daemon's seed refusal reads it here, not a copy (architecture rule 10). */
+  static readonly DOWNLOADS_DISABLED =
+    '(downloads are disabled by configuration: downloads.policy is "never")';
+
+  /** why: a driver's own remedy for a download it cannot start (`--allow-download`) is kept apart from what the refusal says is missing, so `RuntimeMissingError.withDownloadsDisabled` can put the policy in the remedy's place. */
+  withRemedy(joiner: string, remedy: string): this {
+    this.#beforeRemedy ??= this.message;
+    this.message += `${joiner}${remedy}`;
+    return this;
+  }
+
+  /** why: a worker whose downloads policy is `never` refuses `component install` and a download, so the refusal gives that reason in place of the remedy it would otherwise end with; a refusal no download could supply is left as it is. */
+  static withDownloadsDisabled(error: RuntimeMissingError): void {
+    if (error.message.endsWith(RuntimeMissingError.DOWNLOADS_DISABLED)) return;
+    if (error.downloadable || error.#beforeRemedy !== undefined) {
+      error.message = `${error.#beforeRemedy ?? error.message} ${RuntimeMissingError.DOWNLOADS_DISABLED}`;
+      error.#beforeRemedy = undefined;
+    }
   }
 }
 

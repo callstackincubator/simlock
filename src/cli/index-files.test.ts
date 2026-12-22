@@ -696,8 +696,8 @@ describe("CLI: a remote simctl or adb that fails after naming a path on this mac
     return { code, stderr: output.stderr };
   }
 
-  const fileHint = (path: string) =>
-    `${JSON.stringify({ notice: `${path} is on this machine, but the command ran on the worker; upload it with \`simlock files put ${path}\` and name it by its file name` })}\n`;
+  const fileHint = (path: string, command = `simlock files put ${path}`) =>
+    `${JSON.stringify({ notice: `${path} is on this machine, but the command ran on the worker; upload it with \`${command}\` and name it by its file name` })}\n`;
 
   it("prints one hint for the first argument that names a path here, keeps the tool's exit code, and prints none on success, for no such path, or in local mode", async () => {
     const cases: [
@@ -713,6 +713,12 @@ describe("CLI: a remote simctl or adb that fails after naming a path on this mac
         ["simctl", "install", "booted", "./MyApp.app"],
         1,
         fileHint("./MyApp.app"),
+      ],
+      [
+        "the farm and the lease as flags",
+        ["--url", URL, "adb", "--lease", "lse_1", "install", "app.apk"],
+        1,
+        fileHint("app.apk", `simlock --url ${URL} files put app.apk --lease lse_1`),
       ],
       ["exit 0", ["simctl", "install", "booted", "./MyApp.app"], 0, ""],
       ["no such local path", ["adb", "install", "missing.apk"], 1, ""],

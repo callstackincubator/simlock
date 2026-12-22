@@ -54,6 +54,8 @@ export interface LeaseRequestOptions {
   readonly refuseNew?: () => Error;
   /** why: ADR 0129: the priority the worker's admission command answered; a higher one waits ahead, and none is 0. */
   readonly priority?: number;
+  /** why: the caller's chance to reword a failure before the book stores it, so a replay under the same idempotency key reads what the first answer read; a rewrite must be idempotent. */
+  readonly rewriteFailure?: (error: unknown) => void;
 }
 
 export interface HeldLease {

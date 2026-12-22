@@ -53,6 +53,11 @@ jobs:
       - name: Format
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run format:check
+      # why: a new high or critical advisory in what users install fails the run; one that may ship
+      # for now is listed in .github/audit-allowlist.json with a reason and a review date.
+      - name: Production dependency audit
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run audit:prod
       # why: checked on the PR's merge commit, so a PR whose bump main has already taken (two PRs
       # moving 34 to 35) fails here although its own branch passes.
       - name: Contract shape and protocol range change together

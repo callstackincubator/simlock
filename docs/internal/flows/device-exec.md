@@ -36,8 +36,8 @@ Runs the command on the machine that owns the device and streams its output back
    (ADR 0103 §7).
    The first driver whose `passthroughTools` lists the tool answers; none →
    `UNKNOWN_PASSTHROUGH_TOOL`. A refusal → `PASSTHROUGH_REFUSED`.
-   The driver fills the lease's device into the command, and refuses one that names
-   another device (ADR 0047), see "Resolution per platform".
+   The driver resolves or checks the device operand under ADR 0047.
+   See "Resolution per platform".
 5. Env — `execBaseEnvironment(process.env)` (`src/daemon/exec-env.ts`, the allowlisted
    keys, read once at start) + the command's `env`, minus its `unsetEnv`.
 6. Spawn — `ProcessRunner.spawnStreaming`, pipes only, with the lease's folder
@@ -58,7 +58,7 @@ Runs the command on the machine that owns the device and streams its output back
 
 | Tool | Device | Command | Refused |
 |---|---|---|---|
-| `simctl` | iOS simulator | `xcrun simctl --set <device root> <args>` (no `--set` under `drivers.ios.deviceSet: default`); the lease's UDID goes first among the operands of a device verb (`src/drivers/ios/simctl-device.ts`) | another UDID or `booted` on a device verb, `simctl` on a non-iOS lease, `create`, `erase`, `delete`, `shutdown all`, `runtime delete`, any flag before the subcommand, a physical device; on a sandboxed worker (`ios.sandbox.enabled`) every verb or option off the allow-list in `src/drivers/ios/sandbox-simctl.ts` (`boot`, `shutdown`, `bootstatus -b`, `spawn -s`, `io`, `launch --stdout`; words after the bundle id or program path pass) |
+| `simctl` | iOS simulator | `xcrun simctl --set <device root> <args>` (no `--set` under `drivers.ios.deviceSet: default`). The fill lists and the explicit device operand rules live in `src/drivers/ios/simctl-device.ts`. | Device selector refusals in `src/drivers/ios/simctl-device.ts`, command refusals in `src/drivers/ios/passthrough-rules.ts`, and the allow-list in `src/drivers/ios/sandbox-simctl.ts` when `ios.sandbox.enabled` is set. |
 | `devicectl` | iOS physical | `xcrun devicectl <cmd> --device <udid> <rest>`; `--device` added unless the args name one; a `--device` / `-d` that is not the lease's UDID is refused | a command not on the allowed list (`src/drivers/ios/devicectl-exec.ts`), an option off it, host-path options (`--json-output`, `--log-output`, `--destination`, `--file`, `--filter`), a simulator |
 | `adb` | Android emulator | `adb -P <simlock port> -s <serial> <args>`, `ANDROID_ADB_SERVER_PORT` set; no `-s` for a no-device subcommand (`devices`, `version`, `forward --list`, …) or an empty address | `-s` other than the lease's serial, `-t` whatever it names, `-e`, `-d`, `adb` on a non-Android lease, bare `adb shell`, `kill-server`, `disconnect`, `emu kill`, `emu avd stop`, every `emu avd snapshot` except `list`, globals other than `-s`/`-t`/`-d`/`-e` |
 | `adb` | Android physical | `adb -P <default port> -s <serial> <args>`; strips `ANDROID_ADB_SERVER_ADDRESS`, `ADB_SERVER_SOCKET`, `ANDROID_SERIAL` | bare `adb shell`, any leading flag, server and transport verbs (`kill-server`, `connect`, `tcpip`, `usb`, …), `reboot bootloader`/`sideload`, a closed default-server gate |

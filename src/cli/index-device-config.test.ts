@@ -1167,16 +1167,16 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
   });
 
   it("ends 30 s after the connect began when the daemon never answers, closing the connection before and after hello, and writes nothing", async () => {
-    const message =
-      "The daemon did not answer in 30 s. The change may still be made: read it with simlock config get, or run the command again.";
-    const stalled = async (stall: "connecting" | "calling") => {
+    const message = (command: string) =>
+      `The daemon did not answer in 30 s. The change may still be made: read it with ${command}, or run the command again.`;
+    const stalled = async (stall: "connecting" | "calling", flags: readonly string[]) => {
       const output = outputCapture();
       const clock = new FakeClock(0);
       let signal: AbortSignal | undefined;
       let closed = false;
       const written: unknown[] = [];
       const running = runCli(
-        ["config", "set", "log.level", "debug"],
+        [...flags, "config", "set", "log.level", "debug"],
         output.environmentWith({
           clock,
           connectExistingAdmin: async (_credential, options) => {
@@ -1212,14 +1212,18 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       return { closed, endedEarly, exitCode, signal, stderr: output.stderr, written };
     };
 
-    for (const stall of ["connecting", "calling"] as const) {
-      const result = await stalled(stall);
+    for (const [stall, flags, command] of [
+      ["connecting", [], "simlock config get log.level"],
+      ["calling", [], "simlock config get log.level"],
+      ["calling", ["--gateway"], "simlock --gateway config get log.level"],
+    ] as const) {
+      const result = await stalled(stall, flags);
       expect(result.endedEarly, stall).toBe(false);
       expect(result.exitCode, stall).toBe(1);
       expect(result.written, stall).toEqual([]);
       expect(JSON.parse(result.stderr.trim().split("\n").at(-1) ?? "").error, stall).toEqual({
         code: "DAEMON_CONNECTION_LOST",
-        message,
+        message: message(command),
       });
       if (stall === "connecting") expect(result.signal?.aborted).toBe(true);
       else expect(result.closed, stall).toBe(true);

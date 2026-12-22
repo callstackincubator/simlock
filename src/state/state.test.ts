@@ -175,6 +175,22 @@ describe("openStateDatabase refusals", () => {
     expect(await refusal(failing, failingOwners)).toBe(
       `gamma in ${join(failing, STATE_DB_NAME)} could not move from version 1 to 2: no such table: nowhere. Upgrade Simlock, or move state.db away.`,
     );
+    const stopped = await newDirectory();
+    expect(
+      await refusal(stopped, [
+        owners[0]!,
+        {
+          migrations: [
+            "CREATE TABLE gamma (x INTEGER) STRICT",
+            "CREATE TRIGGER stop BEFORE INSERT ON gamma BEGIN SELECT RAISE(ABORT, 'refused here.'); END; INSERT INTO gamma VALUES (1)",
+          ],
+          name: "gamma",
+          version: 2,
+        },
+      ]),
+    ).toBe(
+      `gamma in ${join(stopped, STATE_DB_NAME)} could not move from version 1 to 2: refused here. Upgrade Simlock, or move state.db away.`,
+    );
     const afterwards = await sqlite.open(join(failing, STATE_DB_NAME), { readOnly: true });
     expect(afterwards.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).toEqual(
       [],

@@ -77,7 +77,7 @@ export class AdbTools {
     options.signal?.throwIfAborted();
     if (result.code !== 0 && accepts?.(result) !== true) {
       throw new DriverCrashError(
-        `${command} ${args.join(" ")} failed: ${result.stderr || result.stdout}`,
+        `${command} ${args.join(" ")} failed: ${(result.stderr || result.stdout).trimEnd()}`,
       );
     }
     return result;

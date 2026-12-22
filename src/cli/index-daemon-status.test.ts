@@ -161,10 +161,13 @@ const REFUSALS = {
 function absentAnswers(role: "worker" | "gateway") {
   const name = `com.callstack.simlock.${role}`;
   const path = `/Users/me/Library/LaunchAgents/${role}.plist`;
+  const gateway = role === "gateway";
   return {
-    stop: answered("Daemon not running\n"),
+    stop: answered(gateway ? "Gateway not running\n" : "Daemon not running\n"),
     stopJson: answered({ status: "not-running" }),
-    status: answered(`Daemon stopped\nService: installed (launchd, ${name})\n`),
+    status: answered(
+      `${gateway ? "Gateway not running" : "Daemon stopped"}\nService: installed (launchd, ${name})\n`,
+    ),
     statusJson: answered({
       status: "stopped",
       service: { state: "installed", manager: "launchd", name, path },
@@ -326,6 +329,20 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         state: { state: "installed", path: plist(gateway) },
         line: `Service: installed (launchd, ${gateway})`,
         service: { state: "installed", manager: "launchd", name: gateway, path: plist(gateway) },
+      },
+      {
+        label: "gateway, Node path gone",
+        role: "gateway",
+        running: true,
+        state: { state: "broken", path: plist(gateway), missing: [node] },
+        line: `Service: broken (launchd, ${gateway}): ${node} is gone; run simlock --gateway daemon install`,
+        service: {
+          state: "broken",
+          manager: "launchd",
+          name: gateway,
+          path: plist(gateway),
+          missing: [node],
+        },
       },
       {
         label: "unsupported platform",
@@ -675,6 +692,12 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         module: "other-mod",
         remedy: "install tmux",
       },
+      {
+        kind: "module-unavailable" as const,
+        message: "needs tmux.",
+        module: "stopped-mod",
+        remedy: "install tmux",
+      },
     ];
 
     await runCli(
@@ -686,6 +709,7 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     );
 
     expect(output.stderr.split("\n")).toContain("other-mod  fail  needs tmux; install tmux");
+    expect(output.stderr.split("\n")).toContain("stopped-mod  fail  needs tmux; install tmux");
     expect(output.stderr).not.toContain("agent-device");
   });
 
