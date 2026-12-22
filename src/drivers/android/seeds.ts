@@ -39,6 +39,7 @@ import type { DeviceTable } from "./device-table.js";
 import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
 import { HostGpuRefused, type AdapterTrial, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
+import { waitForGuestWrites } from "./guest-writes.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { activeJobs, savedKindOf } from "./seed-readings.js";
 import { SeedTurns } from "./seed-turns.js";
@@ -435,7 +436,7 @@ export class Seeds {
   }
 
   /**
-   * why: a clean power-off keeps what the operator prepared, where a kill loses it (spike, 2026-11-02).
+   * why: a clean power-off keeps what the operator prepared, where a kill loses it (spike, 2026-11-02), once Android has written what was changed just before the save (`waitForGuestWrites`, #2749).
    * Ownership is proved first, since a device found after a restart may name another emulator's port
    * (#52); an emulator that stays up past the limit is sent `emu kill`, and the save goes on once it is
    * gone. One with no process handle that is still running after that is refused (#2358).
@@ -451,6 +452,7 @@ export class Seeds {
       );
     }
     const watched = state.handle === undefined ? await this.#emulatorPids(data) : undefined;
+    await waitForGuestWrites(this.#adbTools, this.#adb, data.serial, this.#logger);
     await this.#adbTools.runOrThrow(this.#adb, ["-s", data.serial, "shell", "sync"], {
       timeoutMs: SEED_SHELL_TIMEOUT_MS,
     });

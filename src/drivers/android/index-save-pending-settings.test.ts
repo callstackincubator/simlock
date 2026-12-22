@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { ProcessRunner } from "../../ports/process/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { avdDirectory, createDriver } from "./testing.js";
 import { seedWorld } from "./test-seed-world.js";
@@ -12,49 +13,66 @@ const PENDING_WRITES = [
   { change: "an app disabled", file: "package-restrictions.xml", writtenAfterMs: 10_000 },
 ];
 
+/** why: a save of a device whose guest writes its file `writtenAfterMs` after the change and logs it as it does; before that it logs nothing, so a save that reads the log early sees no write. */
+async function savingWithPendingWrite(file: string, writtenAfterMs: number) {
+  const world = await seedWorld();
+  const provisioned = await world.driver.provision(world.spec);
+  const avd = join(avdDirectory, provisioned.deviceId, "simlock.avd");
+  // why: a saved device is typed by its own AVD's config, which the fake `avdmanager` writes only as far as RAM.
+  await world.filesystem.writeFileAtomic(
+    join(avd, "config.ini"),
+    "hw.device.name=pixel_5\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\nhw.ramSize=2048\n",
+  );
+  const ready = await world.driver.makeReady(provisioned);
+  const fileOnDisk = join(avd, file);
+  await world.filesystem.writeFileAtomic(fileOnDisk, "before");
+  const changedAt = world.clock.now();
+  const inner = world.host.runner();
+  const guest: ProcessRunner = {
+    ...inner,
+    run: async (command, args, options) => {
+      const written = world.clock.now() - changedAt >= writtenAfterMs;
+      if (written) await world.filesystem.writeFileAtomic(fileOnDisk, "before changed");
+      const answer = await inner.run(command, args, options);
+      return args.join(" ").endsWith("logcat -b events -d -v raw -s commit_sys_config_file") &&
+        !written
+        ? { ...answer, stdout: "" }
+        : answer;
+    },
+  };
+  const sink = new MemoryLogSink();
+  const driver = await createDriver(world.filesystem, guest, {
+    clock: world.clock,
+    database: world.database,
+    ids: ["saved"],
+    logger: new JsonLinesLogger({ clock: world.clock, sink }),
+    processTable: world.table,
+  });
+  const saving = driver.saveSource({ ...ready, physical: false as const });
+  await advanceUntil(world.clock, saving, { stepMs: 500, withinMs: 120_000 });
+  const saved = () =>
+    world.filesystem.readFile(join(avdDirectory, "sources", "baseline_saved", "simlock.avd", file));
+  return { saved, saving, sink };
+}
+
 describe("AndroidDriver saveSource with a change the guest has not written yet", () => {
   it.each(PENDING_WRITES)(
     "keeps $change just before the save when the guest writes it to its disk $writtenAfterMs ms later",
     async ({ file, writtenAfterMs }) => {
-      const world = await seedWorld();
-      const provisioned = await world.driver.provision(world.spec);
-      const avd = join(avdDirectory, provisioned.deviceId, "simlock.avd");
-      // why: a saved device is typed by its own AVD's config, which the fake `avdmanager` writes only as far as RAM.
-      await world.filesystem.writeFileAtomic(
-        join(avd, "config.ini"),
-        "hw.device.name=pixel_5\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\nhw.ramSize=2048\n",
-      );
-      const ready = await world.driver.makeReady(provisioned);
-      const fileOnDisk = join(avd, file);
-      await world.filesystem.writeFileAtomic(fileOnDisk, "before");
-      const changedAt = world.clock.now();
-      const inner = world.host.runner();
-      const guest: ProcessRunner = {
-        ...inner,
-        run: async (command, args, options) => {
-          const writtenByNow = world.clock.now() - changedAt >= writtenAfterMs;
-          if (args.join(" ").endsWith("shell sync") && writtenByNow) {
-            await world.filesystem.writeFileAtomic(fileOnDisk, "before changed");
-          }
-          return inner.run(command, args, options);
-        },
-      };
-      const driver = await createDriver(world.filesystem, guest, {
-        clock: world.clock,
-        database: world.database,
-        ids: ["saved"],
-        processTable: world.table,
-      });
-
-      const saving = driver.saveSource({ ...ready, physical: false as const });
-      await advanceUntil(world.clock, saving, { stepMs: 500, withinMs: 60_000 });
+      const { saved, saving } = await savingWithPendingWrite(file, writtenAfterMs);
 
       await expect(saving).resolves.toMatchObject({ sourceId: "baseline_saved" });
-      expect(
-        await world.filesystem.readFile(
-          join(avdDirectory, "sources", "baseline_saved", "simlock.avd", file),
-        ),
-      ).toBe("before changed");
+      expect(await saved()).toBe("before changed");
     },
   );
+
+  it("saves anyway and warns when the guest reports no write within 30 s", async () => {
+    const { saved, saving, sink } = await savingWithPendingWrite("settings_global.xml", 600_000);
+
+    await expect(saving).resolves.toMatchObject({ sourceId: "baseline_saved" });
+    expect(await saved()).toBe("before");
+    expect(sink.records.filter((record) => record.level === "warn").map((r) => r.message)).toEqual(
+      expect.arrayContaining([expect.stringContaining("did not report writing settings-0-0")]),
+    );
+  });
 });

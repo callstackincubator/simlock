@@ -42,6 +42,7 @@ export {
   defaultWindowFlags,
   bootingAt,
   seedStages,
+  guestWriteSteps,
   makingTheSeed,
   writeSeedFiles,
   androidFilesystem,

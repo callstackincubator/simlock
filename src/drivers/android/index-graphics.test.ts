@@ -17,6 +17,7 @@ import {
   pixelDevices,
   processResult,
   seedEmulatorLine,
+  guestWriteSteps,
   seedStages,
   writeSeedFiles,
 } from "./testing.js";
@@ -169,6 +170,7 @@ async function baselineMadeUnder(made: AndroidEmulatorLaunchOptions) {
         ["-s", serial, "emu", "avd", "path"],
         `${join(copyHome, "simlock.avd")}\r\nOK\r\n`,
       ),
+      ...guestWriteSteps(serial),
       processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
       processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
       stage.devices,
@@ -451,6 +453,7 @@ describe("AndroidDriver graphics of a source", () => {
           ["-s", serial, "emu", "avd", "path"],
           `${join(deviceHome, "simlock.avd")}\r\nOK\r\n`,
         ),
+        ...guestWriteSteps(serial),
         processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
         stage.devices,

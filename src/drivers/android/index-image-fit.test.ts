@@ -20,6 +20,7 @@ import {
   markWriteExpectation,
   EmulatorExitingRunner,
   makingTheSeed,
+  guestWriteSteps,
   seedStages,
   writeSeedFiles,
   memoryAndroidSourceDatabase,
@@ -451,6 +452,7 @@ describe("AndroidDriver image fit", () => {
         processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9");
       const savingSteps = [
         probe,
+        ...guestWriteSteps(serial),
         adbShell("sync"),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
       ];
@@ -775,6 +777,7 @@ describe("AndroidDriver image fit", () => {
         processResult(binaries.adb, ["-s", serial, "emu", "avd", "path"], `${path}\r\nOK\r\n`);
       const poweredOff = [
         probe(),
+        ...guestWriteSteps(serial),
         processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
       ];
