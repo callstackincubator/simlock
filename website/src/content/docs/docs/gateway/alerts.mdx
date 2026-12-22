@@ -88,7 +88,7 @@ Each destination:
 
 Up to 16 destinations. `config set` refuses a destination that breaks a rule, naming the field. A bad destination written by hand into `config.json` stops the gateway from starting.
 
-The webhook URL and the secret are kept in plain text in the gateway's `config.json`, readable only by your user. `simlock config` and the log show them as `[redacted]`; the log names a destination, never its URL or secret.
+The webhook URL and the secret are kept in plain text in the gateway's `config.json`, readable only by your user, and in the `config.json.before-<version>` copy the gateway keeps when it renames a setting in the file. `simlock config` and the log show them as `[redacted]`; the log names a destination, never its URL or secret.
 
 ## Receive generic alerts
 

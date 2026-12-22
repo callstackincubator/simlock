@@ -53,7 +53,7 @@ Anyone who controls the gateway, or holds an operator token for it, can lease an
    | `label` | Optional. The name the gateway shows instead of the worker's id. |
    | `localLeases` | Optional. `deny` makes the worker lease only for the gateway: see [A worker can refuse local leases](/simlock/docs/concepts/workers-and-gateways#a-worker-can-refuse-local-leases). |
 
-   The token is stored in plain text in `config.json`, readable only by your user. A joined worker serves no HTTP and no console of its own: use the gateway's.
+   The token is stored in plain text in `config.json`, readable only by your user, and in the `config.json.before-<version>` copy a daemon keeps when it renames a setting in the file. A joined worker serves no HTTP and no console of its own: use the gateway's.
 
 3. Restart the worker when no agent is using it:
 

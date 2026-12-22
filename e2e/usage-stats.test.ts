@@ -107,7 +107,7 @@ describe("simlock stats", () => {
     expect(again.stdout).toBe(result.stdout);
   }, 240_000);
 
-  it("on a gateway with two workers, simlock stats --json has fleet totals and one entry per worker, and each worker's own covers itself only", async () => {
+  it("on a gateway with two workers, simlock stats --json has fleet totals and one entry per worker, and each worker's own covers itself only and counts the probe it granted as a request as well as a grant", async () => {
     const { env: gateway, port } = await withHttpDaemon((port) => ({
       configOverrides: { http: { host: "127.0.0.1", port } },
       role: "gateway",
@@ -152,7 +152,7 @@ describe("simlock stats", () => {
       const own = (await worker.cli(["stats", "--from", from, "--to", to, "--json"])).json as Usage;
       expect(own.workers).toHaveLength(1);
       expect(own.totals.granted).toBe(1);
-      expect(own.totals.requests).toBe(0);
+      expect(own.totals.requests).toBe(1);
       expect(own.totals.probes).toBeGreaterThanOrEqual(1);
     }
   }, 240_000);

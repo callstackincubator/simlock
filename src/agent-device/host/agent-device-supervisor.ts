@@ -24,7 +24,7 @@ import {
 } from "../shared/daemon-environment.js";
 import type { AgentDeviceHealthProbe } from "./health.js";
 import { findAgentDevice, pathVariableOf } from "./install.js";
-import { errorMessage } from "../../shared/error-message/index.js";
+import { errorMessage, withoutFinalStop } from "../../shared/error-message/index.js";
 
 export type AgentDevicePlatform = "ios" | "android";
 
@@ -694,7 +694,7 @@ export class AgentDeviceSupervisor {
     );
     this.#fail(
       reason,
-      `${message}; pid ${child.pid} is still alive and its record is kept`,
+      `${withoutFinalStop(message)}; pid ${child.pid} is still alive and its record is kept`,
       remedyKind,
     );
   }

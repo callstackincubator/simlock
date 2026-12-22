@@ -244,6 +244,12 @@ describe("CLI: commands in remote mode", () => {
         expect(refused.farm.requestTypes()).toEqual(["lease.list"]);
       }
     }
+    const byFlag = await remote(["--url", "https://farm.example.com", "adb", "shell", "echo"], {
+      answers: leasesOf(),
+    });
+    expect(byFlag.output.stderr, "the farm --url named is repeated").toContain(
+      "run `simlock --url https://farm.example.com lease` first",
+    );
     const rotated = await remote(["rotate", "landscape-left"], {
       answers: leasesOf(["lse_x", "agent-b"], ["lse_a", "agent-a"]),
     });

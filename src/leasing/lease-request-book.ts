@@ -248,19 +248,27 @@ export class LeaseRequestBook<Grant extends { readonly lease: { readonly id: str
     try {
       started = start(record.id, (progress) => this.#report(open, progress));
     } catch (error: unknown) {
-      this.#track(record.id, open, Promise.reject(error));
+      this.#track(record.id, open, Promise.reject(error), options);
       throw error;
     }
-    this.#track(record.id, open, started.promise);
+    this.#track(record.id, open, started.promise, options);
     options.onAdmitted?.(record.id, false);
     return { id: record.id, started };
   }
 
-  #track(id: string, open: OpenRequest<Grant>, promise: Promise<Grant>): void {
+  #track(
+    id: string,
+    open: OpenRequest<Grant>,
+    promise: Promise<Grant>,
+    options: LeaseRequestOptions,
+  ): void {
     open.promise = promise;
     promise.then(
       (grant) => this.#settle(id, open, { grant, state: "granted" }),
-      (error: unknown) => this.#settle(id, open, this.#outcomeOf(error)),
+      (error: unknown) => {
+        options.rewriteFailure?.(error);
+        return this.#settle(id, open, this.#outcomeOf(error));
+      },
     );
   }
 
