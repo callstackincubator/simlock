@@ -298,14 +298,14 @@ export class IosPhysicalHandler {
         ? []
         : [{ name: phone.name, udid: phone.udid }];
     });
-    const namesakes = named
-      .filter((phone) => phone.name === name && !sameText(phone.udid, udid))
-      .map((phone) => phone.udid);
+    const namesakes = named.filter(
+      (phone) => phone.name === name && !sameText(phone.udid, udid),
+    ).length;
     return {
       name,
       namedPhones: named.map((phone) => phone.udid),
       osVersion,
-      ...(namesakes.length === 0 ? {} : { namesakes }),
+      ...(namesakes === 0 ? {} : { namesakes }),
     };
   }
 
