@@ -458,6 +458,13 @@ const rows: readonly Row[] = [
     commandSupplies: REDROID_34,
   },
   {
+    name: "gateway, routed to the worker, redroid, model, exact level whose image is missing, a request that may wait",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8", noWait: false, osVersion: "34" },
+    through: "gateway",
+    commandSupplies: REDROID_34,
+  },
+  {
     name: "gateway, redroid, model, exact level whose image is missing",
     installed: [],
     request: { ...redroid, allowDownload: true, model: "Pixel 8", osVersion: "34" },
@@ -557,30 +564,32 @@ const COMMAND = /simlock( --gateway)? component install (\S+) (\S+)( --worker \S
 
 type CliClient = Awaited<ReturnType<CliEnvironment["connectAdmin"]>>;
 
-/** why: the install command a message gives, run as a user would type it: through the CLI's own parser and command, against the daemon that gave it. */
+/** why: the install command a message gives, run as a user would type it: through the CLI's own parser and command, against the daemon the command names, which is the gateway with `--gateway` and the worker without, as `resolveDaemonHome` picks it. */
 async function runCommand(command: string, built: Worker, gateway: Gateway | undefined) {
+  const argv = command.split(" ").slice(1);
+  const viaGateway = gateway !== undefined && argv.includes("--gateway");
   const printed = { stderr: "", stdout: "" };
   // why: `component install` calls nothing else on its client, so the CLI gets these three over the dispatchers and no connection.
   const client: Pick<CliClient, "close" | "installComponent" | "installComponentOnWorkers"> = {
     close: async () => undefined,
     // why: the code and message the daemon's socket answers with, as the CLI reads them from the wire.
     installComponent: async (input) =>
-      built.dispatcher.dispatch("component.install", input, admin).catch((error: unknown) => {
-        throw fromWireError(errorCode(error), (error as Error).message);
-      }),
+      gateway === undefined || !viaGateway
+        ? built.dispatcher.dispatch("component.install", input, admin).catch((error: unknown) => {
+            throw fromWireError(errorCode(error), (error as Error).message);
+          })
+        : overTheUplink(gateway.dispatch("component.install", input, gatewaySession())),
     installComponentOnWorkers: async (input) => {
-      if (gateway === undefined) throw new Error("no gateway fronts this worker");
-      return gateway.dispatch("worker.install-component", input, gatewaySession());
+      if (gateway === undefined || !viaGateway) throw new Error("no gateway fronts this worker");
+      return overTheUplink(gateway.dispatch("worker.install-component", input, gatewaySession()));
     },
   };
   const environment = buildCliEnvironment(
     {
       clock: new FakeClock(0),
-      daemonHome: {
-        dataDirectory: "/simlock",
-        gatewayPresent: gateway !== undefined,
-        role: "worker",
-      },
+      daemonHome: viaGateway
+        ? { dataDirectory: "/simlock/gateway", gatewayPresent: true, role: "gateway" }
+        : { dataDirectory: "/simlock", gatewayPresent: gateway !== undefined, role: "worker" },
       filesystem: new MemoryFilesystem(),
       homeDirectory: "/home/operator",
       hostPlatform: "linux",
@@ -594,7 +603,7 @@ async function runCommand(command: string, built: Worker, gateway: Gateway | und
     },
     {},
   );
-  const exit = await runCli(command.split(" ").slice(1), {
+  const exit = await runCli(argv, {
     ...environment,
     connectAdmin: async () => client as CliClient,
   });
@@ -632,8 +641,11 @@ function saysBreaks(row: Row, message: string): string[] {
     : [`the message does not say "${row.says}": "${message}"`];
 }
 
-/** why: the command a message gives is run, and must supply exactly one offered package. */
+/** why: the command a message gives is run, and must supply exactly one offered package; without `--gateway` a gateway's user would run it on their own machine. */
 async function commandBreaks(command: string, built: Worker, gateway: Gateway | undefined) {
+  if (gateway !== undefined && !command.includes(" --gateway ")) {
+    return [`through a gateway, \`${command}\` has no --gateway`];
+  }
   const ran = await runCommand(command, built, gateway);
   if (ran.exit !== 0) return [`\`${command}\` exits ${ran.exit}: ${ran.said}`];
   const supplied = built.host.supplied.length;
@@ -681,7 +693,7 @@ async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gate
 
 // why: the refusal is built in leasing, the driver API, both Android backends and the gateway, so it is tested where a user meets it: the worker's and the gateway's dispatcher over the real Android platform driver, and the CLI that runs the command the message gives.
 describe("RUNTIME_MISSING refusals of an Android lease", () => {
-  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, and no version where none was asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the command supplies where the message gives a command, the whole message where a row names it (two remedies as two choices, never one explaining the other), a component field that the command names or that `component install` supplies, and, through a gateway, a class request's message saying why nothing installed", async () => {
+  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, and no version where none was asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the command supplies where the message gives a command, the whole message where a row names it (two remedies as two choices, never one explaining the other), a component field that the command names or that `component install` supplies, and, through a gateway, a command that carries `--gateway` and a class request's message saying why nothing installed", async () => {
     const control = await worker([GOOGLE_34], [REDROID_34]);
     const granted = await control.dispatcher.dispatch(
       "lease.request",

@@ -1,15 +1,5 @@
 import type { Layer } from "./config-types.js";
 
-export function pick(layer: Layer, keys: readonly string[]): Layer {
-  return Object.fromEntries(
-    keys.filter((key) => layer[key] !== undefined).map((key) => [key, layer[key]]),
-  );
-}
-
-export function omit(layer: Layer, keys: readonly string[]): Layer {
-  return Object.fromEntries(Object.entries(layer).filter(([key]) => !keys.includes(key)));
-}
-
 export function asObject(value: unknown): Layer {
   return isObject(value) ? value : {};
 }
@@ -26,6 +16,6 @@ export function mergeConfig<Base extends object>(base: Base, overrides: object):
   return merged as Base;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

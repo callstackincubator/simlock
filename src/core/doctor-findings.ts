@@ -8,7 +8,6 @@ import {
   type Platform,
   type Driver,
   type DriverCatalogEntry,
-  RuntimeMissingError,
   type DriverDevice,
   type DriverRejection,
   type MissingPrerequisite,
@@ -17,6 +16,7 @@ import { transitionEnteredAt } from "./domain/index.js";
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
 import { type DoctorFinding, type DoctorOptions, key } from "./doctor-types.js";
 import type { WarmTargetFigures } from "./warm-pool/index.js";
+import { withStop } from "../shared/error-message/index.js";
 
 /**
  * why: A `reclaiming` record does not say which level started it -- every production path
@@ -138,13 +138,19 @@ const DRIVER_RETRY_REMEDY =
   "Driver discovery runs once, at daemon startup: restart the daemon (`simlock daemon stop`, then any command relaunches it) once this is fixed, or the platform stays unavailable.";
 
 export function driverUnavailableFindings(rejections: readonly DriverRejection[]): DoctorFinding[] {
-  return rejections.map((rejection) => ({
+  return rejections.map((rejection) => {
     // why: a driver's summary is an error message of any length; the remedy is kept whole.
-    detail: `${boundDriverSummary(rejection.summary, DRIVER_DETAIL_MAX - DRIVER_RETRY_REMEDY.length - 2)}. ${DRIVER_RETRY_REMEDY}`,
-    kind: "driver-unavailable" as const,
-    platform: rejection.platform,
-    reason: rejection.reason,
-  }));
+    const summary = boundDriverSummary(
+      rejection.summary,
+      DRIVER_DETAIL_MAX - DRIVER_RETRY_REMEDY.length - 2,
+    );
+    return {
+      detail: `${withStop(summary)} ${DRIVER_RETRY_REMEDY}`,
+      kind: "driver-unavailable" as const,
+      platform: rejection.platform,
+      reason: rejection.reason,
+    };
+  });
 }
 
 /** why: ADR 0102 §5: a tag equal to the id of a backend the registry defines names that backend, so one the worker does not run can never be met. */
@@ -167,10 +173,6 @@ export function absentBackendTagFindings(
 
 const PLATFORM_NAMES: Readonly<Record<Platform, string>> = { android: "Android", ios: "iOS" };
 
-/** why: the policy is the reason no `component install` fixes the target, so the remedy leaves that command out (the #2569 Decision, #2594). */
-const DOWNLOADS_DISABLED_REMEDY =
-  "remove the target from warmPool.targets, or install the runtime outside Simlock";
-
 function isRange(osVersion: string): boolean {
   const parsed = parseOsConstraint(osVersion);
   return parsed.ok && parsed.constraint.kind === "range";
@@ -182,7 +184,6 @@ export function unreachableTarget(
   catalog: DriverCatalogEntry | undefined,
   virtualDevices: boolean,
   servedModes: readonly DeviceMode[],
-  downloadsDisabled: boolean,
 ): DoctorFinding[] {
   const { model, osVersion, platform, short } = target;
   const named = [model, osVersion, target.mode].filter((part) => part !== undefined).join(" / ");
@@ -204,12 +205,10 @@ export function unreachableTarget(
       return [
         {
           kind: "warm-pool-target-unreachable",
-          message: `no installed ${name} runtime satisfies ${osVersion}${downloadsDisabled ? ` ${RuntimeMissingError.DOWNLOADS_DISABLED}` : ""}`,
+          message: `no installed ${name} runtime satisfies ${osVersion}`,
           platform,
           reason: short,
-          remedy: downloadsDisabled
-            ? DOWNLOADS_DISABLED_REMEDY
-            : `run simlock component list --platform ${platform} to see the versions, then simlock component install ${platform} <version> for one inside ${osVersion}`,
+          remedy: `run simlock component list --platform ${platform} to see the versions, then simlock component install ${platform} <version> for one inside ${osVersion}`,
           target: named,
         },
       ];
@@ -235,12 +234,11 @@ export function unreachableTarget(
     return [
       {
         kind: "warm-pool-target-unreachable",
-        message: `${name} ${osVersion ?? "runtime"} is not installed${downloadsDisabled ? ` ${RuntimeMissingError.DOWNLOADS_DISABLED}` : ""}`,
+        message: `${name} ${osVersion ?? "runtime"} is not installed`,
         platform,
         reason: short,
-        remedy: downloadsDisabled
-          ? DOWNLOADS_DISABLED_REMEDY
-          : osVersion === undefined
+        remedy:
+          osVersion === undefined
             ? `run simlock component list --platform ${platform} to see the versions, then simlock component install ${platform} <version>`
             : `run simlock component install ${platform} ${osVersion}`,
         target: named,
