@@ -1025,7 +1025,7 @@ describe("RUNTIME_MISSING refusals of an Android lease under downloads.policy ne
 });
 
 const NO_DOWNLOADS =
-  "Runtime missing for android 36: downloads are disabled on every worker that could run it";
+  "Runtime missing for android 36: downloads are disabled on every worker that could run it now";
 
 /** why: a worker whose `downloads.policy` is `never` refuses every install (ADR 0010 §4), and the gateway's view of it says so, so the gateway's own refusal names an install command only on a worker that would run it. */
 const gatewayRows: readonly {

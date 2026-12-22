@@ -571,6 +571,14 @@ describe("Dispatcher: seed.make", () => {
     },
     {
       code: "RUNTIME_MISSING",
+      input: { model: "iPhone 8", osVersion: "<16", platform: "ios" },
+      label:
+        "an iOS range below 16.0 when the read of the model's own range fails, in the lease's own words and not with the read's error",
+      message: "Runtime missing for ios <16",
+      options: { ...OLD_MODEL, oldestRuntimes: { "iPhone 8": new Error("simctl failed") } },
+    },
+    {
+      code: "RUNTIME_MISSING",
       input: { model: "iPhone 8", osVersion: ">=15.0 <15.6", platform: "ios" },
       label: "an iOS range wholly inside 15.x, sending the user to Xcode",
       message:
@@ -657,7 +665,7 @@ describe("Dispatcher: seed.make", () => {
     },
   );
 
-  it("under downloads.policy never, refuses every seed whose runtime is missing with RUNTIME_MISSING and a message that says downloads are disabled and names no component install, which the worker refuses, and keeps a refusal that names no install in its own words", async () => {
+  it("under downloads.policy never, refuses every seed whose runtime is missing with RUNTIME_MISSING and a message that says downloads are disabled and names no component install, which the worker refuses, and keeps a refusal of an exact version that names no install in its own words", async () => {
     const disabled = '(downloads are disabled by configuration: downloads.policy is "never")';
     const rows = [
       {

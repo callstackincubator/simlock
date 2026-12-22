@@ -16,8 +16,8 @@ export interface SeedMaking {
   }): Promise<VirtualSpec>;
   /** why: the oldest iOS version `component install` supplies, which the iOS driver holds (`drivers/ios/runtime-versions.ts`) and the worker composition hands in. */
   readonly iosDownloadFloor: string;
-  /** why: the oldest runtime the model's own range reaches, for a refusal of a range below the download floor; absent or `undefined` when the driver does not know. */
-  oldestRuntime?(platform: "ios" | "android", model: string): Promise<string | undefined>;
+  /** why: the oldest runtime the model's own range reaches, for a refusal of a range below the download floor; `undefined` when the driver does not know. */
+  oldestRuntime(platform: "ios" | "android", model: string): Promise<string | undefined>;
 }
 
 export class SeedHandlers {
@@ -40,7 +40,7 @@ export class SeedHandlers {
           input,
           this.options.config.downloads.policy === "never",
           seeds.iosDownloadFloor,
-          error.platform === "ios" ? await seeds.oldestRuntime?.("ios", input.model) : undefined,
+          await this.#oldestRuntimeFor(error, input),
         );
       });
     const kind: SeedKind = {
@@ -73,6 +73,17 @@ export class SeedHandlers {
       throw error;
     }
   };
+
+  // why: only a range's advice reads it, and the refusal already has its answer, so a driver read that fails here must not replace it.
+  async #oldestRuntimeFor(
+    error: RuntimeMissingError,
+    request: { readonly model: string; readonly osVersion?: string | undefined },
+  ): Promise<string | undefined> {
+    if (error.platform !== "ios" || request.osVersion === undefined) return undefined;
+    const parsed = parseOsConstraint(request.osVersion);
+    if (!parsed.ok || parsed.constraint.kind !== "range") return undefined;
+    return this.options.seeds?.oldestRuntime("ios", request.model).catch(() => undefined);
+  }
 }
 
 /**
@@ -139,7 +150,7 @@ function refusalMessage(
   }
   const fix = installFix(error, asked, request);
   if (fix === undefined) {
-    // why: a range names no install under any policy, but under `never` the reason it cannot be supplied is the policy (the #2569 Decision: every `RUNTIME_MISSING` under `never` says so).
+    // why: a range names no install under any policy, but under `never` the reason it cannot be supplied is the policy.
     return downloadsDisabled && asked.kind === "range"
       ? `${error.message} ${RuntimeMissingError.DOWNLOADS_DISABLED}`
       : error.message;

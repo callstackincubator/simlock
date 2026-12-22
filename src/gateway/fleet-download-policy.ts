@@ -32,15 +32,15 @@ export function refuseDownload(
     );
   }
   // why: every worker that lacks the runtime has `downloads.policy: "never"`, which refuses an install however the request is sent, so no command and no retry advice could help; the reason is the policy's, never `no-wait`, which a retry without `--no-wait` could not clear.
+  const never = neverInstallsBecause(waiter);
   if (workerId === null) {
     return new DispatchError(
       verdict.code,
-      `${missing}: downloads are disabled on every worker that could run it`,
-      { ...verdict.details, reason: "gateway-policy" },
+      `${missing}: downloads are disabled on every worker that could run it now`,
+      { ...verdict.details, ...(never === undefined ? { reason: "gateway-policy" } : {}) },
     );
   }
   const command = installCommand(waiter, osVersion, workerId);
-  const never = neverInstallsBecause(waiter);
   if (never !== undefined) {
     return new DispatchError(
       verdict.code,

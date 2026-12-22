@@ -316,6 +316,7 @@ export async function createHarness(
     seeds: {
       resolveSeedSpec: (request) => engine.leasing.resolveSeedSpec(request),
       iosDownloadFloor: IOS_DOWNLOAD_FLOOR_VERSION,
+      oldestRuntime: async () => undefined,
       settler: engine.core.seedSettler,
     },
     ...(live === undefined

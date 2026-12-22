@@ -152,8 +152,8 @@ here and moves into its module's test file.
    an Android lease request refused with `RUNTIME_MISSING`, on a worker
    and through a gateway; a new path that builds that refusal for a lease
    is a row there, as `seedRows` there does for an Android seed and
-   `runtime-missing-refusals-ios.test.ts` for an iOS seed. The iOS lease
-   and fleet install refusals have no such table yet.
+   `runtime-missing-refusals-ios.test.ts` for an iOS seed or lease. The
+   fleet install refusals have no such table yet.
 
 9. **A regression test is for a bug that reached `main`.** A bug found on
    `main` keeps its reproduction as its regression test. For a defect

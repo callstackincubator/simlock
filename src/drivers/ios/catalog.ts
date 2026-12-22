@@ -174,7 +174,7 @@ export class SimulatorCatalog {
     }
     // why: a watch, TV or Vision model's range counts versions of its own platform, so an iOS version inside it names no iOS runtime the model pairs with, and a download of one would never fix it.
     if (!pairsWithIosRuntime(deviceType)) {
-      throw new IosDeviceTypeNotIosError(deviceType.name);
+      throw new IosDeviceTypeNotIosError(deviceType.name, osVersion);
     }
     // why: Installed but not paired: in the model's declared `[min, max]` range is necessary but not
     // sufficient, since `supportedDeviceTypeIds` is the authoritative source once a runtime is
