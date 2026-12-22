@@ -140,7 +140,7 @@ describe("simlock tunnel that cannot run", () => {
       {
         argv: ["reverse", "5173"],
         env: { SIMLOCK_URL: "http://127.0.0.1:7300" },
-        message: "No token: pass --token or set SIMLOCK_TOKEN",
+        message: "No token: pass --token-file or --token, or set SIMLOCK_TOKEN",
       },
       {
         argv: ["reverse", "5173"],
@@ -160,7 +160,7 @@ describe("simlock tunnel that cannot run", () => {
       {
         argv: ["reverse", "5173"],
         env: { ...ENV, SIMLOCK_TOKEN: "t".repeat(4097) },
-        message: "No token: pass --token or set SIMLOCK_TOKEN",
+        message: "No token: pass --token-file or --token, or set SIMLOCK_TOKEN",
       },
       {
         argv: Array.from({ length: 9 }, (_, index) => ["reverse", String(5000 + index)]).flat(),
