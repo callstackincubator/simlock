@@ -121,6 +121,8 @@ export interface ModuleIdentity {
     readonly grantedAt: number;
   };
   readonly signOutUrl?: string;
+  // why: a module that answers with a long-lived body ends it when the caller's token is revoked: `end` runs then, and the returned function forgets it.
+  readonly onRevoked?: (end: () => void) => () => void;
 }
 
 export type ModuleHandler = (request: Request, identity: ModuleIdentity) => Promise<Response>;

@@ -109,8 +109,8 @@ export interface DispatcherOptions {
   readonly tokens?: TokenOperations;
   // why: the store of handover credentials; absent in tests that make none.
   readonly handovers?: HandoverOperations;
-  // why: ADR 0081 §2: a revoked token's open sessions close at once; the daemon server holds them, and is built after the dispatcher.
-  readonly closeSessionsForToken?: (tokenId: string) => void;
+  // why: ADR 0081 §2: a revoked token's open sessions, streams and sockets close at once; the HTTP frontend tracks them.
+  readonly closeConnectionsForToken?: (tokenId: string) => void;
   readonly health: () => "starting" | "running" | "failed";
   readonly hostFacts: () => HostFacts;
   readonly load?: () => StatusLoad | undefined;

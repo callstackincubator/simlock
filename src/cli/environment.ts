@@ -477,6 +477,27 @@ export function buildCliEnvironment(
             platform: service.platform,
             user: service.user,
             checkConfig,
+            home: service.home,
+            windowSettings: async () => {
+              const { loadConfig } = await import("../core/config/index.js");
+              const config = await loadConfig({
+                configPath,
+                filesystem,
+                ...(await configSections()),
+                role: daemonHome.role,
+                systemStats,
+              });
+              const showsWindows = (platform: object, section: string): boolean => {
+                const settings = (platform as Readonly<Record<string, unknown>>)[section];
+                return (
+                  (settings as { readonly headless?: unknown } | undefined)?.headless === false
+                );
+              };
+              return [
+                ...(showsWindows(config.ios, "simulator") ? ["ios.simulator.headless"] : []),
+                ...(showsWindows(config.android, "emulator") ? ["android.emulator.headless"] : []),
+              ];
+            },
             definition: async () => {
               const { serviceDefinition } = await import("../ports/service/index.js");
               return serviceDefinition({

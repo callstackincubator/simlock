@@ -12,6 +12,7 @@ import { createHttpApp, type HttpMount } from "./app.js";
 import { buildOpenApiDocument } from "./openapi.js";
 import { DECLARED_ROUTES } from "./route-declarations.js";
 import { FakeDispatcher, FakeRegistry, noLeaseFiles, sequenceIdGenerator } from "./test-fakes.js";
+import { createTokenConnections } from "./token-connections.js";
 
 function coverageProblems(registered: readonly string[], declared: readonly string[]): string[] {
   const known = new Set(declared);
@@ -40,6 +41,7 @@ function buildApp(mounts: readonly HttpMount[] = []) {
     registry,
     auth: fakeAuth(new Map()),
     leaseFiles: noLeaseFiles,
+    tokenConnections: createTokenConnections(),
     mounts,
   });
 }
