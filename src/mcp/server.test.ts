@@ -85,7 +85,7 @@ describe("MCP server (smoke)", () => {
       const rotateTool = tools.tools.find((tool) => tool.name === "rotate_device");
       expect(Object.keys(rotateTool?.inputSchema.properties ?? {})).toEqual(["orientation"]);
       expect(runTool?.description).toBe(
-        "Run one simctl, adb or devicectl command on this session's leased device, on the machine that holds it. Leave the device out: Simlock fills in the lease's UDID or serial, and refuses a command that names another device. File paths are on that machine. Output is text: stdout and stderr each keep their last 32768 characters, and truncated says when any was cut. A non-zero exitCode is the command's own answer, not a tool error. There is no terminal: a bare adb shell is refused, and an interactive command hangs until the time limit (10 minutes by default) stops it.",
+        "Run one simctl, adb or devicectl command on this session's leased device, on the machine that holds it. Simlock fills in the device for common commands such as simctl install. Use the lease's UDID for simctl logverbose, and --udid=<UDID> for simctl diagnose. Commands that target another device are refused. File paths are on that machine. Output is text: stdout and stderr each keep their last 32768 characters, and truncated says when any was cut. A non-zero exitCode is the command's own answer, not a tool error. There is no terminal: a bare adb shell is refused, and an interactive command hangs until the time limit (10 minutes by default) stops it.",
       );
       for (const tool of tools.tools) {
         expect(tool.inputSchema).toEqual(expect.any(Object));

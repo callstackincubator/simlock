@@ -100,7 +100,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
-| `PASSTHROUGH_REFUSED` | 2 | 422 | Destructive verb, disallowed flag, or non-lease device target. | Drop the refused verb/flag as named in the message. |
+| `PASSTHROUGH_REFUSED` | 2 | 422 | Destructive verb, disallowed flag, missing device operand, or non-lease device target. | Do what the message says: drop the refused verb or flag, or name your lease's UDID. |
 | `UNKNOWN_PASSTHROUGH_TOOL` | 2 | 422 | Unsupported device tool. | Use `simctl` or `adb`. |
 | `EXEC_TIMEOUT` | 10 | 504 | Remote command exceeded `exec.timeoutMs`. | Split the command or raise `exec.timeoutMs`. |
 | `ROTATION_UNSUPPORTED` | 12 | 422 | Lease is not an iPhone or iPad simulator. | Rotate a supported iOS simulator. |
