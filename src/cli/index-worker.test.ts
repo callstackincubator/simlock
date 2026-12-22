@@ -7,6 +7,7 @@ import type { SimlockAdminClient, StatusGetOutput } from "../simlock-client/clie
 import { type WorkerView } from "../admin/index.js";
 import { runCli } from "./index.js";
 import { EMPTY_STATUS, fakeClient, outputCapture } from "./test-index.js";
+import { FakeFarm } from "./test-remote.js";
 
 describe("CLI: worker commands (ADR 0005 §8/§23)", () => {
   const connectedWorker = {
@@ -986,6 +987,45 @@ describe("simlock worker update", () => {
       const flag = words.includes("--gateway") ? "gateway" : undefined;
       const home = await resolveDaemonHome({ root: "/simlock", flag, filesystem });
       expect({ name: row.name, role: home.role }).toEqual({ name: row.name, role: "gateway" });
+    }
+  });
+
+  it("--detach after --url names the same farm and never the token, a password in the URL, or a farm that only SIMLOCK_URL names", async () => {
+    const farmUrl = "https://farm.example.com";
+    const rows = [
+      { flags: ["--url", farmUrl], follow: `simlock --url ${farmUrl} worker list` },
+      {
+        flags: ["--url", "http://[::1]:4700"],
+        follow: "simlock --url 'http://[::1]:4700' worker list",
+      },
+      {
+        flags: ["--url", "https://me:secret@farm.example.com"],
+        follow: `simlock --url ${farmUrl} worker list`,
+      },
+      {
+        flags: ["--url", "http://farm.example.com", "--allow-insecure-http"],
+        follow: "simlock --url http://farm.example.com --allow-insecure-http worker list",
+      },
+      { flags: [], environment: { tunnelUrl: farmUrl }, follow: "simlock worker list" },
+    ];
+    for (const { environment, flags, follow } of rows) {
+      const output = outputCapture();
+      const farm = new FakeFarm({
+        "worker.list": () => ({ workers: [view()] }),
+        "worker.update": () => answer(),
+      });
+
+      const code = await runCli(
+        [...flags, "--token", "slk_t", "worker", "update", "3f81a2c4", "--detach"],
+        output.environmentWith({ ...environment, webSocket: farm }),
+      );
+
+      expect({ flags, code, stderr: output.stderr, stdout: output.stdout }).toEqual({
+        flags,
+        code: 0,
+        stderr: "",
+        stdout: `Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with ${follow}.\n`,
+      });
     }
   });
 });

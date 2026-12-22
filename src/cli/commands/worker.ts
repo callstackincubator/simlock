@@ -9,6 +9,7 @@ import {
   writeResult,
 } from "../args.js";
 import { escapeControl as esc } from "../escape.js";
+import { followUp } from "../follow-up.js";
 import { formatWorkers } from "../format.js";
 import type { CommandContext } from "../tree.js";
 
@@ -152,7 +153,7 @@ async function runWorkerUpdate(
   const { from, to } = updateEnds(answer);
   if (values.detach === true) {
     environment.stdout.write(
-      `Updating ${name} ${esc(from)} → ${esc(to)}. Follow it with simlock ${context.daemonFlag === "gateway" ? "--gateway " : ""}worker list.\n`,
+      `Updating ${name} ${esc(from)} → ${esc(to)}. Follow it with ${followUp(context, "worker list")}.\n`,
     );
     return 0;
   }
