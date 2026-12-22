@@ -43,6 +43,9 @@ that did not.
    names the lease and why it ended. A command that ended before its lease
    keeps its exit code, and one its time limit already stopped keeps
    `EXEC_TIMEOUT`. A gateway relays the code and puts its own lease id in.
+   At a daemon's stop only a caller on the local socket is answered,
+   `DAEMON_STOPPING`: an HTTP or session caller's connection is closed
+   first, and a gateway's caller gets `WORKER_UNREACHABLE`.
 5. **A dropped connection still stops nothing.** A CI client may lose its
    connection while the command should finish.
 

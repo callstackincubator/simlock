@@ -97,14 +97,18 @@ lease to its answer, and is a lease-end participant ([leasing](../../../src/leas
 
 | What ends | Signals | Answer |
 |---|---|---|
-| The lease: release, expiry, idle, `baseline save`, device lost | SIGTERM, SIGKILL after 10 s | `EXEC_LEASE_ENDED`; the reclaim waits, at most 15 s |
+| The lease: release, expiry, `baseline save`, device lost | SIGTERM, SIGKILL after 10 s | `EXEC_LEASE_ENDED`; the reclaim waits, at most 15 s |
 | The lease, by `nuke`, or a daemon stop during the wait | SIGTERM, SIGKILL after 1 s | `EXEC_LEASE_ENDED`; `nuke` does not wait, the stop does |
-| The daemon: stop, restart, update | SIGTERM, SIGKILL after 1 s | `DAEMON_STOPPING`; the stop waits, at most 6 s |
+| The daemon: stop, restart, update | SIGTERM, SIGKILL after 1 s | By caller, below; the stop waits, at most 6 s |
 
+- A daemon's stop closes HTTP and the uplink before it stops the commands. A caller on the
+  local socket gets `DAEMON_STOPPING`, an HTTP or session caller a dropped connection, and a
+  gateway's caller `WORKER_UNREACHABLE`.
+- A running command is use, so its lease does not go idle under it (ADR 0094).
 - The signal goes to the process group. What is left of a stopped command's group is
   killed when the command itself exits.
 - A command still being resolved starts no process: a plain `409` over HTTP.
-- An exit before the lease's end keeps its exit code; a timeout before it keeps `EXEC_TIMEOUT`.
+- An exit before the lease's end keeps its exit code, also while its last output is still on the way; a timeout before it keeps `EXEC_TIMEOUT`.
 - Through a gateway the worker does this; the gateway puts its own lease id in the error.
 
 ## Known gaps

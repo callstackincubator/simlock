@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { PassthroughResolver } from "../core/index.js";
-import type {
-  ProcessRunner,
-  StreamingProcessHandle,
-  StreamingProcessResult,
+import {
+  NodeProcessRunner,
+  type ProcessRunner,
+  type StreamingProcessHandle,
+  type StreamingProcessResult,
 } from "../ports/process/index.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
@@ -18,6 +19,9 @@ class HeldChildren implements ProcessRunner {
     exit(result: StreamingProcessResult): void;
   }[] = [];
 
+  /** why: `unkillable` models a child the kernel does not end, whatever the signal. */
+  constructor(private readonly options: { readonly unkillable?: boolean } = {}) {}
+
   run(): never {
     throw new Error("not used");
   }
@@ -27,16 +31,24 @@ class HeldChildren implements ProcessRunner {
   }
 
   spawnStreaming(): StreamingProcessHandle {
-    let exit!: (result: StreamingProcessResult) => void;
+    let settle!: (result: StreamingProcessResult) => void;
+    let exited = false;
     const result = new Promise<StreamingProcessResult>((resolve) => {
-      exit = resolve;
+      settle = resolve;
     });
+    const exit = (ended: StreamingProcessResult): void => {
+      exited = true;
+      settle(ended);
+    };
     const signals: string[] = [];
     this.children.push({ exit, signals });
     return {
+      get exited() {
+        return exited;
+      },
       kill: (signal = "SIGTERM") => {
         signals.push(signal);
-        if (signal === "SIGKILL") exit({ code: null, signal });
+        if (signal === "SIGKILL" && this.options.unkillable !== true) exit({ code: null, signal });
       },
       pid: 4_242,
       wait: () => result,
@@ -44,8 +56,10 @@ class HeldChildren implements ProcessRunner {
   }
 }
 
-async function leased(overrides: Parameters<typeof buildDispatcher>[0] = {}) {
-  const runner = new HeldChildren();
+async function leased(
+  overrides: Parameters<typeof buildDispatcher>[0] = {},
+  runner = new HeldChildren(),
+) {
   const built = await buildDispatcher({
     passthroughTool: "simctl",
     processRunner: runner,
@@ -176,7 +190,10 @@ describe("device.exec at the end of its lease", () => {
 
     const nuked = dispatcher.dispatch("nuke.run", {}, session({ role: "admin" }));
     await vi.waitFor(() => expect(runner.children[0]?.signals).toEqual(["SIGTERM"]));
-    clock.advance(1_000);
+    clock.advance(999);
+    await flush();
+    expect(runner.children[0]?.signals).toEqual(["SIGTERM"]);
+    clock.advance(1);
 
     await expect(answer).resolves.toMatchObject({
       code: "EXEC_LEASE_ENDED",
@@ -195,12 +212,98 @@ describe("device.exec at the end of its lease", () => {
     const stop = execRuns.stop().then(stopped);
     await flush();
     expect(runner.children[0]?.signals).toEqual(["SIGTERM"]);
+    clock.advance(999);
+    await flush();
+    expect(runner.children[0]?.signals).toEqual(["SIGTERM"]);
     expect(stopped).not.toHaveBeenCalled();
-    clock.advance(1_000);
+    clock.advance(1);
     await stop;
+    expect(runner.children[0]?.signals).toEqual(["SIGTERM", "SIGKILL"]);
 
     await expect(answer).resolves.toMatchObject({ code: "DAEMON_STOPPING" });
     await expect(exec("later")).resolves.toMatchObject({ code: "DAEMON_STOPPING" });
     expect(runner.children).toHaveLength(1);
   });
+
+  it("a command no signal ends holds the reclaim for 15 s and a stop of the daemon for 6 s, and no longer", async () => {
+    const ending = await leased({}, new HeldChildren({ unkillable: true }));
+    void ending.exec("stuck");
+    await vi.waitFor(() => expect(ending.runner.children).toHaveLength(1));
+    await ending.release();
+    // why: in two steps, as the SIGKILL falls due on the way.
+    ending.clock.advance(10_000);
+    await flush();
+    ending.clock.advance(4_999);
+    await flush();
+    expect(ending.runner.children[0]?.signals).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(ending.deviceState()).toBe("reclaiming");
+    ending.clock.advance(1);
+    await vi.waitFor(() => expect(ending.deviceState()).not.toBe("reclaiming"));
+
+    const stopping = await leased({}, new HeldChildren({ unkillable: true }));
+    void stopping.exec("stuck");
+    await vi.waitFor(() => expect(stopping.runner.children).toHaveLength(1));
+    const stopped = vi.fn();
+    void stopping.execRuns.stop().then(stopped);
+    stopping.clock.advance(1_000);
+    await flush();
+    stopping.clock.advance(4_999);
+    await flush();
+    expect(stopping.runner.children[0]?.signals).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(stopped).not.toHaveBeenCalled();
+    stopping.clock.advance(1);
+    await vi.waitFor(() => expect(stopped).toHaveBeenCalled());
+  });
+
+  it.each(["lease end", "daemon stop"])(
+    "a command that exited while its last output is still being delivered answers its exit code at a %s",
+    async (ending) => {
+      const processRunner = new NodeProcessRunner();
+      const spawned = vi.spyOn(processRunner, "spawnStreaming");
+      const { dispatcher, execRuns } = await buildDispatcher({
+        passthroughOverride: {
+          passthrough: () =>
+            Promise.resolve({
+              args: ["-e", "process.stdout.write('last'); process.exitCode = 7;"],
+              command: process.execPath,
+              env: {},
+            }),
+        } as unknown as PassthroughResolver,
+        processRunner,
+      });
+      const grant = (await dispatcher.dispatch(
+        "lease.request",
+        { model: "iPhone 17 Pro", osVersion: "26.5", platform: "ios" },
+        agent,
+      )) as { lease: { id: string } };
+      let deliver!: () => void;
+      const delivered = new Promise<void>((resolve) => {
+        deliver = resolve;
+      });
+      const answer = dispatcher
+        .dispatch(
+          "device.exec",
+          { args: [], leaseId: grant.lease.id, tool: "simctl" },
+          session({ onOutput: () => delivered, principal: "tok_agent" }),
+        )
+        .catch((error: unknown) => classifyError(error));
+      await vi.waitFor(
+        () => {
+          const child = spawned.mock.results[0]?.value as StreamingProcessHandle | undefined;
+          expect(child?.exited).toBe(true);
+        },
+        { interval: 5, timeout: 10_000 },
+      );
+
+      const ended =
+        ending === "lease end"
+          ? dispatcher.dispatch("lease.release", { leaseId: grant.lease.id }, agent)
+          : execRuns.stop();
+      await flush();
+      deliver();
+
+      await expect(answer).resolves.toEqual({ exitCode: 7 });
+      await ended;
+    },
+  );
 });

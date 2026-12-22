@@ -68,6 +68,8 @@ export class ExecRun {
   }
 
   requestStop(stop: ExecStop, hurried: boolean): void {
+    // why: ADR 0139 §4: a command that has exited keeps its exit code; only its last output is still on the way.
+    if (this.#handle?.exited === true) return;
     if (hurried) this.#hurried = true;
     if (this.#stop === undefined) {
       this.#stop = stop;

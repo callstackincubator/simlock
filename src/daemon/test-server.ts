@@ -586,6 +586,10 @@ class ControllableStreamingHandle implements StreamingProcessHandle {
     this.#resolve({ code, signal: null });
   }
 
+  get exited(): boolean {
+    return this.settled;
+  }
+
   kill(): void {
     this.finish(0);
   }

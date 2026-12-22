@@ -432,6 +432,10 @@ class NodeStreamingProcessHandle implements StreamingProcessHandle {
     this.#result.catch(() => undefined);
   }
 
+  get exited(): boolean {
+    return !isRunning(this.child);
+  }
+
   kill(signal: NodeJS.Signals = "SIGTERM"): void {
     if (isRunning(this.child)) this.#killedWith ??= signal;
     killProcessTree(this.child, this.pid, signal, this.windowsKill);
