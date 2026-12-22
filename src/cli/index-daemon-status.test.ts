@@ -933,6 +933,36 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     expect(await run([advisory, unavailable])).toHaveLength(2);
   });
 
+  it("simlock doctor writes Warning [<kind>] <message> <remedy> for each finding about the daemon's own setup, escaped, and exits 0", async () => {
+    const findings = (
+      [
+        "uplink-unencrypted",
+        "http-exposed",
+        "operator-token-never-expires",
+        "proxy-signs-in-operators",
+        "alert-destination-private",
+      ] as const
+    ).map((kind) => ({ kind, message: "Found\u001b[31m.", remedy: "Fix it." }));
+    const output = outputCapture();
+    await expect(
+      runCli(
+        ["doctor"],
+        output.environmentWith({
+          connectAdmin: async () =>
+            fakeClient({ runDoctor: () => Promise.resolve({ findings, sources: [] }) }),
+        }),
+      ),
+    ).resolves.toBe(0);
+
+    const lines = output.stderr.split("\n").filter((line) => line.startsWith("Warning"));
+    expect(lines).toHaveLength(findings.length);
+    findings.forEach(({ kind }, index) => {
+      expect(lines[index]).toMatch(new RegExp(`^Warning \\[${kind}\\] Found\\S* Fix it\\.$`));
+    });
+    expect(output.stderr).not.toContain("\u001b");
+    expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
+  });
+
   it("keeps --purge-orphans off the wire when --fix is all that was asked for", async () => {
     const output = outputCapture();
     const seen: unknown[] = [];

@@ -1,6 +1,6 @@
 # Dispatch
 
-Does: the dispatch kernel (`runDispatch`, `DispatchError`, the handover-scope check, the owner-routed facts, the credential events) that the daemon, HTTP and the gateway share, so none of them imports the daemon.
+Does: the dispatch kernel (`runDispatch`, `DispatchError`, handover-scope check, owner-routed facts, credential events, doctor's security findings) that the daemon, HTTP and the gateway share, so none imports the daemon.
 Flows: [daemon](../daemon/AGENTS.md), [device.exec](../../docs/internal/flows/device-exec.md).
 
 ## Rules

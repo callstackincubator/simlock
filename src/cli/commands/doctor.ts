@@ -52,6 +52,7 @@ function writeDoctorFindings(
   writeAbsentBackendTags(environment, report);
   writeModuleUnavailable(environment, report);
   writeModuleAdvisories(environment, report);
+  writeSecurityFindings(environment, report);
 }
 
 /** why: #2788: the CLI computes this itself, as the daemon cannot know which Node a command runs; a service it cannot read is no finding. With --url the report is another machine's, and this one's service is no part of it. */
@@ -166,6 +167,24 @@ function writeModuleAdvisories(
     environment.stderr.write(
       `Warning [${esc(finding.module)}] ${esc(finding.message)} ${esc(finding.remedy)}\n`,
     );
+  }
+}
+
+function writeSecurityFindings(
+  environment: CommandContext["environment"],
+  report: DoctorReport,
+): void {
+  for (const finding of report.findings) {
+    switch (finding.kind) {
+      case "uplink-unencrypted":
+      case "http-exposed":
+      case "operator-token-never-expires":
+      case "proxy-signs-in-operators":
+      case "alert-destination-private":
+        environment.stderr.write(
+          `Warning [${finding.kind}] ${esc(finding.message)} ${esc(finding.remedy)}\n`,
+        );
+    }
   }
 }
 

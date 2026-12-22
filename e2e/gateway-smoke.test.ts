@@ -615,4 +615,55 @@ describe("gateway smoke", () => {
       { label: "the released lease is gone from the fleet's own view" },
     );
   });
+
+  it("doctor on a gateway warns an operator about the gateway's own setup, a revoked token's warning ends, and an agent sees none", async () => {
+    const { env: gateway } = await withHttpDaemon((port) => ({
+      agentId: "smoke-agent",
+      configOverrides: {
+        gateway: {
+          alerts: {
+            destinations: [
+              {
+                events: ["worker.connected"],
+                format: "slack",
+                name: "local-hook",
+                url: "http://127.0.0.1:9/hook-path-secret",
+              },
+            ],
+          },
+        },
+        http: { enabled: true, host: "127.0.0.1", port },
+      },
+      role: "gateway",
+      driver: "none",
+    }));
+    const kindsOf = (json: unknown) =>
+      (json as { findings: { kind: string }[] }).findings.map(({ kind }) => kind);
+    const created = await gateway.cli(["token", "create", "--role", "operator"]);
+    const operator = created.json as { secret: string; token: { id: string } };
+
+    const before = await gateway.cli(["doctor"]);
+    expect(before.code).toBe(0);
+    expect(kindsOf(before.json)).toEqual([
+      "operator-token-never-expires",
+      "alert-destination-private",
+    ]);
+    expect(before.stderr).toContain("Warning [alert-destination-private]");
+    expect(before.stdout + before.stderr).not.toMatch(/hook-path-secret|slk_/);
+    const revoke = `token revoke ${operator.token.id}`;
+    expect(before.stderr).toContain(`\`simlock --gateway ${revoke}\``);
+
+    const agent = (await agentAuth(gateway)).authorization?.replace("Bearer ", "") ?? "";
+    // why: no operator credential leaves the command an agent session.
+    const asAgent = await gateway.cli(["--token", agent, "doctor"]);
+    expect(asAgent.code).toBe(0);
+    expect(asAgent.json).toEqual({ findings: [], sources: [] });
+
+    expect((await gateway.cli(revoke.split(" "))).code).toBe(0);
+    expect(kindsOf((await gateway.cli(["doctor"])).json)).toEqual(["alert-destination-private"]);
+
+    const fix = await gateway.cli(["doctor", "--fix"]);
+    expect(fix.code).toBe(2);
+    expect(fix.error).toMatchObject({ code: "UNSUPPORTED_IN_GATEWAY_MODE" });
+  });
 });

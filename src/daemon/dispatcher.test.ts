@@ -853,6 +853,34 @@ describe("Dispatcher: role rejection", () => {
     });
   });
 
+  it("doctor.run adds the findings about the worker's own setup to an operator's report alone, beside everything else both roles get", async () => {
+    const { dispatcher, tokens } = await buildDispatcher({
+      driverRejections: [
+        {
+          event: "driver.root-rejected",
+          payload: { platform: "ios", reason: "invalid-device-set", root: "Default" },
+          platform: "ios",
+          reason: "invalid-device-set",
+          summary: "bad",
+        },
+      ],
+      http: { enabled: true, host: "0.0.0.0", port: 4700 },
+    });
+    await tokens.create("operator", "alex");
+    const kindsFor = async (role: "admin" | "agent") =>
+      (await dispatcher.dispatch("doctor.run", {}, session({ role }))).findings.map(
+        ({ kind }) => kind,
+      );
+
+    const forAgent = await kindsFor("agent");
+    expect(forAgent).toContain("driver-unavailable");
+    expect(await kindsFor("admin")).toEqual([
+      ...forAgent,
+      "http-exposed",
+      "operator-token-never-expires",
+    ]);
+  });
+
   it("doctor.run answers a driver-unavailable finding with its reason and detail while iOS is refused", async () => {
     const cases = [
       {

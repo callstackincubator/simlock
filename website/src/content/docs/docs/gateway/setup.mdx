@@ -88,11 +88,11 @@ You can instead set `http.host` to `0.0.0.0` and let workers and agents connect 
 ## 3. Make your operator token
 
 ```sh
-simlock --gateway token create --role operator --label alex-laptop
+simlock --gateway token create --role operator --label alex-laptop --expires-in 90d
 ```
 
 ```json
-{"secret":"slk_Qm9vdHN0cmFwIHRoZSBjb25zb2xlIGFuZCBzaWduIGl","token":{"id":"tok_3f9c2a1e-7b4d-4e8a-9c61-2d5f0b7a8e14","role":"operator","label":"alex-laptop","createdAt":1792569600000}}
+{"secret":"slk_Qm9vdHN0cmFwIHRoZSBjb25zb2xlIGFuZCBzaWduIGl","token":{"id":"tok_3f9c2a1e-7b4d-4e8a-9c61-2d5f0b7a8e14","role":"operator","label":"alex-laptop","createdAt":1792569600000,"expiresAt":1800345600000}}
 ```
 
 Copy the `secret`: it is printed once. Paste it into the console at the gateway's address.
