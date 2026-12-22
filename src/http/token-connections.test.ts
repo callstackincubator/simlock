@@ -45,9 +45,11 @@ describe("a revoked token's connections", () => {
 
     tokenConnections.closeForToken("tok_agent");
     tokenConnections.closeForToken("tok_operator");
-    const [output, progress] = await Promise.all([execAnswer.text(), installAnswer.text()]);
-    await Promise.all(writes);
+    // why: nothing reads the body before this, since a read would let the held writes through by itself.
+    await settle();
+    expect(written).toBe(writes.length);
 
+    const [output, progress] = await Promise.all([execAnswer.text(), installAnswer.text()]);
     expect(output).not.toContain("event: exit");
     expect(progress).not.toContain("event: result");
     await expect(

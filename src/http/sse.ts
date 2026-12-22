@@ -53,8 +53,11 @@ export function pipeSse(
     // so a guard flipped by `end()` before the queued write actually runs would silently drop
     // that last write. `stream.closed` (set by the runtime only once this callback returns and
     // `run()`'s `finally` closes it -- see hono's `streaming/sse.ts`) is the only signal writes
-    // below check, and it can't go true until after `writeChain` has already been awaited.
+    // below check. It goes true only after `writeChain` has been awaited, except when the token is
+    // revoked: that end awaits nothing, and drops the writes still queued.
     const finish = () => resolveDone();
+    let revoked = false;
+    const unsettled = new Set<() => void>();
 
     // why: serializes writes: `send` can be invoked synchronously (an immediate current-state
     // event on subscribe) or later from an event-bus callback, and writes must land in order.
@@ -66,7 +69,7 @@ export function pipeSse(
       () => undefined,
     );
     const send = (event: SseEvent): Promise<void> => {
-      if (stream.closed) return Promise.resolve();
+      if (stream.closed || revoked) return Promise.resolve();
       const written = writeChain.then(async () => {
         if (stream.closed) return;
         await stream.writeSSE({
@@ -75,8 +78,14 @@ export function pipeSse(
           ...(event.id === undefined ? {} : { id: event.id }),
         });
       });
+      // why: a revoke settles a write its client never reads, as a client that leaves does, so the source is not held at it.
+      const settled = new Promise<void>((resolve, reject) => {
+        unsettled.add(resolve);
+        written.then(resolve, reject).finally(() => unsettled.delete(resolve));
+      });
       writeChain = written.catch(() => undefined);
-      return written;
+      settled.catch(() => undefined);
+      return settled;
     };
 
     let keepaliveTimer = clock.setTimer(KEEPALIVE_MS, tickKeepalive);
@@ -93,7 +102,6 @@ export function pipeSse(
 
     const cancelEnd = endsAt === undefined ? undefined : setTimerAt(clock, endsAt, finish);
 
-    let revoked = false;
     const untrack = tokenConnections.track(identity, () => {
       revoked = true;
       finish();
@@ -107,5 +115,6 @@ export function pipeSse(
     // why: a client that stopped reading never lets the queued writes finish, and a revoked token is owed none of them.
     if (!revoked) await writeChain;
     unsubscribe();
+    for (const release of unsettled) release();
   });
 }
