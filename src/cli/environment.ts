@@ -11,7 +11,12 @@ import type {
   ModuleConfigEntry,
 } from "../core/config/index.js";
 import type { Clock } from "../ports/clock/index.js";
-import type { DaemonExit, DaemonLauncher, LaunchedDaemon } from "../ports/service/index.js";
+import type {
+  DaemonExit,
+  DaemonHome,
+  DaemonLauncher,
+  LaunchedDaemon,
+} from "../ports/service/index.js";
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
 import type { HttpStreamClient } from "../ports/http/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
@@ -89,6 +94,7 @@ class AutoLaunchAdminConnector {
     private readonly clock: Clock,
     private readonly launcher: DaemonLauncher,
     private readonly checkConfig: () => Promise<void>,
+    private readonly role: DaemonHome["role"],
   ) {}
 
   async connect(
@@ -157,7 +163,7 @@ class AutoLaunchAdminConnector {
           throw new SimlockError(
             "DAEMON_STARTUP_FAILED",
             "transport",
-            "The daemon is still starting; check simlock daemon status or daemon.log",
+            `The daemon is still starting; check simlock ${this.role === "gateway" ? "--gateway " : ""}daemon status or daemon.log`,
             {},
           );
         }
@@ -447,6 +453,7 @@ export function buildCliEnvironment(
     clock,
     launcher,
     checkConfig,
+    daemonHome.role,
   );
 
   const service = ports.service;

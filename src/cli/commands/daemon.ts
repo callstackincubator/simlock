@@ -116,7 +116,7 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
       ? "Daemon stopped\n"
       : `${formatStatus(status, environment.clock.now())}\n`,
   );
-  if (service !== undefined) write(`${serviceLine(service)}\n`);
+  if (service !== undefined) write(`${serviceLine(service, environment.daemonHome.role)}\n`);
   return 0;
 }
 

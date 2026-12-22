@@ -1,15 +1,17 @@
 import type { SimlockAdminClient } from "../admin/index.js";
 import { readsEveryLease, type Role } from "../contract/index.js";
 import { UsageError } from "./errors.js";
+import { followUp } from "./follow-up.js";
 import type { CommandContext } from "./tree.js";
 
 // why: a caller on another machine has no requester id to filter by, so with no `environment` the errors name the token and `--lease`, and an operator token must name its lease while a viewer token cannot act on one.
 export function selectOnlyLease(
   leases: readonly { readonly id: string; readonly requesterId: string }[],
   role: Role,
-  environment?: CommandContext["environment"],
+  context?: CommandContext,
 ): string {
-  if (environment === undefined) {
+  const environment = context?.environment;
+  if (context === undefined || environment === undefined) {
     if (role === "admin") {
       throw new UsageError("An operator token must name its lease: pass --lease <id>");
     }
@@ -35,7 +37,7 @@ export function selectOnlyLease(
       : leases;
   if (own.length === 0) {
     throw new UsageError(
-      `No lease is held by ${environment.requesterId}: run \`simlock lease\` first, or set SIMLOCK_AGENT_ID to the id that holds it`,
+      `No lease is held by ${environment.requesterId}: run \`${followUp(context, "lease")}\` first, or set SIMLOCK_AGENT_ID to the id that holds it`,
     );
   }
   if (own.length > 1) {
@@ -48,8 +50,8 @@ export function selectOnlyLease(
 
 export async function resolveRemoteLeaseId(
   client: SimlockAdminClient,
-  environment: CommandContext["environment"],
+  context: CommandContext,
 ): Promise<string> {
   const { leases } = await client.listLeases();
-  return selectOnlyLease(leases, client.role, environment);
+  return selectOnlyLease(leases, client.role, context);
 }

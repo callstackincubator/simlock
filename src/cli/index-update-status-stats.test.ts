@@ -85,6 +85,15 @@ describe("simlock update and simlock status", () => {
     };
     const environment = output.environmentWith({
       clock,
+      ...(argv[0] === "--gateway"
+        ? {
+            daemonHome: {
+              role: "gateway" as const,
+              dataDirectory: "/simlock/gateway",
+              gatewayPresent: true,
+            },
+          }
+        : {}),
       connectAdmin: async () => clientOver(polls, script.first),
       connectExistingAdmin: async () => {
         script.onReconnect?.(() => signals.emit("SIGINT"));
@@ -225,6 +234,17 @@ describe("simlock update and simlock status", () => {
         reconnects: RECONNECTS_IN_15_MINUTES,
       },
       {
+        name: "gives up on a gateway's daemon and names the gateway's status",
+        argv: ["--gateway", "update"],
+        script: {
+          first: started(),
+          polls: [answer({ update: state("restarting") }), lost()],
+          after: [new Error("refused")],
+        },
+        code: 1,
+        stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nThe daemon did not come back; run simlock --gateway status.\n`,
+      },
+      {
         name: "stops with the daemon's own error when a poll is refused for a reason other than a lost connection",
         argv: ["update"],
         script: {
@@ -300,6 +320,17 @@ describe("simlock update and simlock status", () => {
         code: 0,
         stdout: `${header}${wait}Stopped following. The update goes on; run simlock status to see it.\n`,
         calls: [{}, { query: true }],
+      },
+      {
+        name: "Ctrl-C stops following a gateway's update and names the gateway's status",
+        argv: ["--gateway", "update"],
+        script: {
+          first: started(state("waiting", 2)),
+          polls: [answer({ update: state("waiting", 2) })],
+          onPoll: (_index, interrupt) => interrupt(),
+        },
+        code: 0,
+        stdout: `${header}${wait}Stopped following. The update goes on; run simlock --gateway status to see it.\n`,
       },
       {
         name: "Ctrl-C while the daemon restarts stops following",

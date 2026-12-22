@@ -4,6 +4,7 @@ import { updateRequestedVersionSchema } from "../../contract/index.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl } from "../escape.js";
+import { followUp } from "../follow-up.js";
 import { waitForTermination } from "../termination.js";
 import type { CommandContext } from "../tree.js";
 import { withStop } from "../../shared/error-message/index.js";
@@ -145,10 +146,8 @@ function parseUpdateArgs(argv: readonly string[]) {
   };
 }
 
-async function run(
-  argv: readonly string[],
-  { environment, token }: CommandContext,
-): Promise<number> {
+async function run(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment, token } = context;
   const args = parseUpdateArgs(argv);
   if (args.help) {
     environment.stdout.write(USAGE);
@@ -167,10 +166,10 @@ async function run(
       else say(upToDateMessage(first, args.version));
       return 0;
     }
-    return await finish(await follower.follow(first), environment, say, args.json);
+    return await finish(await follower.follow(first), context, say, args.json);
   } catch (error: unknown) {
     if (!(error instanceof GaveUp)) throw error;
-    say("The daemon did not come back; run simlock status.");
+    say(`The daemon did not come back; run ${followUp(context, "status")}.`);
     return 1;
   } finally {
     termination.dispose();
@@ -180,13 +179,14 @@ async function run(
 
 function finish(
   followed: Followed,
-  environment: Environment,
+  context: CommandContext,
   say: (line: string) => void,
   json: boolean,
 ): number {
+  const { environment } = context;
   const { answer } = followed;
   if (followed.interrupted === true) {
-    say("Stopped following. The update goes on; run simlock status to see it.");
+    say(`Stopped following. The update goes on; run ${followUp(context, "status")} to see it.`);
     return 0;
   }
   const failure = answer.lastUpdateFailure;

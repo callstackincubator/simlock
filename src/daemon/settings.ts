@@ -196,7 +196,7 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
         if (program !== undefined) {
           throw new DispatchError(
             "FORBIDDEN",
-            `${program} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`,
+            `${program} names a program the daemon runs. Set it on the daemon's machine with simlock ${options.role === "gateway" ? "--gateway " : ""}config set.`,
           );
         }
         return {

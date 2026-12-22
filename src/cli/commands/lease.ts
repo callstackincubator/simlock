@@ -18,6 +18,7 @@ import { commandArgs, requiredPositional, UsageError, withHelpHint, writeResult 
 import { parseDuration } from "../duration.js";
 import { checkedRunId } from "./run-id.js";
 import { writeError } from "../errors.js";
+import { followUp } from "../follow-up.js";
 import { reconnectToFarm } from "../remote-reconnect.js";
 import { waitForTermination } from "../termination.js";
 import type { CommandContext } from "../tree.js";
@@ -58,10 +59,8 @@ function parseMeta(flags: unknown): Record<string, string> | undefined {
 }
 
 // fallow-ignore-next-line complexity -- CLI command parsing remains intentionally local to its rendering boundary.
-async function runLease(
-  argv: readonly string[],
-  { environment, token }: CommandContext,
-): Promise<number> {
+async function runLease(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment, token } = context;
   const values = commandArgs(argv, {
     "agent-id": { type: "string" },
     "allow-download": { type: "boolean" },
@@ -181,7 +180,7 @@ async function runLease(
         `${JSON.stringify({
           error: {
             code,
-            message: `${withoutFinalStop(reason)}; lease ${ourLeaseId} is still yours until its ttlDeadline ${String(ourLeaseDeadline)} -- renew it with \`simlock lease renew ${ourLeaseId}\` or let it expire`,
+            message: `${withoutFinalStop(reason)}; lease ${ourLeaseId} is still yours until its ttlDeadline ${String(ourLeaseDeadline)} -- renew it with \`${followUp(context, `lease renew ${ourLeaseId}`)}\` or let it expire`,
           },
         })}\n`,
       );

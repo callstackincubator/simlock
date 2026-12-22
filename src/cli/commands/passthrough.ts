@@ -14,8 +14,9 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
 async function runPassthrough(
   tool: "simctl" | "adb",
   args: readonly string[],
-  { environment, token }: CommandContext,
+  context: CommandContext,
 ): Promise<number> {
+  const { environment, token } = context;
   const { leaseFlag, sendStdin, rest } = extractLeadingFlags(args);
   const client = await connectDaemonClient(environment, token);
   let viaExec: boolean;
@@ -29,7 +30,7 @@ async function runPassthrough(
   }
   if (viaExec) {
     try {
-      return await runRemotePassthrough(tool, rest, environment, client, leaseFlag, sendStdin);
+      return await runRemotePassthrough(tool, rest, context, client, leaseFlag, sendStdin);
     } finally {
       await client.close();
     }
@@ -60,13 +61,14 @@ async function runPassthrough(
 async function runRemotePassthrough(
   tool: "simctl" | "adb",
   args: readonly string[],
-  environment: CommandContext["environment"],
+  context: CommandContext,
   client: SimlockAdminClient,
   leaseFlag: string | undefined,
   sendStdin: boolean,
 ): Promise<number> {
+  const { environment } = context;
   try {
-    const leaseId = leaseFlag ?? (await resolveRemoteLeaseId(client, environment));
+    const leaseId = leaseFlag ?? (await resolveRemoteLeaseId(client, context));
     const stdin = sendStdin ? await environment.readStdin?.() : "";
     const requesterId = client.role === "admin" ? environment.requesterId : undefined;
     const { exitCode } = await client.exec(
