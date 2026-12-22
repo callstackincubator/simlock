@@ -7,7 +7,11 @@
 // about (`-` for a draft with no number yet). Then `spec-lint: <b> blocking, <k> notes`; exit 1
 // when anything blocks, 2 on a usage error.
 //
-// A task (task template, delivery rule 7, toolchain "Slow lane"):
+// ## Journey selects the worked-example format (spec-session/journey.md). Check outcomes,
+// parent, dependency bullets and graph, hardware and command restrictions. Require the
+// example before subheadings.
+// The task Journey itself says "bumps the protocol by one" for ordering against either format.
+// A full-design task (legacy task template, delivery rule 7, toolchain "Slow lane"):
 //   - `Part of #N.` first, equal to the GitHub parent; then `## Scope`, `## Technical spec` with
 //     `### Rows`, `### Facts`, `### Modules touched`, `### Rules in play`, (`### Retired words`),
 //     `### Tests`, then `## Done when`, `## Out of scope`, `## Depends on`, in that order; the
@@ -31,7 +35,7 @@
 //     Behaviours rows (`B3: ...`), each once and no other;
 //   - a Done when line about the slow lane, a real device or "on a Mac with" names an
 //     `e2e/slow-*.test.ts` that exists, or that Modules touched adds.
-// A feature (feature template, spec-session): `Request: #N` or `Request: none`, then its
+// A full-design feature (legacy feature template, spec-session): `Request: #N` or `Request: none`, then its
 // sections in template order and the footer, no leftovers; How it works holds a mermaid block;
 // Words used is not empty; Open questions is empty or `none` once `feature:planned` (or
 // closed). Its design tables, Behaviours (B), Stored state (S), Interfaces (I) and Existing code
@@ -97,7 +101,6 @@ import {
   readWorld,
   section,
   splitBody,
-  stripComments,
   tables,
   taskNumbers,
 } from "./spec-body.mjs";
@@ -231,7 +234,13 @@ function checkOrder(found, expected, where, prefix) {
 
 function templateComments() {
   const out = [];
-  for (const name of ["task.md", "feature.md", "refactor.md"]) {
+  for (const name of [
+    "task.md",
+    "feature.md",
+    "legacy-task.md",
+    "legacy-feature.md",
+    "refactor.md",
+  ]) {
     const raw = readFileSync(join(ROOT, "docs", "internal", "templates", name), "utf8");
     for (const m of raw.matchAll(/<!--([\s\S]*?)-->/g)) out.push(squash(m[1]).slice(0, 40));
   }
@@ -279,6 +288,14 @@ function lintRefactor() {
 }
 
 function lintTask() {
+  if (section(parsed, "Journey", 2)) {
+    checkJourney(["Scope", "Journey", "Depends on", "Done when"], "Done when");
+    checkPartOf();
+    checkJourneyDependencies();
+    checkCommands();
+    checkHardware(null);
+    return;
+  }
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
     TASK_H2,
@@ -505,6 +522,7 @@ function checkCommands() {
   if (done === undefined) return;
   const known = toolchainCommands(
     readFileSync(join(ROOT, "docs", "internal", "agent-rules", "toolchain.md"), "utf8"),
+    readFileSync(join(ROOT, ".agents", "skills", "write-tests", "SKILL.md"), "utf8"),
   );
   const named = text(done).matchAll(/`(pnpm [^`]+)`/g);
   for (const command of [...named].flatMap((m) => m[1].split("&&")).map((c) => c.trim())) {
@@ -513,7 +531,7 @@ function checkCommands() {
       add(
         "B",
         "Done when",
-        `\`${command}\` ${fault}; name a command from toolchain.md's "Tests agents run"`,
+        `\`${command}\` ${fault}; name a command from the write-tests skill's "Tests agents run"`,
       );
     }
   }
@@ -550,10 +568,53 @@ function checkRows(design) {
   }
 }
 
+function withoutFooter(s) {
+  return text(s)
+    .split("\n")
+    .filter((line) => !IS_FOOTER.test(line.trim()))
+    .join("\n")
+    .trim();
+}
+
+// why: delivery schedules only parsed edges. Prose like "after #12" would start both tasks.
+function checkJourneyDependencies() {
+  const value = withoutFooter(section(parsed, "Depends on", 2));
+  if (!value || /^none\.?$/i.test(value)) return;
+  const edges = dependsLines(body);
+  const lines = value.split("\n").filter((line) => /^\S/.test(line));
+  if (!edges.length || edges.length !== lines.length || edges.some((e) => !BECAUSE.test(e.line)))
+    add("B", "Depends on", "give one `- #<n> because: <reason>` per predecessor or `none`");
+}
+
+// why: a worked example replaces the design tables, but still needs runnable evidence and dependencies.
+function checkJourney(names, outcome) {
+  for (const name of names) {
+    const parts = parsed.sections.filter((s) => s.level === 2 && s.title === name);
+    const value = withoutFooter(parts[0]);
+    const content = name === "Journey" ? value.split(/^### /m, 1)[0].trim() : value;
+    if (parts.length !== 1 || !content) add("B", name, `give one nonempty ## ${name}`);
+  }
+  const lines = section(parsed, outcome, 2)?.lines ?? [];
+  if (!bullets(lines).length) add("B", outcome, "give a bullet with an observable result");
+}
+
 function lintFeature() {
   const first = parsed.preamble.map((l) => l.trim()).find((l) => l !== "") ?? "";
   if (!/^Request: (#\d+|none)\b/.test(first)) {
     add("B", "body", "the first line is not `Request: #<n>` or `Request: none`");
+  }
+  if (section(parsed, "Journey", 2)) {
+    checkJourney(
+      ["Journey", "Out of scope", "Completion conditions", "Decisions", "Open questions"],
+      "Completion conditions",
+    );
+    checkOpenQuestions();
+    if (self) {
+      const tasks = [...issues(self.subIssues, world).values()];
+      checkGraph(tasks);
+      checkProtocolPairs(tasks);
+    }
+    return;
   }
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
@@ -709,7 +770,7 @@ function planned() {
 }
 
 function checkOpenQuestions() {
-  const t = stripComments(text(section(parsed, "Open questions", 2)));
+  const t = withoutFooter(section(parsed, "Open questions", 2));
   if (planned() && t.trim() !== "" && !/^none\.?$/i.test(t.trim())) {
     add(
       "B",
@@ -837,6 +898,8 @@ function reaches(from, to, byNumber, seen = new Set()) {
 // why: every contract shape change moves the one protocol version (toolchain.md, Contract
 // shapes), so of two tasks built side by side the second to merge fails the bump check.
 function bumps(task, parent) {
+  const journey = section(splitBody(task.body), "Journey", 2);
+  if (journey) return BUMP.test(text(journey));
   return designRows(parent).some((r) => r.tasks.includes(task.number) && BUMP.test(r.text));
 }
 

@@ -395,7 +395,7 @@ describe("IosSimctlDriver", () => {
 
       const catalog = await driver.listCatalog();
 
-      expect(catalog.runtimes).toEqual(["18.4", "26.0", "26.0"]);
+      expect(catalog.runtimes).toEqual(["18.4", "26.0"]);
       expect(catalog.modelRuntimes).toEqual({
         "iPhone 16": ["18.4", "26.0"],
         "iPhone XS": ["18.4"],

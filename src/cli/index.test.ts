@@ -36,12 +36,13 @@ describe("readLogFile", () => {
     );
   });
 
-  it("propagates the read failure when neither file exists", async () => {
+  it("reads a missing current log as empty, keeping a rotated generation", async () => {
     const filesystem = new MemoryFilesystem();
+    await expect(readLogFile(filesystem, "/simlock/daemon.log")).resolves.toBe("");
 
-    await expect(readLogFile(filesystem, "/simlock/daemon.log")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await filesystem.mkdirp("/simlock");
+    await filesystem.writeFileAtomic("/simlock/daemon.log.1", "old\n");
+    await expect(readLogFile(filesystem, "/simlock/daemon.log")).resolves.toBe("old\n");
   });
 });
 
@@ -50,6 +51,7 @@ describe("CLI: exit codes", () => {
     ["QUEUE_TIMEOUT", 10],
     ["DOWNLOAD_TIMEOUT", 10],
     ["NO_CAPACITY", 11],
+    ["DOWNLOAD_FAILED", 11],
     ["RUNTIME_MISSING", 12],
     ["UNKNOWN_MODEL", 12],
     ["INSUFFICIENT_DISK_SPACE", 12],

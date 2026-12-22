@@ -173,7 +173,7 @@ describe("IosSimctlDriver", () => {
         listed(listFixture),
         imagesListed(imagesBefore),
         xcodebuild(["-downloadPlatform", "iOS", "-buildVersion", "18.6"], {
-          result: { code: 1, stderr: "no network", stdout: "" },
+          result: { code: 1, stderr: "no network\n", stdout: "" },
         }),
       ]);
       const driver = await createDriver(runner);
@@ -181,7 +181,9 @@ describe("IosSimctlDriver", () => {
       const result = await install(driver, "18.6").catch((error: unknown) => error);
 
       expect(result).toBeInstanceOf(DriverCrashError);
-      expect((result as Error).message).toContain("no network");
+      expect((result as Error).message).toBe(
+        "xcodebuild -downloadPlatform iOS -buildVersion 18.6 failed: no network",
+      );
     });
 
     it("fails with a non-downloadable RuntimeMissingError when Apple no longer offers the version", async () => {
@@ -276,21 +278,39 @@ describe("IosSimctlDriver", () => {
       },
     );
 
-    it("tells the requester to name an exact release when the download of a bare major fails", async () => {
-      const runner = new ScriptedProcessRunner([
-        listed(listFixture),
-        imagesListed(imagesBefore),
-        xcodebuild(["-downloadPlatform", "iOS", "-buildVersion", "18"], {
-          result: { code: 1, stderr: "no such build", stdout: "" },
-        }),
-      ]);
-      const driver = await createDriver(runner);
+    // why: #2585: no recording holds a failed `xcodebuild -downloadPlatform`, so its output is typed, in the three endings a process's output can have here.
+    it.each([
+      ["ends with no stop", { stderr: "no such build", stdout: "" }, "failed: no such build. Pass"],
+      [
+        "ends with a period",
+        { stderr: "The operation couldn't be completed.", stdout: "" },
+        "failed: The operation couldn't be completed. Pass",
+      ],
+      [
+        "ends with a newline, on stdout",
+        { stderr: "", stdout: "no such build\n" },
+        "failed: no such build. Pass",
+      ],
+    ])(
+      "tells the requester to name an exact release when the download of a bare major fails, with one period between xcodebuild's output and the advice when the output %s",
+      async (_case, output, join) => {
+        const runner = new ScriptedProcessRunner([
+          listed(listFixture),
+          imagesListed(imagesBefore),
+          xcodebuild(["-downloadPlatform", "iOS", "-buildVersion", "18"], {
+            result: { code: 1, ...output },
+          }),
+        ]);
+        const driver = await createDriver(runner);
 
-      const result = await install(driver, "18").catch((error: unknown) => error);
+        const result = await install(driver, "18").catch((error: unknown) => error);
 
-      expect(result).toBeInstanceOf(DriverCrashError);
-      expect((result as Error).message).toMatch(/tried 18.*no such build.*pass --os <version>/);
-    });
+        expect(result).toBeInstanceOf(DriverCrashError);
+        expect((result as Error).message).toBe(
+          `Could not download a default iOS runtime (tried 18): xcodebuild -downloadPlatform iOS -buildVersion 18 ${join} --os <version> to request an exact release.`,
+        );
+      },
+    );
 
     it("names the image whose build matches the runtime's when two images provide one runtime identifier", async () => {
       const twoBuilds = JSON.stringify({

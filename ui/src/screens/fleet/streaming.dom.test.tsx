@@ -2,6 +2,11 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  encodeScreenFrame,
+  encodeScreenMeta,
+  SCREEN_FRAME_TAG,
+} from "../../../../src/driver-api/io/screen/index";
 import { type Answer, renderConsole, type Routes } from "../../test/console";
 import { device, event, lease, NOW, worker } from "../../test/fixtures";
 
@@ -48,19 +53,6 @@ function picture() {
 }
 
 describe("the device's streaming page", () => {
-  it("redirects a legacy ?drawer=screen address to the page and asks for the device's picture once, from the page", async () => {
-    const { callsTo } = renderConsole({
-      mode: "worker",
-      path: "/fleet/wrk_1/dev_1?tab=devices&drawer=screen",
-      routes: routes(LEASED),
-    });
-
-    await waitFor(() => expect(window.location.pathname).toBe(PAGE));
-    expect(await screen.findByLabelText("The device's screen")).toBeVisible();
-    await waitFor(() => expect(callsTo("GET", STREAM)).toHaveLength(1));
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
   it.each([
     {
       from: "/fleet/wrk_1",
@@ -244,6 +236,64 @@ describe("the device's streaming page", () => {
     await waitFor(() => expect(picture()).toBeNull());
     expect(asked?.aborted).toBe(true);
     expect(callsTo("GET", STREAM)).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      after: "reclaiming",
+      event: "lease.expired",
+      reason: "expired",
+      shown: "The lease expired.",
+    },
+  ])(
+    "keeps the reason a lease ended ($reason) on the page while its device is $after, and after the worker stops listing it",
+    async ({ after, event: name, reason, shown }) => {
+      let view = LEASED;
+      // why: what a worker writes when a lease end stops a capture: meta first, then the last frame
+      // that names the reason.
+      const ended = new Uint8Array([
+        ...encodeScreenMeta({ codec: "h264", fps: 30, height: 4, width: 4 }),
+        ...encodeScreenFrame(
+          SCREEN_FRAME_TAG.ended,
+          new TextEncoder().encode(JSON.stringify({ reason })),
+        ),
+      ]);
+      const { events } = renderConsole({
+        mode: "worker",
+        path: PAGE,
+        routes: {
+          ...routes(view, { body: ended }),
+          "/v1/leases": () => ({ body: { leases: view.leases ?? [] } }),
+          "/v1/workers": () => ({ body: { workers: [view] } }),
+        },
+      });
+      const said = () => screen.queryByText((text) => text.startsWith(shown));
+      await waitFor(() => expect(said()).not.toBeNull());
+      expect(await screen.findByRole("region", { name: "Holder" })).toBeVisible();
+
+      view = host(after);
+      events.push(name, event(name, { deviceId: "dev_1", leaseId: "lse_1" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Holder" })).toBeNull());
+      expect(said()).not.toBeNull();
+
+      view = worker({ capabilities: CAPABLE, devices: [] });
+      events.push("device.deleted", event("device.deleted", { deviceId: "dev_1" }));
+      expect(await screen.findByRole("link", { name: "Back to the worker" })).toBeVisible();
+      expect(said()).not.toBeNull();
+    },
+  );
+
+  it("shows no last details of one device on the page of another device the worker does not list", async () => {
+    renderConsole({ mode: "worker", path: PAGE, routes: routes(host("ready")) });
+    expect(await screen.findByRole("heading", { level: 1, name: /iPhone 16/ })).toBeVisible();
+
+    act(() => {
+      window.history.pushState(null, "", "/fleet/wrk_1/devices/dev_9/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Device" })).toBeVisible();
+    expect(screen.queryByRole("heading", { level: 1, name: /iPhone 16/ })).toBeNull();
   });
 
   it("shows the daemon's words for a refused stream in the picture's place, a 409 and any other refusal alike", async () => {

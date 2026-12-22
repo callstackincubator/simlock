@@ -5,10 +5,10 @@ outlives the person who wrote it, so these are binding in the same way the
 other files here are: a change whose tests violate them is rejected even
 though the suite is green — being green is exactly the failure mode.
 
-A test is also a cost. Every later change to the code it covers runs it,
-reads it, and may have to edit it. So the suite holds the fewest tests that
-prove the behaviour, each at the cheapest level that can prove it
-(rules 6 to 9).
+Start with a user goal and a plausible way it could fail. Prefer a fast
+integration test that would catch that failure through the interface the
+user relies on. Among tests that exercise the same path and catch the same
+faults, keep the simplest (rules 6 to 9).
 
 A pin (`*.pin.test.ts`) is the one exception. It records what code does
 today so a refactor can show it changed nothing, and the refactor's PR
@@ -26,9 +26,10 @@ here and moves into its module's test file.
    percentage the requester sees"): the body then checks every case, as one
    table when the cases differ only in data.
 
-2. **Every test must be able to fail, for the right reason.** Before you
-   trust a test, break the code it covers, run it, and watch it fail on a
-   *named assertion* — then restore the code. A test that still passes is not
+2. **Every test must be able to fail, for the right reason.** For a new
+   or strengthened test, see a *named assertion* fail on the missing
+   behaviour or temporarily break that behaviour, run the test and
+   restore the code. A test that still passes is not
    a test; it is a green light wired to nothing. A test that fails only by
    timing out pins the schedule rather than the behaviour, and will keep
    passing when the behaviour is wrong but fast. This is the single most
@@ -42,24 +43,28 @@ here and moves into its module's test file.
    thing: otherwise it stays green when the input is refused for another
    reason.
 
-3. **What a caller can see is tested, once, at the invoker's seam; in a
-   strict area, every path is.** Every behaviour a caller, a user, a
-   stored record or an event can see has a test that goes red when its
-   code is deleted, error paths and fallbacks included: one scenario test
-   at the highest seam that can see it (a command, a route, a tool call,
-   a module's `index.ts`), with the platform faked, its cases as a table.
-   Branch coverage below that seam is not a goal, and a branch whose
-   deletion nobody can see needs no test: it is a candidate for deletion. In the strict areas
-   [toolchain.md](toolchain.md) names, which guard safety rules or state
-   that runs under concurrency, production code that can be deleted with a
-   green suite is untested, whether anyone can see the difference or not;
-   only a log line is left to rule 8.
-   When nothing goes red, whatever you believed covered the path stops short
-   of the part that matters — usually because the test exercises an
-   internal callback rather than the observable output the path exists to
-   produce. Write the test that goes red, then restore the code. Mutation
-   testing does this mechanically, weekly, for the newest changes on `main`
-   ([toolchain.md](toolchain.md) says where it runs).
+3. **Cover use cases and contracts.** For a changed workflow, drive the
+   real command, HTTP route, MCP tool or console action through the
+   collaborating modules. Fake the device or external service. Assert the
+   result and any consequential state through what the caller can do or
+   see next. For example, at capacity, close a lease and acquire another.
+   A successful close alone could leave the slot occupied.
+
+   Protect each distinct promised outcome, including observable failures,
+   fallbacks, recovery, stored records and events. A public module contract
+   can itself be the use case. Choose representative inputs by outcome and
+   risk. Add another case only for a distinct obligation or a credible
+   fault that the others miss. A changed function, branch, line count or
+   coverage score alone never calls for a test.
+
+   **Strict areas** in [toolchain.md](toolchain.md) also need a test for a
+   path no normal journey exposes (a safety check, an interleaving), when
+   losing it does harm: it touches a device simlock does not own, loses a
+   lease or grants it twice, leaks a device or a capacity slot, corrupts or
+   loses stored state, or lets bad wire input through. Name the harm. A
+   path whose loss does none of these follows the rest of this rule like
+   any other code: being in a strict area is no reason for a test. One
+   scenario can protect many paths.
 
 4. **A test that enforces a rule must see everything the rule covers.** A
    boundary or invariant test enforces its rule only where it happens to
@@ -116,25 +121,25 @@ here and moves into its module's test file.
    that keeps behaviour: it may move a test to the part's interface, the
    claim and its cases staying, only the seam moving down (ADR 0063 §2).
 
-7. **Prove each claim once, at the cheapest level that can prove it.**
-   Before you add a test, search for one that already proves the claim or
-   the behaviour next to it, and extend that one (a case, an assertion);
-   write a new test only when none does. A spec's Tests line is one test:
-   the cases it lists go in that test's body, as one table when they differ
-   only in data, never one test per case. A contract several
-   implementations share (the worker's and the gateway's handlers of one
-   operation) is one suite run over each of them. Behaviour a change keeps
-   "as today" is proved by the test that already proves it; a new test
-   only when none does, or as the control case a new group of tests needs.
-   A claim proved at one level is not proved again at another, nor through
-   a second seam of the same level:
+7. **Reuse, extend, then add.** Search across test lanes. If an existing
+   assertion catches the fault through the required entry point, run it
+   and cite it. Otherwise extend the nearest relevant scenario. Add a
+   separate test only for a gap that needs a different setup, action or
+   independent failure check. Keep unrelated workflows separate. Grouping
+   duplicate inputs in a table still pays for every case.
 
-   | Claim                                                      | Level                                               |
-   | ---------------------------------------------------------- | --------------------------------------------------- |
-   | Modules are wired together; a wire format; what a command prints | end to end, with the platform faked           |
-   | Branches, errors, ordering, safety rules                   | the module's surface (rule 6)                       |
-   | What an external tool prints, and how it is read           | that tool's real output, recorded as a fixture      |
-   | It works on a real device                                  | the slow lane, only where nothing cheaper proves it |
+   Each spec Tests line identifies an obligation. Several lines can cite
+   different assertions in the same scenario. Preserve every specified
+   case and seam. Run a shared contract suite over its implementations.
+   Skip duplicate checks of helpers, forwarding, field mapping or private
+   steps the scenario already proves.
+
+   | What could break | Where to test |
+   | --- | --- |
+   | User action, wiring, error or recovery across modules | Fast integration through the user's entry point, with the platform faked |
+   | Complex parsing or policy boundaries, a race, a safety invariant or a module contract hard to exercise above | A focused test through the module surface (rule 6), limited to the distinct risk |
+   | Interpretation of external output | A recording of the real output |
+   | Real device behaviour | The slow lane when the device is essential |
 
 8. **A property every instance shares is one test.** When every instance
    of something must have the same property (every event matches its
@@ -150,11 +155,10 @@ here and moves into its module's test file.
    table yet.
 
 9. **A regression test is for a bug that reached `main`.** A bug found on
-   `main` keeps its reproduction as its regression test. A defect a review
-   finds in a pull request is fixed and proven as rule 7 says: by extending
-   the test that proves the behaviour next to it, and by a new test only
-   when none does; the fix report then names the test it could not extend,
-   and why. A review asks for a test only for such a defect, or for
+   `main` keeps its reproduction as its regression test. For a defect
+   found in a pull request, use the failing scenario or extend the nearest
+   one (rule 7). If a new test is necessary, the fix report names the
+   test it could not extend and why. A review asks for a test only for such a defect, or for
    behaviour rule 3 or the spec requires: never for a case that cannot
    happen.
    A bug seen on a device or in a real tool's output keeps a slow-lane test or a recorded fixture as its regression test, or its PR says `No hardware test: <reason>`.
@@ -192,3 +196,62 @@ here and moves into its module's test file.
       the new deadline proves neither; assert just before and just after.
       Let pending work finish before asserting. To prove something never
       happens, advance past the moment it would.
+
+11. **A test costs every later run: it earns its place and wastes no time.**
+    Each shape below was found in many tests at once when the suite was cut
+    by half. Check every test you write or change against both lists.
+
+    Signs a test is worth little. Extend another test or write none:
+
+    - **The same behaviour again in another role.** "Through a gateway", "on
+      a worker", "over HTTP too", where that path only forwards. One test
+      proves the forwarding. Repeat a case only where the role's own code
+      decides differently.
+    - **A grid of states and verbs.** Release, expiry and a restart, each for
+      a ready, absent and quarantined device. Keep one case per outcome the
+      code distinguishes.
+    - **Rows that take the same branch.** A second model name, a second
+      refusal reason or a third port proves nothing the first did not.
+    - **One route's copy of a shared check.** "Answers 403 to an agent
+      token" is one test over every route (rule 8).
+    - **A call that was not made, or was made once.** "Startup calls
+      `listManaged` once per platform" pins the code, not a promise. Assert
+      what the user would lose, unless the call itself is the harm (a second
+      device created, a download repeated).
+    - **A value restated.** A test that the default is 1, or that a message
+      has these words, fails only when someone changes it on purpose.
+    - **Someone else's code.** That a menu closes on Escape, a table pages or
+      SQLite keeps a row is the library's test. Ours is what we do with it.
+    - **An interleaving nobody can see.** A race earns a test for the harm it
+      does (a leaked device, a lost lease), not one for each await it could
+      fall between.
+    - **Tests of the tools that test.** A check that runs on every commit is
+      exercised by running. A helper, a lint rule or an agent script gets its
+      normal path and the failure that would do harm, not a suite.
+
+    Signs a test is slow. Vitest prints each test's time: over 300 ms in the
+    unit lane or 5 s in e2e needs a reason you can name (a real process, a
+    restart), and is otherwise one of these:
+
+    - **Waiting on a poll.** Await the promise that already answers (the
+      command's exit, the response, the event) before polling for its side
+      effect. A poll keeps the lane's interval.
+    - **Waiting out a real default.** A lock test sat through SQLite's 5 s
+      busy timeout. Make the bound an option of the module and pass 50 ms.
+    - **Waiting to prove nothing happened.** Drive the clock past the moment
+      it would (rule 10), or assert what makes it impossible.
+    - **A delay built into the test's own child.** Wait for the child's first
+      output, prove once by hand that a late child still passes, and commit
+      no delay.
+    - **Closing a server that keeps connections alive.** `server.close()`
+      waits seconds for them: call `closeAllConnections()` with it.
+    - **A daemon, process or page per row.** Start it once and loop the rows
+      inside one test. An e2e daemon costs 2 to 3 s in CI, and the test lint
+      fails an e2e table that starts one per row.
+    - **A variant tested in the slowest lane.** An e2e test proves that a
+      command is wired end to end, once. Its refusals, filters, limits and
+      fields are cases of the in-process test (rule 7).
+    - **Data bigger than the boundary.** Three parallel uploads prove what
+      ten do. A size counts only on the two sides of its limit.
+    - **Reading the repository once per test.** Scan or parse it once per
+      file and let each test ask the result (`src/structure.repo.test.ts`).

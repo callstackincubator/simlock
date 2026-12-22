@@ -138,112 +138,111 @@ describe("optional modules: worker tags", () => {
 });
 
 describe("optional modules: virtual tags", () => {
-  it("a lease whose requires names a worker tag or a virtual tag of its platform is granted, and one the worker's tags and the platform's do not hold is CAPABILITY_MISSING naming only the missing names", async () => {
-    const cases: readonly {
+  const android = { model: "Pixel 8", osVersion: "36", platform: "android" } as const;
+
+  // why: one test per worker, so each starts one daemon within its own time limit; ten daemons in one test ran past it on a slow runner (#2413).
+  it.each<{
+    readonly worker: string;
+    readonly overrides: Record<string, unknown>;
+    readonly requests: readonly {
       readonly name: string;
-      readonly overrides: Record<string, unknown>;
       readonly request: Record<string, unknown>;
       readonly missing?: string;
-    }[] = [
-      {
-        name: "the name is a worker tag",
-        overrides: { tags: ["bank-network"] },
-        request: { requires: ["bank-network"] },
-      },
-      {
-        name: "the name is a worker tag no source has",
-        missing: "vpn-eu",
-        overrides: { tags: ["bank-network"] },
-        request: { requires: ["vpn-eu"] },
-      },
-      {
-        name: "a worker tag and a module that is off",
-        missing: "stream",
-        overrides: { tags: ["bank-network"] },
-        request: { requires: ["bank-network", "stream"] },
-      },
-      {
-        name: "the name is in the platform's virtual tags",
-        overrides: { ios: { virtualTags: ["bank-network"] } },
-        request: { requires: ["bank-network"] },
-      },
-      {
-        name: "only the other platform is tagged",
-        missing: "bank-network",
-        overrides: { android: { virtualTags: ["bank-network"] } },
-        request: { requires: ["bank-network"] },
-      },
-      {
-        name: "one name is a module that is off",
-        missing: "stream",
-        overrides: { ios: { virtualTags: ["bank-network"] } },
-        request: { requires: ["bank-network", "stream"] },
-      },
-      {
-        name: "one name is a worker tag and one a virtual tag",
-        overrides: { ios: { virtualTags: ["bank-network"] }, tags: ["eu-west"] },
-        request: { requires: ["eu-west", "bank-network"] },
-      },
-      {
-        name: "an Android request, only iOS is tagged",
-        missing: "bank-network",
-        overrides: { ios: { virtualTags: ["bank-network"] } },
-        request: {
-          model: "Pixel 8",
-          osVersion: "36",
-          platform: "android",
-          requires: ["bank-network"],
+    }[];
+  }>([
+    {
+      overrides: { tags: ["bank-network"] },
+      requests: [
+        { name: "the name is a worker tag", request: { requires: ["bank-network"] } },
+        {
+          missing: "vpn-eu",
+          name: "the name is a worker tag no source has",
+          request: { requires: ["vpn-eu"] },
         },
-      },
-      {
-        name: "an Android request, Android is tagged",
-        overrides: { android: { virtualTags: ["bank-network"] } },
-        request: {
-          model: "Pixel 8",
-          osVersion: "36",
-          platform: "android",
-          requires: ["bank-network"],
+        {
+          missing: "stream",
+          name: "a worker tag and a module that is off",
+          request: { requires: ["bank-network", "stream"] },
         },
-      },
-      {
-        name: "no requires",
-        overrides: { ios: { virtualTags: ["bank-network"] } },
-        request: {},
-      },
-    ];
-
-    for (const { missing, name, overrides, request } of cases) {
-      const android = request.platform === "android";
+      ],
+      worker: "a worker tag",
+    },
+    {
+      overrides: { ios: { virtualTags: ["bank-network"] } },
+      requests: [
+        {
+          name: "the name is in the platform's virtual tags",
+          request: { requires: ["bank-network"] },
+        },
+        {
+          missing: "stream",
+          name: "one name is a module that is off",
+          request: { requires: ["bank-network", "stream"] },
+        },
+        {
+          missing: "bank-network",
+          name: "an Android request, only iOS is tagged",
+          request: { ...android, requires: ["bank-network"] },
+        },
+        { name: "no requires", request: {} },
+      ],
+      worker: "an iOS virtual tag",
+    },
+    {
+      overrides: { android: { virtualTags: ["bank-network"] } },
+      requests: [
+        {
+          missing: "bank-network",
+          name: "an iOS request, only Android is tagged",
+          request: { requires: ["bank-network"] },
+        },
+        {
+          name: "an Android request, Android is tagged",
+          request: { ...android, requires: ["bank-network"] },
+        },
+      ],
+      worker: "an Android virtual tag",
+    },
+    {
+      overrides: { ios: { virtualTags: ["bank-network"] }, tags: ["eu-west"] },
+      requests: [
+        {
+          name: "one name is a worker tag and one a virtual tag",
+          request: { requires: ["eu-west", "bank-network"] },
+        },
+      ],
+      worker: "a worker tag and an iOS virtual tag",
+    },
+  ])(
+    "on a worker with $worker, a lease whose requires names only tags the worker or the lease's platform holds is granted, and one with another name is CAPABILITY_MISSING naming only the missing names",
+    async ({ overrides, requests }) => {
+      const clock = new FakeClock(1_000);
       const { daemon } = await start({
+        extra: {
+          drivers: [
+            new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" }),
+            new FakeDriver({ availableOsVersions: ["36"], clock, platform: "android" }),
+          ],
+        },
         modules: definitions(fakeModule({ name: "stream" })),
         overrides,
-        ...(android
-          ? {
-              extra: {
-                drivers: [
-                  new FakeDriver({
-                    availableOsVersions: ["36"],
-                    clock: new FakeClock(1_000),
-                    platform: "android",
-                  }),
-                ],
-              },
-            }
-          : {}),
       });
-      const lease = daemon.dispatch("lease.request", { ...ios, ...request }, agent);
 
-      if (missing === undefined) {
-        const grant = (await lease) as { lease: { id: string } };
-        await daemon.dispatch("lease.release", { leaseId: grant.lease.id }, agent);
-      } else {
-        await expect(lease, name).rejects.toMatchObject({
-          code: "CAPABILITY_MISSING",
-          message: `This worker cannot serve ${missing}`,
-        });
+      for (const { missing, name, request } of requests) {
+        const lease = daemon.dispatch("lease.request", { ...ios, ...request }, agent);
+
+        if (missing === undefined) {
+          const grant = (await lease) as { lease: { id: string } };
+          await daemon.dispatch("lease.release", { leaseId: grant.lease.id }, agent);
+        } else {
+          await expect(lease, name).rejects.toMatchObject({
+            code: "CAPABILITY_MISSING",
+            message: `This worker cannot serve ${missing}`,
+          });
+        }
       }
-    }
-  });
+    },
+  );
 });
 
 describe("optional modules: device tags", () => {

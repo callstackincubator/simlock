@@ -21,7 +21,7 @@ import { writeError } from "../errors.js";
 import { reconnectToFarm } from "../remote-reconnect.js";
 import { waitForTermination } from "../termination.js";
 import type { CommandContext } from "../tree.js";
-import { errorMessage } from "../../shared/error-message/index.js";
+import { errorMessage, withoutFinalStop } from "../../shared/error-message/index.js";
 
 /**
  * why: A key that is safe to the left of `=` in a shell `export`. Anything else is a command
@@ -181,7 +181,7 @@ async function runLease(
         `${JSON.stringify({
           error: {
             code,
-            message: `${reason}; lease ${ourLeaseId} is still yours until its ttlDeadline ${String(ourLeaseDeadline)} -- renew it with \`simlock lease renew ${ourLeaseId}\` or let it expire`,
+            message: `${withoutFinalStop(reason)}; lease ${ourLeaseId} is still yours until its ttlDeadline ${String(ourLeaseDeadline)} -- renew it with \`simlock lease renew ${ourLeaseId}\` or let it expire`,
           },
         })}\n`,
       );

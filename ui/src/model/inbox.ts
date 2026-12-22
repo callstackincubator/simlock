@@ -1,3 +1,4 @@
+import { inboxEndText } from "./ended";
 import type { z } from "zod";
 
 import {
@@ -12,6 +13,7 @@ import { eventsOfLease, leasePath } from "./leases";
 import { inboxPath, itemPath } from "./paths";
 import { formatAgo, formatDuration } from "./time";
 import type { Tone } from "./tones";
+import { withStop } from "./with-stop";
 import { type WorkerView, workerName, workerPath } from "./workers";
 
 // why: the item is the daemon's (`inbox.get`): the console decides nothing about what needs the operator.
@@ -94,6 +96,9 @@ export interface InboxPage {
   // with nothing in it, which has no item to show at all.
   readonly shown: InboxDetail | "resolved" | undefined;
   readonly named: boolean;
+  // why: how the item ended, read from the events the console holds, said before the words that it
+  // is no longer in the Inbox.
+  readonly ended?: string;
 }
 
 const HOUR = 60 * 60 * 1_000;
@@ -202,9 +207,8 @@ const SAY: Say = {
   stalled: (item) => `${item.device.spec.model} has stayed in one state longer than expected.`,
   "update failed": (item) => {
     const failure = item.worker.lastUpdateFailure;
-    return failure === undefined || failure === null
-      ? ""
-      : `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${failure.message}. It runs ${failure.from} again.`;
+    if (failure === undefined || failure === null) return "";
+    return `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${withStop(failure.message)} It runs ${failure.from} again.`;
   },
   waiting: (item, now) =>
     `${item.request.requesterId} has waited ${formatDuration(waitedMs(item, now))} for a device.`,
@@ -405,5 +409,12 @@ export function inboxPageOf(input: {
   if (chosen !== undefined) {
     return { named, problems, rows, shown: detailOf(chosen, input) };
   }
-  return { named, problems, rows, shown: named ? "resolved" : undefined };
+  const ended = named ? inboxEndText(input.key ?? "", input.events) : undefined;
+  return {
+    ...(ended === undefined ? {} : { ended }),
+    named,
+    problems,
+    rows,
+    shown: named ? "resolved" : undefined,
+  };
 }

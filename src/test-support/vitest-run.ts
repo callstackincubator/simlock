@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const VITEST = join(ROOT, "node_modules", "vitest", "vitest.mjs");
-export const PROGRESS_REPORTER = join(ROOT, "e2e", "progress-reporter.ts");
+const PROGRESS_REPORTER = join(ROOT, "e2e", "progress-reporter.ts");
 
 /**
  * why: a reader of lane logs must be checked against what vitest really prints, not a line
@@ -57,24 +57,3 @@ export function colorEnv(color: boolean): NodeJS.ProcessEnv {
   delete env["CI"];
   return color ? { ...env, FORCE_COLOR: "1" } : env;
 }
-
-export const HOOK_FAILS = {
-  "e2e/slow-a.test.ts": [
-    'import { beforeAll, describe, it } from "vitest";',
-    'describe("lease (iOS)", () => {',
-    '  beforeAll(() => { throw new Error("daemon did not start"); });',
-    '  it("one", () => {});',
-    "});",
-    'describe("plain", () => { it("ok", () => {}); });',
-    "",
-  ].join("\n"),
-};
-
-export const COLLECT_FAILS = {
-  "e2e/slow-b.test.ts": [
-    'import { it } from "vitest";',
-    'throw new Error("collect broke");',
-    'it("never", () => {});',
-    "",
-  ].join("\n"),
-};

@@ -12,6 +12,44 @@ export interface CapacityFiguresPayload {
 /** why: each reason points an operator at a different fix: the token, its role, or the worker it is pinned to. */
 export type WorkerRejectedReason = "unauthenticated" | "forbidden" | "worker-mismatch";
 
+/**
+ * why: closed lists, so a producer that passes a new value does not typecheck until it is added
+ * here, and the repo test then requires it in docs/internal/EVENTS.md (#2624).
+ */
+export const DEVICE_SHUTDOWN_INITIATORS = [
+  "baseline-remove",
+  "baseline-replaced",
+  "cleanup-reaper",
+  "daemon-stop",
+  "doctor",
+  "lease-engine",
+  "nuke",
+  "startup-interrupted-reclaim",
+  "unsandboxed",
+  "virtual-devices-off",
+  "warm-pool",
+  "warm-pool-active-demand",
+] as const;
+export type DeviceShutdownInitiator = (typeof DEVICE_SHUTDOWN_INITIATORS)[number];
+
+export const DEVICE_DELETED_INITIATORS = [
+  "baseline-remove",
+  "baseline-replaced",
+  "baseline-save",
+  "cleanup-reaper",
+  "doctor",
+  "lease-end",
+  "lease-engine",
+  "nuke",
+  "operator",
+  "quarantine",
+  "quarantine-coordinator",
+  "unsandboxed",
+  "virtual-devices-off",
+  "warm-pool-active-demand",
+] as const;
+export type DeviceDeletedInitiator = (typeof DEVICE_DELETED_INITIATORS)[number];
+
 export interface EventMap {
   "lease.requested": {
     readonly requestId: string;
@@ -189,10 +227,13 @@ export interface EventMap {
     readonly platform: string;
     readonly deviceRoot: string;
   };
-  "device.shutdown": { readonly deviceId: string; readonly initiator: string };
+  "device.shutdown": {
+    readonly deviceId: string;
+    readonly initiator: DeviceShutdownInitiator;
+  };
   "device.deleted": {
     readonly deviceId: string;
-    readonly initiator: string;
+    readonly initiator: DeviceDeletedInitiator;
     readonly physical: boolean;
   };
   "device.enrolled": {

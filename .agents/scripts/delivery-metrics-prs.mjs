@@ -14,27 +14,12 @@
 //   maintainer message  a prompt a person typed into the orchestrator's session
 //
 // `deliveredPrs({ rows, prs, clock, wanted })`: `wanted(pr)` picks the PRs to report and `clock`
-// is awakeClock()'s. It returns the rows and the models `PRICES` does not list, whose tokens
-// cost nothing here. `PRICES` is the one price table, with its date.
+// is awakeClock()'s. Unknown prices invalidate estimates. Billed totals are separate.
 import { clipped } from "./delivery-metrics-sleep.mjs";
+import { completeSum, summarize } from "./journal.mjs";
 
-export const PRICES = {
-  asOf: "2026-11-03",
-  source: "list prices, the claude-api skill's model table",
-  unit: "USD per million tokens",
-  columns: ["input", "output", "cache read", "5-minute cache write", "1-hour cache write"],
-  perMillion: {
-    "claude-fable-5-2": [8, 40, 0.2, 10, 16],
-    "claude-opus-5-5": [4, 20, 0.2, 5, 8],
-    "claude-sonnet-5-5": [2, 10, 0.1, 2.5, 4],
-    "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125, 0.2],
-    // why: the table states no cache-read price for these; a tenth of input is assumed.
-    "claude-fable-5-1": [10, 50, 1, 12.5, 20],
-    "claude-fable-5": [10, 50, 1, 12.5, 20],
-    "claude-opus-5": [5, 25, 0.5, 6.25, 10],
-    "claude-sonnet-5": [2, 10, 0.2, 2.5, 4],
-  },
-};
+import { estimate } from "./token-prices.mjs";
+export { PRICES } from "./token-prices.mjs";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -44,15 +29,67 @@ const ROUNDS = { 2: "review-r2", "fix-check": "review-fc" };
 const MODULE = /^(src\/[^/]+|ui|e2e|website|docs|\.agents|\.claude)\b/;
 const COUNTS = /(Spec|Code|Claims|Comment) review: (\d+) (?:findings?|blocking), (\d+) fixed/g;
 
-export function deliveredPrs({ rows, prs, clock, wanted }) {
+export function deliveredPrs({ rows, prs, clock, wanted, attempts = [] }) {
   const join = joinOf(prs, rows);
   const unpriced = new Set();
-  const list = [...attributed(rows, join)]
+  const work = attributed(rows, join);
+  for (const [pr, group] of journalWork(attempts, join)) work.set(pr, group);
+  const list = [...work]
     .map(([number, work]) => ({ pr: join.byNumber.get(number), work }))
     .filter(({ pr, work }) => wanted(pr) && work.runs.some((run) => delivers(run.stage)))
     .map(({ pr, work }) => prRow(pr, work, { join, clock, unpriced }))
     .sort((a, b) => a.pr - b.pr);
   return { list, unpriced: [...unpriced] };
+}
+
+function journalWork(attempts, join) {
+  const groups = new Map();
+  for (const row of attempts) {
+    const number = row.pr ?? resolve(join, `issue:${row.issue}`, row.started);
+    if (!join.byNumber.has(number)) continue;
+    if (!groups.has(number))
+      groups.set(number, {
+        runs: [],
+        claims: [],
+        turns: [],
+        orch: [],
+        humans: null,
+        sessions: new Set(),
+      });
+    const stage =
+      row.review || row.stage === "review" ? (ROUNDS[row.round] ?? "review-r1") : row.stage;
+    const r = {
+      start: row.started,
+      end: row.ended ?? row.started,
+      agentType: row.worker ?? row.stage,
+      tag: row,
+      fix: row.fix,
+      hardware: row.hardware,
+      mergeBase: row.mergeBase,
+    };
+    groups.get(number).runs.push({ stage, r });
+  }
+  return groups;
+}
+
+function journalSpend(runs) {
+  const rows = runs.map(({ r }) => r.tag);
+  const summary = summarize(rows);
+  const stages = Map.groupBy(runs, (run) => run.stage);
+  const byStage = (key) =>
+    Object.fromEntries(
+      [...stages].map(([stage, items]) => [stage, completeSum(items.map(({ r }) => r.tag[key]))]),
+    );
+  return {
+    usd: byStage("estimatedUsd"),
+    usdTotal: summary.estimatedUsd,
+    billedUsd: summary.cost,
+    billedByStage: byStage("cost"),
+    tokens: summary.counts,
+    coverage: summary.coverage,
+    weightedTokens: summary.tokens,
+    profiles: [...new Set(rows.map((row) => row.profile))],
+  };
 }
 
 const delivers = (stage) => stage !== "other" && stage !== "triage";
@@ -169,12 +206,12 @@ function prRow(pr, work, { join, clock, unpriced }) {
     claimAt: new Date(claim).toISOString(),
     ...wallOf(clock, spans, claim, merged),
     ...agentMinutesOf(clock, runs, work.turns),
-    ...spendOf(runs, work.orch, unpriced),
+    ...(work.humans === null ? journalSpend(runs) : spendOf(runs, work.orch, unpriced)),
     ...runCountsOf(runs),
     slow: slowLaneOf(clock, runs),
     fix: fixRunsOf(runs),
     maintainerMessages: work.humans,
-    orchestratorSessions: work.sessions.size,
+    orchestratorSessions: work.humans === null ? null : work.sessions.size,
     findings: findingsOf(pr.body ?? ""),
   };
 }
@@ -225,8 +262,10 @@ function spendOf(runs, orch, unpriced) {
   const usd = {};
   const tokens = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
   const add = (stage, usage) => {
+    if (!Object.keys(usage).length) usd[stage] = null;
     for (const [model, u] of Object.entries(usage)) {
-      usd[stage] = (usd[stage] ?? 0) + costOf(model, u, unpriced);
+      const cost = costOf(model, u, unpriced);
+      usd[stage] = cost === null || usd[stage] === null ? null : (usd[stage] ?? 0) + cost;
       tokens.input += u.in;
       tokens.cacheWrite += u.cw5 + u.cw1h;
       tokens.cacheRead += u.cr;
@@ -235,19 +274,15 @@ function spendOf(runs, orch, unpriced) {
   };
   for (const { r, stage } of runs) add(stage, r.usage);
   for (const usage of orch) add("orchestrator", usage);
-  return { usd, usdTotal: total(usd), tokens };
+  if (runs.some(({ r }) => !Object.keys(r.usage).length))
+    for (const key of Object.keys(tokens)) tokens[key] = null;
+  return { usd, usdTotal: completeSum(Object.values(usd)), tokens };
 }
 
 function costOf(model, u, unpriced) {
-  const price = PRICES.perMillion[model];
-  if (price === undefined) {
-    unpriced.add(model);
-    return 0;
-  }
-  const [input, output, cacheRead, write5m, write1h] = price;
-  return (
-    (u.in * input + u.out * output + u.cr * cacheRead + u.cw5 * write5m + u.cw1h * write1h) / 1e6
-  );
+  const cost = estimate(model, [u.in, u.out, u.cr, u.cw5, u.cw1h]);
+  if (cost === null) unpriced.add(model);
+  return cost;
 }
 
 function runCountsOf(runs) {

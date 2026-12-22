@@ -85,7 +85,7 @@ describe("seed settler: an early settle", () => {
     await deleted.advance(minute);
     const gone = await bootDevice(deleted);
     await deleted.advance(minute);
-    await deleted.harness.registry.markDeviceMissing(gone, "test");
+    await deleted.harness.registry.markDeviceMissing(gone, "lease-engine");
     await flush();
     expect(deleted.android.settles, "a device deleted a moment ago").toHaveLength(1);
 
@@ -273,7 +273,7 @@ describe("seed settler: an early settle", () => {
     expect(refused.android.settles, "the reservation was refused").toEqual([]);
     await refused.harness.registry.markDeviceMissing(
       refused.harness.registry.snapshot.virtualDevices[0]?.id ?? "",
-      "test",
+      "lease-engine",
     );
     await flush();
     expect(refused.android.settles.map((call) => call.sourceId)).toEqual(["pixel-seed"]);

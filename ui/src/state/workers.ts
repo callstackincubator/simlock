@@ -7,6 +7,7 @@ import type { LoadView } from "../ds/loaded";
 import type { Paging } from "../ds/pager";
 import type { LeaseDetails, LeaseList, TokenList } from "../model/leases";
 import { deviceActions, enrolActions, workerActions } from "../model/actions";
+import { workerRemovedText } from "../model/ended";
 import { listSearch, readQuery, TABLE_SIZES, writeQuery } from "../model/paging";
 import { type FleetAddress, fleetAddress } from "../model/paths";
 import {
@@ -230,6 +231,9 @@ export interface WorkerEventsPage {
   readonly loadOlder: () => void;
   // why: the last row says why the list stops; none while more may still load.
   readonly end: HistoryEnd | undefined;
+  // why: how the worker was removed, which the same feed holds, said before the words that the page's
+  // worker is not in the fleet.
+  readonly ended: string | undefined;
 }
 
 // why: the tab holds its own feed of this worker's events, read from the daemon for that worker
@@ -256,6 +260,7 @@ export function useWorkerEvents(workerId: string): LoadView<WorkerEventsPage> {
   const workers = useRouteQuery<WorkerList>("/v1/workers").data?.workers ?? [];
   return mapView(loadView(state), (held) => ({
     end: historyEnd(history, held, "No events for this worker yet."),
+    ended: workerRemovedText(held, workerId),
     loadOlder: feed.loadOlder,
     rows: logRows(held, workers, "all"),
   }));

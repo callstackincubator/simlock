@@ -42,11 +42,16 @@ export function WorkerPageScreen(props: {
   const { deviceId, id } = props;
   const view = useWorkerPage(id);
   const log = useWorkerEvents(id);
+  const ended = log.kind === "ready" ? log.data.ended : undefined;
   return (
     <>
       <Loaded view={view}>
         {(page) =>
-          page === undefined ? <MissingWorker /> : <WorkerPageBody page={page} log={log} />
+          page === undefined ? (
+            <MissingWorker ended={ended} />
+          ) : (
+            <WorkerPageBody page={page} log={log} />
+          )
         }
       </Loaded>
       {deviceId === undefined ? null : (
@@ -56,11 +61,12 @@ export function WorkerPageScreen(props: {
   );
 }
 
-function MissingWorker() {
+function MissingWorker({ ended }: { readonly ended: string | undefined }) {
   return (
     <Page title="Worker">
       <p className="muted">
-        This worker is not in the fleet. <Link to="/fleet">Back to Fleet</Link>
+        {ended === undefined ? null : `${ended} `}This worker is not in the fleet.{" "}
+        <Link to="/fleet">Back to Fleet</Link>
       </p>
     </Page>
   );

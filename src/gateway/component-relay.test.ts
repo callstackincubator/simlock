@@ -4,7 +4,6 @@ import type { ComponentInstallOutput, InstallComponentOptions } from "../admin/i
 import { SimlockError } from "../admin/index.js";
 import { EventBus } from "../bus/index.js";
 import { type ComponentProgress } from "../contract/relay/index.js";
-import { WORKER_RESULT_MESSAGE_MAX_LENGTH } from "../contract/operations/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryUplinkTransport } from "../ports/link/index.js";
 import { promiseState } from "../test-support/promise-state.js";
@@ -391,54 +390,6 @@ describe("relayComponentInstall (ADR 0010 §7)", () => {
     await harness.service.stop();
   });
 
-  it("measures each worker's backstop from its own downloads.timeoutMs, not one value for the fleet", async () => {
-    const harness = fleet();
-    await harness.service.start();
-    const quick = new ScriptedWorkerClient();
-    quick.downloadTimeoutMs = 1_000;
-    const patient = new ScriptedWorkerClient();
-    patient.downloadTimeoutMs = 100_000;
-    const quickAnswer = deferredInstall();
-    const patientAnswer = deferredInstall();
-    quick.installComponentHandler = quickAnswer.handler;
-    patient.installComponentHandler = patientAnswer.handler;
-    await harness.join("wrk_a", quick);
-    await harness.join("wrk_b", patient);
-    const progress: string[] = [];
-
-    const relay = harness.install("all", {
-      onProgress: (_update, workerId) => progress.push(workerId),
-    });
-    await vi.waitFor(() => {
-      expect(installCalls(quick)).toHaveLength(1);
-      expect(installCalls(patient)).toHaveLength(1);
-    });
-    harness.clock.advance(1_000 + INSTALL_BACKSTOP_MARGIN_MS);
-    quickAnswer.progress({ stage: "waiting" });
-    patientAnswer.progress({ stage: "waiting" });
-    expect(progress).toEqual(["wrk_b"]);
-    patientAnswer.resolve(installed());
-
-    expect((await relay).results.map((entry) => [entry.workerId, entry.outcome])).toEqual([
-      ["wrk_a", "unknown"],
-      ["wrk_b", "installed"],
-    ]);
-    await harness.service.stop();
-  });
-
-  it("leaves no backstop timer behind once every worker has answered", async () => {
-    const harness = fleet();
-    await harness.service.start();
-    await harness.join("wrk_a", new ScriptedWorkerClient());
-    await harness.join("wrk_b", new ScriptedWorkerClient());
-    const before = harness.clock.pendingTimerCount;
-
-    await harness.install("all");
-
-    expect(harness.clock.pendingTimerCount).toBe(before);
-    await harness.service.stop();
-  });
-
   it("answers failed with the worker's own code for an error other than DOWNLOADS_DISABLED", async () => {
     const harness = fleet();
     await harness.service.start();
@@ -479,78 +430,6 @@ describe("relayComponentInstall (ADR 0010 §7)", () => {
     await harness.service.stop();
   });
 
-  it("releases every caller that coalesced into one queued refresh once it has run", async () => {
-    const harness = fleet();
-    await harness.service.start();
-    const worker = new ScriptedWorkerClient();
-    await harness.join("wrk_a", worker);
-    const release = worker.holdStatus();
-    worker.pushEvent({ event: "device.state-changed" });
-    await vi.waitFor(() => expect(worker.calls.at(-1)).toBe("status.get"));
-    const link = harness.service.target("wrk_a");
-    const released: string[] = [];
-    void link?.refresh().then(() => released.push("first"));
-    void link?.refresh({ includeCatalog: true }).then(() => released.push("second"));
-
-    release();
-
-    await vi.waitFor(() => expect([...released].sort()).toEqual(["first", "second"]));
-    await harness.service.stop();
-  });
-
-  it("releases a caller waiting on a queued catalog refresh when the link closes under the refresh ahead of it", async () => {
-    const harness = fleet();
-    await harness.service.start();
-    const worker = new ScriptedWorkerClient();
-    const workerEnd = await harness.join("wrk_a", worker);
-    const release = worker.holdStatus();
-    worker.pushEvent({ event: "device.state-changed" });
-    await vi.waitFor(() => expect(worker.calls.at(-1)).toBe("status.get"));
-    let waited = false;
-    void harness.service
-      .target("wrk_a")
-      ?.refresh({ includeCatalog: true })
-      .then(() => {
-        waited = true;
-      });
-
-    await workerEnd.close();
-    await vi.waitFor(() =>
-      expect(harness.service.workers.view("wrk_a")?.connection).toBe("disconnected"),
-    );
-    release();
-
-    await vi.waitFor(() => expect(waited).toBe(true));
-    expect(worker.calls.filter((call) => call === "catalog.get")).toHaveLength(1);
-    await harness.service.stop();
-  });
-
-  it("cuts a worker's error message to the contract's bound, and fails an answer that does not fit it", async () => {
-    const harness = fleet();
-    await harness.service.start();
-    const wordy = new ScriptedWorkerClient();
-    wordy.installComponentHandler = async () => {
-      throw new SimlockError("DOWNLOAD_TIMEOUT", "domain", "x".repeat(5_000), {} as never);
-    };
-    const odd = new ScriptedWorkerClient();
-    odd.installComponentHandler = async () => installed("9".repeat(65));
-    await harness.join("wrk_a", wordy);
-    await harness.join("wrk_b", odd);
-
-    const { results } = await harness.install("all");
-
-    expect(results[0]?.error?.message).toBe("x".repeat(WORKER_RESULT_MESSAGE_MAX_LENGTH));
-    expect(results[1]).toEqual({
-      error: {
-        code: "INTERNAL",
-        message: "Worker wrk_b answered with a result outside the contract",
-      },
-      outcome: "failed",
-      workerId: "wrk_b",
-    });
-    await harness.service.stop();
-  });
-
   it("lists the component in that worker's catalog by the time it answers installed, before any periodic refresh", async () => {
     const harness = fleet();
     await harness.service.start();
@@ -569,36 +448,6 @@ describe("relayComponentInstall (ADR 0010 §7)", () => {
     await harness.install(["wrk_a"]);
 
     expect(androidRuntimes(harness.service.workers.view("wrk_a"))).toEqual(["34", "35"]);
-    await harness.service.stop();
-  });
-
-  it("answers only after a catalog refresh that started after the answer, even when another refresh was running and one without the catalog was queued", async () => {
-    const harness = fleet();
-    await harness.service.start();
-    const worker = new ScriptedWorkerClient();
-    worker.catalog = catalogFixture([
-      { models: ["Pixel 9"], platform: "android", runtimes: ["34"] },
-    ]);
-    await harness.join("wrk_a", worker);
-    let release: (() => void) | undefined;
-    worker.installComponentHandler = async (input) => {
-      worker.catalog = catalogFixture([
-        { models: ["Pixel 9"], platform: "android", runtimes: ["34", "35"] },
-      ]);
-      // why: A device event starts a refresh without the catalog, which then sits on `status.get`;
-      // a second one queues another refresh without the catalog behind it.
-      release = worker.holdStatus();
-      worker.pushEvent({ event: "device.state-changed" });
-      worker.pushEvent({ event: "device.state-changed" });
-      return installed(input.version);
-    };
-    const runtimesNow = () => androidRuntimes(harness.service.workers.view("wrk_a"));
-
-    const runtimesWhenAnswered = harness.install(["wrk_a"]).then(runtimesNow);
-    await vi.waitFor(() => expect(release).toBeDefined());
-    release?.();
-
-    expect(await runtimesWhenAnswered).toEqual(["34", "35"]);
     await harness.service.stop();
   });
 

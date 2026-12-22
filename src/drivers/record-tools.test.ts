@@ -3,10 +3,11 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { join as recordedPath } from "node:path/posix";
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeProcessRunner } from "../ports/process/index.js";
+import { requireNightlyReservation } from "../test-support/nightly-reservation.js";
 import {
   avdConfigWritten,
   RecordingProcessRunner,
@@ -170,6 +171,7 @@ function unrecorded(
 
 // why: a recording run needs the real tools; SIMLOCK_RECORD_TOOLS names the folder it writes, as for every recording run (`src/drivers/recordings` is the checked-in one).
 describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the device tools", () => {
+  beforeAll(requireNightlyReservation);
   it(
     "writes one file per tool and version with what each deviceless call printed",
     async () => {

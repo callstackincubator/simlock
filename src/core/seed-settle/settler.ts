@@ -334,6 +334,7 @@ class SeedSettlerImpl implements SeedSettler {
       throw new Error(`no ${entry.spec.platform} driver settles seeds`);
     }
     const { spec } = entry;
+    const imageTag = spec.imageTag ?? (await this.#defaultImageTag(driver, spec));
     const found = (await this.#listBounded(driver)).find(
       (source) =>
         source.kind === "seed" &&
@@ -341,13 +342,14 @@ class SeedSettlerImpl implements SeedSettler {
         source.staleReason === undefined &&
         source.model === spec.model &&
         source.osVersion === spec.osVersion &&
-        (source.imageTag ?? "") === (spec.imageTag ?? ""),
+        (source.imageTag ?? "") === (imageTag ?? ""),
     );
     if (found?.settled === true) {
       entry.resolve({
         outcome: "already-settled",
         sourceId: found.id,
         ...sizeField(found.sizeBytes),
+        ...tagField(found.imageTag),
       });
       return;
     }
@@ -634,6 +636,19 @@ class SeedSettlerImpl implements SeedSettler {
   #failure(platform: Platform, sourceId: string): { readonly failedUntil?: number } {
     const until = this.#failedUntil.get(`${platform}:${sourceId}`);
     return until === undefined ? {} : { failedUntil: until };
+  }
+
+  /** why: a call that names no tag is answered by the seed the driver would make for it; a driver that cannot say (no image installed yet) leaves the call to its make, which refuses with the reason. */
+  async #defaultImageTag(driver: SettlerDriver, spec: VirtualSpec): Promise<string | undefined> {
+    if (driver.defaultSeedImageTag === undefined) return undefined;
+    try {
+      return await this.#bounded(
+        driver.defaultSeedImageTag(spec),
+        () => new NeedsSeedMakeTimeout(),
+      );
+    } catch {
+      return undefined;
+    }
   }
 
   #listBounded(driver: SettlerDriver): Promise<readonly DriverSource[]> {
