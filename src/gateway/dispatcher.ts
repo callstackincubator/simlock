@@ -9,14 +9,15 @@
  * 1. **Answered from the fleet**: `status.get` and `catalog.get` (aggregated, §20/§21),
  *    `worker.*` (§8/§23, and ADR 0010 §7's `worker.install-component`, relayed to the workers it
  *    names by `./component-relay.ts`), `events.*` (the gateway's own bus, which carries every worker's
- *    republished events, §22), `config.get` (the gateway's own config, §34), `token.*` (a
+ *    republished events, §22), `config.get` (the gateway's own config, §34), `doctor.run` (the
+ *    gateway's own config and tokens, ADR 0140; `fix` and `purgeOrphans` are refused), `token.*` (a
  *    gateway mints its own credentials, §24), `usage.get` (read from the gateway's own history by
  *    `createUsageReader`), and -- as of #118 -- the lease *lifecycle*
  *    (`lease.request`/`renew`/`release`/`cancel`/`release-all`) and `device.exec`, all forwarded
  *    through `FleetLeaseCoordinator`, and `baseline.save` (forwarded to the lease's worker),
  *    `baseline.list` (read from the views) and `baseline.remove` (forwarded to the worker it names).
- * 2. **Refused permanently** (`unsupportedByDesign`): `nuke.run`, `cleanup.run`, `doctor.run`,
- *    `warm.forget` and `driver.passthrough` (§34) -- operations that act on one machine's devices as a whole --
+ * 2. **Refused permanently** (`unsupportedByDesign`): `nuke.run`, `cleanup.run`, `warm.forget` and
+ *    `driver.passthrough` (§34) -- operations that act on one machine's devices as a whole --
  *    and `component.install` (ADR 0010 §7), which installs on one machine; its message points at
  *    `worker.install-component`, which names the workers to install on. `component.list` and
  *    `component.remove` (§8) list and remove one machine's components.
@@ -52,6 +53,7 @@ import {
   identityGet,
   principalAsRequester,
   runDispatch,
+  securityFindings,
   eventsPageAnswer,
   usageAnswer,
   type DispatchSession,
@@ -258,6 +260,7 @@ export class GatewayDispatcher {
       "catalog.get": this.#catalogGet,
       "status.get": this.#statusGet,
       "config.get": this.#configGet,
+      "doctor.run": this.#doctorRun,
       "settings.get": this.#settingsGet,
       "settings.set": this.#settingsSet,
       "events.replay": this.#eventsReplay,
@@ -288,7 +291,6 @@ export class GatewayDispatcher {
       "nuke.run": unsupportedByDesign("nuke.run"),
       "cleanup.run": unsupportedByDesign("cleanup.run"),
       "warm.forget": unsupportedByDesign("warm.forget"),
-      "doctor.run": unsupportedByDesign("doctor.run"),
       "driver.passthrough": unsupportedByDesign("driver.passthrough"),
       "component.install": (input: { platform: string; version: string }) => {
         throw new DispatchError(
@@ -434,6 +436,22 @@ export class GatewayDispatcher {
 
   #configGet: Handler<"config.get"> = (input) =>
     input.showSecrets === true ? this.options.config : redactConfig(this.options.config);
+
+  // why: ADR 0140: it checks the gateway itself and asks no worker.
+  #doctorRun: Handler<"doctor.run"> = async (input, session) => {
+    if (input.fix === true || input.purgeOrphans === true) {
+      throw new DispatchError(
+        "UNSUPPORTED_IN_GATEWAY_MODE",
+        "doctor --fix and --purge-orphans act on one machine's devices; run them on the worker",
+        { operation: "doctor.run" },
+      );
+    }
+    const { config, tokens } = this.options;
+    return {
+      findings: await securityFindings({ config, role: "gateway", tokens }, session),
+      sources: [],
+    };
+  };
 
   #settingsGet: Handler<"settings.get"> = async () => {
     if (this.options.settings === undefined) {

@@ -59,6 +59,27 @@ On macOS, `simlock doctor` also prints `Warning: service <name> runs Node <older
 | `driver-advisory` | A platform tool reported something worth knowing that is not a fault. The code is in the message: [`default-image-tag-not-installed`](#default-image-tag-not-installed), [`host-gpu-not-usable`](#host-gpu-not-usable), [`usb-capture-camera`](#an-iphone-over-usb-needs-the-camera-permission), or `adb-protocol-mismatch`, where the running adb is another version than the SDK's and every physical Android phone shows as not present (see [No Android phone is seen](/simlock/docs/worker/enrol-phones#no-android-phone-is-seen)). | Nothing. |
 | `module-unavailable` | An optional feature that is on cannot run on this machine. The remedy says why. | Nothing. |
 | `module-advisory` | An optional feature works and tells you something worth acting on. It prints as `Warning [<module>] <message> <remedy>`, for example [`fseventsd` using too much memory](#fseventsd-uses-too-much-memory). | Nothing. |
+
+### Findings about settings and tokens
+
+`doctor` also warns about settings and tokens that let more reach the daemon than you may want. On a gateway, `simlock --gateway doctor` checks the gateway's own settings and tokens and asks no worker. On macOS it also compares the Node of the gateway's service with the command's, [as on a worker](#check-the-machine-with-doctor); that line names `simlock --gateway daemon install`.
+
+```text
+Warning [http-exposed] The HTTP API and console listen on 0.0.0.0, not only on this machine, and Simlock does no TLS. On the gateway's machine run `simlock --gateway config set http.host 127.0.0.1` and `simlock --gateway daemon restart`, and let other machines in through an HTTPS proxy. See https://incubator.callstack.com/simlock/docs/gateway/setup#2-put-https-in-front
+```
+
+| Finding | Where | What it means | Fix |
+| --- | --- | --- | --- |
+| `uplink-unencrypted` | Worker | `gateway.url` is `ws://` to another machine, so the join token and the traffic with the gateway are not encrypted. | [Put HTTPS in front of the gateway](/simlock/docs/gateway/setup#2-put-https-in-front), then set `gateway.url` to its `wss://` address and restart the worker. |
+| `http-exposed` | Both | HTTP is on and `http.host` is not a loopback address. | Set `http.host` to `127.0.0.1`, restart, and let other machines in [through an HTTPS proxy](/simlock/docs/gateway/setup#2-put-https-in-front). |
+| `operator-token-never-expires` | Both | One or more operator tokens were made without `--expires-in`. The message names up to ten by id, with the label if there is one, then says how many more there are. | Make a new one with `--expires-in`, then [revoke the old one](/simlock/docs/gateway/access#revoke-a-token). |
+| `proxy-signs-in-operators` | Both | `http.proxyAuth` is set, so every person the sign-in proxy lets in is an operator. The warning stays while proxy sign-in is on. | Let only operators past the proxy, in its own access policy. See the [deployment checklist](/simlock/docs/concepts/security-model#deployment-checklist). |
+| `alert-destination-private` | Gateway | An alert destination's URL holds a loopback, link-local or private address. Host names are not looked up. | None, if you run the receiver there. If not, [set the right URL](/simlock/docs/gateway/alerts#add-a-destination). |
+
+- Each finding carries a `message` and a `remedy`. None changes the exit code, and `--fix` leaves them all.
+- Only an operator, or the user who runs the daemon, sees them. An agent's report leaves them out.
+- `doctor` reads the settings the daemon runs with, so a changed setting counts after a restart.
+
 ## The daemon will not start
 
 **Symptom.** A command fails with `DAEMON_STARTUP_FAILED`:

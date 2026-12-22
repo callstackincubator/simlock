@@ -1,5 +1,5 @@
 import type { TokenOperations } from "../auth/index.js";
-import { CredentialEvents, DispatchError } from "../dispatch/index.js";
+import { CredentialEvents, DispatchError, securityFindings } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 export class DoctorUnavailableError extends Error {
@@ -58,16 +58,22 @@ export class AdminHandlers {
     return this.options.settings.set(input, session);
   };
 
-  readonly doctorRun: Handler<"doctor.run"> = async (input) => {
+  readonly doctorRun: Handler<"doctor.run"> = async (input, session) => {
     if (this.options.doctor === undefined) throw new DoctorUnavailableError();
+    // why: read first, so a token store that fails stops the run before `--fix` or a purge acts.
+    const security = await securityFindings(
+      { config: this.options.config, role: "worker", tokens: this.options.tokens },
+      session,
+    );
     // why: `purgeOrphans` travels as its own flag all the way down, never folded into `fix`:
     // someone already running `doctor --fix` unattended in CI must not acquire a
     // destructive behaviour by upgrading (ADR 0001, decision 6).
-    return this.options.doctor.reconcile({
+    const report = await this.options.doctor.reconcile({
       fix: input.fix ?? false,
       prerequisites: true,
       purgeOrphans: input.purgeOrphans ?? false,
     });
+    return { ...report, findings: [...report.findings, ...security] };
   };
 
   readonly cleanupRun: Handler<"cleanup.run"> = async (input) =>
