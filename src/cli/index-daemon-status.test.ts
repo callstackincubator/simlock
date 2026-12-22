@@ -161,10 +161,13 @@ const REFUSALS = {
 function absentAnswers(role: "worker" | "gateway") {
   const name = `com.callstack.simlock.${role}`;
   const path = `/Users/me/Library/LaunchAgents/${role}.plist`;
+  const gateway = role === "gateway";
   return {
-    stop: answered("Daemon not running\n"),
+    stop: answered(gateway ? "Gateway not running\n" : "Daemon not running\n"),
     stopJson: answered({ status: "not-running" }),
-    status: answered(`Daemon stopped\nService: installed (launchd, ${name})\n`),
+    status: answered(
+      `${gateway ? "Gateway not running" : "Daemon stopped"}\nService: installed (launchd, ${name})\n`,
+    ),
     statusJson: answered({
       status: "stopped",
       service: { state: "installed", manager: "launchd", name, path },

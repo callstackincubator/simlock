@@ -1533,11 +1533,11 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
     ]);
   });
 
-  it("with --gateway and no gateway on this machine stops with GATEWAY_NOT_PRESENT before it connects", async () => {
+  it("with --gateway and no gateway on this machine, daemon logs stops with GATEWAY_NOT_PRESENT", async () => {
     const output = outputCapture();
     let connected = false;
     const exitCode = await runCli(
-      ["--gateway", "daemon", "restart"],
+      ["--gateway", "daemon", "logs"],
       output.environmentWith({
         connectExistingAdmin: async () => {
           connected = true;
@@ -1550,6 +1550,119 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
       connected: false,
       code: "GATEWAY_NOT_PRESENT",
     });
+  });
+});
+
+describe("CLI: --gateway daemon stop, restart and status with no gateway present (#2528)", () => {
+  const home = "/Users/me";
+  const root = join(home, ".simlock");
+
+  async function lifecycle(role: "worker" | "gateway", argv: readonly string[]) {
+    const dataDirectory = role === "gateway" ? join(root, "gateway") : root;
+    const filesystem = new MemoryFilesystem();
+    const launcher = new FakeDaemonLauncher(undefined, { exit: { code: 1, signal: null } });
+    const serviceManager = new FakeServiceManager();
+    const output = outputCapture({
+      filesystem,
+      clock: new FakeClock(0),
+      systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+      ipc: new MemoryIpcTransport(),
+      launcher,
+      daemonHome: { role, dataDirectory, gatewayPresent: false },
+      homeDirectory: "/home/operator",
+      workingDirectory: "/work/project",
+      hostPlatform: process.platform,
+      runTool: async () => ({ outcome: "not-found" }),
+      service: {
+        manager: serviceManager,
+        platform: "darwin",
+        home,
+        user: () => "me",
+        root,
+        nodePath: "/opt/node/bin/node",
+        mainPath: "/opt/simlock/dist/daemon/main.js",
+      },
+    });
+    const exitCode = await runCli(
+      role === "gateway" ? ["--gateway", ...argv] : argv,
+      output.environmentWith(),
+    );
+    return {
+      exitCode,
+      stdout: output.stdout,
+      stderr: output.stderr,
+      launched: launcher.launches + serviceManager.starts.length,
+      gatewayFolder: await filesystem.exists(join(root, "gateway")),
+    };
+  }
+
+  it("answers not running, in text (the gateway says Gateway, the worker Daemon) and --json, exits 0, starts nothing and makes no gateway folder", async () => {
+    const answer = (stdout: string) => ({
+      exitCode: 0,
+      stdout,
+      stderr: "",
+      launched: 0,
+      gatewayFolder: false,
+    });
+    const rows = [
+      { role: "worker", argv: ["daemon", "stop"], expected: answer("Daemon not running\n") },
+      {
+        role: "worker",
+        argv: ["daemon", "stop", "--json"],
+        expected: answer('{"status":"not-running"}\n'),
+      },
+      { role: "worker", argv: ["daemon", "restart"], expected: answer("Daemon not running\n") },
+      {
+        role: "worker",
+        argv: ["daemon", "restart", "--json"],
+        expected: answer('{"status":"not-running"}\n'),
+      },
+      {
+        role: "worker",
+        argv: ["daemon", "status"],
+        expected: answer("Daemon stopped\nService: not installed\n"),
+      },
+      {
+        role: "worker",
+        argv: ["daemon", "status", "--json"],
+        expected: answer(
+          '{"status":"stopped","service":{"state":"not-installed","manager":"launchd","name":"com.callstack.simlock.worker"}}\n',
+        ),
+      },
+      { role: "gateway", argv: ["daemon", "stop"], expected: answer("Gateway not running\n") },
+      {
+        role: "gateway",
+        argv: ["daemon", "stop", "--json"],
+        expected: answer('{"status":"not-running"}\n'),
+      },
+      { role: "gateway", argv: ["daemon", "restart"], expected: answer("Gateway not running\n") },
+      {
+        role: "gateway",
+        argv: ["daemon", "restart", "--json"],
+        expected: answer('{"status":"not-running"}\n'),
+      },
+      {
+        role: "gateway",
+        argv: ["daemon", "status"],
+        expected: answer("Gateway not running\nService: not installed\n"),
+      },
+      {
+        role: "gateway",
+        argv: ["daemon", "status", "--json"],
+        expected: answer(
+          '{"status":"stopped","service":{"state":"not-installed","manager":"launchd","name":"com.callstack.simlock.gateway"}}\n',
+        ),
+      },
+    ] as const;
+
+    const actual = [];
+    for (const { role, argv } of rows) {
+      actual.push({ role, argv, outcome: await lifecycle(role, argv) });
+    }
+
+    expect(actual).toEqual(
+      rows.map(({ role, argv, expected }) => ({ role, argv, outcome: expected })),
+    );
   });
 });
 
