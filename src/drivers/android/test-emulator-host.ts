@@ -16,7 +16,7 @@ import {
   binaries,
   ok,
 } from "./test-sdk-fixtures.js";
-import { GUEST_FLUSHES } from "./guest-writes.js";
+import { guestFlushes } from "./guest-writes.js";
 import { emulatorHelpListing, writeSeedFiles } from "./test-seed-harness.js";
 
 /**
@@ -362,7 +362,9 @@ export class RecordingRunner implements ProcessRunner {
   }
 }
 
-const committedFiles = GUEST_FLUSHES.map(({ file }) => `[${file},1]\n`).join("");
+const committedFiles = guestFlushes("0")
+  .map(({ file }) => `[${file},1]\n`)
+  .join("");
 
 const ADB_ANSWERS = new Map([
   ["shell getprop sys.boot_completed", "1\n"],

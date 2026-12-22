@@ -2,46 +2,73 @@ import type { Logger } from "../../ports/logging/index.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 import type { AdbTools } from "./adb-tools.js";
 
-/** why: how long one wait for Android's own report of a write lasts: its app-state timer is 10 s, so a guest that reports nothing for three times that is taken as unable to (#2749). */
+/** why: how long the whole wait for Android's own report of its writes lasts, all files and commands together: its app-state timer is 10 s, so a guest that reports nothing for three times that is taken as unable to (#2749). */
 const GUEST_WRITE_LIMIT_MS = 30_000;
+/** why: how long putting the changes back may take after the wait ended, so a guest that answers nothing delays the save by this much more and no further. */
+const GUEST_UNDO_LIMIT_MS = 5_000;
 const GUEST_WRITE_POLL_MS = 500;
 const COMMAND_TIMEOUT_MS = 30_000;
 const MARKER = "simlock_save_marker";
 const SHELL_PACKAGE = "com.android.shell";
 
+type Command = readonly string[];
+
+export interface GuestFlush {
+  readonly changes: readonly Command[];
+  readonly file: string;
+  /** why: what puts these changes back, which the save owes from before the first of them runs until `repays` names the same key. */
+  readonly owes?: { readonly key: string; readonly undo: readonly Command[] };
+  readonly repays?: string;
+}
+
 /**
  * why: each marker change makes Android write the whole file it belongs to, and says so in the event log
  * as `commit_sys_config_file` with the file's name, so the report of a marker's write proves every earlier
  * change in that file is on the disk. The names are `SettingsState`'s (global 0, system 1, secure 2) and
- * `package-user-0` for an app's enabled state.
+ * `package-user-0` for an app's enabled state. `marker` is the value put: a save that finds the previous
+ * one's marker left on the device must still change it, as a put of the value already there writes nothing.
  */
-export const GUEST_FLUSHES: readonly {
-  readonly changes: readonly (readonly string[])[];
-  readonly file: string;
-}[] = [
-  ...[
-    ["global", 0],
-    ["system", 1],
-    ["secure", 2],
-  ].flatMap(([namespace, index]) => [
-    { changes: [["settings", "put", String(namespace), MARKER, "1"]], file: `settings-${index}-0` },
-    { changes: [["settings", "delete", String(namespace), MARKER]], file: `settings-${index}-0` },
-  ]),
-  {
-    changes: [
-      ["pm", "enable", SHELL_PACKAGE],
-      ["pm", "default-state", SHELL_PACKAGE],
-    ],
-    file: "package-user-0",
-  },
-];
+export function guestFlushes(marker: string): readonly GuestFlush[] {
+  return [
+    ...[
+      ["global", 0],
+      ["system", 1],
+      ["secure", 2],
+    ].flatMap(([namespace, index]) => [
+      {
+        changes: [["settings", "put", String(namespace), MARKER, marker]],
+        file: `settings-${index}-0`,
+        owes: { key: String(namespace), undo: [["settings", "delete", String(namespace), MARKER]] },
+      },
+      {
+        changes: [["settings", "delete", String(namespace), MARKER]],
+        file: `settings-${index}-0`,
+        repays: String(namespace),
+      },
+    ]),
+    {
+      changes: [
+        ["pm", "enable", SHELL_PACKAGE],
+        ["pm", "default-state", SHELL_PACKAGE],
+      ],
+      file: "package-user-0",
+      owes: { key: "pm", undo: [["pm", "default-state", SHELL_PACKAGE]] },
+      repays: "pm",
+    },
+  ];
+}
+
+class LimitReached extends Error {}
 
 /**
  * why: Android answers `settings put` and `pm disable` from memory and writes the file 0.2 s to 10 s later,
  * which neither `sync` nor `reboot -p` waits for, so a save made at once loses the change (#2749, #2782).
  * A marker change per file and a wait for Android's report of that file's write puts everything before it
- * on the disk. A guest that reports nothing within the limit, or a command it refuses, is warned about and
- * the save goes on: it did before, and a device with no such log must still be savable.
+ * on the disk. One limit of 30 s runs from the first command and bounds every command and wait after it, so
+ * a guest that reports each file late still costs the save no more than that. When the limit passes, a
+ * guest reports nothing, or a command is refused, it warns and the save goes on: it did before, and a device
+ * with no such log must still be savable. The marker and the app's enabled state are put back on every way
+ * out, best effort and within 5 s more, so none is left in the saved baseline.
  */
 export async function waitForGuestWrites(
   tools: AdbTools,
@@ -49,35 +76,78 @@ export async function waitForGuestWrites(
   serial: string,
   logger: Logger | undefined,
 ): Promise<void> {
-  const shell = (args: readonly string[], timeoutMs = COMMAND_TIMEOUT_MS) =>
+  const run = (args: Command, timeoutMs: number) =>
     tools.runOrThrow(adb, ["-s", serial, ...args], { timeoutMs });
+  const owed = new Map<string, { readonly file: string; readonly undo: readonly Command[] }>();
+  const within = boundedBy(tools, run, tools.now() + GUEST_WRITE_LIMIT_MS);
+  let waitingFor = "";
   try {
-    for (const { changes, file } of GUEST_FLUSHES) {
-      await shell(["logcat", "-b", "events", "-c"]);
-      for (const change of changes) await shell(["shell", ...change]);
-      if (!(await reported(tools, shell, file))) {
-        logger?.warn(
-          `Android did not report writing ${file} within ${GUEST_WRITE_LIMIT_MS / 1000} s; a change made just before the save may be lost`,
-        );
-        // why: a guest that reports one file's write late or never will not report the next, so the save waits 30 s in all, not 30 s per file.
-        return;
+    for (const flush of guestFlushes(String(tools.now()))) {
+      waitingFor = flush.file;
+      await within(["logcat", "-b", "events", "-c"]);
+      if (flush.owes !== undefined) {
+        owed.set(flush.owes.key, { file: flush.file, undo: flush.owes.undo });
       }
+      for (const change of flush.changes) await within(["shell", ...change]);
+      if (flush.repays !== undefined) owed.delete(flush.repays);
+      if (!(await reported(tools, within, flush.file, within.deadline))) throw new LimitReached();
     }
   } catch (error: unknown) {
     logger?.warn(
-      `could not wait for Android to write its settings before the save: ${errorMessage(error)}`,
+      error instanceof LimitReached
+        ? `Android did not report writing ${waitingFor} within ${GUEST_WRITE_LIMIT_MS / 1000} s; a change made just before the save may be lost`
+        : `could not wait for Android to write its settings before the save: ${errorMessage(error)}`,
     );
+  } finally {
+    await putBack(tools, run, owed, logger);
+  }
+}
+
+function boundedBy(
+  tools: AdbTools,
+  run: (args: Command, timeoutMs: number) => Promise<{ readonly stdout: string }>,
+  deadline: number,
+) {
+  return Object.assign(
+    (args: Command) => {
+      const left = deadline - tools.now();
+      if (left <= 0) throw new LimitReached();
+      return run(args, Math.min(COMMAND_TIMEOUT_MS, left));
+    },
+    { deadline },
+  );
+}
+
+async function putBack(
+  tools: AdbTools,
+  run: (args: Command, timeoutMs: number) => Promise<{ readonly stdout: string }>,
+  owed: ReadonlyMap<string, { readonly file: string; readonly undo: readonly Command[] }>,
+  logger: Logger | undefined,
+): Promise<void> {
+  const within = boundedBy(tools, run, tools.now() + GUEST_UNDO_LIMIT_MS);
+  for (const [key, { file, undo }] of owed) {
+    try {
+      await within(["logcat", "-b", "events", "-c"]);
+      for (const command of undo) await within(["shell", ...command]);
+    } catch (error: unknown) {
+      logger?.warn(
+        `could not put back what the save changed in ${key} before it: ${errorMessage(error)}`,
+      );
+      continue;
+    }
+    // why: the report only tells the file is on the disk; an unanswered log read or a limit passed leaves the change made.
+    await reported(tools, within, file, within.deadline).catch(() => false);
   }
 }
 
 async function reported(
   tools: AdbTools,
-  shell: (args: readonly string[]) => Promise<{ readonly stdout: string }>,
+  within: (args: Command) => Promise<{ readonly stdout: string }>,
   file: string,
+  deadline: number,
 ): Promise<boolean> {
-  const startedAt = tools.now();
   while (true) {
-    const log = await shell([
+    const log = await within([
       "logcat",
       "-b",
       "events",
@@ -88,7 +158,8 @@ async function reported(
       "commit_sys_config_file",
     ]);
     if (log.stdout.includes(file)) return true;
-    if (tools.now() - startedAt >= GUEST_WRITE_LIMIT_MS) return false;
-    await tools.delay(GUEST_WRITE_POLL_MS);
+    const left = deadline - tools.now();
+    if (left <= 0) return false;
+    await tools.delay(Math.min(GUEST_WRITE_POLL_MS, left));
   }
 }

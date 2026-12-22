@@ -18,7 +18,7 @@ import {
   type ScriptedProcessExpectation,
 } from "../../ports/process/testing.js";
 import { recorded } from "../test-recordings.js";
-import { GUEST_FLUSHES } from "./guest-writes.js";
+import { guestFlushes } from "./guest-writes.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";
 import { type LibraryDeviceProfile } from "./profiles/index.js";
@@ -144,9 +144,17 @@ export function bootingAt(
 
 /** why: the calls a baseline save makes before `sync` so Android has written what was changed just before it (#2749): per file, the event log is cleared, the marker changes and Android reports the file's write. */
 export function guestWriteSteps(serial = "emulator-5586"): ScriptedProcessExpectation[] {
-  return GUEST_FLUSHES.flatMap(({ changes, file }) => [
+  const anyMarker = "<marker>";
+  return guestFlushes(anyMarker).flatMap(({ changes, file }) => [
     processResult(binaries.adb, ["-s", serial, "logcat", "-b", "events", "-c"]),
-    ...changes.map((change) => processResult(binaries.adb, ["-s", serial, "shell", ...change])),
+    ...changes.map((change) =>
+      processResult(binaries.adb, [
+        "-s",
+        serial,
+        "shell",
+        ...change.map((word) => (word === anyMarker ? /^\d+$/ : word)),
+      ]),
+    ),
     processResult(
       binaries.adb,
       ["-s", serial, "logcat", "-b", "events", "-d", "-v", "raw", "-s", "commit_sys_config_file"],

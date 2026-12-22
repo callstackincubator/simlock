@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest";
+
+import { FakeClock } from "../../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { advanceUntil } from "../../test-support/advance-until.js";
+import { AdbTools } from "./adb-tools.js";
+import { waitForGuestWrites } from "./guest-writes.js";
+
+const ok = (stdout = ""): ProcessResult => ({ code: 0, stderr: "", stdout });
+const refused: ProcessResult = { code: 1, stderr: "refused", stdout: "" };
+
+/**
+ * why: a guest that answers a change from memory and logs the write of its file `writesAfterMs` later, as Android does, and writes nothing when a put gives the value already there; the limit, the order of the commands and what is left on the device are only visible against a clock and a guest that keeps state.
+ */
+class Guest extends ScriptedProcessRunner {
+  readonly markers = new Map<string, string>();
+  readonly seen: { readonly at: number; readonly args: string; readonly timeoutMs: number }[] = [];
+  shellEnabled = false;
+  #events: { readonly at: number; readonly file: string }[] = [];
+
+  constructor(
+    private readonly clock: FakeClock,
+    private readonly options: {
+      readonly writesAfterMs: number;
+      readonly refuses?: (args: string, nth: number) => boolean;
+    },
+  ) {
+    super([]);
+  }
+
+  override async run(
+    _command: string,
+    args: readonly string[],
+    options: { readonly timeoutMs: number },
+  ): Promise<ProcessResult> {
+    const words = args.slice(2);
+    const line = words.join(" ");
+    const nth = this.seen.filter((call) => call.args === line).length;
+    this.seen.push({ args: line, at: this.clock.now(), timeoutMs: options.timeoutMs });
+    if (this.options.refuses?.(line, nth) === true) return refused;
+    return ok(this.#answer(words));
+  }
+
+  #answer(words: readonly string[]): string {
+    const [tool = "", verb = "", namespace = "", , value = ""] =
+      words[0] === "shell" ? words.slice(1) : words;
+    const change = this.#changes[`${tool} ${verb}`];
+    if (change !== undefined) return change(namespace, value, words[3] === "-d");
+    return "";
+  }
+
+  readonly #changes: Record<string, (namespace: string, value: string, read: boolean) => string> = {
+    "logcat -b": (_namespace, _value, read) => (read ? this.#log() : this.#clear()),
+    "pm default-state": () => this.#pm(false),
+    "pm enable": () => this.#pm(true),
+    "settings delete": (namespace) => {
+      if (this.markers.delete(namespace)) this.#written(`settings-${index(namespace)}-0`);
+      return "";
+    },
+    "settings put": (namespace, value) => {
+      if (this.markers.get(namespace) !== value) this.#written(`settings-${index(namespace)}-0`);
+      this.markers.set(namespace, value);
+      return "";
+    },
+  };
+
+  #pm(enabled: boolean): string {
+    this.shellEnabled = enabled;
+    this.#written("package-user-0");
+    return "";
+  }
+
+  #clear(): string {
+    this.#events = [];
+    return "";
+  }
+
+  #log(): string {
+    const now = this.clock.now();
+    return this.#events
+      .filter((event) => event.at <= now)
+      .map((event) => `[${event.file},1]\n`)
+      .join("");
+  }
+
+  #written(file: string): void {
+    this.#events.push({ at: this.clock.now() + this.options.writesAfterMs, file });
+  }
+}
+
+const index = (namespace: string) => ["global", "system", "secure"].indexOf(namespace);
+
+function setup(options: ConstructorParameters<typeof Guest>[1]) {
+  const clock = new FakeClock();
+  const guest = new Guest(clock, options);
+  const sink = new MemoryLogSink();
+  const tools = new AdbTools({
+    adb: "/sdk/adb",
+    adbServerPort: 5038,
+    baseEnv: {},
+    clock,
+    deviceRoot: "/devices/android",
+    emulator: "/sdk/emulator",
+    processRunner: guest,
+  });
+  const logger = new JsonLinesLogger({ clock, sink });
+  const save = async () => {
+    const startedAt = clock.now();
+    const waiting = waitForGuestWrites(tools, "/sdk/adb", "emulator-5554", logger);
+    await advanceUntil(clock, waiting, { stepMs: 100, withinMs: 120_000 });
+    await waiting;
+    return clock.now() - startedAt;
+  };
+  const warnings = () =>
+    sink.records.filter((record) => record.level === "warn").map((record) => record.message);
+  return { clock, guest, save, warnings };
+}
+
+// why: an ordering the surface cannot force: what is left on the device after a limit or a refused command, and the time the whole wait takes, are seen only against a guest that keeps state under a fake clock.
+describe("waitForGuestWrites", () => {
+  it.each([
+    { reportsAfterMs: 3_000, limited: false },
+    { reportsAfterMs: 5_000, limited: true },
+  ])(
+    "waits 30 s at most in all for a guest that reports each of its files $reportsAfterMs ms late",
+    async ({ reportsAfterMs, limited }) => {
+      const { guest, save, warnings } = setup({ writesAfterMs: reportsAfterMs });
+
+      const tookMs = await save();
+
+      expect(warnings().some((message) => message.includes("did not report writing"))).toBe(
+        limited,
+      );
+      // why: the limit is 30 s and what is put back may take 5 s more.
+      expect(tookMs).toBeLessThanOrEqual(35_000);
+      const beforeTheLimit = guest.seen.filter((call) => call.at < 30_000);
+      expect(
+        beforeTheLimit.every((call) => call.at + call.timeoutMs <= 30_000),
+        "a command that may run past the limit",
+      ).toBe(true);
+      expect(guest.markers.size).toBe(0);
+    },
+  );
+
+  it.each([
+    {
+      exit: "a guest that reports nothing",
+      options: { writesAfterMs: 600_000 },
+    },
+    {
+      exit: "a log read that fails after the marker was put",
+      options: {
+        refuses: (args: string) => args.startsWith("logcat -b events -d"),
+        writesAfterMs: 0,
+      },
+    },
+    {
+      exit: "a refused command that puts the app state back",
+      options: {
+        refuses: (args: string, nth: number) =>
+          args.startsWith("shell pm default-state") && nth === 0,
+        writesAfterMs: 0,
+      },
+    },
+  ])(
+    "leaves no marker and no explicit enabled state on the device after $exit",
+    async ({ options }) => {
+      const { guest, save, warnings } = setup(options);
+
+      const tookMs = await save();
+
+      expect(warnings().length).toBeGreaterThan(0);
+      expect(tookMs).toBeLessThanOrEqual(35_000);
+      expect([...guest.markers.keys()]).toEqual([]);
+      expect(guest.shellEnabled).toBe(false);
+    },
+  );
+
+  it("changes the marker even when an earlier save left its own on the device", async () => {
+    const { clock, guest, save, warnings } = setup({
+      refuses: (args, nth) => args.startsWith("shell settings delete global") && nth < 2,
+      writesAfterMs: 0,
+    });
+    await save();
+    expect([...guest.markers.keys()]).toEqual(["global"]);
+    clock.advance(1_000);
+
+    await save();
+
+    expect(warnings().filter((message) => message.includes("did not report"))).toEqual([]);
+    expect([...guest.markers.keys()]).toEqual([]);
+  });
+});
