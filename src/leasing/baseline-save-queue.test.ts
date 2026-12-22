@@ -3,10 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 import { createHarness, flush, request } from "./test-create-leasing.js";
 
 describe("a baseline save that waits for another save", () => {
-  it.each([{ firstSaveOutlastsTheLease: false }, { firstSaveOutlastsTheLease: true }])(
-    "keeps the second lease's device until its own save, when the first save outlasts that lease: $firstSaveOutlastsTheLease",
-    async ({ firstSaveOutlastsTheLease }) => {
+  it.each([
+    { idleAfterMs: 0, waitMs: 30_000, during: "a wait shorter than its TTL and idle limit" },
+    { idleAfterMs: 0, waitMs: 61_000, during: "a wait past its TTL" },
+    { idleAfterMs: 20_000, waitMs: 30_000, during: "a wait past its idle limit" },
+  ])(
+    "saves the second lease's device once the first save ends, after $during",
+    async ({ idleAfterMs, waitMs }) => {
       const harness = await createHarness({
+        lease: { idleAfterMs },
         limits: {
           android: { maxDevices: 2, maxRunning: 2 },
           ios: { maxDevices: 3, maxRunning: 3 },
@@ -31,12 +36,15 @@ describe("a baseline save that waits for another save", () => {
       const savingSecond = save(second.lease.id, "second");
       savingSecond.catch(() => undefined);
       await flush();
-      harness.clock.advance(firstSaveOutlastsTheLease ? 61_000 : 30_000);
+      harness.clock.advance(waitMs);
       await flush();
       finishFirst();
       await savingFirst;
 
-      await expect(savingSecond).resolves.toMatchObject({ baseline: { name: "second" } });
+      await expect(savingSecond).resolves.toMatchObject({
+        baseline: { name: "second" },
+        leaseId: second.lease.id,
+      });
     },
   );
 });
