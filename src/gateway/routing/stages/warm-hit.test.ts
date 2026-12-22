@@ -165,6 +165,49 @@ describe("warm-hit", () => {
     expect(warmHit.score(x86View, request)).toBe(1);
   });
 
+  it("reads the worker's default image tag for a request that requires avd, never for one that requires redroid", () => {
+    const tag = "google_apis";
+    const ready = (backend: string, imageTag?: string) => ({
+      ...deviceFixture(`dev_${backend}`, "ready"),
+      spec: {
+        backend,
+        model: "Pixel 9",
+        osVersion: "36",
+        physical: false,
+        platform: "android" as const,
+        ...(imageTag === undefined ? {} : { imageTag }),
+      },
+    });
+    const score = (backend: string, device: ReturnType<typeof ready>) =>
+      warmHit.score(
+        {
+          capacity: statusFixture().capacity,
+          catalog: catalogFixture([
+            {
+              defaultImageTag: tag,
+              images: [{ abi: "arm64-v8a", runtime: "36", tag }],
+              models: ["Pixel 9"],
+              platform: "android",
+              runtimes: ["36"],
+              virtualTags: ["avd", "redroid"],
+            },
+          ]).platforms,
+          connection: "connected",
+          devices: [device],
+          drained: false,
+          host: hostFixture(),
+          id: "wrk_a",
+          lastSeenAt: 1,
+          leases: [],
+        },
+        { model: "Pixel 9", osVersion: "36", platform: "android", requires: [backend] },
+      );
+
+    expect(score("redroid", ready("redroid"))).toBe(1);
+    expect(score("avd", ready("avd", tag))).toBe(1);
+    expect(score("avd", ready("avd"))).toBe(0);
+  });
+
   it("counts no device as warm on a worker whose devices were never read", () => {
     const unread: WorkerView = {
       capacity: statusFixture().capacity,

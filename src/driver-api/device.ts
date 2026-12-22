@@ -4,8 +4,14 @@
  */
 export type Platform = "ios" | "android";
 
-/** why: the one Android backend there is today, the emulator, as a spec and a record name it. */
+/** why: the Android emulator backend, as a spec, a record and a request's `requires` name it. */
 export const AVD_BACKEND = "avd";
+
+/** why: the Redroid backend, named the same way. */
+export const REDROID_BACKEND = "redroid";
+
+/** why: a gateway loads no driver, so this list is how it tells a backend from the other names a request's `requires` holds. */
+export const ANDROID_BACKENDS: readonly string[] = [AVD_BACKEND, REDROID_BACKEND];
 
 export const DEVICE_CLASSES = [
   "phone",
@@ -45,7 +51,7 @@ export interface VirtualSpec {
    */
   readonly imageTag?: string;
   /**
-   * why: the Android backend that made this device (`avd` for every one today), part of spec
+   * why: the Android backend that made this device (one of `ANDROID_BACKENDS`), part of spec
    * identity so devices of two backends never share a pool; absent on iOS.
    */
   readonly backend?: string;

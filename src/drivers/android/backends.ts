@@ -1,4 +1,4 @@
-import { AVD_BACKEND, BackendRejectedError } from "../../driver-api/index.js";
+import { AVD_BACKEND, BackendRejectedError, REDROID_BACKEND } from "../../driver-api/index.js";
 import type { AndroidBackend } from "./backend.js";
 import type { AndroidDriver } from "./index.js";
 import { REDROID_SAVE_REFUSAL, startRedroidBackend } from "./redroid/index.js";
@@ -34,7 +34,7 @@ const avdBackend: AndroidBackendFactory = {
 
 // why: ADR 0102 §7: a Redroid backend runs only while the operator's Docker engine answers as Linux; the platform driver's supervisor asks again every 30 s.
 const redroidBackend: AndroidBackendFactory = {
-  id: "redroid",
+  id: REDROID_BACKEND,
   saveRefusal: REDROID_SAVE_REFUSAL,
   start: async (phones: AndroidDriver) => startRedroidBackend(phones.redroidBackendOptions()),
 };

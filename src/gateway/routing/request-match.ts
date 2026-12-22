@@ -14,7 +14,7 @@ import {
   fitsPhysical,
   unmetNames,
 } from "../../core/domain/index.js";
-import { type DeviceClass } from "../../driver-api/index.js";
+import { ANDROID_BACKENDS, AVD_BACKEND, type DeviceClass } from "../../driver-api/index.js";
 import {
   findCatalogModel,
   modelClass,
@@ -124,6 +124,7 @@ export function deviceFit(
   const model = servingModel(defaulted.catalog, effective);
   if (model === undefined) return undefined;
   const entry = baselineEntry(worker, request);
+  const backend = requiredBackend(effective);
   const requirement: DeviceRequirement = {
     imageTag: effective.imageTag,
     osVersion: osRequirement(
@@ -136,9 +137,16 @@ export function deviceFit(
       effective.model === undefined
         ? { class: wantedClass(effective), kind: "class" }
         : { kind: "model", model },
+    ...(backend === undefined ? {} : { backend }),
     ...(entry === undefined ? {} : { baseline: { name: entry.name, version: entry.version } }),
   };
   return (spec) => fits(requirement, spec, (listed) => modelClass(catalog, listed));
+}
+
+/** why: ADR 0102 §5: a worker grants only a device of the backend `requires` names, and refuses a request that names two. */
+function requiredBackend(request: RoutableRequest): string | undefined {
+  if (request.platform !== "android") return undefined;
+  return request.requires?.find((name) => ANDROID_BACKENDS.includes(name));
 }
 
 /**
@@ -157,6 +165,8 @@ function withDefaultImageTag(
   const { defaultImageTag } = catalog;
   if (request.platform !== "android" || request.imageTag !== undefined) return asCame;
   if (request.baseline !== undefined || defaultImageTag === undefined) return asCame;
+  // why: ADR 0102 §5: the default tag is the emulator's; no other backend takes an image tag.
+  if ((requiredBackend(request) ?? AVD_BACKEND) !== AVD_BACKEND) return asCame;
   const abi = worker.host === undefined ? undefined : hostAbiOf(worker.host.arch);
   const hostCatalog =
     abi === undefined

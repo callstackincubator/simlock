@@ -22,6 +22,8 @@
                   "**/driver-api/io/tcp/index.js"
                 ],
                 "allowImportNames": [
+                  "ANDROID_BACKENDS",
+                  "AVD_BACKEND",
                   "DeviceClass",
                   "DeviceRequest",
                   "DeviceRequirement",
