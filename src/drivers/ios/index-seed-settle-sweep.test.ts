@@ -79,6 +79,7 @@ describe("IosSimctlDriver settle leftovers", () => {
         },
       );
 
+      await filesystem.mkdirp("/Devices/sources");
       await driver.listSources();
 
       expect(sourceRows(database), name).toEqual(left);

@@ -292,32 +292,25 @@ async function discoverIosDriver(
  * why: #2118: a refusal over the device set (`device-set-changed`, `invalid-device-set`) can leave
  * seeds and simulators in Simlock's own set that no setting reaches while the driver is down. This
  * driver is the same one over that set alone, with the window setting off, so nuke can delete them;
- * it exists only when the set is already on disk and this instance owns it, and it serves no lease.
+ * it exists only when `cleanupDeviceSet` finds a set to clean (Simlock's own set on disk, or the sets of `default` after a switch), and it serves no lease. #2527: after a switch to `simlock` the refusal is over Xcode's set and the sources set of `default` (ADR 0128), and the driver is the `default` one, which lists only simulators this instance marked.
  */
 async function iosCleanupDriver(
   options: DriverDiscoveryContext,
   logger: Logger,
   refusal: OwnedRootError,
 ): Promise<Driver | undefined> {
-  if (refusal.reason !== "device-set-changed" && refusal.reason !== "invalid-device-set") {
-    return undefined;
-  }
-  const driverConfig = options.driversConfig["ios"] ?? {};
-  const root =
-    typeof driverConfig["deviceRoot"] === "string"
-      ? driverConfig["deviceRoot"]
-      : defaultIosDeviceRoot(options.simlockHome);
-  if (!(await options.filesystem.exists(root))) return undefined;
+  const deviceSet = await cleanupDeviceSet(options, refusal);
+  if (deviceSet === undefined) return undefined;
   try {
-    return await IosSimctlDriver.create(
+    return await IosSimctlDriver.createForCleanup(
       iosOptions(
         {
           ...options,
           driversConfig: {
             ...options.driversConfig,
-            ios: { ...driverConfig, deviceSet: "simlock" },
+            ios: cleanupDriverSection(options.driversConfig["ios"], deviceSet),
           },
-          iosConfig: cleanupConfig(options.iosConfig),
+          iosConfig: cleanupConfig(options.iosConfig, deviceSet),
         },
         logger,
       ),
@@ -330,9 +323,44 @@ async function iosCleanupDriver(
   }
 }
 
-function cleanupConfig(config: IosDriverConfig | undefined): IosDriverConfig {
+/** why: the set a cleanup driver is over: under `simlock`, `device-set-changed` is a refusal over what a switch left in the sets of `default` (Xcode's set and the sources set), which no set on disk of Simlock's own is needed for; otherwise Simlock's own set, only once it is on disk. */
+async function cleanupDeviceSet(
+  options: DriverDiscoveryContext,
+  refusal: OwnedRootError,
+): Promise<"default" | "simlock" | undefined> {
+  if (refusal.reason !== "device-set-changed" && refusal.reason !== "invalid-device-set") {
+    return undefined;
+  }
+  const driverConfig = options.driversConfig["ios"] ?? {};
+  if (refusal.reason === "device-set-changed" && driverConfig["deviceSet"] !== "default") {
+    return "default";
+  }
+  const root =
+    typeof driverConfig["deviceRoot"] === "string"
+      ? driverConfig["deviceRoot"]
+      : defaultIosDeviceRoot(options.simlockHome);
+  return (await options.filesystem.exists(root)) ? "simlock" : undefined;
+}
+
+/** why: the `default` driver has no owned root and no sandbox (ADR 0048 §2), and the driver refuses `deviceRoot` or `ios.sandbox` beside it; the refusal being cleaned up came from the `simlock` settings, which may hold both. */
+function cleanupDriverSection(
+  section: Readonly<Record<string, string | number | boolean>> | undefined,
+  deviceSet: "default" | "simlock",
+): Record<string, string | number | boolean> {
+  const copy: Record<string, string | number | boolean> = { ...section, deviceSet };
+  if (deviceSet === "default") delete copy["deviceRoot"];
+  return copy;
+}
+
+function cleanupConfig(
+  config: IosDriverConfig | undefined,
+  deviceSet: "default" | "simlock",
+): IosDriverConfig {
   const base = config ?? iosDriverConfig.defaults;
-  return { ...base, simulator: { ...base.simulator, headless: true } };
+  const simulator = { ...base.simulator, headless: true };
+  return deviceSet === "default"
+    ? { ...base, sandbox: { ...base.sandbox, enabled: false }, simulator }
+    : { ...base, simulator };
 }
 
 function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlDriverOptions {

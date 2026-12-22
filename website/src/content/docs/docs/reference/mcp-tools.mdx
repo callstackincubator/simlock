@@ -26,4 +26,4 @@ Read-only and never downloads runtimes. Returns the same platform, model, and ru
 
 ## Session lease
 
-A session has one requester identity. The server renews its lease while connected and releases it when the session closes. Device commands use that lease implicitly. A new lease replaces the need to pass device or lease identifiers to each command.
+A session has one requester identity. The server renews its lease while connected and releases it when the session closes. Device commands use that lease implicitly. For `simctl` subcommands that need the lease's UDID, see [Run commands](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url).

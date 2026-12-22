@@ -33,7 +33,7 @@ simlock daemon stop
 Daemon stopping
 ```
 
-With no daemon running, `stop` prints `Daemon not running` and exits 0. It never starts a daemon.
+With no daemon running, `stop` prints `Daemon not running` (`Gateway not running` for a gateway) and exits 0. It never starts a daemon.
 
 - **Stopping ends no lease.** It shuts down every device that has no lease. Leased devices keep running, and the next daemon picks them up.
 - **`stop` returns once the daemon has exited.** The daemon first finishes the work it started, except a seed the warm pool is making: it cancels that make, stops its emulator and removes what it left. After 300 seconds the command gives up with `SERVICE_FAILED`. Commands sent in the meantime fail with `DAEMON_STOPPING`.
@@ -48,7 +48,7 @@ simlock daemon restart
 Daemon restarting
 ```
 
-The daemon hands the restart to the updater, which stops it and starts it again with no install. Leases are kept, as for any restart. The command returns once the daemon has answered, not once it is back: run `simlock daemon status` to see it running again. An admin can also restart it with `POST /v1/restart`, or `restartDaemon()` in the [Node client](/simlock/docs/reference/node-client). With no daemon running, `restart` prints `Daemon not running` and exits 0. It is refused while an update runs (`DAEMON_UPDATING`) and while `config.json` does not load, because the daemon would stop and not come back. A daemon that did not start again within two minutes leaves one line, `restart failed: <reason>`, in `daemon.log`; run `simlock daemon start` to see why.
+The daemon hands the restart to the updater, which stops it and starts it again with no install. Leases are kept, as for any restart. The command returns once the daemon has answered, not once it is back: run `simlock daemon status` to see it running again. An admin can also restart it with `POST /v1/restart`, or `restartDaemon()` in the [Node client](/simlock/docs/reference/node-client). With no daemon running, `restart` prints `Daemon not running` (`Gateway not running` for a gateway) and exits 0. It is refused while an update runs (`DAEMON_UPDATING`) and while `config.json` does not load, because the daemon would stop and not come back. A daemon that did not start again within two minutes leaves one line, `restart failed: <reason>`, in `daemon.log`; run `simlock daemon start` to see why.
 
 **Check:** `simlock daemon status` prints `Daemon: running (worker)`.
 
@@ -177,14 +177,14 @@ Service removed: com.callstack.simlock.worker (launchd)
 simlock daemon status
 ```
 
-It never starts the daemon. It prints `Daemon stopped`, or the report of `simlock status` without its `CLI:` line (see [See what the worker is doing](/simlock/docs/worker/monitoring)), then one line about the service:
+It never starts the daemon. It prints `Daemon stopped` (`Gateway not running` for a gateway), or the report of `simlock status` without its `CLI:` line (see [See what the worker is doing](/simlock/docs/worker/monitoring)), then one line about the service:
 
 | Line | Meaning | Fix |
 | --- | --- | --- |
 | `Service: not installed` | You have not run `simlock daemon install`. | Install it if you want the daemon at login. |
 | `Service: installed (launchd, com.callstack.simlock.worker)` | The service is set up and works. | Nothing. |
 | `Service: not loaded (...): commands start the daemon without it` | Nobody is logged in at the screen, there is no Linux user session, or the Windows task is disabled. | Log in at the screen, or turn on linger on Linux. |
-| `Service: broken (...): <path> is gone; run simlock daemon install` | The Node or Simlock the service starts has moved, for example after an nvm or Homebrew upgrade. | Run `simlock daemon install` again. |
+| `Service: broken (...): <path> is gone; run simlock daemon install` | The Node or Simlock the service starts has moved, for example after an nvm or Homebrew upgrade. | Run the command it names. |
 
 `Daemon: starting` means the daemon still reads the machine's devices. Devices, leases and capacity appear once it finishes.
 

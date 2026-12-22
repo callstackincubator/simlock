@@ -760,6 +760,20 @@ describe("settings.set on a worker", () => {
       expect(await filesystem.readFile(configPath)).toContain("/opt/other");
       await filesystem.writeFileAtomic(configPath, untouched);
     }
+
+    const { daemon: gateway } = await startGateway();
+    await expect(
+      gateway.dispatch(
+        "settings.set",
+        { set: { "gateway.admission.command": ["/opt/admit"] }, unset: [] },
+        { ...operator, via: "token" },
+      ),
+      "a gateway names the command that reaches it on a machine that also runs a worker",
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message:
+        "gateway.admission.command names a program the daemon runs. Set it on the daemon's machine with simlock --gateway config set.",
+    });
   });
 
   it("a change emits config.changed with the keys, how they applied and the caller, and a refusal emits none", async () => {

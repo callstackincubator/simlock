@@ -4,7 +4,7 @@ import type { Logger } from "../../ports/logging/index.js";
 import type { SqliteOpener } from "../../ports/storage/index.js";
 import type { SourceFile } from "./source-data.js";
 import { SWAP_OVERLAP_BYTES, namesLineage, swapLineage, type LineageSwap } from "./udid-swap.js";
-import { errorMessage } from "../../shared/error-message/index.js";
+import { errorMessage, withoutFinalStop } from "../../shared/error-message/index.js";
 
 /** why: a window is read whole, so this bounds memory at any file size. */
 const WINDOW_BYTES = 1_048_576;
@@ -178,7 +178,7 @@ async function classify(
     // why: a file renamed away after the walk's lstat names nothing a copy could swap (#1714).
     if (isMissingPathError(error)) return undefined;
     options.logger?.warn(
-      `could not read ${path} in source ${options.udid}: ${errorMessage(error)}; recorded as unreadable`,
+      `could not read ${path} in source ${options.udid}: ${withoutFinalStop(errorMessage(error))}; recorded as unreadable`,
     );
     return "unreadable";
   }

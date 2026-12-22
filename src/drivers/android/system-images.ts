@@ -23,7 +23,7 @@ import type { SystemImage } from "./data.js";
 import { type DeviceProfile } from "./device-profile-source.js";
 import { apiRangeMisfit, fits, isAtdImage, misfitReason } from "./image-fit.js";
 import type { AndroidSdkPaths } from "./sdk-paths.js";
-import { errorMessage } from "../../shared/error-message/index.js";
+import { errorMessage, withStop } from "../../shared/error-message/index.js";
 
 // why: `sdkmanager --licenses` prompts once per outstanding license with a bare `y/N`. Answering
 // more times than there are real licenses is harmless -- the extra `y`s land after the prompt
@@ -346,12 +346,12 @@ export class SystemImages {
       )
     ) {
       return new DriverCrashError(
-        `Downloading ${packageName} failed: ${result.stderr.trim().replace(/\.$/, "")}. Run the command again.`,
+        `Downloading ${packageName} failed: ${withStop(result.stderr.trimStart())} Run the command again.`,
         { downloadFailed: true },
       );
     }
     return new DriverCrashError(
-      `${this.#sdk.sdkmanager} --install ${packageName} ${failed}: ${result.stderr || result.stdout}`,
+      `${this.#sdk.sdkmanager} --install ${packageName} ${failed}: ${(result.stderr || result.stdout).trimEnd()}`,
     );
   }
 
@@ -367,7 +367,7 @@ export class SystemImages {
     });
     if (result.code !== 0) {
       throw new DriverCrashError(
-        `${this.#sdk.sdkmanager} --licenses failed: ${result.stderr || result.stdout}`,
+        `${this.#sdk.sdkmanager} --licenses failed: ${(result.stderr || result.stdout).trimEnd()}`,
       );
     }
   }

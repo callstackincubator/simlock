@@ -338,6 +338,13 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
           remedy: "lower the counts of the warmPool.targets, or raise the running limit",
           target: "all targets",
         },
+        {
+          kind: "warm-pool-target-unreachable" as const,
+          message: "the runtime is gone.",
+          reason: "runtime-missing" as const,
+          remedy: "install it again",
+          target: "stopped target",
+        },
         { deviceId: "d-1", kind: "expired-live-lease" as const, leaseId: "l-1" },
       ];
 
@@ -358,6 +365,7 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
       ).toEqual([
         "warm-pool-target-unreachable  iPhone 17 / 27.0 / full: iOS 27.0 is not installed; run simlock component install ios 27.0",
         "warm-pool-target-unreachable  all targets: the targets want 4 running devices, and the running limit leaves room for 3; lower the counts of the warmPool.targets, or raise the running limit",
+        "warm-pool-target-unreachable  stopped target: the runtime is gone; install it again",
       ]);
       expect(output.stderr).not.toContain("undefined");
       expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
@@ -381,6 +389,13 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
           remedy: "remove the tag\u009b",
           tag: "avd",
         },
+        {
+          key: "stopped",
+          kind: "tag-names-absent-backend" as const,
+          message: "Tag redroid is not run.",
+          remedy: "remove the tag",
+          tag: "redroid",
+        },
       ];
 
       await expect(
@@ -398,6 +413,7 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
       ).toEqual([
         'tag-names-absent-backend  android.virtualTags: Tag "redroid" in android.virtualTags names the redroid backend, which this worker does not run; list redroid in android.virtualDevices, or remove the tag',
         "tag-names-absent-backend  tags: Tag \\u001b[31mavd; remove the tag\\u009b",
+        "tag-names-absent-backend  stopped: Tag redroid is not run; remove the tag",
       ]);
     });
   });

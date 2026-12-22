@@ -38,7 +38,7 @@ export const configRoute = declareRoute({
   summary: "The daemon's live configuration, secrets masked",
   role: "viewer",
   notes:
-    "Answers for the daemon that serves it: a gateway's own configuration, never its workers'. A secret is shown as [redacted]. Change a value with `simlock config set` on the daemon's machine.",
+    "Answers for the daemon that serves it: a gateway's own configuration, never its workers'. A secret is shown as [redacted]. Change a value with `simlock config set` on the daemon's machine, or `simlock --gateway config set` for a gateway.",
   reply: OPERATIONS["config.get"].output,
 });
 

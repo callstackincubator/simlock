@@ -11,6 +11,8 @@ export interface CommandContext {
   readonly token: string | undefined;
   /** why: `--url`, else `SIMLOCK_URL`; `simlock tunnel` reads it even with `--local`, as it always has. */
   readonly url: string | undefined;
+  /** why: `--url` alone, so a printed follow-up command repeats a flag the caller gave and leaves `SIMLOCK_URL` to the shell that holds it. */
+  readonly urlFlag: string | undefined;
   readonly daemonFlag: DaemonFlag;
   /** why: `--allow-insecure-http` and the variable's raw value, for `simlock tunnel`, which checks `SIMLOCK_URL` even with `--local`. */
   readonly allowInsecureHttpFlag: boolean;
