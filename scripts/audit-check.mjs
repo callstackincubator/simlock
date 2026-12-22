@@ -28,7 +28,7 @@ function auditReport() {
       maxBuffer: 64 * 1024 * 1024,
     });
   } catch (error) {
-    // why: pnpm audit exits 1 whenever it finds anything; the report is still on stdout.
+    // why: pnpm audit exits 1 when it finds an advisory at --audit-level or above; the report is still on stdout.
     if (typeof error.stdout === "string" && error.stdout.trim().startsWith("{"))
       return error.stdout;
     throw error;

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,13 +50,21 @@ describe("the production audit check (scripts/audit-check.mjs)", () => {
     expect(result.output).toContain("not allowlisted: GHSA-aaaa-bbbb-cccc (high)");
   });
 
-  it("passes a critical advisory listed with a review date still ahead", () => {
+  it("fails on a critical advisory the allowlist does not list, naming it", () => {
+    const result = check([advisory("GHSA-aaaa-bbbb-cccc", "critical")], []);
+
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("not allowlisted: GHSA-aaaa-bbbb-cccc (critical)");
+  });
+
+  it("passes a critical advisory listed with a review date still ahead, citing the listing", () => {
     const result = check(
       [advisory("GHSA-aaaa-bbbb-cccc", "critical")],
       [{ id: "GHSA-aaaa-bbbb-cccc", reason: "not reached", review: "2027-02-01" }],
     );
 
     expect(result.status).toBe(0);
+    expect(result.output).toContain("allowlisted until 2027-02-01: GHSA-aaaa-bbbb-cccc (critical)");
   });
 
   it("fails on a listed advisory once its review date has come", () => {
@@ -85,17 +93,49 @@ describe("the production audit check (scripts/audit-check.mjs)", () => {
     expect(result.output).toContain("needs an id, a reason and a review date");
   });
 
-  it("is a step of the static job on every pull request, reading the committed allowlist", () => {
-    const ci = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+  it("is a step of the static job that runs on every pull request", () => {
+    const ci = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").replaceAll(
+      "\r\n",
+      "\n",
+    );
     const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
     };
-    const allowlist: unknown = JSON.parse(
-      readFileSync(join(REPO_ROOT, ".github/audit-allowlist.json"), "utf8"),
-    );
+    const triggers = /^on:\n((?: {2}.*\n)+)/m.exec(ci)?.[1] ?? "";
+    const job = /^ {2}static:\n((?: {4}.*\n|\n)+)/m.exec(ci)?.[1] ?? "";
+    const step = /^ {6}- name: Production dependency audit\n((?: {8}.*\n)+)/m.exec(job)?.[1] ?? "";
 
-    expect(ci).toMatch(/static:[\s\S]*?run: pnpm run audit:prod[\s\S]*?\n {2}unit:/);
+    expect(triggers).toMatch(/^ {2}pull_request:$/m);
+    expect(job).not.toMatch(/^ {4}if:/m);
+    expect(step).toBe(
+      "        if: ${{ !cancelled() && steps.install.outcome == 'success' }}\n" +
+        "        run: pnpm run audit:prod\n",
+    );
     expect(pkg.scripts["audit:prod"]).toBe("node scripts/audit-check.mjs");
-    expect(Array.isArray(allowlist)).toBe(true);
+  });
+
+  it("reads .github/audit-allowlist.json beside the script when no --allowlist is given", () => {
+    dir = mkdtempSync(join(tmpdir(), "audit-check-"));
+    mkdirSync(join(dir, "scripts"));
+    mkdirSync(join(dir, ".github"));
+    copyFileSync(SCRIPT, join(dir, "scripts", "audit-check.mjs"));
+    const report = join(dir, "report.json");
+    writeFileSync(
+      report,
+      JSON.stringify({ advisories: { "0": advisory("GHSA-aaaa-bbbb-cccc", "high") } }),
+    );
+    const run = (allowlist: object[]) => {
+      writeFileSync(join(dir!, ".github", "audit-allowlist.json"), JSON.stringify(allowlist));
+      return spawnSync(
+        process.execPath,
+        [join(dir!, "scripts", "audit-check.mjs"), "--report", report, "--today", "2027-01-15"],
+        { encoding: "utf8" },
+      ).status;
+    };
+
+    expect(run([])).toBe(1);
+    expect(run([{ id: "GHSA-aaaa-bbbb-cccc", reason: "not reached", review: "2027-02-01" }])).toBe(
+      0,
+    );
   });
 });
