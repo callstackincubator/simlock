@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { SAVE_MARKER } from "../src/drivers/android/testing.js";
 import { IOS } from "./helpers/agent-device-targets.js";
 import { ANDROID_SDK } from "./helpers/test-android-sdk.js";
 import { withDaemon } from "./helpers/index.js";
@@ -217,6 +218,11 @@ describe.skipIf(ANDROID_SDK === undefined)(
           );
           expect(saved.code, `baseline save failed: ${saved.stderr}`).toBe(0);
 
+          // why: a save that gave up waiting for Android still succeeds and may keep the change by luck, so only its warning tells.
+          expect(await readFile(env.logPath, "utf8")).not.toMatch(
+            /did not report writing|could not wait for Android/,
+          );
+
           await expectLeaseEnded(env, grant.lease.id);
           const [listed] = await baselines(env);
           expect(listed).toMatchObject({ name: "slow-android", version: 1 });
@@ -266,14 +272,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           };
           // why: the save changes a marker setting of its own to see Android write the file; a copy must not hold it.
           const marker = async (address: string): Promise<string> => {
-            const read = await adbOn(
-              address,
-              "shell",
-              "settings",
-              "get",
-              "global",
-              "simlock_save_marker",
-            );
+            const read = await adbOn(address, "shell", "settings", "get", "global", SAVE_MARKER);
             return read.stdout.trim();
           };
           // why: a missing file prints nothing to stdout, so the read answers an empty string for it.

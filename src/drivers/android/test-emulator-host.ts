@@ -16,7 +16,6 @@ import {
   binaries,
   ok,
 } from "./test-sdk-fixtures.js";
-import { guestFlushes } from "./guest-writes.js";
 import { emulatorHelpListing, writeSeedFiles } from "./test-seed-harness.js";
 
 /**
@@ -362,8 +361,9 @@ export class RecordingRunner implements ProcessRunner {
   }
 }
 
-const committedFiles = guestFlushes("0")
-  .map(({ file }) => `[${file},1]\n`)
+/** why: the names as emulators of API 30, 34 and 36 logged them (#2749), typed here and not read from the driver, so a name the driver misspells is never reported. */
+const committedFiles = ["settings-0-0", "settings-1-0", "settings-2-0", "package-user-0"]
+  .map((file) => `[${file},1]\n`)
   .join("");
 
 const ADB_ANSWERS = new Map([

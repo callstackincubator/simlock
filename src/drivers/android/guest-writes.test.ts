@@ -109,7 +109,7 @@ function setup(options: ConstructorParameters<typeof Guest>[1]) {
   const save = async () => {
     const startedAt = clock.now();
     const waiting = waitForGuestWrites(tools, "/sdk/adb", "emulator-5554", logger);
-    await advanceUntil(clock, waiting, { stepMs: 100, withinMs: 120_000 });
+    await advanceUntil(clock, waiting, { stepMs: 500, withinMs: 120_000 });
     await waiting;
     return clock.now() - startedAt;
   };

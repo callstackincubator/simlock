@@ -2,13 +2,14 @@ import type { Logger } from "../../ports/logging/index.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 import type { AdbTools } from "./adb-tools.js";
 
-/** why: how long the whole wait for Android's own report of its writes lasts, all files and commands together: a save on a busy Mac took up to 27 s longer with the wait, so 60 s leaves a slow guest room (#2749). */
+/** why: how long the whole wait for Android's own report of its writes lasts, all files and commands together. The maintainer chose 60 s over the triage's 30 s, to leave a slow guest room (#2749). */
 const GUEST_WRITE_LIMIT_MS = 60_000;
 /** why: how long putting the changes back may take after the wait ended, so a guest that answers nothing delays the save by this much more and no further. */
 const GUEST_UNDO_LIMIT_MS = 5_000;
 const GUEST_WRITE_POLL_MS = 500;
 const COMMAND_TIMEOUT_MS = 30_000;
-const MARKER = "simlock_save_marker";
+/** why: exported for the slow lane, which reads it on a copy to see that no save left it behind. */
+export const SAVE_MARKER = "simlock_save_marker";
 const SHELL_PACKAGE = "com.android.shell";
 
 type Command = readonly string[];
@@ -36,12 +37,15 @@ export function guestFlushes(marker: string): readonly GuestFlush[] {
       ["secure", 2],
     ].flatMap(([namespace, index]) => [
       {
-        changes: [["settings", "put", String(namespace), MARKER, marker]],
+        changes: [["settings", "put", String(namespace), SAVE_MARKER, marker]],
         file: `settings-${index}-0`,
-        owes: { key: String(namespace), undo: [["settings", "delete", String(namespace), MARKER]] },
+        owes: {
+          key: String(namespace),
+          undo: [["settings", "delete", String(namespace), SAVE_MARKER]],
+        },
       },
       {
-        changes: [["settings", "delete", String(namespace), MARKER]],
+        changes: [["settings", "delete", String(namespace), SAVE_MARKER]],
         file: `settings-${index}-0`,
         repays: String(namespace),
       },
