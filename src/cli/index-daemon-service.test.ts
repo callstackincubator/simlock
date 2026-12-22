@@ -10,6 +10,7 @@ import {
   LaunchdServiceManager,
   resolveDaemonSocketPath,
   serviceDefinition,
+  ServiceFailedError,
   type ServiceManager,
   type ServiceState,
   TaskSchedulerServiceManager,
@@ -248,6 +249,11 @@ describe("CLI: daemon install (#830)", () => {
     readonly socketHeldPolls: number;
     readonly state?: ServiceState;
     readonly refuse?: boolean;
+    readonly manager?: "launchd" | "systemd";
+    readonly role?: "worker" | "gateway";
+    readonly user?: string;
+    readonly windowSettings?: readonly string[];
+    readonly refusal?: string;
   }): Promise<{
     readonly exitCode: number;
     readonly output: ReturnType<typeof outputCapture>;
@@ -257,9 +263,13 @@ describe("CLI: daemon install (#830)", () => {
   }> {
     const root = join(home, ".simlock");
     const clock = new FakeClock(0);
-    const serviceManager = new FakeServiceManager(
-      options.state === undefined ? {} : { state: options.state },
-    );
+    const serviceManager = new FakeServiceManager({
+      ...(options.state === undefined ? {} : { state: options.state }),
+      ...(options.manager === undefined ? {} : { manager: options.manager }),
+      onPrepare: () => {
+        if (options.refusal !== undefined) throw new ServiceFailedError(options.refusal);
+      },
+    });
     let stops = 0;
     let polls = 0;
     const connectExistingAdmin: CliEnvironment["connectExistingAdmin"] = async (
@@ -297,11 +307,14 @@ describe("CLI: daemon install (#830)", () => {
       service: {
         manager: serviceManager,
         platform: "darwin",
-        user: () => "me",
+        user: () => options.user ?? "me",
         checkConfig: async () => {},
+        home: "/Users/me",
+        windowSettings: async () => options.windowSettings ?? [],
         definition: async () =>
           serviceDefinition({
-            role: "worker",
+            ...(options.manager === undefined ? {} : { manager: options.manager }),
+            role: options.role ?? "worker",
             root,
             dataDirectory: root,
             home,
@@ -376,6 +389,13 @@ describe("CLI: daemon install (#830)", () => {
         removed: 1,
       },
       {
+        label: "installed at boot",
+        argv: ["daemon", "uninstall"],
+        state: { ...installedState, name: `${name}.u501`, atBoot: true } as ServiceState,
+        stdout: `Service removed: ${name}.u501 (launchd)\n`,
+        removed: 1,
+      },
+      {
         label: "not installed",
         argv: ["daemon", "uninstall"],
         state: { state: "not-installed" } as ServiceState,
@@ -407,6 +427,133 @@ describe("CLI: daemon install (#830)", () => {
         expect(result.output.stdout, testCase.label).toBe(testCase.stdout);
       else expect(JSON.parse(result.output.stdout), testCase.label).toEqual(testCase.json);
     }
+  });
+
+  it("daemon install --at-boot installs the LaunchDaemon as the user, prints that it starts before anyone logs in, and --json marks it at boot", async () => {
+    const text = await runWithService({
+      argv: ["daemon", "install", "--at-boot"],
+      running: false,
+      socketHeldPolls: 0,
+    });
+    expect(text.exitCode).toBe(0);
+    expect(text.serviceManager.installOptions).toEqual([
+      { atBoot: { user: "me", home: "/Users/me" } },
+    ]);
+    expect(text.output.stdout.split("\n")[0]).toBe(
+      "Service installed: com.callstack.simlock.worker.u501 (launchd at boot)",
+    );
+    expect(text.output.stdout.trimEnd().split("\n").at(-1)).toBe(
+      "It starts after a reboot, before anyone logs in.",
+    );
+
+    const json = await runWithService({
+      argv: ["daemon", "install", "--at-boot", "--json"],
+      running: false,
+      socketHeldPolls: 0,
+    });
+    expect(JSON.parse(json.output.stdout.trim().split("\n").at(-1) ?? "")).toMatchObject({
+      status: "installed",
+      service: {
+        state: "installed",
+        manager: "launchd",
+        atBoot: true,
+        name: "com.callstack.simlock.worker.u501",
+        path: "/Library/LaunchDaemons/com.callstack.simlock.worker.u501.plist",
+      },
+    });
+  });
+
+  it("daemon install with no flag keeps a service that starts at boot, and --at-login switches it back", async () => {
+    const state: ServiceState = {
+      state: "installed",
+      name: "com.callstack.simlock.worker.u501",
+      path: "/Library/LaunchDaemons/com.callstack.simlock.worker.u501.plist",
+      atBoot: true,
+    };
+    const again = { running: false, socketHeldPolls: 0, state };
+    const kept = await runWithService({ argv: ["daemon", "install"], ...again });
+    expect(kept.exitCode).toBe(0);
+    expect(kept.output.stdout).toContain("(launchd at boot)");
+    expect(kept.serviceManager.installOptions).toEqual([
+      { atBoot: { user: "me", home: "/Users/me" } },
+    ]);
+
+    const switched = await runWithService({ argv: ["daemon", "install", "--at-login"], ...again });
+    expect(switched.exitCode).toBe(0);
+    expect(switched.output.stdout).toContain(
+      "Service installed: com.callstack.simlock.worker (launchd)",
+    );
+    expect(switched.serviceManager.installOptions).toEqual([{}]);
+  });
+
+  it("an install or an uninstall the service manager refuses leaves the running daemon alone", async () => {
+    for (const command of ["install", "uninstall"]) {
+      const result = await runWithService({
+        argv: ["daemon", command],
+        running: true,
+        socketHeldPolls: 0,
+        state: { state: "installed", path: "/x.plist" },
+        refusal: "sudo -v failed: Sorry, try again.",
+      });
+      expect(result.exitCode, command).toBe(1);
+      expect(result.output.stderr, command).toContain("SERVICE_FAILED");
+      expect(result.output.stderr, command).toContain("Sorry, try again.");
+      expect(result.stops, `${command}: the daemon keeps running`).toBe(0);
+      expect(result.serviceManager.installs, command).toEqual([]);
+      expect(result.serviceManager.uninstalls, command).toEqual([]);
+    }
+  });
+
+  it("daemon install --at-boot is a usage error that changes nothing on Linux, for a gateway, as root, with simulator windows, and on another subcommand", async () => {
+    const cases = [
+      {
+        label: "Linux",
+        options: { manager: "systemd" as const },
+        message: "--at-boot is supported on macOS only",
+      },
+      {
+        label: "--at-login on Linux",
+        argv: ["daemon", "install", "--at-login"],
+        options: { manager: "systemd" as const },
+        message: "--at-login is supported on macOS only",
+      },
+      {
+        label: "both",
+        argv: ["daemon", "install", "--at-boot", "--at-login"],
+        options: {},
+        message: "not both",
+      },
+      {
+        label: "gateway",
+        options: { role: "gateway" as const },
+        message: "--at-boot installs a worker's service only",
+      },
+      { label: "root", options: { user: "root" }, message: "not as root" },
+      {
+        label: "windows",
+        options: { windowSettings: ["ios.simulator.headless", "android.emulator.headless"] },
+        message: "--at-boot needs ios.simulator.headless and android.emulator.headless true",
+      },
+    ];
+    for (const testCase of cases) {
+      const result = await runWithService({
+        argv: testCase.argv ?? ["daemon", "install", "--at-boot"],
+        running: true,
+        socketHeldPolls: 0,
+        ...testCase.options,
+      });
+      expect(result.exitCode, testCase.label).toBe(2);
+      expect(result.output.stderr, testCase.label).toContain(testCase.message);
+      expect(result.serviceManager.installs, testCase.label).toEqual([]);
+      expect(result.stops, `${testCase.label}: the daemon keeps running`).toBe(0);
+    }
+    const stop = await runWithService({
+      argv: ["daemon", "stop", "--at-boot"],
+      running: true,
+      socketHeldPolls: 0,
+    });
+    expect(stop.exitCode).toBe(2);
+    expect(stop.output.stderr).toContain("--at-boot applies only to install");
   });
 
   it("daemon install stops a running daemon first and waits until its socket is released, even while it refuses connections", async () => {
@@ -482,6 +629,58 @@ describe("CLI: daemon install (#830)", () => {
 });
 
 describe("CLI: daemon install with a config the CLI refuses (#1760)", () => {
+  it("daemon install --at-boot reads config.json: exit 2 naming each setting that shows devices in a window, or the value the CLI refuses", async () => {
+    const root = "/Users/me/.simlock";
+    const cases = [
+      {
+        config: { ios: { simulator: { headless: false } } },
+        message: "--at-boot needs ios.simulator.headless true",
+      },
+      {
+        config: { android: { emulator: { headless: false } } },
+        message: "--at-boot needs android.emulator.headless true",
+      },
+      {
+        config: { ios: { simulator: { headless: "no" } } },
+        message: "Invalid config value",
+      },
+    ];
+    for (const { config, message } of cases) {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp(root);
+      await filesystem.writeFileAtomic(join(root, "config.json"), JSON.stringify(config));
+      const serviceManager = new FakeServiceManager();
+      const output = outputCapture({
+        filesystem,
+        clock: new FakeClock(0),
+        systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+        ipc: new MemoryIpcTransport(),
+        launcher: new FakeDaemonLauncher(),
+        daemonHome: { role: "worker", dataDirectory: root, gatewayPresent: false },
+        homeDirectory: "/Users/me",
+        workingDirectory: "/work/project",
+        hostPlatform: "linux",
+        runTool: async () => ({ outcome: "not-found" }),
+        service: {
+          manager: serviceManager,
+          platform: "darwin",
+          home: "/Users/me",
+          user: () => "me",
+          root,
+          nodePath: "/opt/node/bin/node",
+          mainPath: "/opt/simlock/dist/daemon/main.js",
+        },
+      });
+
+      const exitCode = await runCli(["daemon", "install", "--at-boot"], output.environmentWith());
+
+      expect(output.stderr, message).toContain(message);
+      expect(output.stderr, message).toContain('"USAGE"');
+      expect(exitCode, message).toBe(2);
+      expect(serviceManager.installs, message).toEqual([]);
+    }
+  });
+
   it("daemon install with a config.json the CLI refuses exits 2 with the config error and installs no service, on launchd, systemd and Task Scheduler", async () => {
     const managers = [
       { manager: "launchd", platform: "darwin" },
@@ -825,10 +1024,14 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       match: { command: "launchctl", args: ["bootout", `gui/501/${name}`] },
       result: done(113),
     };
+    const screen = { match: { command: "launchctl", args: ["print", "gui/501"] }, result: done(0) };
     const bootstrap = { command: "launchctl", args: ["bootstrap", "gui/501", plist] };
+    // why: the plist is there and the script has no `plutil`: install replaces a file without reading it.
     const failedLoad = await run({
       argv: ["daemon", "install"],
+      present: [plist],
       script: [
+        screen,
         bootout,
         {
           match: bootstrap,
@@ -845,7 +1048,7 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
 
     const stuckLoad = await run({
       argv: ["daemon", "install"],
-      script: [bootout, { match: bootstrap, result: done(null) }],
+      script: [screen, bootout, { match: bootstrap, result: done(null) }],
     });
     expect(stuckLoad.exitCode).toBe(1);
     expect(errorOf(stuckLoad.stderr)).toEqual({
@@ -928,9 +1131,12 @@ describe("CLI: daemon service on Windows (#1698)", () => {
         state === undefined ? tasks.state(definition) : Promise.resolve(state),
       uninstall: (definition) => tasks.uninstall(definition),
       start: (definition) => tasks.start(definition),
+      isAtBoot: async () => false,
+      prepare: () => tasks.prepare(),
       install: async (definition) => {
-        await tasks.install(definition);
+        const installed = await tasks.install(definition);
         if (options.startAfterInstall === true) await startDaemon();
+        return installed;
       },
     };
     const output = outputCapture(

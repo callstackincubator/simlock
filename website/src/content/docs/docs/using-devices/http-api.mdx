@@ -242,7 +242,8 @@ Each message is one binary frame: a tag byte, a 4-byte big-endian connection num
 
 | Close code | When |
 | --- | --- |
-| 4001 | The lease ended. The reason is the lease-end reason. |
+| 4001 | The lease ended. The reason is the lease-end reason. Or your token, or proxy sign-in, expired: the reason is `identity expired`. |
+| 4003 | `REFUSED` was sent, or your token was revoked: the reason is `token revoked`. |
 | 1001 | The daemon, or through a gateway the gateway, stopped. |
 | 1011 | Through a gateway, the lease's worker stopped or stopped answering. |
 

@@ -48,6 +48,8 @@ import { type UpdateCoordinator } from "./update-coordinator.js";
  * and omitting `queue` from a worker's options stays a compile error.
  */
 export interface DaemonServerEngineOptions {
+  // why: a revoked token's sessions, streams and sockets close at once; the HTTP frontend tracks them.
+  readonly closeConnectionsForToken?: (tokenId: string) => void;
   readonly capabilitySources?: DispatcherOptions["capabilitySources"];
   readonly capacity: CapacityReader;
   readonly warmPool: WarmPoolReader;
@@ -209,7 +211,6 @@ export function buildDispatcher(
   hooks: {
     readonly awaitReady: () => Promise<void>;
     readonly health: () => DaemonHealth;
-    readonly closeSessionsForToken: (tokenId: string) => void;
   },
 ): Dispatcher {
   return new Dispatcher({
@@ -257,7 +258,9 @@ export function buildDispatcher(
     ...(options.stalls === undefined ? {} : { stalls: options.stalls }),
     ...(options.tokens === undefined ? {} : { tokens: options.tokens }),
     ...(options.handovers === undefined ? {} : { handovers: options.handovers }),
-    closeSessionsForToken: hooks.closeSessionsForToken,
+    ...(options.closeConnectionsForToken === undefined
+      ? {}
+      : { closeConnectionsForToken: options.closeConnectionsForToken }),
     ...(options.update === undefined ? {} : { update: options.update }),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     version: options.version,

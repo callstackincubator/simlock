@@ -16,6 +16,7 @@ import { fakeAuth, tokenIdentity } from "../auth/testing.js";
 import { createHttpApp } from "./app.js";
 import { CONSOLE_CONTENT_SECURITY_POLICY, HttpGateway, withConsole } from "./server.js";
 import { FakeDispatcher, FakeRegistry, noLeaseFiles, sequenceIdGenerator } from "./test-fakes.js";
+import { createTokenConnections } from "./token-connections.js";
 
 const PAGE = '<!doctype html><title>Simlock</title><div id="root"></div>';
 const SCRIPT = "console.log('console');";
@@ -64,6 +65,7 @@ function harness(root: string) {
     registry,
     auth,
     leaseFiles: noLeaseFiles,
+    tokenConnections: createTokenConnections(),
   });
   const site = withConsole(app, { logger, root });
   const get = (path: string, init: RequestInit = {}) =>
