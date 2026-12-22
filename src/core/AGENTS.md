@@ -10,6 +10,7 @@ Wiring:
 - `core.connect(ports)` runs once, before any request; a port used before it throws. `physicalDeviceReady` is optional and a no-op before `connect`.
 - Core never imports daemon, gateway, leasing or drivers (ARCHITECTURE dependency rules); only `usage/` imports history. The `Driver` contract, device records and driver errors are `driver-api`, below core.
 - The role comes from the daemon, never a config key; a `mode` key is refused.
+- A renamed or removed setting is one `ConfigMigration` on a list (ADR 0132); the loader names none.
 - A part takes the config sections it reads, never the whole `Config`: `CoreConfig` (`createCore`), `DoctorConfig`, `CleanupConfig`. A test builds that slice, or `testConfig` for a whole one, never a hand-written `Config`.
 
 Lock, claims and commits:

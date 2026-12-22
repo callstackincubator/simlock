@@ -97,9 +97,12 @@ function inScope(
   return scope.worker === undefined || !data.fleet || row.workerId === scope.worker;
 }
 
-const isRequest = (row: RequestRow): boolean => !row.probe && row.refusedAtAdmission !== true;
 const grantedBy = (row: RequestRow, to: number): boolean =>
   row.grantedAt !== undefined && row.grantedAt <= to;
+// why: ADR 0135 — a gateway's probe this worker granted is one of its requests, so requests are granted plus rejected plus still waiting; a probe declined after its row opened, or still open, stays out of requests and counts under probes, and under declined too when declined; one refused at admission has no row (declined only).
+const isRequest = (row: RequestRow, to: number): boolean => !row.probe || grantedBy(row, to);
+// why: a request refused at admission never waited, so it is a request with no wait sample; a probe never waits here.
+const waited = (row: RequestRow): boolean => !row.probe && row.refusedAtAdmission !== true;
 const rejectedBy = (row: RequestRow, to: number): boolean =>
   !row.probe && row.rejectedAt !== undefined && row.rejectedAt <= to;
 
@@ -146,15 +149,15 @@ function requestFigures(
       byReason: countBy(rejections.map((row) => row.reason ?? "unknown")),
       total: rejections.length,
     },
-    requests: rows.filter(isRequest).length,
+    requests: rows.filter((row) => isRequest(row, to)).length,
     turnaround: summarise(
       grants.flatMap((row) => {
-        const [wait] = isRequest(row) ? waitOf(row, to) : [];
+        const [wait] = waited(row) ? waitOf(row, to) : [];
         const [held] = heldOf(row, to);
         return wait === undefined || held === undefined ? [] : [wait + held];
       }),
     ),
-    wait: summarise(rows.flatMap((row) => (isRequest(row) ? waitOf(row, to) : []))),
+    wait: summarise(rows.flatMap((row) => (waited(row) ? waitOf(row, to) : []))),
   };
 }
 
@@ -317,7 +320,7 @@ function countFor(entry: Requester | undefined, row: RequestRow, to: number): Re
     granted: current.granted + Number(granted),
     heldTotalMs: current.heldTotalMs + (granted ? (heldOf(row, to)[0] ?? 0) : 0),
     rejected: current.rejected + Number(rejectedBy(row, to)),
-    requests: current.requests + Number(isRequest(row)),
+    requests: current.requests + Number(isRequest(row, to)),
   };
 }
 
@@ -373,7 +376,7 @@ function refusalWorker(row: RequestRow): Record<string, unknown> {
 }
 
 function timingFields(row: RequestRow, to: number): Record<string, number> {
-  const [wait] = isRequest(row) ? waitOf(row, to) : [];
+  const [wait] = waited(row) ? waitOf(row, to) : [];
   const [held] = grantedBy(row, to) ? heldOf(row, to) : [];
   return {
     ...(held !== undefined && wait !== undefined ? { turnaroundMs: wait + held } : {}),

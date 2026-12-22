@@ -5,6 +5,7 @@ import { connectDaemonClient } from "../connect.js";
 import { escapeControl as esc } from "../escape.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
 import type { CommandContext } from "../tree.js";
+import { withoutFinalStop, withStop } from "../../shared/error-message/index.js";
 
 async function run(
   argv: readonly string[],
@@ -81,9 +82,8 @@ function writeMissingPrerequisites(
 ): void {
   for (const finding of report.findings) {
     if (finding.kind !== "prerequisite-missing") continue;
-    const stop = /[.!?]$/.test(finding.message) ? "" : ".";
     environment.stderr.write(
-      `Missing [${esc(finding.platform)}] ${esc(finding.prerequisite)}: ${esc(finding.message)}${stop} ${esc(finding.remedy)}\n`,
+      `Missing [${esc(finding.platform)}] ${esc(finding.prerequisite)}: ${esc(withStop(finding.message))} ${esc(finding.remedy)}\n`,
     );
   }
 }
@@ -107,7 +107,7 @@ function writeUnreachableWarmTargets(
   for (const finding of report.findings) {
     if (finding.kind !== "warm-pool-target-unreachable") continue;
     environment.stderr.write(
-      `${finding.kind}  ${esc(finding.target)}: ${esc(finding.message)}; ${esc(finding.remedy)}\n`,
+      `${finding.kind}  ${esc(finding.target)}: ${esc(withoutFinalStop(finding.message))}; ${esc(finding.remedy)}\n`,
     );
   }
 }
@@ -119,7 +119,7 @@ function writeAbsentBackendTags(
   for (const finding of report.findings) {
     if (finding.kind !== "tag-names-absent-backend") continue;
     environment.stderr.write(
-      `${finding.kind}  ${esc(finding.key)}: ${esc(finding.message)}; ${esc(finding.remedy)}\n`,
+      `${finding.kind}  ${esc(finding.key)}: ${esc(withoutFinalStop(finding.message))}; ${esc(finding.remedy)}\n`,
     );
   }
 }
@@ -132,7 +132,7 @@ function writeModuleUnavailable(
   for (const finding of report.findings) {
     if (finding.kind !== "module-unavailable") continue;
     environment.stderr.write(
-      `${esc(finding.module)}  fail  ${oneLine(finding.message)}; ${oneLine(finding.remedy)}\n`,
+      `${esc(finding.module)}  fail  ${withoutFinalStop(oneLine(finding.message))}; ${oneLine(finding.remedy)}\n`,
     );
   }
 }

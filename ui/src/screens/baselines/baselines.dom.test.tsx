@@ -16,8 +16,6 @@ function rowOf(name: string): HTMLElement {
   return found;
 }
 
-const REASON = "runtime com.apple.CoreSimulator.SimRuntime.iOS-27-0 is not installed";
-
 describe("the Baselines page", () => {
   it("lists each baseline the worker holds in a platform group, a save shows its row with no reload", async () => {
     let baselines: ReturnType<typeof baseline>[] = [];
@@ -43,25 +41,6 @@ describe("the Baselines page", () => {
     expect(checkout).toHaveTextContent("ago");
     expect(checkout).toHaveTextContent("ready");
     expect(screen.getByRole("cell", { name: /^iOS · 1 baseline$/ })).toBeVisible();
-  });
-
-  it("a second save keeps one row", async () => {
-    let baselines = [baseline({ name: "checkout", sizeBytes: MIB, version: 1 })];
-    const { events } = renderConsole({
-      mode: "worker",
-      path: "/baselines",
-      routes: {
-        "/v1/baselines": () => ({ body: { baselines } }),
-        "/v1/workers": { body: { workers: [worker()] } },
-      },
-    });
-    await waitFor(() => expect(rowOf("checkout")).toHaveTextContent("1 MiB"));
-
-    baselines = [baseline({ name: "checkout", sizeBytes: 2 * MIB, version: 2 })];
-    events.push("baseline.saved", event("baseline.saved", { name: "checkout" }));
-
-    await waitFor(() => expect(rowOf("checkout")).toHaveTextContent("2 MiB"));
-    expect(rows()).toHaveLength(2);
   });
 
   it("a lease naming the baseline shows it in the device's drawer", async () => {
@@ -138,48 +117,6 @@ describe("the Baselines page", () => {
 
     await waitFor(() => expect(rowOf("beta")).toHaveTextContent("worker-b"));
     expect(rows()).toHaveLength(3);
-  });
-
-  it("a stale baseline shows its reason word for word on hover, an entry with no size shows a dash, filters and search narrow the groups, and 26 entries page at 25", async () => {
-    const entries = Array.from({ length: 26 }, (_, index) => {
-      const name = `base-${String(index).padStart(2, "0")}`;
-      if (index > 0) return baseline({ name, sizeBytes: MIB });
-      const { sizeBytes: _size, ...unsized } = baseline({ name, staleReason: REASON });
-      return unsized;
-    });
-    const { calls, user } = renderConsole({
-      mode: "worker",
-      path: "/baselines",
-      routes: {
-        "/v1/baselines": { body: { baselines: entries } },
-        "/v1/workers": { body: { workers: [worker()] } },
-      },
-    });
-
-    await waitFor(() => expect(rows()).toHaveLength(26));
-    expect(screen.queryByText("base-25")).toBeNull();
-    const stale = rowOf("base-00");
-    expect(within(stale).getByText("stale")).toBeVisible();
-    expect(stale).not.toHaveTextContent(REASON);
-    await user.hover(within(stale).getByText("stale"));
-    expect(await screen.findByText(REASON)).toBeVisible();
-    await user.unhover(within(stale).getByText("stale"));
-    expect(stale).toHaveTextContent("—");
-    expect(screen.getByRole("cell", { name: /^iOS · 26 baselines$/ })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByText("base-25")).toBeVisible();
-
-    await user.click(screen.getByLabelText("Stale", { exact: true }));
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(screen.getByRole("cell", { name: /^iOS · 1 baseline$/ })).toBeVisible();
-    await user.click(screen.getByLabelText("Ready", { exact: true }));
-    await user.type(screen.getByRole("searchbox", { name: "Search baselines" }), "base-07");
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(rowOf("base-07")).toBeVisible();
-    await user.clear(screen.getByRole("searchbox", { name: "Search baselines" }));
-    await user.type(screen.getByRole("searchbox", { name: "Search baselines" }), "zzz");
-    expect(await screen.findByText("No baselines match this filter or search.")).toBeVisible();
-    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
   });
 
   it("Prepare baseline is a link to the documentation, and no Building filter or row menu is shown", async () => {

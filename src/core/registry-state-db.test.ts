@@ -472,7 +472,7 @@ describe("Registry: state.db rows", () => {
       registry.transitionDevice(
         id,
         "shutdown",
-        businessEvent("device.shutdown", { deviceId: id, initiator: "idle" }),
+        businessEvent("device.shutdown", { deviceId: id, initiator: "lease-engine" }),
       );
 
     await Promise.all([shutdown(first.id), shutdown(second.id)]);

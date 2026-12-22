@@ -1,5 +1,163 @@
 # Changelog
 
+## [0.12.0](https://github.com/callstackincubator/simlock/compare/v0.11.0...v0.12.0) (2026-12-17)
+
+### What's Changed
+
+- docs(adr): 0100 a lease's folder holds folders, and Simlock copies them into and out of an app's container (#1636) by @V3RON in https://github.com/callstackincubator/simlock/pull/1999
+- feat(lease-files): put a folder into a lease's folder, list it and remove it by @V3RON in https://github.com/callstackincubator/simlock/pull/2063
+- feat(lease-files): get a folder back (#2005) by @V3RON in https://github.com/callstackincubator/simlock/pull/2246
+- feat(lease-files): files push copies a stored file or folder into an app's container by @V3RON in https://github.com/callstackincubator/simlock/pull/2247
+- feat(files): simlock files pull copies an app's file or folder into the lease's folder by @V3RON in https://github.com/callstackincubator/simlock/pull/2251
+- docs(adr): 0116 a macOS worker may make and delete a throwaway simulator in a private set to build agent-device's iOS runner by @V3RON in https://github.com/callstackincubator/simlock/pull/2271
+- feat(agent-device): a worker builds the iOS simulator runner in the background at start by @V3RON in https://github.com/callstackincubator/simlock/pull/2269
+- docs(adr): 0115 a gateway may install a missing runtime for a lease request before routing it (#2262) by @V3RON in https://github.com/callstackincubator/simlock/pull/2264
+- feat(gateway): a download policy refuses --allow-download leases with a reason and the install command (#2266) by @V3RON in https://github.com/callstackincubator/simlock/pull/2270
+- feat(gateway): install a missing runtime on one worker, then route the waiting lease by @V3RON in https://github.com/callstackincubator/simlock/pull/2274
+- feat(agent-device): iosRunnerIdleStopMs sets how long an idle simulator runner is kept by @V3RON in https://github.com/callstackincubator/simlock/pull/2277
+- fix(agent-device): a lease end closes its sessions unless agent-device confirms it released the lease (#2200) by @thymikee in https://github.com/callstackincubator/simlock/pull/2201
+- docs(adr): 0112 a macOS service runs Node through /usr/bin/env (#2015) by @V3RON in https://github.com/callstackincubator/simlock/pull/2257
+- feat(service): the macOS plist runs Node through /usr/bin/env by @V3RON in https://github.com/callstackincubator/simlock/pull/2280
+- fix(lease-policy): the slim hint reads only the iOS catalog by @V3RON in https://github.com/callstackincubator/simlock/pull/2327
+- fix(android): the emulator's version is run once per launcher file (#2293) by @V3RON in https://github.com/callstackincubator/simlock/pull/2330
+- feat(instructions): lease from a baseline that holds the app in a burst by @V3RON in https://github.com/callstackincubator/simlock/pull/2325
+- fix(android): snapshot-cold-boot is reported from the emulator's log, not the boot's duration by @V3RON in https://github.com/callstackincubator/simlock/pull/2328
+- fix(android): probe boot readiness sooner (#2287) by @V3RON in https://github.com/callstackincubator/simlock/pull/2324
+- docs(adr): 0117 the iOS driver boots its simulators one at a time, first come first served (#2304) by @V3RON in https://github.com/callstackincubator/simlock/pull/2310
+- feat(ios): simulators boot one at a time, with a setting for how many by @V3RON in https://github.com/callstackincubator/simlock/pull/2323
+- fix(ios): keep the catalog answer for 60 s and rename a simulator only to a name it lacks by @V3RON in https://github.com/callstackincubator/simlock/pull/2329
+- fix(review): a bug's Decision comments reach the reviewers in triage.md by @V3RON in https://github.com/callstackincubator/simlock/pull/2339
+- fix(service): the macOS service runs at launchd's Interactive process type by @V3RON in https://github.com/callstackincubator/simlock/pull/2337
+- chore(agents): work is sorted into a lane, a small change needs no spec, and a bug waits only for a serious consequence by @V3RON in https://github.com/callstackincubator/simlock/pull/2343
+- fix(leasing): name what a device failed at when its destroy fails (#2350) by @V3RON in https://github.com/callstackincubator/simlock/pull/2353
+- fix(leasing): confirming a ready Android device reports no booting stage by @V3RON in https://github.com/callstackincubator/simlock/pull/2352
+- fix(ios): destroy removes the simulator's CoreSimulator log folder by @V3RON in https://github.com/callstackincubator/simlock/pull/2303
+- docs(adr): 0121 a gateway ranks workers by boots under way, before free slots (#2344) by @V3RON in https://github.com/callstackincubator/simlock/pull/2345
+- feat(gateway): a lease request goes to the worker starting the fewest devices by @V3RON in https://github.com/callstackincubator/simlock/pull/2355
+- fix(android): a save after a restart copies the device only once its emulator has exited by @V3RON in https://github.com/callstackincubator/simlock/pull/2362
+- test(e2e): the settled iOS copy is judged on minutes 4 and 5 (#2335) by @V3RON in https://github.com/callstackincubator/simlock/pull/2364
+- fix(android): the first device listing after the reattach waits for an offline serial to settle by @V3RON in https://github.com/callstackincubator/simlock/pull/2367
+- fix(android): a send bounds its connect on its own and rejects when it is not open by @V3RON in https://github.com/callstackincubator/simlock/pull/2368
+- fix(android): a delete after a restart waits for the emulator's process (#2359) by @V3RON in https://github.com/callstackincubator/simlock/pull/2370
+- fix(e2e): a driver script is replaced by rename, never seen half-written by @V3RON in https://github.com/callstackincubator/simlock/pull/2371
+- docs(adr): 0119 an Android quick seed is settled after its first lease, not when the worker is quiet (#2307) by @V3RON in https://github.com/callstackincubator/simlock/pull/2311
+- feat(seed-settle): an Android quick seed settles soon after its first lease by @V3RON in https://github.com/callstackincubator/simlock/pull/2326
+- fix(leasing): a warm device that fails its confirmation is logged as a confirmation by @V3RON in https://github.com/callstackincubator/simlock/pull/2351
+- ci: a pull request skips the Swift and timing tests its changes cannot affect by @V3RON in https://github.com/callstackincubator/simlock/pull/2377
+- docs(adr): 0109 a gateway catches up a worker's missed events when its uplink opens (#2186) by @V3RON in https://github.com/callstackincubator/simlock/pull/2189
+- feat(gateway): a gateway catches up on a worker's missed events at reconnect by @V3RON in https://github.com/callstackincubator/simlock/pull/2378
+- chore(agents): a delivery writes only relative paths into its pull request by @V3RON in https://github.com/callstackincubator/simlock/pull/2374
+- fix(ports): simlock update on Linux no longer leaves the daemon stopped by @V3RON in https://github.com/callstackincubator/simlock/pull/2389
+- fix(supervision): a Windows command-line read waits 15 s for PowerShell (#2342) by @V3RON in https://github.com/callstackincubator/simlock/pull/2390
+- test(review-inputs): the findings-file test runs the script twice, not four times by @V3RON in https://github.com/callstackincubator/simlock/pull/2391
+- fix(seed-settle): a quiet worker lists its seeds once per change or 5 minutes, not at every memory reading by @V3RON in https://github.com/callstackincubator/simlock/pull/2393
+- fix(agent-device): artifact downloads work with 0.22, and an agent gets its device back after a restart by @V3RON in https://github.com/callstackincubator/simlock/pull/2381
+- docs(adr): 0102 several Android device backends, Redroid one (#2041) by @V3RON in https://github.com/callstackincubator/simlock/pull/2042
+- feat(core): Android devices and baselines name their backend by @V3RON in https://github.com/callstackincubator/simlock/pull/2340
+- feat(android): one Android driver runs several backends, picked by tags and the operator's order by @V3RON in https://github.com/callstackincubator/simlock/pull/2346
+- feat(android): Redroid devices in Docker or Colima by @V3RON in https://github.com/callstackincubator/simlock/pull/2365
+- feat(android): Redroid images as components, doctor checks and the setup guide by @V3RON in https://github.com/callstackincubator/simlock/pull/2372
+- fix(e2e): cliBackground timeouts name the command and what it had printed by @V3RON in https://github.com/callstackincubator/simlock/pull/2401
+- feat(agent-device): the worker builds the iOS runner with agent-device's own command, without a throwaway simulator by @V3RON in https://github.com/callstackincubator/simlock/pull/2395
+- fix(e2e): cli() timeout message ends with the output so far by @V3RON in https://github.com/callstackincubator/simlock/pull/2397
+- docs(redroid): the setup guide says the worker needs adb by @V3RON in https://github.com/callstackincubator/simlock/pull/2404
+- fix(android): re-list a leased device's tunnel rules when the start sweep could not (#2360) by @V3RON in https://github.com/callstackincubator/simlock/pull/2408
+- docs(adr): 0120 an Android source keeps its graphics; host GPU by default where a trial boot finds it (#2309) by @V3RON in https://github.com/callstackincubator/simlock/pull/2314
+- feat(android): seeds and baselines keep the window and GPU settings they were made under by @V3RON in https://github.com/callstackincubator/simlock/pull/2382
+- feat(android): emulators draw on the host GPU by default where it works (android.emulator.gpu: host-if-usable) by @V3RON in https://github.com/callstackincubator/simlock/pull/2388
+- fix(doctor): a worker that lists no avd is asked for adb alone, not the Android SDK by @V3RON in https://github.com/callstackincubator/simlock/pull/2416
+- docs(adr): 0123 a lease that makes a new seed stops a running background settle (#2403) by @V3RON in https://github.com/callstackincubator/simlock/pull/2407
+- feat(seed-settle): a lease that makes a new seed stops a running background settle by @V3RON in https://github.com/callstackincubator/simlock/pull/2418
+- chore(agents): the maintainer can exempt one session from the budget guard's session limits by @V3RON in https://github.com/callstackincubator/simlock/pull/2421
+- fix(tool-guard): the allowed draft PR case runs in a repository of its own by @V3RON in https://github.com/callstackincubator/simlock/pull/2405
+- docs(adr): 0118 an Android lease that names no image tag never gets an automated test device image (#2305) by @V3RON in https://github.com/callstackincubator/simlock/pull/2313
+- feat(android): an untagged lease never gets an automated test device image by @V3RON in https://github.com/callstackincubator/simlock/pull/2411
+- fix(e2e): wait helpers' timeout messages name what they received or last read by @V3RON in https://github.com/callstackincubator/simlock/pull/2410
+- feat(android): add a dnsServer option for emulators by @cdanielraducu in https://github.com/callstackincubator/simlock/pull/2250
+- chore(agents): cap the review at three checks and a close-out, read CodeRabbit's findings, lint spec evidence, drop the standing coordinator by @V3RON in https://github.com/callstackincubator/simlock/pull/2422
+- fix(slow-lane): a run given --commit starts only at that commit; the verifier reports it by @V3RON in https://github.com/callstackincubator/simlock/pull/2417
+- fix(android): the platform driver settles seeds early when its avd backend runs by @V3RON in https://github.com/callstackincubator/simlock/pull/2414
+- feat(gateway): a drained worker starts no background seed settle by @V3RON in https://github.com/callstackincubator/simlock/pull/2428
+- chore(deps): bump @readme/openapi-parser from 10.0.0 to 11.0.0 by @dependabot[bot] in https://github.com/callstackincubator/simlock/pull/2110
+- feat(core): status, the console and one event show each simulator's and emulator's CPU by @V3RON in https://github.com/callstackincubator/simlock/pull/2424
+- chore(agents): the main checkout takes no edit and no commit, and a handed-back worktree is installed into by @V3RON in https://github.com/callstackincubator/simlock/pull/2435
+- chore(agents): an hourly dispatch on every machine starts work on the least loaded one, each thread on its own worktree by @V3RON in https://github.com/callstackincubator/simlock/pull/2436
+- chore(agents): work that waits on the maintainer waits as an Ask, and the hourly post is the open Asks by @V3RON in https://github.com/callstackincubator/simlock/pull/2437
+- chore(agents): an outside pull request runs on no machine until the maintainer calls its commit safe by @V3RON in https://github.com/callstackincubator/simlock/pull/2438
+- chore(agents): a Codex session meets the main checkout guard, the rules of a path and the module manuals by @V3RON in https://github.com/callstackincubator/simlock/pull/2439
+- chore(agents): the Monday post counts the week's Asks and how they were answered by @V3RON in https://github.com/callstackincubator/simlock/pull/2440
+- chore(agents): the stage agents exist on Codex, start with no forked conversation, and meet the report guard by @V3RON in https://github.com/callstackincubator/simlock/pull/2442
+- chore(agents): the budget guard and the usage counts read a Codex session's rollouts by @V3RON in https://github.com/callstackincubator/simlock/pull/2443
+- chore(agents): the hourly dispatch runs on one machine, pulls its checkout first, and names the model of the threads it starts by @V3RON in https://github.com/callstackincubator/simlock/pull/2444
+- docs(adr): nine ADRs of closed features read Accepted by @V3RON in https://github.com/callstackincubator/simlock/pull/2452
+- feat(android)!: emulators start without a window by default; set android.emulator.headless false to keep it by @V3RON in https://github.com/callstackincubator/simlock/pull/2423
+- fix(e2e): a failed daemon start keeps the test's pages open by @V3RON in https://github.com/callstackincubator/simlock/pull/2455
+- chore(agents): an Antigravity session meets the main checkout guard, the tool guard, the rules of a path and the module manuals by @V3RON in https://github.com/callstackincubator/simlock/pull/2456
+- chore(agents): the stage agents exist on Antigravity, start with their prompts checked and briefed, and meet the report guard by @V3RON in https://github.com/callstackincubator/simlock/pull/2457
+- chore(agents): the budget guard and the usage counts read an Antigravity session's conversations by @V3RON in https://github.com/callstackincubator/simlock/pull/2458
+- chore(agents): the gh shim posts a maintainer's answer, which ends with its own line and not the agent footer by @V3RON in https://github.com/callstackincubator/simlock/pull/2453
+- fix(redroid): a close during a Redroid image removal ends its docker calls and starts no docker image rm by @V3RON in https://github.com/callstackincubator/simlock/pull/2454
+- fix(agents): the manual hook reads a path written with Windows' backslashes by @V3RON in https://github.com/callstackincubator/simlock/pull/2470
+- docs(adr): propose 0126, a gateway serves workers one release older by @V3RON in https://github.com/callstackincubator/simlock/pull/2434
+- feat(gateway): a gateway offers its workers the last release's range, and a too-old refusal waits by @V3RON in https://github.com/callstackincubator/simlock/pull/2460
+- ci: every pull request proves a gateway still serves the last release's worker; a break needs a trailer by @V3RON in https://github.com/callstackincubator/simlock/pull/2462
+- feat(release): the release workflow records each release and the package names the oldest worker by @V3RON in https://github.com/callstackincubator/simlock/pull/2463
+- fix(agent-device): pass AGENT_DEVICE_HOME through to supervised daemon by @V3RON in https://github.com/callstackincubator/simlock/pull/2469
+- docs(website): show the lease key simlock files push prints by @V3RON in https://github.com/callstackincubator/simlock/pull/2500
+- fix(android): an uninstalled level the model's range excludes is refused with the range by @V3RON in https://github.com/callstackincubator/simlock/pull/2501
+- fix(docs): accepted Android SDK licences are enough to download an image by @V3RON in https://github.com/callstackincubator/simlock/pull/2498
+- fix(leasing): a missing Redroid image's RUNTIME_MISSING names the component to install by @V3RON in https://github.com/callstackincubator/simlock/pull/2504
+- fix(seed): report the resolved Android image tag in operator settle events by @V3RON in https://github.com/callstackincubator/simlock/pull/2506
+- fix(cli): config get names a key with no value as not set or not a config key by @V3RON in https://github.com/callstackincubator/simlock/pull/2507
+- fix(docs): a lease without --device never downloads, whatever --allow-download says by @V3RON in https://github.com/callstackincubator/simlock/pull/2508
+- fix(redroid): a Docker context docker cannot find is reported as a stopped engine by @V3RON in https://github.com/callstackincubator/simlock/pull/2503
+- fix(usage): the read thread runs from source on a Node that strips types only by @V3RON in https://github.com/callstackincubator/simlock/pull/2512
+- fix(leasing): a bare Android level selects its installed zero-minor image by @V3RON in https://github.com/callstackincubator/simlock/pull/2509
+- fix(cli): doctor ends a prerequisite message with a period before its remedy by @V3RON in https://github.com/callstackincubator/simlock/pull/2510
+- ci: a pull request runs the unit tests in more shards and leaves out those its change cannot affect by @V3RON in https://github.com/callstackincubator/simlock/pull/2513
+- chore(agents): a triage lists its cases and every site of the cause, and a fix is checked where the bug was seen by @V3RON in https://github.com/callstackincubator/simlock/pull/2524
+- docs: a lease with no --os skips an Android level that has only automated test device images by @V3RON in https://github.com/callstackincubator/simlock/pull/2533
+- docs(capacity): a settle already saving its seed finishes when a lease stops it by @V3RON in https://github.com/callstackincubator/simlock/pull/2531
+- build(release): a release moves the changelog's Unreleased text into its own section, and the stale one is gone by @V3RON in https://github.com/callstackincubator/simlock/pull/2560
+- docs: worker list shows a module's state among the others, and an agent-device lease keeps the TTL agent-device asks for by @V3RON in https://github.com/callstackincubator/simlock/pull/2567
+- fix(docs): the console reference quotes the sentence a cleared Inbox item's page shows by @V3RON in https://github.com/callstackincubator/simlock/pull/2573
+- docs(worker): the nuke and device remove checks expect deleted devices in status for an hour by @V3RON in https://github.com/callstackincubator/simlock/pull/2544
+- docs: the daemon, capacity, gateway and console pages say what the commands and the console show today by @V3RON in https://github.com/callstackincubator/simlock/pull/2587
+- fix(leasing): a class lease at an uninstalled level asks each candidate model for the component to install by @V3RON in https://github.com/callstackincubator/simlock/pull/2595
+- docs(gateway): worker list docs name an incompatible worker's protocol ranges by @V3RON in https://github.com/callstackincubator/simlock/pull/2609
+- fix(daemon): device.slimmed and the bridged driver logs name a device by Simlock's id by @V3RON in https://github.com/callstackincubator/simlock/pull/2604
+- fix(cli): worker list sets an incompatible worker's protocol range apart with -- by @V3RON in https://github.com/callstackincubator/simlock/pull/2608
+- fix(alerts): a Slack install-failed or stranded message adds a period only when the error has no stop by @V3RON in https://github.com/callstackincubator/simlock/pull/2600
+- test(daemon): the RUNTIME_MISSING table's gateway rows read the worker's answer, not the test double's (#2572) by @V3RON in https://github.com/callstackincubator/simlock/pull/2603
+- fix(driver-api): an install command follows a refusal's earlier remedy with ", or" by @V3RON in https://github.com/callstackincubator/simlock/pull/2602
+- fix(gateway): an iOS version below 16.0 is refused with the worker's floor message by @V3RON in https://github.com/callstackincubator/simlock/pull/2610
+- fix(seed-settle): a seed settle names the image its seed was made from (#2516) by @V3RON in https://github.com/callstackincubator/simlock/pull/2564
+- docs: add write-user-docs skill and trim reference pages by @V3RON in https://github.com/callstackincubator/simlock/pull/2658
+- fix(leasing): a lease naming no OS version is refused without the version "default" by @V3RON in https://github.com/callstackincubator/simlock/pull/2627
+- fix(agent-device): a close, disconnect or session after a restart no longer answers Lease is not active by @V3RON in https://github.com/callstackincubator/simlock/pull/2643
+- fix(daemon): a cancelled waiting lease request is answered CANCELLED by @V3RON in https://github.com/callstackincubator/simlock/pull/2638
+- fix(docs): the configuration reference names every key the config accepts again by @V3RON in https://github.com/callstackincubator/simlock/pull/2670
+- fix(drivers): a worker refuses simctl shutdown booted and reboot booted by @V3RON in https://github.com/callstackincubator/simlock/pull/2637
+- fix(http): a thrown non-Error answers INTERNAL and is logged by @V3RON in https://github.com/callstackincubator/simlock/pull/2661
+- fix(gateway): a lease-file request whose caller left mid-relay is answered 499 by @V3RON in https://github.com/callstackincubator/simlock/pull/2664
+- fix(cli): daemon logs with no daemon.log yet prints nothing and exits 0 by @V3RON in https://github.com/callstackincubator/simlock/pull/2626
+- fix(android-driver): an unoffered Android level and a broken download get their own refusals (#2515) by @V3RON in https://github.com/callstackincubator/simlock/pull/2645
+- fix(redroid): a model lease with no level and no image names the image to install by @V3RON in https://github.com/callstackincubator/simlock/pull/2634
+- fix(cli): the catalog text view names each virtual device tag by @V3RON in https://github.com/callstackincubator/simlock/pull/2563
+- fix(gateway): a refused runtime says why nothing installs and names the Redroid image (#2517) by @V3RON in https://github.com/callstackincubator/simlock/pull/2651
+- fix(nuke): nuke clears an iOS device-set switch's leftovers without a switch back by @V3RON in https://github.com/callstackincubator/simlock/pull/2635
+- fix(warm-pool): a copy of a removed or replaced baseline is deleted (#2607, #2611) by @V3RON in https://github.com/callstackincubator/simlock/pull/2642
+- fix(cli): status lists each waiting request, its place and why it waits by @V3RON in https://github.com/callstackincubator/simlock/pull/2669
+- fix(console): a page open on a row that ends says why before its gone words by @V3RON in https://github.com/callstackincubator/simlock/pull/2649
+- fix(core): device add answers an unreadable phone as DEVICE_NOT_ENROLLABLE, not INTERNAL by @V3RON in https://github.com/callstackincubator/simlock/pull/2667
+- Revert "fix(nuke): nuke clears an iOS device-set switch's leftovers without a switch back (#2635)" by @V3RON in https://github.com/callstackincubator/simlock/pull/2671
+
+### New Contributors
+
+- @cdanielraducu made their first contribution in https://github.com/callstackincubator/simlock/pull/2250
+
+**Full Changelog**: https://github.com/callstackincubator/simlock/compare/v0.11.0...v0.12.0
+
 ## [0.11.0](https://github.com/callstackincubator/simlock/compare/v0.10.0...v0.11.0) (2026-12-09)
 
 ### What's Changed

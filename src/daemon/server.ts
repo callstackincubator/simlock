@@ -142,6 +142,11 @@ export class DaemonServer {
     return this.#health;
   }
 
+  /** why: `startDaemon` resolves for a daemon stopped on the way (a stop during the startup read, a refused history), so only this says the daemon runs; `stop()` sets it before it answers. */
+  get stopping(): boolean {
+    return this.#stopping;
+  }
+
   /** why: Shared with the HTTP gateway (`worker-composition.ts`, `main.ts`) so its `LeaseNoticeBuffer` consumes the same
    * owner-routed facts this class's own socket pushes do, instead of subscribing to the raw
    * event bus a second time -- see `owner-routed-facts.ts`'s module doc. */

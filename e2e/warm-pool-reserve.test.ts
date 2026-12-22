@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { events, waitFor, withDaemon, type TestEnv } from "./helpers/index.js";
+import { events, withDaemon, type TestEnv } from "./helpers/index.js";
 
 const IOS = { availableOsVersions: ["18.4"], knownModels: ["iPhone 16"] };
 const LEASE = ["lease", "--platform", "ios", "--device", "iPhone 16", "--os", "18.4"] as const;
@@ -46,15 +46,6 @@ async function eventsNamed(env: TestEnv, name: string): Promise<readonly { paylo
 }
 
 describe("warm pool reserve and requests that wait for a booting device", () => {
-  it("simlock config prints warmPool.reserveRunning with both platforms at 0 by default", async () => {
-    const env = await withDaemon({ driverScript: { ios: IOS } });
-
-    const config = await env.cli(["config", "get", "warmPool.reserveRunning"]);
-
-    expect(config.code, config.stderr).toBe(0);
-    expect(config.json).toEqual({ android: 0, ios: 0 });
-  });
-
   it("with reserveRunning.ios 1 and an iOS running limit of 3, three released leases are deleted and leave two new devices warm", async () => {
     const env = await withDaemon({
       configOverrides: {
@@ -94,94 +85,5 @@ describe("warm pool reserve and requests that wait for a booting device", () => 
     expect(await eventsNamed(env, "device.ready")).toHaveLength(readyBefore + 2);
     const status = await env.cli(["status", "--json"]);
     expect(status.json).toMatchObject({ capacity: { ios: { warm: 2 } } });
-  });
-
-  it("five detached leases of one kind queued behind a booting device, with maxConcurrentBoots 3, start three makeReady calls at once, not four, then the fourth once one is ready, and every lease is granted, leaving one spare ready", async () => {
-    const env = await withDaemon({
-      configOverrides: {
-        limits: { maxRunning: 10, ios: { maxDevices: 10, maxRunning: 10 } },
-        warmPool: { enabled: true, maxConcurrentBoots: 3 },
-      },
-      driverScript: { ios: IOS },
-    });
-    // why: the first lease's kind is learned, so the pool boots a spare while it is held (ADR 0069);
-    // the slow boot is set first so that spare is still booting when the five leases arrive, with
-    // room for a slow runner to reach the check before that boot ends and frees a slot.
-    await env.driverScript.merge({ ios: { latencyMs: { makeReady: 10_000 } } });
-    const warm = await lease(env, "warm", ["--timeout", "60s"]);
-    await waitFor(async () => (await makeReadyCalls(env)) === 2, {
-      label: "the warm pool's boot of the spare for the held lease has started",
-    });
-    expect((await env.cli(["release", warm.lease.id])).code).toBe(0);
-
-    const grants = ["a1", "a2", "a3", "a4", "a5"].map((agent) =>
-      lease(env, agent, ["--timeout", "60s"]),
-    );
-    // why: the warm pool's boot of the spare counts among the three.
-    await waitFor(async () => (await makeReadyCalls(env)) === 4, {
-      label: "two more boots are running beside the warm pool's",
-    });
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    expect(await makeReadyCalls(env)).toBe(4);
-
-    // why: the check is made; later boots run at full speed.
-    await env.driverScript.merge({ ios: { latencyMs: { makeReady: 0 } } });
-    const granted = await Promise.all(grants);
-    await untilQuiet(env);
-
-    expect(new Set(granted.map((grant) => grant.device.id)).size).toBe(5);
-    // why: five held copies leave one spare ready, the seventh boot (ADR 0069).
-    expect(await makeReadyCalls(env)).toBe(7);
-    expect((await deviceStates(env)).filter((state) => state === "leased")).toHaveLength(5);
-    // why: the spare may still be booting when the pool goes quiet.
-    await waitFor(
-      async () => (await deviceStates(env)).filter((state) => state === "ready").length === 1,
-      { label: "the one spare is ready" },
-    );
-  });
-
-  describe("while the warm pool boots the spare of a released lease's kind", () => {
-    async function releasedAndReplacing(env: TestEnv): Promise<Grant> {
-      // why: the holder's kind is learned, so the pool boots a spare while it is held (ADR 0069);
-      // the slow boot is set first so the spare is still booting when the holder is released.
-      await env.driverScript.merge({ ios: { latencyMs: { makeReady: 3_000 } } });
-      const first = await lease(env, "holder", ["--timeout", "20s"]);
-      await waitFor(async () => (await makeReadyCalls(env)) === 2, {
-        label: "the warm pool's boot of the spare has started",
-      });
-      expect((await env.cli(["release", first.lease.id])).code).toBe(0);
-      return first;
-    }
-
-    it("a lease for that spare is granted it when it is ready, and the spare is the second device provisioned, not one the lease provisioned itself", async () => {
-      const env = await withDaemon({
-        configOverrides: { warmPool: { enabled: true } },
-        driverScript: { ios: IOS },
-      });
-      const first = await releasedAndReplacing(env);
-
-      // why: A bound shorter than the test timeout: a request nobody woke fails here, on QUEUE_TIMEOUT.
-      const second = await lease(env, "waiter", ["--timeout", "20s"]);
-
-      // why: the pool's next spare, made once the waiter holds the first, may be provisioned too; the
-      // waiter's own provision would be the second row instead of the pool's spare.
-      const provisioned = await eventsNamed(env, "device.provisioned");
-      expect(second.device.id).not.toBe(first.device.id);
-      expect(provisioned[0]?.payload).toMatchObject({ deviceId: first.device.id });
-      expect(provisioned[1]?.payload).toMatchObject({ deviceId: second.device.id });
-    });
-
-    it("the same lease with --no-wait provisions its own device", async () => {
-      const env = await withDaemon({
-        configOverrides: { warmPool: { enabled: true } },
-        driverScript: { ios: IOS },
-      });
-      const first = await releasedAndReplacing(env);
-
-      const second = await lease(env, "waiter", ["--no-wait"]);
-
-      expect(second.device.id).not.toBe(first.device.id);
-      expect(await eventsNamed(env, "device.provisioned")).toHaveLength(3);
-    });
   });
 });

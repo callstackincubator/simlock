@@ -76,7 +76,7 @@ async function restartedPhonesOnly(failure: Failure = undefined) {
   await after.registry.transitionDevice(
     shutdown.id,
     "shutdown",
-    businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+    businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "lease-engine" }),
   );
   const iosIdle = await seedReady(after, IOS, "full", ios);
   after.engine.core.claims.tryClaim(claimed.id, "boot");

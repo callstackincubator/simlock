@@ -83,6 +83,35 @@ describe("AndroidDriver ensureSeed", () => {
     });
   });
 
+  it("names the image tag a spec that names none is seeded under: the tag its seed is listed with", async () => {
+    const filesystem = await androidFilesystem();
+    await filesystem.writeFileAtomic(imageProperties, "Pkg.Revision=1\n");
+    const playstore = `${ANDROID_SDK_ROOT}/system-images/android-34/google_apis_playstore/arm64-v8a`;
+    await filesystem.mkdirp(playstore);
+    await filesystem.writeFileAtomic(`${playstore}/source.properties`, "Pkg.Revision=1\n");
+    const database = await memoryAndroidSourceDatabase();
+    const driver = await createDriver(
+      filesystem,
+      new RecordingRunner(new EmulatorHost(filesystem).runner()),
+      {
+        database,
+        ids: ["one"],
+      },
+    );
+    const spec = await driver.resolveSpec(request);
+
+    const tag = await driver.defaultSeedImageTag?.(spec);
+    await driver.ensureSeed?.(spec);
+    const [listed] = await driver.listSources();
+
+    expect(tag, "the tag is named before any seed exists").toBeTypeOf("string");
+    expect(listed?.imageTag).toBe(tag);
+    await expect(
+      driver.defaultSeedImageTag?.({ ...spec, imageTag: "google_apis_playstore" }),
+      "a spec that names a tag keeps it",
+    ).resolves.toBe("google_apis_playstore");
+  });
+
   it("answers whether a provision would make a new seed now, as the provision would act, and changes nothing", async () => {
     const filesystem = await androidFilesystem();
     await filesystem.writeFileAtomic(imageProperties, "Pkg.Revision=1\n");

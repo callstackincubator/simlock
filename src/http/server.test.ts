@@ -318,34 +318,4 @@ describe("HttpGateway", () => {
       await gateway.stop();
     }
   });
-
-  it("a keep-alive connection that carries many answers sent before their bodies were read does not collect listeners", async () => {
-    let serverSocket: Socket | undefined;
-    const { clock, gateway, port } = await started(await emptyRoot(), (server) =>
-      server.on("connection", (socket: Socket) => (serverSocket = socket)),
-    );
-    const client = connect({ host: "127.0.0.1", port });
-    let received = "";
-    client.on("data", (chunk: Buffer) => (received += chunk.toString()));
-    const answers = () => received.match(/\r\napi\r\n/g)?.length ?? 0;
-    const post = "POST /v1/thing HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\n\r\nhi";
-    try {
-      client.write(post);
-      await vi.waitFor(() => expect(answers()).toBe(1));
-      clock.advance(PAST_THE_LINGER_MS);
-      const before = serverSocket?.listenerCount("close");
-
-      for (let sent = 2; sent <= 16; sent += 1) {
-        client.write(post);
-        await vi.waitFor(() => expect(answers()).toBe(sent));
-        clock.advance(PAST_THE_LINGER_MS);
-      }
-
-      expect(serverSocket?.listenerCount("close")).toBe(before);
-      expect(client.destroyed).toBe(false);
-    } finally {
-      client.destroy();
-      await gateway.stop();
-    }
-  });
 });

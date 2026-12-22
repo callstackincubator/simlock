@@ -130,7 +130,7 @@ const ramBudgetValidator = objectValidator({
   androidSlimBytesPerDevice: nonNegativeNumber,
 });
 
-export const resourceOptionValidators = {
+const resourceOptionValidators = {
   limits: limitsValidator,
   ramBudget: ramBudgetValidator,
 };

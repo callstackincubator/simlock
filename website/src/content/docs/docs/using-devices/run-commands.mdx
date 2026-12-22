@@ -90,7 +90,7 @@ The paths and ports in `environment` work only on the worker's own machine. From
 
 ## Run commands through a gateway or a farm URL
 
-When you lease through a gateway (`simlock --gateway …`) or with `SIMLOCK_URL` set, the device is on a worker. `simlock simctl` and `simlock adb` run your command there and stream the output back. The worker adds your device, so leave it out:
+When you lease through a gateway (`simlock --gateway …`) or with `SIMLOCK_URL` set, the device is on a worker. `simlock simctl` and `simlock adb` run your command there and stream the output back. For commands like `simctl install` and `adb exec-out`, leave the device out and Simlock adds it:
 
 ```sh
 simlock --gateway simctl --lease 3f81a2c4-9b7d-4e21-8a55-1c0e6f2d7b93.lse_9f2c6a1d install ./MyApp.app
@@ -100,7 +100,8 @@ simlock --gateway simctl --lease 3f81a2c4-9b7d-4e21-8a55-1c0e6f2d7b93.lse_9f2c6a
 - Paths in the arguments are paths on the worker. Upload files first with [`simlock files put`](/simlock/docs/using-devices/copy-files).
 - Commands that need a terminal, such as a bare `adb shell`, are refused.
 - The command gets no input unless you pass `--stdin`, which sends everything you pipe in (or type, up to Ctrl-D) once, up to 8,388,608 characters. Put it before the command's own arguments, next to `--lease`.
-- A command that names another device, such as `booted`, another UDID, or `adb -s` with another serial, `-e`, `-d` or `-t`, is refused.
+- Some `simctl` subcommands require you to supply the leased simulator's UDID. For example, use `simctl logverbose <UDID> enable` or `simctl diagnose --udid=<UDID>` (a sandboxed worker refuses `diagnose`). `pbsync` also needs it. `list`, `help`, and the allowed `runtime` subcommands need no device. `pair`, `unpair`, `pair_activate` and `personalization` are refused.
+- A command that names another device, such as `booted`, another UDID, a simulator's name after `shutdown`, `pbsync` or `diagnose --udid=`, or `adb -s` with another serial, `-e`, `-d` or `-t`, is refused.
 
 **Check:** the command prints the same output it would on the worker. Output arrives byte for byte on both streams, so `simlock adb exec-out screencap -p > home.png` saves a valid PNG on your machine.
 
@@ -110,15 +111,16 @@ For up to about a minute after a worker restarts, a command without `--lease` ca
 
 ## Commands Simlock refuses
 
-These would break a device behind Simlock's back, or hit every agent at once. `simlock simctl` and `simlock adb` refuse them with exit 2 and a message that says what to run instead:
+Refused commands exit with code 2 and tell you what to run instead. Both the worker CLI and gateway refuse `simctl upgrade`. To switch iOS versions, release the lease and run `simlock lease --platform ios --os <version>`. Both also refuse `logverbose` and `diagnose` without an explicit UDID and refuse `diagnose --all-logs` because that flag ignores the UDID.
 
 | Tool | Refused | Why |
 | --- | --- | --- |
 | simctl | `create`, `erase`, `delete` | Simlock creates and deletes devices itself. |
-| simctl | `shutdown all` | Stops every agent's device. `shutdown <udid>` on your own device is allowed. |
+| simctl | `shutdown all`, `shutdown booted`, `reboot booted` | `shutdown all` stops every agent's device; `booted` can act on another agent's device, not only yours. On an unsandboxed worker you can shut down your own device by UDID. |
 | simctl | `runtime delete` | Deletes an OS version other devices use. |
 | simctl | `--set` or `--profiles` before the subcommand | Simlock chooses where simulators live. |
-| simctl, with `ios.sandbox.enabled` | `boot`, `shutdown`, `bootstatus -b` | They would bring the simulator back without its sandbox. Release the lease for a fresh device. |
+| simctl, with `ios.sandbox.enabled` | `boot`, `shutdown`, `reboot`, `upgrade`, `bootstatus -b` | They would bring the simulator back without its sandbox. Release the lease for a fresh device. |
+| simctl, with `ios.sandbox.enabled` | `pbsync` | It reaches the worker's pasteboard. |
 | simctl, with `ios.sandbox.enabled` | `spawn -s`, `spawn --standalone` | They run a program outside the simulator's sandbox. |
 | simctl, with `ios.sandbox.enabled` | `io`, `keychain`, `diagnose`, `launch --stdout`, `launch --stderr`, `push` with a file, and any other verb or option not on the reviewed list | They read or write a file of the worker. `install` and `addmedia` stay: the simulator reads the files of your lease's folder inside its sandbox (see [Copy files](/simlock/docs/using-devices/copy-files#on-a-sandboxed-ios-worker)). Use the console's Screen tab or agent-device's screenshot instead of `io`. |
 | adb | `kill-server` | Disconnects every leased emulator. |
@@ -150,7 +152,7 @@ Phones are not kept apart at all: every tool on the worker sees them.
 
 | What you see | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `USAGE` with `Refusing …` | 2 | A command from the table above. | Run what the message suggests. |
+| `USAGE` with `Refusing …` | 2 | Simlock refused the command. | Run what the message suggests. |
 | A usage error about several leases | 2 | No `--lease`, and you hold more than one lease. | Pass `--lease <lease-id>`. |
 | `No lease is held by <your id>` | 2 | You hold no lease under this requester, or the worker restarted less than a minute ago. | Check `simlock status`; pass `--lease`, or wait and retry. |
 | A `notice` on stderr naming `simlock files put` | the tool's | The command ran on the worker and named a path that exists only on your machine. | Upload the file or folder first. |

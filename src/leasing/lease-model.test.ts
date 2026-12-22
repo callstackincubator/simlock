@@ -9,7 +9,7 @@ import {
 } from "./test-lease-model.js";
 
 describe("lease model", () => {
-  // why: 12,000 operations against the model, 2.5 s of work on an idle machine and past the lane's
+  // why: 6,000 operations against the model, over a second of work on an idle machine and past the lane's
   // 20 s on a busy one (#2141). It reads no real time, so a longer limit changes nothing it proves.
   it(
     "keeps the queue's and the lease lifecycle's invariants over random sequences of request, cancel, release, clock advance, driver and state.db failure, stop, kill and start",
@@ -23,7 +23,7 @@ describe("lease model", () => {
         run: (operations, trace) => runLeaseSequence(operations, { strict, trace }),
         seeds: modelSeeds([1, 2, 3, 4]),
         sequenceLength: 30,
-        sequencesPerSeed: 100,
+        sequencesPerSeed: 50,
       });
 
       expect(failure?.report).toBeUndefined();

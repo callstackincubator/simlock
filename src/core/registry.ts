@@ -1,3 +1,4 @@
+import type { DeviceDeletedInitiator } from "../bus/index.js";
 import {
   DEFAULT_DEVICES_DELETED_RETENTION_MS,
   DEFAULT_LEASE_ENDED_ID_RETENTION_MS,
@@ -369,7 +370,10 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     return cloneDevice(updated);
   }
 
-  async deleteQuarantined(deviceId: string, initiator: string): Promise<DeviceRecord> {
+  async deleteQuarantined(
+    deviceId: string,
+    initiator: DeviceDeletedInitiator,
+  ): Promise<DeviceRecord> {
     const { device, index } = this.#requireDeviceRecord(deviceId);
     if (device.state !== "quarantined") {
       throw new RegistryEventError(`Device is not quarantined: ${deviceId}`);
@@ -472,7 +476,10 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     return cloneDevice(updated);
   }
 
-  async markDeviceMissing(deviceId: string, initiator: string): Promise<DeviceRecord> {
+  async markDeviceMissing(
+    deviceId: string,
+    initiator: DeviceDeletedInitiator,
+  ): Promise<DeviceRecord> {
     const { device } = this.#requireDeviceRecord(deviceId);
     if (this.#leases.some((lease) => lease.deviceId === deviceId)) {
       throw new RegistryEventError(`Cannot mark leased device missing: ${deviceId}`);
@@ -500,7 +507,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
    */
   async endLeaseAndMarkDeviceMissing(
     leaseId: string,
-    initiator: string,
+    initiator: DeviceDeletedInitiator,
     announceLeaseEnd: (ended: ReleasedLease) => void,
   ): Promise<ReleasedLease> {
     const lease = this.#leases.find((candidate) => candidate.id === leaseId);

@@ -28,7 +28,7 @@ import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessEntry } from "../../ports/supervision/index.js";
 import { stableError } from "../../shared/stable-error/index.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
-import { isRedroidComponent, unknownRedroidComponent } from "./redroid/index.js";
+import { isRedroidComponent, redroidLevelOf, unknownRedroidComponent } from "./redroid/index.js";
 import { mergeBackendCatalogs, PHONES_ONLY_CATALOG } from "./catalog-merge.js";
 import {
   routedDeviceTcp,
@@ -55,16 +55,29 @@ function routedChannels(
   };
 }
 
-type SeedVerbs = Pick<Driver, "ensureSeed" | "settleSeed" | "settlesSeedsEarly" | "needsSeedMake">;
+type SeedVerbs = Pick<
+  Driver,
+  "ensureSeed" | "settleSeed" | "settlesSeedsEarly" | "needsSeedMake" | "defaultSeedImageTag"
+>;
 
 /** why: the seed verbs of the emulator backend, bound to it, each only when it has one. */
 function seedVerbsOf(emulator: AndroidBackend | undefined): SeedVerbs {
   if (emulator === undefined) return {};
-  const { ensureSeed, needsSeedMake, settleSeed, settlesSeedsEarly } = emulator;
+  const { defaultSeedImageTag, ensureSeed, needsSeedMake, settleSeed, settlesSeedsEarly } =
+    emulator;
   return {
     ...(ensureSeed === undefined ? {} : { ensureSeed: ensureSeed.bind(emulator) }),
     ...(settleSeed === undefined ? {} : { settleSeed: settleSeed.bind(emulator) }),
     ...(settlesSeedsEarly === undefined ? {} : { settlesSeedsEarly }),
+    ...(defaultSeedImageTag === undefined
+      ? {}
+      : {
+          // why: a Redroid container has no seed, so only the emulator's own specs have a seed tag.
+          defaultSeedImageTag: async (spec: VirtualSpec) =>
+            spec.backend === undefined || spec.backend === AVD_BACKEND
+              ? defaultSeedImageTag.call(emulator, spec)
+              : undefined,
+        }),
     ...(needsSeedMake === undefined
       ? {}
       : {
@@ -102,6 +115,7 @@ class AndroidPlatformDriver implements Driver {
   readonly settleSeed?: NonNullable<Driver["settleSeed"]>;
   readonly settlesSeedsEarly?: NonNullable<Driver["settlesSeedsEarly"]>;
   readonly needsSeedMake?: NonNullable<Driver["needsSeedMake"]>;
+  readonly defaultSeedImageTag?: NonNullable<Driver["defaultSeedImageTag"]>;
 
   constructor(options: AndroidPlatformDriverOptions) {
     const { phones } = options;
@@ -226,6 +240,12 @@ class AndroidPlatformDriver implements Driver {
 
   async findComponent(component: string) {
     return this.#componentsOf(component).findComponent(component);
+  }
+
+  componentServes(component: string) {
+    return isRedroidComponent(component)
+      ? { backend: "redroid", osVersion: redroidLevelOf(component) }
+      : { osVersion: component };
   }
 
   async installComponent(...args: Parameters<Driver["installComponent"]>) {

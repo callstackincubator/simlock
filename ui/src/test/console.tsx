@@ -22,6 +22,7 @@ export interface Call {
 
 export interface Answer {
   readonly status?: number;
+  // why: bytes are sent as they are, as a screen stream's frames are; anything else is JSON.
   readonly body?: unknown;
   readonly etag?: string;
 }
@@ -158,6 +159,8 @@ export function renderConsole(options: ConsoleOptions = {}) {
     const answer = typeof handler === "function" ? await handler(call) : handler;
     const tag = new Headers(init.headers).get("If-None-Match");
     if (answer.etag !== undefined && tag === answer.etag) return json(304, undefined, answer.etag);
+    if (answer.body instanceof Uint8Array)
+      return new Response(new Uint8Array(answer.body), { status: answer.status ?? 200 });
     return json(answer.status ?? 200, answer.body, answer.etag);
   };
 
