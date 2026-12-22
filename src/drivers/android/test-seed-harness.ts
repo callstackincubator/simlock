@@ -19,7 +19,7 @@ import {
 } from "../../ports/process/testing.js";
 import { recorded } from "../test-recordings.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
-import type { AndroidEmulatorLaunchOptions } from "./definition.js";
+import type { AndroidEmulatorLaunchOptions } from "./backends/avd/definition.js";
 import { type LibraryDeviceProfile } from "./profiles/index.js";
 import {
   ANDROID_SDK_ROOT,

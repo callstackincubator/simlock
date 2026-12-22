@@ -34,7 +34,7 @@ export {
   WorkingDirectoryFilesystem,
 } from "./test-sdk-fixtures.js";
 
-export { androidSourceDataOwner } from "./source-data.js";
+export { androidSourceDataOwner } from "./backends/avd/index.js";
 
 export type { FitImage, Refusal } from "./test-sdk-fixtures.js";
 
@@ -69,6 +69,8 @@ export {
   PHYSICAL_DEVICE,
   emulatorLaunchArgs,
   provisionedHarness,
+  androidDriverOver,
+  type AndroidTestDriver,
   createDriver,
   recordRunningAdbServer,
 } from "./test-driver-harness.js";

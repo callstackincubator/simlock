@@ -14,7 +14,8 @@ import { NodeSqliteOpener, type SqliteDatabase } from "../ports/storage/index.js
 import { NodeTcpProbe } from "../ports/tcp/index.js";
 import { SystemClock } from "../ports/clock/index.js";
 import { requireNightlyReservation } from "../test-support/nightly-reservation.js";
-import { AndroidDriver, androidSourceDataOwner, hostAbiFor } from "./android/index.js";
+import { androidSourceDataOwner, hostAbiFor } from "./android/index.js";
+import { androidDriverOver } from "./android/testing.js";
 import { IosSimctlDriver, iosSourceDataOwner } from "./ios/index.js";
 import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";
 
@@ -75,7 +76,7 @@ async function realDriver(
   if (platform === "ios") {
     return IosSimctlDriver.create({ ...common, driverConfig: {} });
   }
-  return AndroidDriver.create({
+  return androidDriverOver({
     ...common,
     driverConfig: { adbServerPort: ADB_SERVER_PORT },
     env: process.env,

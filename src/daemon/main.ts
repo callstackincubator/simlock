@@ -36,7 +36,7 @@ import {
 } from "../driver-registry/index.js";
 import { createConfigSettings, logMigrations, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
-import { androidBackendModules, androidSourceDataOwner } from "../drivers/android/index.js";
+import { androidBackendModules } from "../drivers/android/index.js";
 import { iosBackendModules } from "../drivers/ios/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
@@ -212,7 +212,6 @@ export function stateOwners(
         baselinesOwner,
         tokensOwner,
         handoversOwner,
-        androidSourceDataOwner,
         ...new Set(deviceDataTables.values()),
         ...backendModules.flatMap((module) => module.tables ?? []),
       ];

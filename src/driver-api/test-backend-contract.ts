@@ -9,7 +9,8 @@ import {
 } from "./test-driver-contract.js";
 
 export interface BackendContractSubject extends DriverContractSubject {
-  readonly module: BackendModule;
+  /** why: `open` takes the services of one platform, which this suite never asks for: the backend it reads was started by the caller. */
+  readonly module: Omit<BackendModule, "open">;
   /** why: the backend started on its own, so its parts are read as they are declared and not as a driver routes them. */
   readonly backend: PlatformBackend;
   /** why: a value the backend's `data` owns, as one of its devices stores it; absent for a backend with no device data of its own. */

@@ -3,15 +3,7 @@ import { describe, expect, it } from "vitest";
 import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.js";
 import { fromWireError } from "../contract/errors/index.js";
 import type { GatewayDownloads } from "../core/config/index.js";
-import {
-  adbModule,
-  androidServicesOf,
-  androidShared,
-  avdModule,
-} from "../drivers/android/index.js";
-import { createPlatformDriver } from "../drivers/platform/index.js";
 import { inFakeDeviceData } from "./test-driver-data.js";
-import { createRedroidBackend, redroidModuleOver } from "../drivers/android/redroid/index.js";
 import { recorded } from "../drivers/test-recordings.js";
 import {
   ANDROID_SDK_ROOT,
@@ -124,6 +116,7 @@ class FakedHost implements ProcessRunner {
         : failed(`Error response from daemon: No such image: ${image}\n`);
     }
     if (verb === "pull") return this.#pull(name);
+    if (verb === "info") return ok("linux aarch64\n");
     if (verb === "inspect") return ok("running 0 sha256:aa\n");
     return ["create", "ps", "start"].includes(verb) ? ok() : undefined;
   }
@@ -185,21 +178,7 @@ async function worker(
     images: installed.map(([level, tag]) => [level, tag, "arm64-v8a"]),
   });
   const host = new FakedHost(filesystem, engineImages);
-  const emulator = await createDriver(filesystem, host, { clock });
-  const built = await createPlatformDriver({
-    clock,
-    listed: ["avd", "redroid"],
-    modules: [
-      avdModule,
-      adbModule,
-      redroidModuleOver(async () => createRedroidBackend(emulator.redroidBackendOptions())),
-    ],
-    platform: "android",
-    recorded: [],
-    services: androidServicesOf(emulator),
-    shared: androidShared(emulator),
-  });
-  const driver = built.driver;
+  const driver = await createDriver(filesystem, host, { clock }, { listed: ["avd", "redroid"] });
   const { dispatcher } = await buildDispatcher({
     clock,
     ...(downloadsPolicy === undefined ? {} : { downloadsPolicy }),

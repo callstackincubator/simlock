@@ -1643,7 +1643,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         androidConfig: {
           ...androidDriverConfig.defaults,
           bootTimeoutMs: 600_000,
-          emulator: { ...androidDriverConfig.defaults.emulator, gpu: "auto" },
+          emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: true },
         },
         clock,
         processRunner: runner,

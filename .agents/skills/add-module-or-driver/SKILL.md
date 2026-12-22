@@ -123,8 +123,7 @@ platform's one driver (`src/drivers/platform/`, ADR 0131) loads. The
 platform driver names no backend: a new one touches its own folder and
 its registration lines, and nothing else.
 
-- Its folder is `src/drivers/<platform>/backends/<id>/` (Redroid's is
-  `src/drivers/android/redroid/` until it moves), entered through its `index.ts`,
+- Its folder is `src/drivers/<platform>/backends/<id>/`, entered through its `index.ts`,
   which exports the module. `definition.ts` holds the `BackendDefinition`
   (id, platform, `default`, and `virtual`, present only when the backend
   has a virtual part: its image-tag flag and its component ids; a backend

@@ -65,6 +65,8 @@ export class EmulatorHost {
   avdPathAnswer: string | undefined;
   /** why: the error `avdmanager create` prints and exits 1 with; `undefined` leaves it working. */
   avdmanagerCreateError: string | undefined;
+  /** why: what a new AVD's `config.ini` names as its device and image, as the real `avdmanager` writes them; empty for the tests that write their own. */
+  avdIdentity = "";
   /** why: the log files launches write, awaited before an adb answer or an exit is seen, so a log is there when the driver reads it. */
   readonly #logWrites: Promise<unknown>[] = [];
 
@@ -166,7 +168,7 @@ export class EmulatorHost {
     if (this.avdmanagerCreateError !== undefined) {
       return { code: 1, stderr: this.avdmanagerCreateError, stdout: "" };
     }
-    await writeSeedFiles(this.filesystem, home, "hw.ramSize=2048\n", avdName);
+    await writeSeedFiles(this.filesystem, home, `${this.avdIdentity}hw.ramSize=2048\n`, avdName);
     return ok();
   }
 
