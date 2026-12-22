@@ -73,6 +73,7 @@ import { IosPhysicalHandler } from "./physical.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
 import { sourcesSetFor } from "./source-data.js";
 import {
+  cameraAdvisoriesFor,
   configuredDeviceRoot,
   configuredDeviceSet,
   createInputFor,
@@ -136,6 +137,7 @@ export class IosSimctlDriver implements Driver {
   readonly #logger: Logger | undefined;
   readonly #componentFootprint: { readonly path: string; readonly bytes: number };
   readonly #processRunner: ProcessRunner;
+  readonly #cameraAdvisories: () => Promise<readonly DriverAdvisory[]>;
   readonly #physical: IosPhysicalHandler;
   readonly #simctl: Simctl;
   readonly #boot: SimulatorBoot;
@@ -276,8 +278,10 @@ export class IosSimctlDriver implements Driver {
       options,
       deviceRoot,
       rootOptions !== undefined,
-      (udid) => this.#physical.osVersion(udid),
+      (udid) => this.#physical.phoneFacts(udid),
     );
+    this.#cameraAdvisories = () =>
+      cameraAdvisoriesFor(options, () => this.#physical.attachedPhones());
     this.input = createInputFor(options, deviceRoot, rootOptions !== undefined);
     this.#offerSettle(options.processTable);
     this.deviceTcp = createIosDeviceTcpFor(options, this.#sandboxTunnelsFor(options));
@@ -783,6 +787,7 @@ export class IosSimctlDriver implements Driver {
       ...(await this.#catalog.slimAdvisories()),
       ...(await this.#simulatorAppAdvisories()),
       ...this.#deviceHub.advisories(),
+      ...(await this.#cameraAdvisories()),
     ];
   }
 

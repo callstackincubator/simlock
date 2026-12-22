@@ -127,9 +127,16 @@ pull request that changes source, and weekly). One run per machine: ports 4180,
 `pnpm build` runs `scripts/build-capture.mjs`: it copies the vendored scrcpy
 server into `dist/vendor/scrcpy/` after checking its pinned SHA-256, and on a
 Mac with Xcode selected it builds `vendor/screen-capture/` (Swift) into
-`dist/bin/simlock-screen-capture` and `dist/bin/simlock-device-capture`, one
-product per `swift build`, each whether or not the other built. Elsewhere the
-Swift build is skipped and iOS streams report unavailable. Neither build checks
+`dist/bin/simlock-screen-capture`, `dist/bin/simlock-device-capture` and
+`dist/bin/simlock-usb-capture`, one product per `swift build`, each whether or
+not the others built. The USB program needs the Camera permission, which macOS
+ties to its signature. An ad hoc build that changed it is asked again: run
+`simlock device allow-camera` from that build at the Mac.
+`SIMLOCK_CODESIGN_IDENTITY` names a codesigning certificate to sign it with, and
+one answer then lasts across builds. The release workflow sets it from the
+secrets `APPLE_DEVELOPER_ID_P12` (base64) and `APPLE_DEVELOPER_ID_P12_PASSWORD`,
+and ships ad hoc with a warning without them. Elsewhere the
+Swift build is skipped and iOS streams report unavailable. No build checks
 a CoreDevice version: the device program is the one place that enforces that
 pin.
 

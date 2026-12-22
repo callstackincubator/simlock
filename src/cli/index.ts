@@ -43,6 +43,8 @@ Commands:
                               Replace an enrolled phone's tags; no names clears them
   device remove <id> [--json] Forget an enrolled physical device; the device is untouched
   device attached [--json]    List the phones plugged into this host that have no record
+  device allow-camera [--json]
+                              Ask macOS for the permission that streams an iPhone over USB
   rotate <orientation> [--lease <id>]
                               Turn the leased iOS simulator: portrait, portrait-upside-down,
                               landscape-left or landscape-right
@@ -191,7 +193,8 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
   const root = resolveSimlockHome(process.env);
   const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const daemonHome = await resolveDaemonHome({ root, flag, filesystem });
-  const mainPath = join(dirname(fileURLToPath(import.meta.url)), "../daemon/main.js");
+  const here = dirname(fileURLToPath(import.meta.url));
+  const mainPath = join(here, "../daemon/main.js");
   const serviceManager = productionServiceManager(process.platform, {
     runner: new NodeProcessRunner(),
     filesystem,
@@ -217,6 +220,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
       codexHome: process.env.CODEX_HOME,
       hostPlatform: process.platform,
       processRunner: new NodeProcessRunner(),
+      usbCaptureProgram: join(here, "../bin/simlock-usb-capture"),
       runTool: async (bin, args, options) => {
         const { toolRunner } = await import("../instructions/index.js");
         return toolRunner(new NodeProcessRunner())(bin, args, options);
@@ -273,6 +277,7 @@ const REMOTE_REFUSED_PATHS: readonly (readonly string[])[] = [
   ["daemon", "install"],
   ["daemon", "uninstall"],
   ["config", "set"],
+  ["device", "allow-camera"],
   ["setup"],
 ];
 

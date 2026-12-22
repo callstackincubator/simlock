@@ -151,6 +151,7 @@ export const COMMANDS: readonly CommandNode[] = [
     children: [
       { name: "add", load: deviceModule },
       { name: "remove", load: deviceModule },
+      { name: "allow-camera", load: deviceModule },
     ],
   },
   { name: "simctl", load: () => import("./commands/passthrough.js") },

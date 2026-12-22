@@ -14,6 +14,8 @@ import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { ProcessResult } from "../../ports/process/index.js";
 import { errorMessage } from "../../shared/error-message/index.js";
+import type { AttachedPhone } from "./camera-advisory.js";
+import type { PhoneFacts } from "./phone-screen.js";
 
 export type DevicectlOutcome =
   | { readonly kind: "finished"; readonly result: ProcessResult }
@@ -43,6 +45,7 @@ const FIELD_LOCATION: Readonly<Record<string, readonly [string, string | undefin
   ecid: ["hardwareProperties", "hardware"],
   isMobileDeviceOnly: ["connectionProperties", undefined],
   marketingName: ["hardwareProperties", "hardware"],
+  name: ["deviceProperties", "state"],
   osVersionNumber: ["deviceProperties", "software"],
   pairingState: ["connectionProperties", "connection"],
   platform: ["hardwareProperties", "hardware"],
@@ -194,7 +197,7 @@ function entryChecks(
 
 type Listed =
   | { readonly kind: "absent"; readonly reason: AbsentReason }
-  | { readonly kind: "listed"; readonly osVersion: string };
+  | { readonly kind: "listed"; readonly name: string | undefined; readonly osVersion: string };
 
 function listedPresence(entries: readonly Raw[], udid: string): Listed {
   const { entry, ambiguous } = pickEntry(
@@ -206,7 +209,8 @@ function listedPresence(entries: readonly Raw[], udid: string): Listed {
   if (fieldOf(entry, "reality") === "simulated") return notPresent;
   if (fieldOf(entry, "pairingState") !== "paired") return { kind: "absent", reason: "untrusted" };
   const osVersion = stringField(entry, "osVersionNumber");
-  return osVersion === undefined ? notPresent : { kind: "listed", osVersion };
+  if (osVersion === undefined) return notPresent;
+  return { kind: "listed", name: stringField(entry, "name"), osVersion };
 }
 
 export class IosPhysicalHandler {
@@ -277,11 +281,13 @@ export class IosPhysicalHandler {
     return { driverDeviceId: udid, osVersion: listed.osVersion, present: true };
   }
 
-  async osVersion(udid: string): Promise<string | undefined> {
+  async phoneFacts(udid: string): Promise<PhoneFacts> {
     const listed = await this.#list();
-    if (!listed.ok) return undefined;
+    if (!listed.ok) return {};
     const presence = listedPresence(listed.entries, udid);
-    return presence.kind === "listed" ? presence.osVersion : undefined;
+    if (presence.kind === "absent") return {};
+    const { name, osVersion } = presence;
+    return { ...(name === undefined ? {} : { name }), osVersion };
   }
 
   async listPresent(enrolledIds: readonly string[]): Promise<readonly PresentPhysical[]> {
@@ -297,16 +303,25 @@ export class IosPhysicalHandler {
   }
 
   async listAttached(): Promise<readonly string[]> {
+    const udids = (await this.attachedPhones()).map(({ udid }) => udid);
+    return [...new Set(udids)].sort();
+  }
+
+  async attachedPhones(): Promise<readonly AttachedPhone[]> {
     const listed = await this.#list();
     if (!listed.ok) throw new Error(`could not read the device list (devicectl): ${listed.why}`);
-    const udids = listed.entries
+    return listed.entries
       .filter(
         (entry) =>
           fieldOf(entry, "transportType") === "wired" && fieldOf(entry, "reality") !== "simulated",
       )
-      .map((entry) => stringField(entry, "udid"))
-      .filter((udid) => udid !== undefined);
-    return [...new Set(udids)].sort();
+      .flatMap((entry) => {
+        const udid = stringField(entry, "udid");
+        const osVersion = stringField(entry, "osVersionNumber");
+        return udid === undefined
+          ? []
+          : [{ udid, ...(osVersion === undefined ? {} : { osVersion }) }];
+      });
   }
 
   async reclaim(device: PhysicalDriverDevice): Promise<ReclaimResult> {

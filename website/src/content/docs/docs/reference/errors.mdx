@@ -49,7 +49,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `RUNTIME_MISSING` | 12 | 422 | Requested OS version or Android image tag is not installed, or the Android SDK has no system image for the level. | Pass `--allow-download`, install it, or pick an installed OS. |
 | `NO_DRIVER` | 12 | 422 | Platform is unsupported on this host or prerequisites are missing. | Run `simlock doctor`, install missing tools, and restart. |
 | `LOCAL_LEASES_DENIED` | 16 | 403 | Worker only accepts leases through its gateway. | Point `SIMLOCK_URL` and `SIMLOCK_TOKEN` at the gateway. |
-| `CAPABILITY_MISSING` | 12 | 422 | No worker has all requested `--requires` capabilities or tags. | Request fewer capabilities or enable/tag a worker. |
+| `CAPABILITY_MISSING` | 12 | 422 | No worker has all requested `--requires` capabilities or tags, or `simlock device allow-camera` did not get the Camera permission. | Request fewer capabilities or enable/tag a worker; for the Camera, do what the message says. |
 | `UNKNOWN_LEASE` | 1 | 404 | Lease does not exist or has already ended. | Take a new lease. |
 | `BAD_REQUEST` | 2 | 400 | Invalid flag combination or parameter value. | Fix the value named in the error message. |
 | `CANCELLED` | 1 | 499 | A waiting lease request was cancelled, by you or by someone else. | None unless unintended. |

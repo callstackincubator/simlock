@@ -63,7 +63,7 @@ import type { ProcessRunner } from "../ports/process/index.js";
 import { deviceIdFields, registryIdOf, type RegistryDevices } from "./driver-device-id.js";
 import { logSilenceFailure, logSlimSkipped, logWindowFailure } from "./ios-driver-logging.js";
 
-// why: `pnpm build` puts both capture artifacts beside the compiled daemon (scripts/build-capture.mjs),
+// why: `pnpm build` puts the capture programs beside the compiled daemon (scripts/build-capture.mjs),
 // so a checkout that built finds them without configuration, and no config key names another program (ADR 0099 §5).
 const PACKAGED_SCREEN_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-screen-capture", import.meta.url),
@@ -75,6 +75,8 @@ const PACKAGED_JAIL = fileURLToPath(new URL("../jail", import.meta.url));
 const PACKAGED_DEVICE_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-device-capture", import.meta.url),
 );
+
+const PACKAGED_USB_CAPTURE = fileURLToPath(new URL("../bin/simlock-usb-capture", import.meta.url));
 
 const PACKAGED_SCRCPY_SERVER = fileURLToPath(
   new URL("../vendor/scrcpy/scrcpy-server-v5.0.1", import.meta.url),
@@ -360,6 +362,7 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlD
       deviceCommand: PACKAGED_DEVICE_CAPTURE,
       launcher: new NodeBytePipeLauncher(),
       onLog: (line) => logger.debug("Screen capture", { line }),
+      usbCommand: PACKAGED_USB_CAPTURE,
     },
     onSlimSkipped: logSlimSkipped(logger, options.registry),
     processRunner: options.processRunner,

@@ -4,6 +4,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { FakeDaemonLauncher, resolveDaemonSocketPath } from "../ports/service/index.js";
 import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { SimlockError } from "../contract/errors/index.js";
 import type { LeaseGrant, StatusGetOutput } from "../simlock-client/client.js";
 import { runCli } from "./index.js";
@@ -164,6 +165,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     ["device add --help", ["device", "add", "--help"]],
     ["device remove -h", ["device", "remove", "-h"]],
     ["device attached --help", ["device", "attached", "--help"]],
+    ["device allow-camera --help", ["device", "allow-camera", "--help"]],
   ])("prints the usage and contacts nobody for %s", async (_case, argv) => {
     const result = await runDevice(argv);
 
@@ -173,7 +175,8 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
       "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
         "       simlock device tag <id> [<a,b>] [--json]\n" +
         "       simlock device remove <id> [--json]\n" +
-        "       simlock device attached [--json]\n",
+        "       simlock device attached [--json]\n" +
+        "       simlock device allow-camera [--json]\n",
     );
   });
 
@@ -1401,5 +1404,72 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
       log: { level: "debug" },
     });
     expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+  });
+});
+
+describe("CLI: device allow-camera", () => {
+  const PROGRAM = "/opt/simlock/dist/bin/simlock-usb-capture";
+
+  async function allowCamera(
+    argv: readonly string[],
+    answer: { readonly code: number | null; readonly stdout: string },
+    installed = true,
+  ) {
+    const output = outputCapture();
+    const filesystem = new MemoryFilesystem();
+    if (installed) {
+      await filesystem.mkdirp("/opt/simlock/dist/bin");
+      await filesystem.writeFileAtomic(PROGRAM, "");
+    }
+    const processRunner = new ScriptedProcessRunner([
+      { match: { args: ["--camera-ask"], command: PROGRAM }, result: { stderr: "", ...answer } },
+    ]);
+    const code = await runCli(
+      ["device", "allow-camera", ...argv],
+      output.environmentWith({
+        connectAdmin: () => Promise.reject(new Error("allow-camera needs no daemon")),
+        filesystem,
+        processRunner,
+        usbCaptureProgram: PROGRAM,
+      }),
+    );
+    const runs = processRunner.calls.map(({ args, command }) => [command, ...args]);
+    return { code, runs, stderr: output.stderr, stdout: output.stdout };
+  }
+
+  it("asks through the capture program itself, without a daemon, and says the permission is allowed", async () => {
+    const line = await allowCamera([], { code: 0, stdout: "authorized\n" });
+    const json = await allowCamera(["--json"], { code: 0, stdout: "authorized\n" });
+
+    expect(line).toMatchObject({ code: 0, runs: [[PROGRAM, "--camera-ask"]], stderr: "" });
+    expect(line.stdout).toMatch(/^Asking .*\nCamera permission: allowed\n$/u);
+    expect(json.stdout).toBe('{"camera":"authorized"}\n');
+  });
+
+  it.each([
+    { answer: { code: 0, stdout: "denied\n" }, says: "Turn it on in System Settings" },
+    { answer: { code: 0, stdout: "not-determined\n" }, says: "showed no Camera dialog" },
+    { answer: { code: 0, stdout: "restricted\n" }, says: "A policy on this Mac" },
+    { answer: { code: null, stdout: "" }, says: "Nobody answered" },
+  ])("exits 12 with CAPABILITY_MISSING and what to do for $answer", async ({ answer, says }) => {
+    const { code, stderr } = await allowCamera([], answer);
+
+    expect(code).toBe(12);
+    expect(JSON.parse(stderr)).toEqual({
+      error: { code: "CAPABILITY_MISSING", message: expect.stringContaining(says) },
+    });
+  });
+
+  it("runs nothing on an install without the program, and nothing for another machine", async () => {
+    const missing = await allowCamera([], { code: 0, stdout: "authorized\n" }, false);
+    const remote = await allowCamera(["--url", "https://farm.example", "--token", "t"], {
+      code: 0,
+      stdout: "authorized\n",
+    });
+
+    expect([missing.code, missing.runs]).toEqual([12, []]);
+    expect(missing.stderr).toContain("has no simlock-usb-capture");
+    expect([remote.code, remote.runs]).toEqual([2, []]);
+    expect(remote.stderr).toContain("acts on this machine");
   });
 });
