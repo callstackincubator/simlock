@@ -86,11 +86,17 @@ const REFUSED_OPTION_REASONS: Readonly<Record<string, string>> = {
 /** why: a lease holder on a sandboxed worker may only run what keeps the simulator inside its sandbox (ADR 0103 §5); `words` are the subcommand and everything after it. */
 export function assertSandboxedSimctl(words: readonly string[]): void {
   const [verb, ...rest] = words;
-  if (verb === undefined) return;
-  const rule = Object.hasOwn(VERBS, verb) ? VERBS[verb] : undefined;
-  if (rule === undefined) refuse(verb, refusedVerbReason(verb));
+  const rule = assertSandboxedVerb(verb);
+  if (verb === undefined || rule === undefined) return;
   readWords(verb, rule, rest);
   if (rule.stdinFile === true && rest.at(-1) !== "-") refuse(verb, WORKER_FILE);
+}
+
+/** why: the verb alone decides for one off the list; returns the rule its options are read by, or nothing for a bare `simctl`. */
+export function assertSandboxedVerb(verb: string | undefined): VerbRule | undefined {
+  if (verb === undefined) return undefined;
+  const rule = Object.hasOwn(VERBS, verb) ? VERBS[verb] : undefined;
+  return rule ?? refuse(verb, refusedVerbReason(verb));
 }
 
 // why: an own-key lookup, so a word such as `constructor` is no verb of the table.

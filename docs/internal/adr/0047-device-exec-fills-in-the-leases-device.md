@@ -61,8 +61,11 @@ each tool's grammar and refusal list (drivers rule 6).
    A device verb off the `simctl` fill lists must name the lease's UDID
    in a device operand. `diagnose` takes the UDID in `--udid=` and the
    driver refuses `diagnose --all-logs`. `list`, `runtime` and `help`
-   need no device. The driver refuses `upgrade` with or without a lease
-   (#2612).
+   take no device. `pair`, `unpair`, `pair_activate` and
+   `personalization` have no form for the lease's device alone and are
+   refused. `simctl shutdown` stops every device it is given, so each of
+   its words must be the lease's UDID. The driver refuses `upgrade` with
+   or without a lease (#2612).
    An emulator whose address is empty gets nothing filled in.
 
 2. **Naming another device is refused.** Where the table above fills a
@@ -122,7 +125,7 @@ sequenceDiagram
 ## Consequences
 
 - A caller writes `["install", "App.app"]` or `["shell", "getprop"]` and
-  never copies a UDID or serial. The website's "name your device in the
+  copies a UDID only for a `simctl` verb off the fill lists. The website's "name your device in the
   arguments" advice and the Android serial lookup go away.
 - An HTTP caller that sends `booted` today, which the docs already tell
   it never to do, gets `PASSTHROUGH_REFUSED`. So does `simlock simctl`
@@ -134,7 +137,8 @@ sequenceDiagram
   own device, until it is added to the list.
 - A caller that names its own device another way (a simctl device name,
   a devicectl ECID or name, adb `-t <own transport id>`) is refused or,
-  for a simctl name, gets the UDID put in front of it and simctl fails.
+  for a simctl name on a verb that takes one device, gets the UDID put
+  in front of it and simctl fails.
   The UDID or serial is the one form that passes.
 - In a fleet whose workers run mixed versions, a command that leaves the
   device out works only on workers that have this change.

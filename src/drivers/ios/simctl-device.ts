@@ -51,8 +51,16 @@ const BOOTED = "booted";
 /** why: `simctl pbsync` takes `host` for the Mac's pasteboard in place of a device. */
 const PASTEBOARD_HOST = "host";
 
-/** why: These verbs touch no device (ADR 0047 §1), so they pass with no device named. */
+/** why: These verbs take no device operand (ADR 0047 §1), so they pass with no device named. */
 const DEVICELESS_VERBS: ReadonlySet<string> = new Set(["list", "help", "runtime"]);
+
+/** why: `simctl` gives these verbs a device pair or a runtime, never the lease's device alone, so naming the device cannot help the caller. */
+const NO_OWN_FORM_VERBS: ReadonlySet<string> = new Set([
+  "pair",
+  "pair_activate",
+  "personalization",
+  "unpair",
+]);
 
 export const UUID_OPERAND = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -68,12 +76,26 @@ export function fillSimctlDevice(args: readonly string[], udid: string): readonl
   } else if (!DEVICE_FIRST_VERBS.has(verb)) {
     return DEVICELESS_VERBS.has(verb) ? args : requireOwnDevice(args, udid);
   }
+  if (verb === "shutdown") return shutDownOwnDevice(args, udid);
   const named = args[index];
   if (named?.toLowerCase() === udid.toLowerCase()) return args;
-  if (named !== undefined && (named === BOOTED || UUID_OPERAND.test(named))) {
+  if (named !== undefined && (isBooted(named) || UUID_OPERAND.test(named))) {
     throw otherDeviceRefusal("simctl", args, named, udid);
   }
   return [...args.slice(0, index), udid, ...args.slice(index)];
+}
+
+/** why: `simctl` reads `booted` in any letter case. */
+export function isBooted(word: string): boolean {
+  return word.toLowerCase() === BOOTED;
+}
+
+/** why: `simctl shutdown` stops every device it is given, by UDID or by name, though its help shows one; so each word must be the lease's own. */
+function shutDownOwnDevice(args: readonly string[], udid: string): readonly string[] {
+  const [verb = "", ...words] = args;
+  const other = words.find((word) => word.toLowerCase() !== udid.toLowerCase());
+  if (other !== undefined) throw otherDeviceRefusal("simctl", args, other, udid);
+  return words.length === 0 ? [verb, udid] : args;
 }
 
 /**
@@ -87,15 +109,20 @@ function requireOwnDevice(args: readonly string[], udid: string): readonly strin
       "simctl",
       `Refusing \`simctl ${args.join(" ")}\`: ${ALL_LOGS_GUIDANCE}`,
     );
+  if (NO_OWN_FORM_VERBS.has(verb))
+    throw new PassthroughRefusedError(
+      "simctl",
+      `Refusing \`simctl ${args.join(" ")}\`: it can change another agent's simulator, and no form of it acts on this lease's device alone.`,
+    );
   const words = simctlDeviceOperands(verb, operands);
   const selector = verb === "diagnose" ? `--udid=${udid}` : udid;
   const isOwn = (word: string) => word.toLowerCase() === udid.toLowerCase();
-  // why: `simctl` resolves a device by name too. In a slot that only holds a device (pair, diagnose's `--udid=`, pbsync but for `host`) any word that is not this lease's UDID is another device.
-  const everyWordIsDevice = verb === "pair" || verb === "pbsync" || verb === "diagnose";
+  // why: `simctl` resolves a device by name too. In a slot that only holds a device (diagnose's `--udid=`, pbsync but for `host`) any word that is not this lease's UDID is another device.
+  const everyWordIsDevice = verb === "pbsync" || verb === "diagnose";
   const named = words.find(
     (word) =>
       !isOwn(word) &&
-      (word === BOOTED ||
+      (isBooted(word) ||
         UUID_OPERAND.test(word) ||
         (everyWordIsDevice && !(verb === "pbsync" && word === PASTEBOARD_HOST))),
   );
@@ -119,7 +146,7 @@ function requireOwnDevice(args: readonly string[], udid: string): readonly strin
 
 /**
  * why: `simctl help` places the device in `--udid=` for diagnose, in both
- * positions for pair and pbsync, and first for logverbose and clone.
+ * positions for pbsync, and first for logverbose and clone.
  * Restrict other unfilled verbs to the first operand so a later word cannot stand in for a device.
  */
 export function simctlDeviceOperands(verb: string, operands: readonly string[]): readonly string[] {
@@ -129,12 +156,12 @@ export function simctlDeviceOperands(verb: string, operands: readonly string[]):
   if (verb === "pbsync") {
     return operands.filter((operand) => !/^-[pv]+$/.test(operand)).slice(0, 2);
   }
-  return operands.slice(0, verb === "pair" ? 2 : 1);
+  return operands.slice(0, 1);
 }
 
-/** why: `simctl diagnose --all-logs` ignores every `--udid` and collects from every simulator (`simctl help diagnose`). */
+/** why: `simctl diagnose --all-logs` ignores every `--udid` and collects from every simulator (`simctl help diagnose`); `simctl` compares only that prefix, so `--all-logs1` does the same. */
 export function collectsEveryDevice(verb: string, operands: readonly string[]): boolean {
-  return verb === "diagnose" && operands.some((operand) => /^--all-logs(=|$)/.test(operand));
+  return verb === "diagnose" && operands.some((operand) => operand.startsWith("--all-logs"));
 }
 
 export const ALL_LOGS_GUIDANCE =

@@ -8,11 +8,16 @@ import {
 } from "../../driver-api/index.js";
 import { devicectlExecCommand } from "./devicectl-exec.js";
 import { JailGrantError } from "./jail-grants.js";
-import { assertSandboxedSimctl, LEASE_RUNTIME_GUIDANCE } from "./sandbox-simctl.js";
+import {
+  assertSandboxedSimctl,
+  assertSandboxedVerb,
+  LEASE_RUNTIME_GUIDANCE,
+} from "./sandbox-simctl.js";
 import {
   ALL_LOGS_GUIDANCE,
   collectsEveryDevice,
   fillSimctlDevice,
+  isBooted,
   simctlDeviceOperands,
   UUID_OPERAND,
 } from "./simctl-device.js";
@@ -79,6 +84,8 @@ export async function passthroughCommand(
     );
   }
   assertProxyable(args, sandbox !== undefined);
+  // why: before the device rules, whose advice to name the device cannot help a verb the sandbox refuses with any device.
+  if (sandbox !== undefined) assertSandboxedVerb(subcommand(args)[0]);
   if (device === undefined) assertWorkerNamesDevice(args);
   const scopedArgs = device === undefined ? args : fillSimctlDevice(args, device.deviceId);
   if (sandbox !== undefined) {
@@ -145,13 +152,13 @@ function assertProxyable(args: readonly string[], sandboxed: boolean): void {
   }
   // why: `upgrade` moves a shut-down device to another runtime, so the registry and doctor would go on showing the version the lease asked for (#2612).
   if (verb === "upgrade") {
-    if (sandboxed) assertSandboxedSimctl([verb]);
+    if (sandboxed) assertSandboxedVerb(verb);
     refuse(
       "upgrade",
       `it moves the simulator to another runtime, and Simlock would go on recording the old one. ${LEASE_RUNTIME_GUIDANCE}`,
     );
   }
-  if (verb === "shutdown" && operands.includes(SHUTDOWN_ALL_TARGET)) {
+  if (verb === "shutdown" && operands.some((word) => word.toLowerCase() === SHUTDOWN_ALL_TARGET)) {
     refuse(
       `shutdown ${SHUTDOWN_ALL_TARGET}`,
       `it stops every device in Simlock's set at once -- every agent's, not just yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Shutting a single device down by udid is still allowed. ${RECLAIM_INSTEAD}`,
@@ -182,12 +189,12 @@ function assertWorkerNamesDevice(args: readonly string[]): void {
   if (simctlDeviceOperands(verb, operands).some((operand) => UUID_OPERAND.test(operand))) return;
   refuse(
     [verb, ...operands].join(" "),
-    "with no device it acts on every booted simulator, other agents' included. Name the device by its UDID.",
+    `with no device it acts on every booted simulator, other agents' included. Name your own device with \`${verb === "diagnose" ? "--udid=<UDID>" : "<UDID>"}\`.`,
   );
 }
 
 function assertNotBooted(verb: string, operands: readonly string[]): void {
-  if (!operands.includes(BOOTED_TARGET)) return;
+  if (!operands.some(isBooted)) return;
   if ((BOOTED_REFUSED_VERBS as readonly string[]).includes(verb)) {
     refuse(`${verb} ${BOOTED_TARGET}`, BOOTED_REFUSAL);
   }

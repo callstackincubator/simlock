@@ -100,8 +100,8 @@ simlock --gateway simctl --lease 3f81a2c4-9b7d-4e21-8a55-1c0e6f2d7b93.lse_9f2c6a
 - Paths in the arguments are paths on the worker. Upload files first with [`simlock files put`](/simlock/docs/using-devices/copy-files).
 - Commands that need a terminal, such as a bare `adb shell`, are refused.
 - The command gets no input unless you pass `--stdin`, which sends everything you pipe in (or type, up to Ctrl-D) once, up to 8,388,608 characters. Put it before the command's own arguments, next to `--lease`.
-- Some `simctl` subcommands require you to supply the leased simulator's UDID. For example, use `simctl logverbose <UDID> enable` or `simctl diagnose --udid=<UDID>` (a sandboxed worker refuses `diagnose`). `pbsync` and `pair` also need it. `list`, `help`, and the allowed `runtime` subcommands need no device.
-- A command that names another device, such as `booted`, another UDID, a simulator's name in a device position of `pbsync`, `pair` or `diagnose --udid=`, or `adb -s` with another serial, `-e`, `-d` or `-t`, is refused.
+- Some `simctl` subcommands require you to supply the leased simulator's UDID. For example, use `simctl logverbose <UDID> enable` or `simctl diagnose --udid=<UDID>` (a sandboxed worker refuses `diagnose`). `pbsync` also needs it. `list`, `help`, and the allowed `runtime` subcommands need no device. `pair`, `unpair`, `pair_activate` and `personalization` are refused.
+- A command that names another device, such as `booted`, another UDID, a simulator's name after `shutdown`, `pbsync` or `diagnose --udid=`, or `adb -s` with another serial, `-e`, `-d` or `-t`, is refused.
 
 **Check:** the command prints the same output it would on the worker. Output arrives byte for byte on both streams, so `simlock adb exec-out screencap -p > home.png` saves a valid PNG on your machine.
 
