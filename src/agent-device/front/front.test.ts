@@ -89,9 +89,10 @@ function brokenAnswer(): Response {
   );
 }
 
+// why: defined, not assigned: @hono/node-server, once any file in this worker starts a server, swaps in a `Response` whose `clone` cannot be written.
 const unreadableAnswer = (): Response =>
-  Object.assign(answer(), {
-    clone: () => ({ text: () => Promise.reject(new Error("clone failed")) }),
+  Object.defineProperty(answer(), "clone", {
+    value: () => ({ text: () => Promise.reject(new Error("clone failed")) }),
   });
 
 interface CommandEnd {
