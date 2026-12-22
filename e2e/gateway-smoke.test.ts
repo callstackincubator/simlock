@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,6 +9,7 @@ import {
   withDaemon,
   withHttpDaemon,
 } from "./helpers/index.js";
+import { tarOf } from "../src/test-support/tar.js";
 
 interface WorkerView {
   readonly id: string;
@@ -248,7 +251,7 @@ describe("gateway smoke", () => {
     expect(released.code).toBe(0);
   });
 
-  it("leases and execs through a gateway over HTTP, streaming output and keeping a refusal's own status", async () => {
+  it("leases, execs and moves a file and a folder through a gateway over HTTP, streaming output, keeping a refusal's own status, and answering each download as an attachment with the same bytes", async () => {
     const { baseUrl, gateway } = await startFleet(
       [{ label: "worker-a", models: ["Pixel 8"] }],
       "smoke-agent",
@@ -329,6 +332,37 @@ describe("gateway smoke", () => {
     expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
       "PASSTHROUGH_REFUSED",
     );
+
+    const files = `${baseUrl}/v1/leases/${leaseId}/files`;
+    const bytes = randomBytes(3 * 1024 * 1024);
+    const bearer = { authorization: auth["authorization"] ?? "" };
+    const put = await fetch(`${files}/page.html`, { body: bytes, headers: bearer, method: "PUT" });
+    expect(put.status).toBe(201);
+    const file = await fetch(`${files}/page.html`, { headers: bearer });
+    expect(Buffer.from(await file.arrayBuffer()).equals(bytes)).toBe(true);
+    expect(file.headers.get("content-length")).toBe(String(bytes.length));
+    const putFolder = await fetch(`${files}/My.app/folder`, {
+      body: tarOf([{ content: "<plist/>", name: "Info.plist" }]),
+      headers: bearer,
+      method: "PUT",
+    });
+    expect(putFolder.status).toBe(201);
+    const folder = await fetch(`${files}/My.app/folder`, { headers: bearer });
+    expect(Buffer.from(await folder.arrayBuffer()).includes("<plist/>")).toBe(true);
+    for (const [answer, name] of [
+      [file, "page.html"],
+      [folder, "My.app"],
+    ] as const) {
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("content-type")).toBe("application/octet-stream");
+      expect(answer.headers.get("content-disposition")).toBe(`attachment; filename="${name}"`);
+    }
+    for (const answer of [created, streamed, refused, file, folder]) {
+      expect(answer.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(answer.headers.get("content-security-policy")).toBe(
+        "default-src 'none'; frame-ancestors 'none'; sandbox",
+      );
+    }
 
     await fetch(`${baseUrl}/v1/leases/${leaseId}`, { headers: auth, method: "DELETE" });
   });

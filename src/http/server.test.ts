@@ -112,7 +112,9 @@ describe("withConsole", () => {
 
     expect(response.status).toBe(direct.status);
     expect(await response.text()).toBe(await direct.text());
-    expect(response.headers.get("content-security-policy")).toBeNull();
+    expect(response.headers.get("content-security-policy")).not.toBe(
+      CONSOLE_CONTENT_SECURITY_POLICY,
+    );
   });
 
   it("GET /v1/unknown answers the API's 404, not the page", async () => {
@@ -125,7 +127,9 @@ describe("withConsole", () => {
     const body = await response.text();
     expect(body).not.toContain(PAGE);
     expect(body).toBe(await direct.text());
-    expect(response.headers.get("content-security-policy")).toBeNull();
+    expect(response.headers.get("content-security-policy")).not.toBe(
+      CONSOLE_CONTENT_SECURITY_POLICY,
+    );
   });
 
   it("a console file answers without a token", async () => {
