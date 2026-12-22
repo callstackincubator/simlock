@@ -66,7 +66,7 @@ describe("AndroidDriver saveSource with a change the guest has not written yet",
     },
   );
 
-  it("saves anyway and warns when the guest reports no write within 30 s", async () => {
+  it("saves anyway and warns when the guest reports no write within 60 s", async () => {
     const { saved, saving, sink } = await savingWithPendingWrite("settings_global.xml", 600_000);
 
     await expect(saving).resolves.toMatchObject({ sourceId: "baseline_saved" });

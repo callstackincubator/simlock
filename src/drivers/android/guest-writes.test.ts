@@ -121,10 +121,10 @@ function setup(options: ConstructorParameters<typeof Guest>[1]) {
 // why: an ordering the surface cannot force: what is left on the device after a limit or a refused command, and the time the whole wait takes, are seen only against a guest that keeps state under a fake clock.
 describe("waitForGuestWrites", () => {
   it.each([
-    { reportsAfterMs: 3_000, limited: false },
-    { reportsAfterMs: 5_000, limited: true },
+    { reportsAfterMs: 8_000, limited: false },
+    { reportsAfterMs: 10_000, limited: true },
   ])(
-    "waits 30 s at most in all for a guest that reports each of its files $reportsAfterMs ms late",
+    "waits 60 s at most in all for a guest that reports each of its files $reportsAfterMs ms late",
     async ({ reportsAfterMs, limited }) => {
       const { guest, save, warnings } = setup({ writesAfterMs: reportsAfterMs });
 
@@ -133,11 +133,11 @@ describe("waitForGuestWrites", () => {
       expect(warnings().some((message) => message.includes("did not report writing"))).toBe(
         limited,
       );
-      // why: the limit is 30 s and what is put back may take 5 s more.
-      expect(tookMs).toBeLessThanOrEqual(35_000);
-      const beforeTheLimit = guest.seen.filter((call) => call.at < 30_000);
+      // why: the limit is 60 s and what is put back may take 5 s more.
+      expect(tookMs).toBeLessThanOrEqual(65_000);
+      const beforeTheLimit = guest.seen.filter((call) => call.at < 60_000);
       expect(
-        beforeTheLimit.every((call) => call.at + call.timeoutMs <= 30_000),
+        beforeTheLimit.every((call) => call.at + call.timeoutMs <= 60_000),
         "a command that may run past the limit",
       ).toBe(true);
       expect(guest.markers.size).toBe(0);
@@ -172,7 +172,7 @@ describe("waitForGuestWrites", () => {
       const tookMs = await save();
 
       expect(warnings().length).toBeGreaterThan(0);
-      expect(tookMs).toBeLessThanOrEqual(35_000);
+      expect(tookMs).toBeLessThanOrEqual(65_000);
       expect([...guest.markers.keys()]).toEqual([]);
       expect(guest.shellEnabled).toBe(false);
     },

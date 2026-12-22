@@ -2,8 +2,8 @@ import type { Logger } from "../../ports/logging/index.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 import type { AdbTools } from "./adb-tools.js";
 
-/** why: how long the whole wait for Android's own report of its writes lasts, all files and commands together: its app-state timer is 10 s, so a guest that reports nothing for three times that is taken as unable to (#2749). */
-const GUEST_WRITE_LIMIT_MS = 30_000;
+/** why: how long the whole wait for Android's own report of its writes lasts, all files and commands together: a save on a busy Mac took up to 27 s longer with the wait, so 60 s leaves a slow guest room (#2749). */
+const GUEST_WRITE_LIMIT_MS = 60_000;
 /** why: how long putting the changes back may take after the wait ended, so a guest that answers nothing delays the save by this much more and no further. */
 const GUEST_UNDO_LIMIT_MS = 5_000;
 const GUEST_WRITE_POLL_MS = 500;
@@ -64,7 +64,7 @@ class LimitReached extends Error {}
  * why: Android answers `settings put` and `pm disable` from memory and writes the file 0.2 s to 10 s later,
  * which neither `sync` nor `reboot -p` waits for, so a save made at once loses the change (#2749, #2782).
  * A marker change per file and a wait for Android's report of that file's write puts everything before it
- * on the disk. One limit of 30 s runs from the first command and bounds every command and wait after it, so
+ * on the disk. One limit of 60 s runs from the first command and bounds every command and wait after it, so
  * a guest that reports each file late still costs the save no more than that. When the limit passes, a
  * guest reports nothing, or a command is refused, it warns and the save goes on: it did before, and a device
  * with no such log must still be savable. The marker and the app's enabled state are put back on every way
