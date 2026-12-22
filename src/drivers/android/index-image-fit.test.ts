@@ -453,6 +453,7 @@ describe("AndroidDriver image fit", () => {
       const savingSteps = [
         probe,
         ...guestWriteSteps(serial),
+        probe,
         adbShell("sync"),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
       ];
@@ -778,6 +779,7 @@ describe("AndroidDriver image fit", () => {
       const poweredOff = [
         probe(),
         ...guestWriteSteps(serial),
+        probe(),
         processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
       ];
@@ -787,6 +789,16 @@ describe("AndroidDriver image fit", () => {
         const cases = [
           {
             expectations: [probe(join(avdDirectory, "other.avd"))],
+            message: "emulator-5586 is not its emulator",
+            sent: false,
+          },
+          {
+            // why: the emulator went and another took its port while the save waited for Android's writes, so a power-off by serial would hit the other.
+            expectations: [
+              probe(),
+              ...guestWriteSteps(serial),
+              probe(join(avdDirectory, "other.avd")),
+            ],
             message: "emulator-5586 is not its emulator",
             sent: false,
           },

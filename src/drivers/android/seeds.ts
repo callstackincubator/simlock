@@ -446,13 +446,11 @@ export class Seeds {
     state: DeviceState,
     deviceId: string,
   ): Promise<void> {
-    if (!(await this.#ownership.serialIsOwn(data))) {
-      throw new DriverCrashError(
-        `Android device ${deviceId} cannot be saved: ${data.serial} is not its emulator`,
-      );
-    }
+    await this.#ownership.refuseSaveOfAnother(data, deviceId);
     const watched = state.handle === undefined ? await this.#emulatorPids(data) : undefined;
     await waitForGuestWrites(this.#adbTools, this.#adb, data.serial, this.#logger);
+    // why: the wait can take a minute, in which the emulator may have gone and another may have taken its port; a power-off by serial would then end that one.
+    await this.#ownership.refuseSaveOfAnother(data, deviceId);
     await this.#adbTools.runOrThrow(this.#adb, ["-s", data.serial, "shell", "sync"], {
       timeoutMs: SEED_SHELL_TIMEOUT_MS,
     });
