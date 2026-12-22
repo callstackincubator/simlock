@@ -877,6 +877,11 @@ export class Seeds {
 
   async #deleteRecordedSource(row: SourceRow): Promise<void> {
     if (row.setPath !== this.#sourcesSet) {
+      if (!this.#cleanupOnly) {
+        // why: an active driver cannot reach the set given up, so it asks simctl nothing about this row; kept, the row would warn at every start.
+        this.#sources.deleteRow(row.sourceId);
+        return;
+      }
       throw new DriverCrashError(`Source ${row.sourceId} belongs to a different sources set`);
     }
     if (row.udid !== undefined) {

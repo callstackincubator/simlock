@@ -441,6 +441,43 @@ describe("IosSimctlDriver seed throwaway", () => {
     }
   });
 
+  it("an interrupted make recorded in another sources set loses its row on the first source read, with no simctl call and no warning", async () => {
+    for (const world of worlds) {
+      const database = plantSource(await memorySourceDatabase(), {
+        deviceTypeId: driverData.deviceTypeId,
+        runtimeId: driverData.runtimeId,
+        setPath: "/given-up/sources",
+        state: "making",
+        throwawayUdid,
+        udid: seedUdid,
+      });
+      const runner = new ScriptedProcessRunner([]);
+      const logger = new RecordingLogger();
+      const driver = await IosSimctlDriver.create({
+        clock: new FakeClock(),
+        coreSimulatorRoot,
+        database,
+        driverConfig: world.config,
+        filesystem: new MemoryFilesystem(),
+        idGenerator: { generate: () => "device-1" },
+        instanceId,
+        logger,
+        logsRoot,
+        processRunner: runner,
+        simlockHome: "/home/.simlock",
+      });
+
+      await expect(driver.listSources(), world.label).resolves.toEqual([]);
+
+      expect(runner.calls, world.label).toEqual([]);
+      expect(logger.warnings, world.label).toEqual([]);
+      expect(
+        database.prepare("SELECT COUNT(*) AS n FROM ios_source_data").get(),
+        world.label,
+      ).toEqual({ n: 0 });
+    }
+  });
+
   it("a restart between recording a throwaway and marking it, under deviceSet default, still deletes it with its row on the first source read", async () => {
     const world = worlds[1]!;
     const database = plantSource(await memorySourceDatabase(), {

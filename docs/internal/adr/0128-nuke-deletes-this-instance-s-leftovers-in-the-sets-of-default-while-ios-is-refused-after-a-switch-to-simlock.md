@@ -26,8 +26,9 @@ alone, and deleted nothing (#2527).
    `default`, with the window setting off. It serves no lease.
 2. `nuke --delete-devices --platform ios` deletes through it what the running
    `default` driver would own: the simulators in Xcode's set whose durable mark names
-   this instance (`listManaged`), and the seeds its source table holds in the sources
-   set of `default`. A simulator with no mark, or another instance's mark, is never
+   this instance (`listManaged`), and the seeds and baselines its source table holds in the
+   sources set of `default`. A baseline that cannot be deleted keeps its record, so nuke can
+   be run again. A simulator with no mark, or another instance's mark, is never
    listed and so never deleted. This is a marked-only exception to the iOS rule that
    every `simctl` call under `simlock` names `--set`: the calls are the `default`
    driver's, unscoped, over devices that carry the mark.
