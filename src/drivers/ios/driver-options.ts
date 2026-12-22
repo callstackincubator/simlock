@@ -182,6 +182,7 @@ export async function cameraAdvisoriesFor(
     attachedPhones,
     clock: options.clock,
     ...(deviceCommand === undefined ? {} : { deviceCommand }),
+    environment: options.screenCapture?.baseEnvironment ?? {},
     filesystem: options.filesystem,
     processRunner: options.processRunner,
     ...(usbCommand === undefined ? {} : { usbCommand }),

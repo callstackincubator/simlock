@@ -73,7 +73,7 @@ export function startCaptureProgram(
 // would send another program looking in the wrong place, a SIMLOCK_COREDEVICE_INFO_PLIST from outside
 // would pick which CoreDevice the iPhone stream believes it runs against, and the own-identity mark
 // would keep the USB program from asking macOS under its own name.
-function programEnvironment(daemon: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function programEnvironment(daemon: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const {
     SIMLOCK_COREDEVICE_INFO_PLIST: _coreDevicePlist,
     SIMLOCK_IOS_DEVICE_SET: _daemonDeviceSet,

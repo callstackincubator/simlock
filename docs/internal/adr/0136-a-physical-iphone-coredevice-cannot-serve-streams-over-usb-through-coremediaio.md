@@ -86,9 +86,11 @@ print`; if that text changes, time alone decides.
 
 macOS gives a USB screen the iPhone's name and no UDID. Two iPhones with one
 name are refused, never guessed at. The driver refuses from the names `devicectl`
-reads, before anything starts. macOS lists screens one by one, so while a phone
-whose name nobody could read is on USB, the program waits for every phone to show
-before it trusts a name.
+reads, before anything starts, and gives the program the UDIDs of the phones it
+read a name of. An iPhone's USB serial number is its UDID, so the program knows
+which phones are plugged in while it searches. macOS lists screens one by one, so
+once a phone that is not among those UDIDs was on USB, the program waits for every
+phone to show before it trusts a name. It never does without the wanted iPhone.
 
 ## Consequences
 

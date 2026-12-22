@@ -40,8 +40,8 @@ let package = Package(
     name: "simlock-screen-capture",
     platforms: [.macOS(.v14)],
     targets: [
-        // The shared half of both programs: the options, the envelope, the lifecycle, the scaler
-        // and the encoders. `public` is only what the two executables reach.
+        // The shared half of the three programs: the options, the envelope, the lifecycle, the scaler
+        // and the encoders. `public` is only what the three executables reach.
         .target(
             name: "SimlockCapture",
             path: "Sources/SimlockCapture",
@@ -59,6 +59,7 @@ let package = Package(
             name: "SimlockCaptureTests",
             dependencies: ["SimlockCapture", "simlock-screen-capture", "simlock-usb-capture"],
             path: "Tests/SimlockCaptureTests",
+            resources: [.copy("Fixtures")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // The one piece of Objective-C in the package, and the only reason it has two languages:

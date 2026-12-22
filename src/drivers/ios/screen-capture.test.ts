@@ -164,11 +164,15 @@ describe("iOS screen capture", () => {
     expect(launcher.starts.map((start) => start.command)).toEqual([row.runs]);
   });
 
-  it("the USB program gets the phone's name and how many phones have one, beside the settings every program gets", async () => {
+  it("the USB program gets the phone's name and the UDIDs of the phones that have one, beside the settings every program gets", async () => {
     const { capture, launcher } = await setup({
       ...PHONE_COMMANDS,
       phoneFacts: () =>
-        Promise.resolve({ name: "Ann's iPhone", namedPhones: 2, osVersion: "18.4" }),
+        Promise.resolve({
+          name: "Ann's iPhone",
+          namedPhones: ["UDID-1", "UDID-2"],
+          osVersion: "18.4",
+        }),
     });
     await capture.open(physical, settings, new AbortController().signal);
     expect(launcher.starts).toEqual([
@@ -178,7 +182,7 @@ describe("iOS screen capture", () => {
           "--device-name",
           "Ann's iPhone",
           "--named-phones",
-          "2",
+          "UDID-1,UDID-2",
           "--codec",
           "avcc",
           "--fps",

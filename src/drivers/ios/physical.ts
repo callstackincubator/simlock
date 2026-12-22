@@ -292,16 +292,18 @@ export class IosPhysicalHandler {
     if (presence.kind === "absent") return {};
     const { name, osVersion } = presence;
     if (name === undefined) return { osVersion };
-    const named = listed.entries.filter(
-      (entry) => isCabled(entry) && stringField(entry, "name") !== undefined,
-    );
+    const named = listed.entries.filter(isCabled).flatMap((entry) => {
+      const phone = { name: stringField(entry, "name"), udid: stringField(entry, "udid") };
+      return phone.name === undefined || phone.udid === undefined
+        ? []
+        : [{ name: phone.name, udid: phone.udid }];
+    });
     const namesakes = named
-      .filter((entry) => stringField(entry, "name") === name)
-      .flatMap((entry) => stringField(entry, "udid") ?? [])
-      .filter((other) => !sameText(other, udid));
+      .filter((phone) => phone.name === name && !sameText(phone.udid, udid))
+      .map((phone) => phone.udid);
     return {
       name,
-      namedPhones: named.length,
+      namedPhones: named.map((phone) => phone.udid),
       osVersion,
       ...(namesakes.length === 0 ? {} : { namesakes }),
     };

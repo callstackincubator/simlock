@@ -25,10 +25,20 @@ final class USBCaptureTests: XCTestCase {
         }
     }
 
-    func testANameIsTrustedOnceNoPhoneOnUSBCanBeAnUnseenNamesake() {
-        XCTAssertTrue(nameIsSure(listed: 1, onUSB: 3, named: 3), "every name was read, and none is a second one")
-        XCTAssertFalse(nameIsSure(listed: 1, onUSB: 2, named: 1), "the phone nobody could name may be the namesake")
-        XCTAssertTrue(nameIsSure(listed: 2, onUSB: 2, named: 1), "every phone shows, and the match was the only one")
+    /// Each look is the phones on USB and how many screens show with them; the last one is judged.
+    func testANameIsTrustedOnlyWhileNoPhoneSeenOnUSBCanBeAnUnseenNamesake() {
+        let sure = { (named: [String], looks: [([String], Int)]) in
+            var watch = PhoneWatch(wanted: "00008120-AA", named: named)
+            for (phones, _) in looks { watch.look(Set(phones)) }
+            return watch.nameIsSure(screens: looks.last?.1 ?? 0)
+        }
+        let both = ["00008120-AA", "00008120-BB"]
+        XCTAssertTrue(sure(both, [(["00008120aa", "00008120bb"], 1)]), "every name was read, and none is a second one")
+        XCTAssertFalse(sure(["00008120-AA"], [(["00008120aa", "cc"], 1)]), "the phone nobody named may be the namesake")
+        XCTAssertTrue(sure(["00008120-AA"], [(["00008120aa", "cc"], 2)]), "every phone shows, and the match was the only one")
+        XCTAssertFalse(sure(both, [(["00008120aa", "cc"], 1)]), "a new phone took the place of one that was named")
+        XCTAssertFalse(sure(both, [(["cc"], 1)]), "a new phone took the place of the wanted one")
+        XCTAssertFalse(sure(["00008120-AA"], [(["00008120aa", "cc"], 0), (["00008120aa"], 1)]), "a screen may outlast its phone")
     }
 
     func testOneCaptureStartsAtATimeAndTheNextOneGetsTheLockOnceItIsReleased() throws {
@@ -58,23 +68,16 @@ final class USBCaptureTests: XCTestCase {
         XCTAssertThrowsError(try StartLock.take(at: folder + "/second-name"))
     }
 
-    func testLaunchdsTextSaysWhetherTheHelperRunsOrARequestWaits() {
-        let text = { (state: String) in
-            """
-            system/com.apple.cmio.iOSScreenCaptureAssistant = {
-            \tactive count = 0
-            \tstate = \(state)
-            \truns = 83
-            \tendpoints = {
-            \t\tstate = active
-            \t}
-            }
-            """
+    /// The files are what `launchctl print` wrote on macOS 26.6 before, during and right after a capture.
+    func testLaunchdsTextSaysWhetherTheHelperRunsOrARequestWaits() throws {
+        let read = { (state: String) in
+            let name = "launchctl-print-screen-helper-\(state)"
+            let file = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "txt", subdirectory: "Fixtures"))
+            return ScreenHelper(launchdText: try String(contentsOf: file, encoding: .utf8))
         }
-        let read = { (state: String) in ScreenHelper(launchdText: text(state)) }
-        XCTAssertEqual(read("running"), ScreenHelper(state: .running, starts: 83))
-        XCTAssertEqual(read("not running"), ScreenHelper(state: .idle, starts: 83))
-        XCTAssertEqual(read("spawn scheduled"), ScreenHelper(state: .queued, starts: 83))
+        XCTAssertEqual(try read("not-running"), ScreenHelper(state: .idle, starts: 125))
+        XCTAssertEqual(try read("running"), ScreenHelper(state: .running, starts: 126))
+        XCTAssertEqual(try read("spawn-scheduled"), ScreenHelper(state: .queued, starts: 128))
         XCTAssertNil(ScreenHelper(launchdText: "Could not find service"))
     }
 

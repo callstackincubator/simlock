@@ -23,6 +23,7 @@ import {
   READ_LIMIT_MS,
   ReadScript,
   UDID_A,
+  UDID_B,
   appsDocument,
   enrollableLab,
   expireAfter,
@@ -716,7 +717,7 @@ describe("IosSimctlDriver physical handler: which source streams the iPhone", ()
       await openStream(driver);
       expect(lab.calls()).toEqual([LIST_ARGV]);
       expect(launcher.starts.map(({ args, command }) => [command, ...args.slice(0, 5)])).toEqual([
-        [USB_PROGRAM, PHONE_UDID, "--device-name", "Szymon's iPhone", "--named-phones", "1"],
+        [USB_PROGRAM, PHONE_UDID, "--device-name", "Szymon's iPhone", "--named-phones", PHONE_UDID],
       ]);
     },
   );
@@ -733,6 +734,23 @@ describe("IosSimctlDriver physical handler: which source streams the iPhone", ()
     expect(cabled.error).toContain(`also named "Szymon's iPhone" (${UDID_A})`);
     expect(cabled.started).toBe(0);
     expect((await open("localNetwork")).started).toBe(1);
+  });
+
+  it("the USB program is told only of the cabled iPhones whose name and UDID were read, so any other one on USB is a stranger to it", async () => {
+    const lab = new Lab().list([
+      listed(PHONE_UDID),
+      listed(UDID_A, { name: "Ann's iPhone" }),
+      listed(UDID_B, { name: undefined }),
+      listed("00008110-00000000000C", { name: "On Wi-Fi", transportType: "localNetwork" }),
+      listed(PHONE_UDID, { udid: undefined }),
+    ]);
+    const launcher = new FakeBytePipeLauncher();
+
+    await openStream(await streamDriver(lab, launcher));
+    expect(launcher.starts[0]?.args.slice(3, 5)).toEqual([
+      "--named-phones",
+      `${PHONE_UDID},${UDID_A}`,
+    ]);
   });
 
   it("an iPhone devicectl does not list starts the device program, the program's own error deciding", async () => {
@@ -753,16 +771,21 @@ describe("IosSimctlDriver physical handler: the Camera warning", () => {
 
   async function warningsFor(options: {
     readonly phones: readonly Fields[];
-    readonly camera?: string;
+    readonly camera: string;
+    readonly coreDeviceCheck?: number;
     readonly programs?: readonly string[];
   }) {
     const lab = new Lab().list(options.phones);
-    if (options.camera !== undefined) {
+    if (options.coreDeviceCheck !== undefined) {
       lab.add({
-        match: { args: ["--camera-status"], command: USB_PROGRAM },
-        result: { code: 0, stderr: "", stdout: `${options.camera}\n` },
+        match: { args: ["--check"], command: DEVICE_PROGRAM },
+        result: { code: options.coreDeviceCheck, stderr: "", stdout: "" },
       });
     }
+    lab.add({
+      match: { args: ["--camera-status"], command: USB_PROGRAM },
+      result: { code: 0, stderr: "", stdout: `${options.camera}\n` },
+    });
     await lab.filesystem.mkdirp("/dist/bin");
     for (const program of options.programs ?? [DEVICE_PROGRAM, USB_PROGRAM]) {
       await lab.filesystem.writeFileAtomic(program, "");
@@ -779,13 +802,25 @@ describe("IosSimctlDriver physical handler: the Camera warning", () => {
   }
 
   it.each([
-    { camera: "not-determined", claim: "an iPhone below iOS 27", phones: [older, newer] },
+    {
+      camera: "not-determined",
+      claim: "an iPhone below iOS 27",
+      coreDeviceCheck: 0,
+      phones: [older, newer],
+    },
     {
       camera: "denied",
       claim: "an iPhone on iOS 27 with no CoreDevice program",
       names: UDID_A,
       phones: [newer],
       programs: [USB_PROGRAM],
+    },
+    {
+      camera: "denied",
+      claim: "every iPhone, on a Mac whose CoreDevice is too old for the CoreDevice program,",
+      coreDeviceCheck: 69,
+      names: `${PHONE_UDID}, ${UDID_A}`,
+      phones: [older, newer],
     },
   ])("names $claim while the permission is $camera", async (row) => {
     const warnings = await warningsFor(row);
@@ -799,9 +834,19 @@ describe("IosSimctlDriver physical handler: the Camera warning", () => {
 
   it.each([
     { camera: "authorized", claim: "the permission is given", phones: [older] },
-    { claim: "every iPhone streams through CoreDevice", phones: [newer] },
-    { claim: "no iPhone is plugged in", phones: [] },
-    { claim: "the USB program is missing", phones: [older], programs: [DEVICE_PROGRAM] },
+    {
+      camera: "denied",
+      claim: "every iPhone streams through CoreDevice",
+      coreDeviceCheck: 0,
+      phones: [newer],
+    },
+    { camera: "denied", claim: "no iPhone is plugged in", phones: [] },
+    {
+      camera: "denied",
+      claim: "the USB program is missing",
+      phones: [older],
+      programs: [DEVICE_PROGRAM],
+    },
   ])("says nothing when $claim", async (row) => {
     expect(await warningsFor(row)).toEqual([]);
   });

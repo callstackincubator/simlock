@@ -17,8 +17,8 @@ export interface PhoneFacts {
   readonly osVersion?: string;
   // why: the UDIDs of the other cabled phones with this name; absent when there are none.
   readonly namesakes?: readonly string[];
-  // why: how many cabled phones have a name we read; a phone on USB beyond those may be a namesake.
-  readonly namedPhones?: number;
+  // why: the UDIDs of the cabled phones whose names we read; any other phone on USB may be a namesake.
+  readonly namedPhones?: readonly string[];
 }
 
 export interface PhoneScreenSource {
@@ -31,7 +31,7 @@ export interface PhoneScreenSource {
 const MIN_CORE_DEVICE_OS_MAJOR = 27;
 // why: the CoreDevice program's exit for a Mac whose CoreDevice is too old, before it touches the
 // phone. Only the program can read that version, so the router learns it from the exit.
-const CANNOT_SERVE_EXIT = 69;
+export const CANNOT_SERVE_EXIT = 69;
 
 export function coreDeviceSource(
   host: CaptureProgramHost,
@@ -96,7 +96,7 @@ export function usbSource(
             "--device-name",
             phone.name ?? "",
             "--named-phones",
-            String(phone.namedPhones ?? 0),
+            (phone.namedPhones ?? []).join(","),
           ],
           command: command ?? "",
         },

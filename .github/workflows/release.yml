@@ -6,8 +6,8 @@ name: Release
 #   plan      the next version (0.X for a feature, 0.X.Y for a patch, from package.json), after
 #             checking that main's CI passed on this commit, that the tag is free, that
 #             @simlock/e2e exists on npm, and that the version is free for both packages
-#   build     both packages at that version, on macOS with Xcode 27 so dist/bin/ holds both iOS
-#             capture programs (Linux cannot build them); their two tarballs are the artifacts
+#   build     both packages at that version, on macOS with Xcode 27 so dist/bin/ holds the three
+#             iOS capture programs (Linux cannot build them); their two tarballs are the artifacts
 #             every later job ships
 #   tag       the release commit (both package.json files, CHANGELOG.md) and the tag v0.X.Y,
 #             then a second commit recording the release for the fleet window

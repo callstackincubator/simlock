@@ -22,29 +22,60 @@ func matchSource<Source>(
     return matches.first
 }
 
-/// Whether the one screen with the wanted name is the wanted iPhone's.
+/// Which iPhones and iPads were on USB while one of them was looked for, and whether its name says
+/// which screen is its own.
 ///
 /// why: macOS lists the screens one by one, so the first with that name may be another iPhone's while
-/// the wanted one has not shown yet. The driver has read the names of `named` phones and found no
-/// second one, so only a phone on USB beyond those can be a namesake, and then every phone has to show
-/// before the name is trusted.
-func nameIsSure(listed: Int, onUSB: Int, named: Int) -> Bool {
-    onUSB <= named || listed >= onUSB
+/// the wanted one has not shown yet. The driver read the names of the `named` phones and found no
+/// second one, so only another phone can be a namesake. It may be plugged in after the driver looked,
+/// and take the place of a phone it did name, so phones are told apart by UDID and never counted
+/// against the driver's; and one that was here stays counted, because its screen can outlast it.
+struct PhoneWatch {
+    private let wanted: String
+    private let named: Set<String>
+    private var here: Set<String> = []
+    private var seen: Set<String> = []
+
+    init(wanted: String, named: [String]) {
+        self.wanted = usbSerial(ofUDID: wanted)
+        self.named = Set(named.map(usbSerial(ofUDID:)))
+    }
+
+    mutating func look(_ onUSB: Set<String>) {
+        here = onUSB
+        seen.formUnion(onUSB)
+    }
+
+    var wantedIsHere: Bool { here.contains(wanted) }
+
+    /// `screens` is how many iPhones and iPads show. With a phone nobody named, every phone has to.
+    func nameIsSure(screens: Int) -> Bool {
+        wantedIsHere && (seen.isSubset(of: named) || screens >= seen.count)
+    }
 }
 
-/// How many iPhones and iPads are on USB, whether or not macOS shows their screens yet.
-///
-/// why: see `nameIsSure`.
-func applePhonesOnUSB() -> Int {
+/// An iPhone's USB serial number is its UDID, without the dash newer ones are written with.
+func usbSerial(ofUDID udid: String) -> String {
+    udid.replacingOccurrences(of: "-", with: "").lowercased()
+}
+
+/// The USB serial numbers of the iPhones and iPads plugged in, whether or not their screens show.
+func applePhonesOnUSB() -> Set<String> {
     var iterator: io_iterator_t = 0
     let matching = IOServiceMatching("IOUSBHostDevice")
-    guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else { return 0 }
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else { return [] }
     defer { IOObjectRelease(iterator) }
-    var count = 0
+    var phones: Set<String> = []
     while case let device = IOIteratorNext(iterator), device != 0 {
         defer { IOObjectRelease(device) }
-        let name = IORegistryEntryCreateCFProperty(device, "USB Product Name" as CFString, kCFAllocatorDefault, 0)
-        if ["iPhone", "iPad"].contains(name?.takeRetainedValue() as? String) { count += 1 }
+        let read = { (key: String) in
+            IORegistryEntryCreateCFProperty(device, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
+        }
+        guard ["iPhone", "iPad", "iPod"].contains(read("USB Product Name")) else { continue }
+        var id: UInt64 = 0
+        IORegistryEntryGetRegistryEntryID(device, &id)
+        // A phone without a serial number still counts, as one nobody named.
+        phones.insert(read("USB Serial Number").map(usbSerial(ofUDID:)) ?? "unread \(id)")
     }
-    return count
+    return phones
 }

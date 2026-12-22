@@ -41,7 +41,7 @@ carries no count of our _own_ lines: a stale count still reads as a fact.
 The four files serve-sim wrote as they are — unchanged or modified by us — and
 the four it wrote that we rewrote all live in two directories: the simulator
 source files under `Sources/simlock-screen-capture/`, and the four encoders under
-`Sources/SimlockCapture/` (the shared library both programs build on, which is
+`Sources/SimlockCapture/` (the shared library the three programs build on, which is
 otherwise all ours). Upstream keeps the same files in two targets,
 `Sources/SimNative/` and `Sources/SimNativeSupport/`, and their paths are given
 per row.

@@ -2,8 +2,8 @@
 //
 // Usage:
 //   simlock-usb-capture <UDID> --device-name NAME [--codec avcc] [--fps N] [--bitrate BPS]
-//                       [--max-dimension PX] [--duration SEC] [--named-phones N]
-//     --named-phones: how many phones on this Mac the caller read the name of, none of them another NAME
+//                       [--max-dimension PX] [--duration SEC] [--named-phones UDID,UDID]
+//     --named-phones: the cabled phones whose names the caller read, none of them another NAME
 //   simlock-usb-capture --camera-status    prints authorized, denied, restricted or not-determined
 //   simlock-usb-capture --camera-ask       asks for the Camera permission, then prints the same
 //
@@ -39,9 +39,9 @@ func take(_ option: String) -> String? {
     return value.isEmpty ? nil : value
 }
 
-let namedPhones = take("--named-phones").flatMap { Int($0) } ?? 0
+let namedPhones = (take("--named-phones") ?? "").split(separator: ",").map(String.init)
 guard let deviceName = take("--device-name"), let options = parseOptions(arguments) else {
-    log("usage: simlock-usb-capture <UDID> --device-name NAME [--codec avcc|mjpeg] [--fps N] [--bitrate BPS] [--max-dimension PX] [--duration SEC] [--named-phones N]")
+    log("usage: simlock-usb-capture <UDID> --device-name NAME [--codec avcc|mjpeg] [--fps N] [--bitrate BPS] [--max-dimension PX] [--duration SEC] [--named-phones UDID,UDID]")
     exit(64)
 }
 

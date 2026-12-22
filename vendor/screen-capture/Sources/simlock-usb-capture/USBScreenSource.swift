@@ -19,11 +19,15 @@ private let answerSeconds: TimeInterval = 5
 /// goes out again this often, as the other two sources do.
 private let repeatSeconds: TimeInterval = 0.2
 
+/// The model macOS gives a phone's screen, read from an iPhone 8. A phone shown under another model is
+/// not counted, which can only refuse a stream.
+private let phoneScreenModel = "iOS Device"
+
 private func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
 final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
     private let name: String
-    private let namedPhones: Int
+    private let namedPhones: [String]
     /// AVFoundation delivers pictures here, and everything below is touched only on it.
     private let queue = DispatchQueue(label: "dev.simlock.usb-capture")
     private var session: AVCaptureSession?
@@ -37,7 +41,7 @@ final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
     private let deadline = uptime() + startDeadlineSeconds
     private var stopping = false
 
-    init(name: String, namedPhones: Int) {
+    init(name: String, namedPhones: [String]) {
         self.name = name
         self.namedPhones = namedPhones
     }
@@ -114,20 +118,30 @@ final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
         var turn = AskTurn()
         var askedAt: TimeInterval?
         var helper: ScreenHelper?
-        var missing = false
+        var watch = PhoneWatch(wanted: deviceID, named: namedPhones)
+        var unsure = false
         while uptime() < deadline {
             try refuseIfStopping()
             helper = ScreenHelper.read()
             if turn.sawStart(helper) { lock.stampHelperStart() }
-            if let asked = askedAt {
+            unsure = false
+            // The screens first: a phone plugged in between the two looks is then counted, not missed.
+            var found: AVCaptureDevice?
+            var screens = 0
+            if askedAt != nil {
                 let listed = AVCaptureDevice.DiscoverySession(
                     deviceTypes: [.external], mediaType: .muxed, position: .unspecified
                 ).devices
-                if let found = try matchSource(named: name, among: listed, nameOf: \.localizedName) {
-                    missing = !nameIsSure(listed: listed.count, onUSB: applePhonesOnUSB(), named: namedPhones)
-                    if !missing { return found }
-                }
-                if uptime() - asked >= answerSeconds, !missing {
+                found = try matchSource(named: name, among: listed, nameOf: \.localizedName)
+                screens = listed.count { $0.modelID == phoneScreenModel }
+            }
+            watch.look(applePhonesOnUSB())
+            if let found, watch.wantedIsHere {
+                if watch.nameIsSure(screens: screens) { return found }
+                unsure = true
+            }
+            if let asked = askedAt {
+                if uptime() - asked >= answerSeconds, !unsure {
                     log("macOS listed no iPhone screen; asking again when it can answer")
                     try showScreens(false)
                     askedAt = nil
@@ -142,9 +156,9 @@ final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
             }
             try await Task.sleep(for: .seconds(pollSeconds))
         }
-        if missing {
+        if unsure {
             throw CaptureError(
-                "Another iPhone or iPad on USB does not show its screen to this Mac, so Simlock cannot be sure that \"\(name)\" names one iPhone only. Unlock it and trust this Mac, or unplug it, then open the stream again."
+                "Simlock could not read the name of another iPhone or iPad on USB, so it cannot be sure that \"\(name)\" names one iPhone only. Unlock it and trust this Mac, or unplug it, then open the stream again."
             )
         }
         guard askedAt != nil, helper?.state != .queued else {
