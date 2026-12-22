@@ -2,7 +2,7 @@
 export const AVD_BACKEND = "avd";
 
 /** why: the Redroid backend, named the same way. */
-export const REDROID_BACKEND = "redroid";
+const REDROID_BACKEND = "redroid";
 
 /** why: a gateway loads no driver, so this list is how it tells a backend from the other names a request's `requires` holds. */
 export const ANDROID_BACKENDS: readonly string[] = [AVD_BACKEND, REDROID_BACKEND];
