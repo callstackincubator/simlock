@@ -61,7 +61,9 @@ flowchart LR
    shipped in the package. Install copies the app to a fixed place in the
    role's data directory, because the package's own path changes with the
    Node version under fnm or nvm. The plist names that copy and never
-   changes with Node.
+   changes with Node. Install registers the copy with Launch Services, and
+   the plist links the service to it with `AssociatedBundleIdentifiers`, so
+   that Login Items groups the service under Simlock.
 2. **`service.json`, beside the app, says what to start**: the absolute path
    of the Node that ran `simlock daemon install`, the absolute `main.js`
    path and the variables ADR 0041 §3 saves. It belongs to the user, mode
@@ -111,10 +113,19 @@ The shapes, messages and tests belong to the feature (#2733).
 - A Node that was removed no longer fails in `env`: the launcher writes a
   line to `daemon.log` that names the install command.
 - Releases depend on the certificate and stop when it is missing or expired.
-- Not measured: the name Login Items shows. Apple's documentation says a
-  signed program shows the name on the certificate, and an app named by
-  `AssociatedBundleIdentifiers` shows the app's. The feature measures it
-  with the real certificate before the service moves to the launcher.
+- Measured on macOS 27.0.1 with LaunchAgents signed with a Developer ID,
+  in the list macOS keeps for Login Items (`sfltool dumpbtm`):
+
+  | Launcher | Item | Grouped under |
+  | --- | --- | --- |
+  | bare program | `simlock-daemon` | the certificate's holder |
+  | in `Simlock.app` | Simlock | the certificate's holder |
+  | in `Simlock.app`, linked by `AssociatedBundleIdentifiers` | Simlock | Simlock |
+
+  The app was registered with Launch Services first. The holder's name stays
+  readable in the signature and in the item's developer field.
+- Not measured: the same for a LaunchDaemon, and what the settings window
+  draws from that list.
 
 ## Alternatives considered
 
