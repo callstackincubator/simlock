@@ -577,7 +577,7 @@ export function markWriteExpectation(serial: string, token: string): ScriptedPro
     "-s",
     serial,
     "shell",
-    `echo '${JSON.stringify({ token })}' > /data/local/tmp/simlock-mark.json`,
+    `echo '${JSON.stringify({ token })}' > /data/local/tmp/simlock-mark.json && sync`,
   ]);
 }
 

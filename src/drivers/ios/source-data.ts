@@ -81,6 +81,7 @@ export interface SourceRow {
   readonly leaseCount: number;
   readonly udid: string | undefined;
   readonly throwawayUdid: string | undefined;
+  readonly setPath: string;
   readonly deviceTypeId: string;
   readonly runtimeId: string;
   readonly runtimeBuild: string | undefined;
@@ -157,7 +158,7 @@ export class IosSourceTable {
       );
   }
 
-  setUdid(sourceId: string, udid: string): void {
+  setUdid(sourceId: string, udid: string | null): void {
     this.#database
       .prepare("UPDATE ios_source_data SET udid = ? WHERE source_id = ?")
       .run(udid, sourceId);
@@ -170,7 +171,7 @@ export class IosSourceTable {
       .run(sourceId);
   }
 
-  setThrowaway(sourceId: string, udid: string): void {
+  setThrowaway(sourceId: string, udid: string | null): void {
     this.#database
       .prepare("UPDATE ios_source_data SET throwaway_udid = ? WHERE source_id = ?")
       .run(udid, sourceId);
@@ -308,7 +309,7 @@ export class IosSourceTable {
   #rows(where: string, parameters: readonly (string | number)[]): readonly SourceRow[] {
     return this.#database
       .prepare(
-        `SELECT source_id, kind, spec_key, settled, lease_count, udid, throwaway_udid, device_type_id, runtime_id, runtime_build, model, os_version,
+        `SELECT source_id, kind, spec_key, settled, lease_count, udid, throwaway_udid, set_path, device_type_id, runtime_id, runtime_build, model, os_version,
            state, maker, size_bytes, lineage, saved_without_lineage, keeps_database, language_settings FROM ios_source_data ${where}`,
       )
       .all(...parameters)
@@ -320,6 +321,7 @@ export class IosSourceTable {
         leaseCount: row["lease_count"] as number,
         udid: (row["udid"] as string | null) ?? undefined,
         throwawayUdid: (row["throwaway_udid"] as string | null) ?? undefined,
+        setPath: row["set_path"] as string,
         deviceTypeId: row["device_type_id"] as string,
         runtimeId: row["runtime_id"] as string,
         runtimeBuild: (row["runtime_build"] as string | null) ?? undefined,

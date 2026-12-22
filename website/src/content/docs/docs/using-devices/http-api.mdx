@@ -206,6 +206,7 @@ Add an `Idempotency-Key` header (1 to 200 characters) to `POST /v1/lease-request
 
 - A `GET` under `/v1` that answers `200` with JSON carries an `ETag`. Send it back as `If-None-Match`: while nothing changed, the answer is `304 Not Modified` with no body. Event streams carry no `ETag`.
 - Simlock's own JSON answers under `/v1` (errors, `304` and `/v1/healthz` included) carry `Cache-Control: no-store`, so a CDN or proxy never stores them. Other routes, such as the device stream, set their own.
+- Answers under `/v1` carry `X-Content-Type-Options: nosniff` and a sandbox `Content-Security-Policy`, so a browser never shows one as a page. Lease file downloads are attachments; so are agent-device artifacts through a gateway.
 
 ## Through a gateway
 
@@ -242,7 +243,8 @@ Each message is one binary frame: a tag byte, a 4-byte big-endian connection num
 
 | Close code | When |
 | --- | --- |
-| 4001 | The lease ended. The reason is the lease-end reason. |
+| 4001 | The lease ended. The reason is the lease-end reason. Or your token, or proxy sign-in, expired: the reason is `identity expired`. |
+| 4003 | `REFUSED` was sent, or your token was revoked: the reason is `token revoked`. |
 | 1001 | The daemon, or through a gateway the gateway, stopped. |
 | 1011 | Through a gateway, the lease's worker stopped or stopped answering. |
 

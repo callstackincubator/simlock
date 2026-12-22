@@ -16,6 +16,7 @@ import { fakeAuth, tokenIdentity } from "../auth/testing.js";
 import { createHttpApp } from "./app.js";
 import { CONSOLE_CONTENT_SECURITY_POLICY, HttpGateway, withConsole } from "./server.js";
 import { FakeDispatcher, FakeRegistry, noLeaseFiles, sequenceIdGenerator } from "./test-fakes.js";
+import { createTokenConnections } from "./token-connections.js";
 
 const PAGE = '<!doctype html><title>Simlock</title><div id="root"></div>';
 const SCRIPT = "console.log('console');";
@@ -64,6 +65,7 @@ function harness(root: string) {
     registry,
     auth,
     leaseFiles: noLeaseFiles,
+    tokenConnections: createTokenConnections(),
   });
   const site = withConsole(app, { logger, root });
   const get = (path: string, init: RequestInit = {}) =>
@@ -110,7 +112,9 @@ describe("withConsole", () => {
 
     expect(response.status).toBe(direct.status);
     expect(await response.text()).toBe(await direct.text());
-    expect(response.headers.get("content-security-policy")).toBeNull();
+    expect(response.headers.get("content-security-policy")).not.toBe(
+      CONSOLE_CONTENT_SECURITY_POLICY,
+    );
   });
 
   it("GET /v1/unknown answers the API's 404, not the page", async () => {
@@ -123,7 +127,9 @@ describe("withConsole", () => {
     const body = await response.text();
     expect(body).not.toContain(PAGE);
     expect(body).toBe(await direct.text());
-    expect(response.headers.get("content-security-policy")).toBeNull();
+    expect(response.headers.get("content-security-policy")).not.toBe(
+      CONSOLE_CONTENT_SECURITY_POLICY,
+    );
   });
 
   it("a console file answers without a token", async () => {

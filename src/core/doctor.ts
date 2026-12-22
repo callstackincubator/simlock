@@ -491,9 +491,9 @@ export class Doctor {
   async #serviceFindings(): Promise<DoctorFinding[]> {
     const { serviceCheck } = this.options;
     if (serviceCheck === undefined) return [];
-    let missing: readonly string[];
+    let found: Awaited<ReturnType<typeof serviceCheck.check>>;
     try {
-      missing = await serviceCheck.check();
+      found = await serviceCheck.check();
     } catch (error: unknown) {
       this.#logger.warn("Could not check the login service", {
         name: serviceCheck.name,
@@ -501,13 +501,13 @@ export class Doctor {
       });
       return [];
     }
-    if (missing.length === 0) return [];
+    if (found.missing.length === 0) return [];
     return [
       {
         kind: "service-broken",
         manager: serviceCheck.manager,
-        name: serviceCheck.name,
-        missing,
+        name: found.name,
+        missing: found.missing,
         remedy: "Run `simlock daemon install` again.",
       },
     ];

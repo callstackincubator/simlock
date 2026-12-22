@@ -128,8 +128,7 @@ export class NodeProcessRunner implements ProcessRunner {
       child = spawnChildProcess(launch.command, launch.args, {
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.env === undefined ? {} : { env: options.env }),
-        // why: on Windows only a detached child leaves Node's kill-on-exit job (see `outlivesCaller`).
-        detached: process.platform !== "win32" || options.outlivesCaller === true,
+        detached: startsDetached(options),
         stdio: childStdio(options.stdio, logFd, stdinPair),
         // why: the daemon has no console, so on Windows a console program it starts (adb, the
         // emulator, node) would otherwise get a new, visible one.
@@ -163,7 +162,7 @@ export class NodeProcessRunner implements ProcessRunner {
       this.exitGraceMs,
       windowsKillOf(
         launch.windowsVerbatimArguments,
-        options.killChildren === true,
+        options.killChildren === true || options.keepsTerminal === true,
         options.outlivesCaller === true,
       ),
       runLimits(options),
@@ -614,6 +613,12 @@ function launchOf(
   return options.outlivesCaller === true ? headlessLaunch(launch) : launch;
 }
 
+// why: on Windows only a detached child leaves Node's kill-on-exit job (see `outlivesCaller`).
+function startsDetached(options: ProcessRunOptions): boolean {
+  if (process.platform === "win32") return options.outlivesCaller === true;
+  return options.keepsTerminal !== true;
+}
+
 /**
  * why: only a child run under `conhost.exe --headless` needs the pair; a batch file's `cmd.exe`
  * wrapper is not one (`headlessLaunch`).
@@ -639,7 +644,8 @@ function childStdio(
 }
 
 // why: a batch file's `cmd.exe` wrapper dies with its whole tree; a `killChildren` child alone
-// off Windows (its process group would end what it started for others) and with its own children
+// off Windows (its process group would end what it started for others), as a `keepsTerminal` child
+// is (its group is the caller's own), and with its own children
 // on Windows; any other child alone there, and off Windows its whole process group. A child that
 // outlives its caller runs under a headless `conhost.exe` (`headlessLaunch`), so there the child
 // Node sees is the wrapper and the wanted unit is one level further down.

@@ -6,8 +6,8 @@ name: Release
 #   plan      the next version (0.X for a feature, 0.X.Y for a patch, from package.json), after
 #             checking that main's CI passed on this commit, that the tag is free, that
 #             @simlock/e2e exists on npm, and that the version is free for both packages
-#   build     both packages at that version, on macOS with Xcode 27 so dist/bin/ holds both iOS
-#             capture programs (Linux cannot build them); their two tarballs are the artifacts
+#   build     both packages at that version, on macOS with Xcode 27 so dist/bin/ holds the three
+#             iOS capture programs (Linux cannot build them); their two tarballs are the artifacts
 #             every later job ships
 #   tag       the release commit (both package.json files, CHANGELOG.md) and the tag v0.X.Y,
 #             then a second commit recording the release for the fleet window
@@ -150,7 +150,7 @@ jobs:
   build:
     name: Build
     needs: plan
-    # why: dist/bin/ holds two Swift programs and dist/jail/ the simulator jail's, which only a Mac
+    # why: dist/bin/ holds three Swift programs and dist/jail/ the simulator jail's, which only a Mac
     # with Xcode builds; a package built on Linux would stream no iOS screen for anyone who installs
     # it, and a sandboxed worker would refuse iOS with `missing-files`. simlock-device-capture links
     # CoreDevice symbols that first ship with Xcode 27 (ADR 0031), and macos-15 and macos-26 carry
@@ -170,20 +170,60 @@ jobs:
       - name: Enable Corepack
         run: |
           corepack enable
-          corepack prepare pnpm@12.8.1+sha512.f64ba907507f5ceafe06c8d38e6052d0179444580ec1279ddd5bfc11cb48aa8a2644b66598e07e761da84872a9fc57d5f902b87fa49d024198d558612aabbe45 --activate
+          corepack prepare pnpm@12.10.1+sha512.ba40a37eb1a370d60fea8c4cf1d364c13bcccef518e98ad2bcee954f539d38da37458e58261a3fa55e06523450ea0ffff9f497b135be41f2c15c1642bacace6c --activate
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Version
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: node scripts/release.mjs bump "$VERSION"
+      # why: macOS ties the Camera permission of simlock-usb-capture to its signature (ADR 0136). Signed
+      # with a Developer ID it lasts across releases; ad hoc, a release that changes the program is
+      # asked again on every worker. Without the secrets the release ships ad hoc and says so.
+      - name: Developer ID certificate
+        env:
+          P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$P12" ]; then
+            echo "::warning::APPLE_DEVELOPER_ID_P12 is not set; simlock-usb-capture ships signed ad hoc"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          certificate="$RUNNER_TEMP/developer-id.p12"
+          password="$(openssl rand -hex 24)"
+          printf '%s' "$P12" | base64 --decode > "$certificate"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$certificate"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')"
+          if [ -z "$identity" ]; then
+            echo "::error::APPLE_DEVELOPER_ID_P12 holds no valid Developer ID Application certificate"
+            exit 1
+          fi
+          # why: a later step's log prints its environment, and this repository's logs are public.
+          echo "::add-mask::$identity"
+          echo "SIMLOCK_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Build
         run: pnpm run build
-      - name: Both iOS capture programs built
+      - name: Remove the certificate
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+      - name: simlock-usb-capture is signed whole
         run: |
-          for program in simlock-screen-capture simlock-device-capture; do
+          for arch in arm64 x86_64; do
+            codesign --verify --strict --arch "$arch" dist/bin/simlock-usb-capture
+          done
+      - name: The iOS capture programs built
+        run: |
+          for program in simlock-screen-capture simlock-device-capture simlock-usb-capture; do
             if [ ! -x "dist/bin/$program" ]; then
-              echo "::error::dist/bin/$program is missing; a release ships both iOS capture programs"
+              echo "::error::dist/bin/$program is missing; a release ships all three iOS capture programs"
               exit 1
             fi
           done
@@ -207,7 +247,7 @@ jobs:
           pnpm --dir packages/e2e pack --config.ignore-scripts=true --pack-destination "$RUNNER_TEMP/package"
           cd "$RUNNER_TEMP/package"
           tar tzf "simlock-$VERSION.tgz" | tee contents.txt
-          for file in package/dist/cli/main.js package/dist/bin/simlock-screen-capture package/dist/bin/simlock-device-capture package/dist/vendor/scrcpy/NOTICE.md package/dist/jail/libsimlock-jail.dylib package/dist/jail/simlock-jail package/dist/jail/profile.sb; do
+          for file in package/dist/cli/main.js package/dist/bin/simlock-screen-capture package/dist/bin/simlock-device-capture package/dist/bin/simlock-usb-capture package/dist/vendor/scrcpy/NOTICE.md package/dist/jail/libsimlock-jail.dylib package/dist/jail/simlock-jail package/dist/jail/profile.sb; do
             grep -qx "$file" contents.txt || { echo "::error::$file is not in the tarball"; exit 1; }
           done
           tar tzf "simlock-e2e-$VERSION.tgz" | tee contents.txt

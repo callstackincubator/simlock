@@ -4,6 +4,7 @@
 // Usage:
 //   simlock-device-capture <UDID> [--codec avcc] [--fps N] [--bitrate BPS]
 //                               [--max-dimension PX] [--duration SEC]
+//   simlock-device-capture --check    ends 0 when this Mac's CoreDevice can stream an iPhone, else 69
 //
 // The wire, the envelope, the lifecycle and the encoders are the same as simlock-screen-capture's;
 // both live in SimlockCapture, and both end on 64, 1 or 0 — this program's version gate adds 69.
@@ -23,7 +24,13 @@ import SimlockCapture
 // Claims the bitstream before anything can print, including the negotiator bridge's own logs.
 Wire.claimStdout()
 
-guard let options = parseOptions(Array(CommandLine.arguments.dropFirst())) else {
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments == ["--check"] {
+    if let refusal = CoreDeviceVersion.refusal(for: CoreDeviceVersion.read()) { fail(69, refusal) }
+    exit(0)
+}
+
+guard let options = parseOptions(arguments) else {
     log("usage: simlock-device-capture <UDID> [--codec avcc|mjpeg] [--fps N] [--bitrate BPS] [--max-dimension PX] [--duration SEC]")
     exit(64)
 }

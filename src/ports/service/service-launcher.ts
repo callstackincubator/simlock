@@ -49,13 +49,15 @@ export function launcherFor(options: LauncherForOptions): DaemonLauncher {
     launch: async () => {
       const state = await serviceManager.state(definition);
       if (state.state === "not-loaded") {
-        options.notify(`Service ${definition.name} is not loaded; started the daemon without it.`);
+        options.notify(
+          `Service ${state.name ?? definition.name} is not loaded; started the daemon without it.`,
+        );
       }
       if (state.state === "broken") {
         const paths = state.missing.join(", ");
         const verb = state.missing.length === 1 ? "is" : "are";
         options.notify(
-          `Service ${definition.name} is broken (${paths} ${verb} gone); started the daemon without it. Run ${daemonCommand(options.role, "install")} again.`,
+          `Service ${state.name ?? definition.name} is broken (${paths} ${verb} gone); started the daemon without it. Run ${daemonCommand(options.role, "install")} again.`,
         );
       }
       if (state.state !== "installed") return spawner.launch();

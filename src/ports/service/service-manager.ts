@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, posix } from "node:path";
 
 import type { Filesystem } from "../filesystem/index.js";
 import { DATA_DIRECTORY_MODE, type DaemonRole } from "./paths.js";
@@ -7,10 +7,22 @@ import type { ProcessResult, ProcessRunner } from "../process/index.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 export type ServiceManagerName = "launchd" | "systemd" | "task-scheduler";
 
+/** why: ADR 0134 §1 and §5: `atBoot` marks a macOS worker's LaunchDaemon; it goes by a name of its own, which `name` carries. */
 export type ServiceState =
   | { readonly state: "not-installed" }
-  | { readonly state: "installed" | "not-loaded"; readonly path: string }
-  | { readonly state: "broken"; readonly path: string; readonly missing: readonly string[] };
+  | {
+      readonly state: "installed" | "not-loaded";
+      readonly path: string;
+      readonly name?: string;
+      readonly atBoot?: true;
+    }
+  | {
+      readonly state: "broken";
+      readonly path: string;
+      readonly missing: readonly string[];
+      readonly name?: string;
+      readonly atBoot?: true;
+    };
 export interface ServiceDefinition {
   readonly role: DaemonRole;
   readonly name: string;
@@ -19,6 +31,22 @@ export interface ServiceDefinition {
   readonly args: readonly string[];
   readonly environment: Readonly<Record<string, string>>;
   readonly logPath: string;
+}
+
+/** why: ADR 0134 §1: the account a LaunchDaemon runs as, so the daemon has the worker's home and not root's. */
+export interface AtBootAccount {
+  readonly user: string;
+  readonly home: string;
+}
+
+/** why: ADR 0134 §1: the name and path install wrote, which for a LaunchDaemon are not the definition's. */
+export interface InstalledService {
+  readonly name: string;
+  readonly path: string;
+}
+
+export interface ServiceInstallOptions {
+  readonly atBoot?: AtBootAccount;
 }
 
 export interface ServiceDefinitionInput {
@@ -44,6 +72,15 @@ const SAVED_VARIABLES = [
   "JAVA_HOME",
   "DEVELOPER_DIR",
 ] as const;
+
+/** why: ADR 0134 §1: all users share launchd's system domain, so the LaunchDaemon's name carries the uid of the one it runs as. */
+function atBootService(
+  name: string,
+  uid: number,
+): { readonly name: string; readonly path: string } {
+  const bootName = `${name}.u${String(uid)}`;
+  return { name: bootName, path: posix.join("/Library/LaunchDaemons", `${bootName}.plist`) };
+}
 
 function homeHash(root: string): string {
   return createHash("sha256").update(root).digest("hex").slice(0, 6);
@@ -95,7 +132,18 @@ export function serviceDefinition(input: ServiceDefinitionInput): ServiceDefinit
 export interface ServiceManager {
   readonly manager: ServiceManagerName;
   state(definition: ServiceDefinition): Promise<ServiceState>;
-  install(definition: ServiceDefinition): Promise<void>;
+  /** why: ADR 0134 §3: read from which service file is there, not from what it says, so an install can replace a file nothing can read. */
+  isAtBoot(definition: ServiceDefinition): Promise<boolean>;
+  /** why: ADR 0134 §2 and §7: on macOS a declined `sudo` and a missing login session refuse here, before the caller stops the daemon. What a load itself refuses shows only later. */
+  prepare(
+    definition: ServiceDefinition,
+    change: "install" | "uninstall",
+    options?: ServiceInstallOptions,
+  ): Promise<void>;
+  install(
+    definition: ServiceDefinition,
+    options?: ServiceInstallOptions,
+  ): Promise<InstalledService>;
   uninstall(definition: ServiceDefinition): Promise<void>;
   start(definition: ServiceDefinition): Promise<void>;
 }
@@ -103,6 +151,10 @@ export interface ServiceManager {
 export interface FakeServiceManagerOptions {
   readonly manager?: ServiceManagerName;
   readonly state?: ServiceState;
+  readonly onPrepare?: (
+    change: "install" | "uninstall",
+    options?: ServiceInstallOptions,
+  ) => Promise<void> | void;
   readonly onInstall?: (definition: ServiceDefinition) => Promise<void> | void;
   readonly onStart?: (definition: ServiceDefinition) => Promise<void> | void;
 }
@@ -110,6 +162,7 @@ export interface FakeServiceManagerOptions {
 export class FakeServiceManager implements ServiceManager {
   readonly manager: ServiceManagerName;
   readonly installs: ServiceDefinition[] = [];
+  readonly installOptions: (ServiceInstallOptions | undefined)[] = [];
   readonly uninstalls: ServiceDefinition[] = [];
   readonly starts: ServiceDefinition[] = [];
   current: ServiceState;
@@ -123,10 +176,32 @@ export class FakeServiceManager implements ServiceManager {
     return this.current;
   }
 
-  async install(definition: ServiceDefinition): Promise<void> {
+  async isAtBoot(): Promise<boolean> {
+    return "atBoot" in this.current && this.current.atBoot === true;
+  }
+
+  async prepare(
+    _definition: ServiceDefinition,
+    change: "install" | "uninstall",
+    options?: ServiceInstallOptions,
+  ): Promise<void> {
+    await this.options.onPrepare?.(change, options);
+  }
+
+  async install(
+    definition: ServiceDefinition,
+    options?: ServiceInstallOptions,
+  ): Promise<InstalledService> {
     this.installs.push(definition);
-    this.current = { state: "installed", path: definition.path };
+    this.installOptions.push(options);
+    this.current =
+      options?.atBoot === undefined
+        ? { state: "installed", path: definition.path }
+        : { state: "installed", ...atBootService(definition.name, 501), atBoot: true };
     await this.options.onInstall?.(definition);
+    return options?.atBoot === undefined
+      ? { name: definition.name, path: definition.path }
+      : atBootService(definition.name, 501);
   }
 
   async uninstall(definition: ServiceDefinition): Promise<void> {
@@ -154,21 +229,34 @@ function xmlText(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-function plistFor(definition: ServiceDefinition): string {
+interface PlistAccount extends AtBootAccount {
+  readonly group: string;
+}
+
+function plistFor(definition: ServiceDefinition, account?: PlistAccount): string {
   // why: `env` reads an argument holding `=` as a variable to set, not as the program, so such a Node path runs directly.
   const program = definition.command.includes("=") ? [] : [ENV_PROGRAM];
   const strings = (values: readonly string[]): string =>
     values.map((value) => `    <string>${xmlText(value)}</string>`).join("\n");
-  const variables = Object.entries(definition.environment)
+  const environment =
+    account === undefined
+      ? definition.environment
+      : { ...definition.environment, HOME: account.home, USER: account.user };
+  const variables = Object.entries(environment)
     .map(([key, value]) => `    <key>${xmlText(key)}</key>\n    <string>${xmlText(value)}</string>`)
     .join("\n");
+  // why: ADR 0134 §1: a LaunchDaemon without these would run the daemon as root.
+  const runAs =
+    account === undefined
+      ? ""
+      : `  <key>UserName</key>\n  <string>${xmlText(account.user)}</string>\n  <key>GroupName</key>\n  <string>${xmlText(account.group)}</string>\n`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key>
   <string>${xmlText(definition.name)}</string>
-  <key>ProgramArguments</key>
+${runAs}  <key>ProgramArguments</key>
   <array>
 ${strings([...program, definition.command, ...definition.args])}
   </array>
@@ -232,6 +320,9 @@ async function ensureLog(filesystem: Filesystem, logPath: string): Promise<void>
   }
 }
 
+const SUDO_PROMPT_TIMEOUT_MS = 120_000;
+const SYSTEM_DOMAIN = "system";
+
 export class LaunchdServiceManager implements ServiceManager {
   readonly manager = "launchd";
 
@@ -241,12 +332,18 @@ export class LaunchdServiceManager implements ServiceManager {
     return `gui/${String(this.options.uid)}`;
   }
 
-  private async run(command: string, args: readonly string[]): Promise<ProcessResult> {
-    const result = await this.options.runner.run(command, args, {
-      timeoutMs: LAUNCHCTL_TIMEOUT_MS,
-    });
+  private async run(
+    command: string,
+    args: readonly string[],
+    options: { readonly timeoutMs?: number; readonly keepsTerminal?: true } = {},
+  ): Promise<ProcessResult> {
+    const timeoutMs = options.timeoutMs ?? LAUNCHCTL_TIMEOUT_MS;
+    const result = await this.options.runner.run(command, args, { ...options, timeoutMs });
     if (result.code === null) {
-      throw new ServiceFailedError(`${[command, ...args].join(" ")} did not finish within 10 s`);
+      const seconds = String(timeoutMs / 1000);
+      throw new ServiceFailedError(
+        `${[command, ...args].join(" ")} did not finish within ${seconds} s`,
+      );
     }
     return result;
   }
@@ -255,21 +352,108 @@ export class LaunchdServiceManager implements ServiceManager {
     return this.run("launchctl", args);
   }
 
-  async state(definition: ServiceDefinition): Promise<ServiceState> {
-    const { filesystem } = this.options;
-    if (!(await filesystem.exists(definition.path))) return { state: "not-installed" };
-    const convertArgs = ["-convert", "json", "-o", "-", definition.path];
-    const converted = await this.run("plutil", convertArgs);
-    if (converted.code !== 0) failure("plutil", convertArgs, converted);
-    const saved = savedPaths(converted.stdout);
-    const missing: string[] = [];
-    for (const path of saved) if (!(await filesystem.exists(path))) missing.push(path);
-    if (missing.length > 0) return { state: "broken", path: definition.path, missing };
-    const printed = await this.launchctl(["print", `${this.domain()}/${definition.name}`]);
-    return { state: printed.code === 0 ? "installed" : "not-loaded", path: definition.path };
+  /** why: ADR 0134 §2: `-n`, so no step waits on a password; `authorize` asked, and `sudo` finds that approval only from the same terminal. */
+  private sudo(args: readonly string[]): Promise<ProcessResult> {
+    return this.run("sudo", ["-n", ...args], { keepsTerminal: true });
   }
 
-  async install(definition: ServiceDefinition): Promise<void> {
+  private async checkedSudo(args: readonly string[]): Promise<void> {
+    const result = await this.sudo(args);
+    if (result.code !== 0) failure("sudo", ["-n", ...args], result);
+  }
+
+  /** why: ADR 0134 §2: the one step that may ask for the password, on the terminal; it asks nothing while an earlier approval holds. */
+  private async authorize(): Promise<void> {
+    const result = await this.run("sudo", ["-v"], {
+      timeoutMs: SUDO_PROMPT_TIMEOUT_MS,
+      keepsTerminal: true,
+    });
+    if (result.code !== 0) failure("sudo", ["-v"], result);
+    // why: a Mac whose sudo keeps no approval passes the prompt and then refuses every `-n` step, after the daemon stopped.
+    if ((await this.sudo(["true"])).code !== 0) {
+      throw new ServiceFailedError(
+        "sudo took the password but does not remember it on this Mac (its timestamp_timeout may be 0), and this change needs it for several steps",
+      );
+    }
+  }
+
+  private atBoot(definition: ServiceDefinition): { readonly name: string; readonly path: string } {
+    return atBootService(definition.name, this.options.uid);
+  }
+
+  isAtBoot(definition: ServiceDefinition): Promise<boolean> {
+    return this.options.filesystem.exists(this.atBoot(definition).path);
+  }
+
+  async state(definition: ServiceDefinition): Promise<ServiceState> {
+    if (await this.isAtBoot(definition)) {
+      const boot = this.atBoot(definition);
+      const state = await this.stateOf(boot.name, boot.path, SYSTEM_DOMAIN);
+      return { ...state, name: boot.name, atBoot: true };
+    }
+    if (!(await this.options.filesystem.exists(definition.path))) return { state: "not-installed" };
+    return this.stateOf(definition.name, definition.path, this.domain());
+  }
+
+  private async missingPaths(path: string): Promise<string[]> {
+    const convertArgs = ["-convert", "json", "-o", "-", path];
+    const converted = await this.run("plutil", convertArgs);
+    if (converted.code !== 0) failure("plutil", convertArgs, converted);
+    const missing: string[] = [];
+    for (const saved of savedPaths(converted.stdout)) {
+      if (!(await this.options.filesystem.exists(saved))) missing.push(saved);
+    }
+    return missing;
+  }
+
+  private async loaded(domain: string, name?: string): Promise<boolean> {
+    // why: printing a job of the system domain needs no root, so status asks for no password.
+    const target = name === undefined ? domain : `${domain}/${name}`;
+    return (await this.launchctl(["print", target])).code === 0;
+  }
+
+  private async stateOf(
+    name: string,
+    path: string,
+    domain: string,
+  ): Promise<Exclude<ServiceState, { readonly state: "not-installed" }>> {
+    const missing = await this.missingPaths(path);
+    if (missing.length > 0) return { state: "broken", path, missing };
+    return { state: (await this.loaded(domain, name)) ? "installed" : "not-loaded", path };
+  }
+
+  async prepare(
+    definition: ServiceDefinition,
+    change: "install" | "uninstall",
+    options?: ServiceInstallOptions,
+  ): Promise<void> {
+    if (change === "install" && options?.atBoot !== undefined) {
+      if (await this.isInstalledAsIs(definition, options.atBoot)) return;
+      await this.authorize();
+      return;
+    }
+    if (change === "install" && !(await this.loaded(this.domain()))) {
+      const other =
+        definition.role === "worker"
+          ? ", or install a service that starts at boot: simlock daemon install --at-boot"
+          : "";
+      throw new ServiceFailedError(
+        `Nobody is logged in at the screen as this user, so the login service cannot start. Log in there${other}.`,
+      );
+    }
+    if (await this.isAtBoot(definition)) await this.authorize();
+  }
+
+  async install(
+    definition: ServiceDefinition,
+    options?: ServiceInstallOptions,
+  ): Promise<InstalledService> {
+    if (options?.atBoot !== undefined) {
+      await this.installAtBoot(definition, options.atBoot);
+      return this.atBoot(definition);
+    }
+    // why: ADR 0134 §3: one service per role and home, so the LaunchDaemon goes before the agent comes.
+    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition);
     const { filesystem } = this.options;
     await this.launchctl(["bootout", `${this.domain()}/${definition.name}`]);
     await ensureLog(filesystem, definition.logPath);
@@ -283,15 +467,100 @@ export class LaunchdServiceManager implements ServiceManager {
       if (loaded?.code !== 0) await filesystem.rm(definition.path);
     }
     if (loaded.code !== 0) failure("launchctl", bootstrapArgs, loaded);
+    return { name: definition.name, path: definition.path };
+  }
+
+  private async atBootPlist(
+    definition: ServiceDefinition,
+    account: AtBootAccount,
+  ): Promise<string> {
+    const groupArgs = ["-gn", account.user];
+    const group = await this.run("id", groupArgs);
+    if (group.code !== 0) failure("id", groupArgs, group);
+    const { name } = this.atBoot(definition);
+    return plistFor({ ...definition, name }, { ...account, group: group.stdout.trim() });
+  }
+
+  /** why: ADR 0134 §3: an install that would write the plist that is there and loaded needs no root, so it asks for no password. */
+  private async isInstalledAsIs(
+    definition: ServiceDefinition,
+    account: AtBootAccount,
+  ): Promise<boolean> {
+    if (!(await this.isAtBoot(definition))) return false;
+    const { name, path } = this.atBoot(definition);
+    const plist = await this.atBootPlist(definition, account);
+    if ((await this.options.filesystem.readFile(path)) !== plist) return false;
+    return this.loaded(SYSTEM_DOMAIN, name);
+  }
+
+  private async installAtBoot(
+    definition: ServiceDefinition,
+    account: AtBootAccount,
+  ): Promise<void> {
+    if (await this.isInstalledAsIs(definition, account)) {
+      await this.removeAgent(definition);
+      return;
+    }
+    const { filesystem } = this.options;
+    const boot = this.atBoot(definition);
+    const plist = await this.atBootPlist(definition, account);
+    await this.authorize();
+    // why: ADR 0134 §3: the agent would start a second daemon at the next login.
+    await this.removeAgent(definition);
+    await this.sudo(["launchctl", "bootout", `${SYSTEM_DOMAIN}/${boot.name}`]);
+    await ensureLog(filesystem, definition.logPath);
+    const staged = join(dirname(definition.logPath), "service-boot.plist");
+    await filesystem.writeFileAtomic(staged, plist, { mode: 0o600 });
+    try {
+      await this.checkedSudo([
+        "install",
+        "-o",
+        "root",
+        "-g",
+        "wheel",
+        "-m",
+        "644",
+        staged,
+        boot.path,
+      ]);
+    } finally {
+      await filesystem.rm(staged);
+    }
+    const bootstrapArgs = ["launchctl", "bootstrap", SYSTEM_DOMAIN, boot.path];
+    let loaded: ProcessResult | undefined;
+    try {
+      loaded = await this.sudo(bootstrapArgs);
+    } finally {
+      // why: a load that failed or hung leaves no file behind, which would start a worker at the next boot.
+      if (loaded?.code !== 0) await this.sudo(["rm", "-f", boot.path]);
+    }
+    if (loaded.code !== 0) failure("sudo", ["-n", ...bootstrapArgs], loaded);
+  }
+
+  private async removeAgent(definition: ServiceDefinition): Promise<void> {
+    await this.launchctl(["bootout", `${this.domain()}/${definition.name}`]);
+    const { filesystem } = this.options;
+    if (await filesystem.exists(definition.path)) await filesystem.rm(definition.path);
+  }
+
+  private async removeAtBoot(definition: ServiceDefinition): Promise<void> {
+    const { name, path } = this.atBoot(definition);
+    await this.authorize();
+    await this.sudo(["launchctl", "bootout", `${SYSTEM_DOMAIN}/${name}`]);
+    await this.checkedSudo(["rm", "-f", path]);
   }
 
   async uninstall(definition: ServiceDefinition): Promise<void> {
-    await this.launchctl(["bootout", `${this.domain()}/${definition.name}`]);
-    await this.options.filesystem.rm(definition.path);
+    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition);
+    await this.removeAgent(definition);
   }
 
   async start(definition: ServiceDefinition): Promise<void> {
-    const args = ["kickstart", `${this.domain()}/${definition.name}`];
+    // why: ADR 0134 §4: launchd lets the user a LaunchDaemon runs as start it, so no start asks for root.
+    const target = (await this.isAtBoot(definition))
+      ? `${SYSTEM_DOMAIN}/${this.atBoot(definition).name}`
+      : `${this.domain()}/${definition.name}`;
+    const args = ["kickstart", target];
     const started = await this.launchctl(args);
     if (started.code !== 0) failure("launchctl", args, started);
   }
@@ -376,7 +645,15 @@ export class SystemdServiceManager implements ServiceManager {
     return { state: loaded ? "installed" : "not-loaded", path: definition.path };
   }
 
-  async install(definition: ServiceDefinition): Promise<void> {
+  async isAtBoot(): Promise<boolean> {
+    return false;
+  }
+
+  async prepare(): Promise<void> {
+    // why: nothing here can refuse before the change itself.
+  }
+
+  async install(definition: ServiceDefinition): Promise<InstalledService> {
     const { filesystem } = this.options;
     await ensureLog(filesystem, definition.logPath);
     await filesystem.mkdirp(dirname(definition.path));
@@ -388,6 +665,7 @@ export class SystemdServiceManager implements ServiceManager {
       await filesystem.rm(definition.path);
       throw error;
     }
+    return { name: definition.name, path: definition.path };
   }
 
   async uninstall(definition: ServiceDefinition): Promise<void> {
@@ -544,7 +822,15 @@ export class TaskSchedulerServiceManager implements ServiceManager {
     return { state: loaded ? "installed" : "not-loaded", path: definition.path };
   }
 
-  async install(definition: ServiceDefinition): Promise<void> {
+  async isAtBoot(): Promise<boolean> {
+    return false;
+  }
+
+  async prepare(): Promise<void> {
+    // why: nothing here can refuse before the change itself.
+  }
+
+  async install(definition: ServiceDefinition): Promise<InstalledService> {
     const { filesystem } = this.options;
     await ensureLog(filesystem, definition.logPath);
     const user = await this.checked("whoami", WHOAMI_ARGS);
@@ -564,6 +850,7 @@ export class TaskSchedulerServiceManager implements ServiceManager {
     } finally {
       await filesystem.rm(xmlPath);
     }
+    return { name: definition.name, path: definition.path };
   }
 
   async uninstall(definition: ServiceDefinition): Promise<void> {

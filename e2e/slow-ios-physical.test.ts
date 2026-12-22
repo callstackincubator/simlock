@@ -24,6 +24,7 @@ const UDID = process.env["SIMLOCK_PHYSICAL_IOS"];
 const APP = process.env["SIMLOCK_PHYSICAL_IOS_APP"];
 
 const DEVICE_PROGRAM = join(REPO_ROOT, "dist", "bin", "simlock-device-capture");
+const USB_PROGRAM = join(REPO_ROOT, "dist", "bin", "simlock-usb-capture");
 const SETTINGS_ARGS = [
   "--codec",
   "avcc",
@@ -94,7 +95,13 @@ async function wiredEntry(udid: string): Promise<ListedDevice> {
   return entry;
 }
 
-/** why: CoreDevice streams an iPhone only from iOS 27, so which stream cases run depends on what the lane's iPhone runs. */
+/** why: below iOS 27 an iPhone streams over USB, which needs a permission only a person at this Mac can give. */
+async function awaitsCameraPermission(udid: string): Promise<boolean> {
+  if ((await iosVersionOf(udid)).major >= 27) return false;
+  return (await execFileAsync(USB_PROGRAM, ["--camera-status"])).stdout.trim() !== "authorized";
+}
+
+/** why: which of the two iPhone programs streams depends on what the lane's iPhone runs. */
 async function iosVersionOf(
   udid: string,
 ): Promise<{ readonly version: string; readonly major: number }> {
@@ -486,8 +493,8 @@ describe.skipIf(process.platform !== "darwin" || missing !== undefined)(
       "a lease on the iPhone streams its screen as meta with codec h264, an avcC description and a key frame; a still screen keeps the stream open past 35 s; a second viewer on the same lease either streams or refuses with a reason while the first keeps its frames; after the lease ends no device capture remains and a new lease streams a key frame",
       { timeout: 15 * MINUTE },
       async (context) => {
-        // why: below iOS 27 CoreDevice refuses the stream; the refusal case below runs instead.
-        if ((await iosVersionOf(udid)).major < 27) context.skip();
+        // why: the refusal case below runs instead.
+        if (await awaitsCameraPermission(udid)) context.skip();
         expect(await deviceCapturesRunning(), "a device capture was already running").toBe(0);
         const daemon = await rig();
         await enroll(daemon.env, udid);
@@ -591,11 +598,10 @@ describe.skipIf(process.platform !== "darwin" || missing !== undefined)(
     );
 
     it(
-      "a lease on an iPhone below iOS 27 answers its stream 503 STREAM_UNAVAILABLE within 10 s, naming iOS 27 and the iPhone's version, and starts no device capture",
+      "a lease on an iPhone below iOS 27, on a Mac without the Camera permission, answers its stream 503 STREAM_UNAVAILABLE within 10 s naming the permission, and leaves no capture running",
       { timeout: 5 * MINUTE },
       async (context) => {
-        const { major, version } = await iosVersionOf(udid);
-        if (major >= 27) context.skip();
+        if (!(await awaitsCameraPermission(udid))) context.skip();
         expect(await deviceCapturesRunning(), "a device capture was already running").toBe(0);
         const daemon = await rig();
         await enroll(daemon.env, udid);
@@ -610,15 +616,14 @@ describe.skipIf(process.platform !== "darwin" || missing !== undefined)(
         const text = response.status === 200 ? "" : await response.text();
         expect(response.status, text).toBe(503);
         withinBudget(
-          "the stream's refusal on an iPhone too old to stream",
+          "the stream's refusal without the Camera permission",
           Date.now() - asked,
           10_000,
         );
         const refusal = JSON.parse(text) as { error?: { code?: string; message?: string } };
         expect(refusal.error?.code).toBe("STREAM_UNAVAILABLE");
-        expect(refusal.error?.message).toContain("iOS 27");
-        expect(refusal.error?.message).toContain(version);
-        expect(await deviceCapturesRunning(), "a device capture was started").toBe(0);
+        expect(refusal.error?.message).toContain("needs the Camera permission on this Mac");
+        expect(await deviceCapturesRunning(), "a device capture was left running").toBe(0);
         await daemon.env.cli(["release", grant.lease.id]);
       },
     );
@@ -627,7 +632,8 @@ describe.skipIf(process.platform !== "darwin" || missing !== undefined)(
 
 /** why: `pgrep -x` matches the program's own name only; a pattern match would also find the shell running this check (F44). */
 async function deviceCapturesRunning(): Promise<number> {
-  const found = await execFileAsync("pgrep", ["-x", "simlock-device-capture"]).catch(() => ({
+  const programs = "simlock-(device|usb)-capture";
+  const found = await execFileAsync("pgrep", ["-x", programs]).catch(() => ({
     stdout: "",
   }));
   return found.stdout.split("\n").filter((line) => line.trim() !== "").length;

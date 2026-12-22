@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.simlock.usb-capture</string>
+	<key>CFBundleName</key>
+	<string>simlock-usb-capture</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Simlock shows the screen of an iPhone or iPad connected to this Mac by USB. macOS treats that screen as a camera.</string>
+</dict>
+</plist>
