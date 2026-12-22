@@ -163,5 +163,4 @@ the status is stale.
 | [0135](0135-a-gateway-request-a-worker-granted-counts-as-one-of-its-requests.md) | A gateway request a worker granted counts as one of its requests | Accepted; narrows 0021 §5 |
 | [0136](0136-a-physical-iphone-coredevice-cannot-serve-streams-over-usb-through-coremediaio.md) | A physical iPhone CoreDevice cannot serve streams over USB, through CoreMediaIO | Accepted; narrows 0031 §1 and §3 |
 | [0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md) | A macOS service runs a signed Simlock launcher that starts the installed Node | Accepted; supersedes 0112; narrows 0041 §3 and §9 on macOS |
-| [0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md) | A macOS service runs a signed Simlock launcher that starts the installed Node | Accepted — not yet implemented; supersedes 0112 once implemented; narrows 0041 §3 and §9 on macOS |
 | [0139](0139-a-command-run-through-device-exec-ends-with-its-lease.md) | A command run through device.exec ends with its lease | Accepted; narrows 0047 §6 |
