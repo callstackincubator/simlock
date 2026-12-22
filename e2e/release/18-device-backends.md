@@ -5,18 +5,20 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
 
 ## Setup
 
-1. `$WORKER` serves iOS and Android with `ios.virtualDevices` and `android.virtualDevices` unset. Enrol each
-   attached phone (`$SL device add ...`). `$OLD` is `$RUN/old/node_modules/.bin/simlock`, which brief 01
-   installed; without it, `npm install --prefix $RUN/old simlock@$PREVIOUS` from /tmp.
+1. `$WORKER` serves iOS and Android with `ios.virtualDevices` and `android.virtualDevices` unset. Save `$SL doctor`.
+   `$OLD` is `$RUN/old/node_modules/.bin/simlock`, which brief 01 installed; without it,
+   `npm install --prefix $RUN/old simlock@$PREVIOUS` from /tmp.
 2. From the checkout: `ls src/drivers/ios/backends src/drivers/android/backends`.
 
 ## Steps
 
-1. In a home of its own (`SIMLOCK_HOME=$WORK/old`, its `http.port` 4722 and `drivers.android.adbServerPort` 5049):
-   stop `$WORKER`'s daemon, then with `$OLD` start, enrol the phones, and hold one iOS and one Android lease
+1. In a home of its own (`SIMLOCK_HOME=~/.simlock-rc-old`, short for its socket's sake, its `http.port` 4722 and `drivers.android.adbServerPort` 5049):
+   stop `$WORKER`'s daemon, then with `$OLD` start, enrol each attached phone
+   (`device add ...`), and hold one iOS and one Android lease
    (`--detach --ttl 30m`). Save `status --json`. `$OLD daemon stop`, then `$SL daemon start` on that home and
    `$SL status --json`. Release both, `$SL lease --platform ios --requires simctl --detach`, release.
-   Remove the phones, `$SL nuke --delete-devices --yes` on that home, and start `$WORKER`'s daemon again.
+   Remove the phones, then `$SL nuke --delete-devices --yes` and `$SL daemon stop` on that home,
+   and remove it. Start `$WORKER`'s daemon again and enrol the phones there (a phone belongs to one home at a time).
 2. `$SL lease --platform ios --requires simctl --detach` and `$SL lease --platform android --requires avd --detach`;
    `$SL status --json`; `$SL catalog --json`. Release both.
 3. `$SL lease --platform ios --image-tag google_apis --detach`; `$SL lease --platform ios --physical --requires devicectl --detach`;
@@ -32,9 +34,9 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
 7. With the engine up and `redroid-34` installed (`$SL component install android redroid-34`): lease and release
    Android with no `--requires`, then with `--requires avd`. Then `config set android.virtualDevices '["avd","redroid"]'`,
    restart, and lease and release once with `--requires avd` and once with `--requires redroid`.
-8. `config set android.redroid.context simlock-no-such-context`, restart. `$SL events --since 5m`;
+8. `config set android.virtualDevices '["avd","redroid"]'` and `android.redroid.context simlock-no-such-context`, restart. `$SL events --since 5m`;
    lease and release Android with `--requires avd`, and a phone with `--physical`.
-9. Restore every key, restart, `$SL doctor --purge-orphans --yes`, `$SL doctor`. Remove the phones this brief enrolled.
+9. Restore every key, restart, `$SL doctor --purge-orphans --yes`. Remove the phones this brief enrolled, then `$SL doctor`.
 10. From the checkout: `pnpm exec vitest run --project unit src/daemon/platform-backends.test.ts src/backend-names.repo.test.ts`
     and `pnpm exec vitest run --project unit backend-contract`.
 
@@ -44,14 +46,15 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
 - Step 1: The same devices and leases after the update, now with `backend`: `simctl` on the simulator, `avd` on the
   emulator, `devicectl` and `adb` on the phones. The last lease is granted.
 - Step 2: Both granted, with `simctl` and `avd` as `backend` in the grant and in `status`; the catalog's virtual tags hold the same ids.
-- Step 3: `ios lease requests do not take an image tag on simctl`; `CAPABILITY_MISSING` for `devicectl` and for `adb`, phone attached or not.
+- Step 3: `ios lease requests do not take an image tag on simctl`; `CAPABILITY_MISSING` for `devicectl` and for `adb`
+  with a phone of that platform enrolled, else `UNKNOWN_MODEL`.
 - Step 4: The list serves what the default serves. Each bad value is refused, naming what the key takes.
 - Step 5: `CAPABILITY_MISSING`; doctor's `tag-names-absent-backend` names `simctl` and says to turn on `ios.virtualDevices` or remove the tag; the iPhone is leased.
 - Step 6: Doctor reports the AVD as `orphan-device` and it is still on disk; the SDK images are still listed as components;
   the catalog has no `avd` tag; the phone is leased.
 - Step 7: The first lease is a Redroid device, `--requires avd` alone is `CAPABILITY_MISSING`, and with both listed each lease gets the backend it names.
 - Step 8: `driver.backend-rejected` with `platform` `android` and `backend` `redroid`; the emulator and the phone are leased all the same.
-- Step 9: The orphan is gone and doctor is as before the brief.
+- Step 9: The orphan is gone and doctor reads as it did in the setup.
 - Step 10: Every test passes.
 
 ## Failure
