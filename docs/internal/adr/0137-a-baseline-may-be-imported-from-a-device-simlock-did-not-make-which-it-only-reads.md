@@ -1,6 +1,6 @@
 # 0137. A baseline may be imported from a device Simlock did not make, which it only reads
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-22
 - **Issue:** [#2771](https://github.com/callstackincubator/simlock/issues/2771) (Android), [#2474](https://github.com/callstackincubator/simlock/issues/2474) (iOS)
 - **Narrows:** [ADR 0061](0061-every-virtual-device-is-a-copy-of-a-source-and-a-baseline-is-a-named-source.md) §4 (a baseline comes from a held lease) and [ADR 0076](0076-an-ios-clone-names-only-its-own-folders-before-its-first-boot.md) §1 (the simulator a source was copied from is deleted), for an imported baseline. ADR 0076 §1's rule that a source never boots stands.
