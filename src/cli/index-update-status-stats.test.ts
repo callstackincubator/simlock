@@ -11,6 +11,7 @@ import {
   statusLines,
   usageAnswer,
 } from "./test-index.js";
+import { FakeFarm } from "./test-remote.js";
 
 describe("simlock update and simlock status", () => {
   type UpdateAnswer = Awaited<ReturnType<SimlockAdminClient["updateDaemon"]>>;
@@ -114,6 +115,38 @@ describe("simlock update and simlock status", () => {
       closed: closedClients.size,
     };
   }
+
+  it("update after --url names the same farm in its --force and status advice, and never the token", async () => {
+    const output = outputCapture();
+    const signals = new EventEmitter();
+    let calls = 0;
+    const farm = new FakeFarm({
+      "daemon.update": () => {
+        calls += 1;
+        if (calls === 1) return started(state("waiting", 2));
+        signals.emit("SIGINT");
+        return answer({ update: state("waiting", 2) });
+      },
+    });
+
+    const code = await runCli(
+      ["--url", "https://farm.example", "--token", "slk_t", "update"],
+      output.environmentWith({
+        signals: signals as unknown as CliEnvironment["signals"],
+        sleep: async () => undefined,
+        webSocket: farm,
+      }),
+    );
+
+    expect({ code, stderr: output.stderr, stdout: output.stdout }).toEqual({
+      code: 0,
+      stderr: "",
+      stdout:
+        "Updating simlock 0.3.0 → 0.4.0\n" +
+        "Waiting for 2 leases to end. Ctrl-C stops following; simlock --url https://farm.example update --force stops waiting.\n" +
+        "Stopped following. The update goes on; run simlock --url https://farm.example status to see it.\n",
+    });
+  });
 
   it("follows an update to simlock <v> is running, reports a failure and a rollback, says when nothing is needed, stops following on Ctrl-C only, prints --json, refuses bad input, and shows the version, the update and the last failure in simlock status", async () => {
     let reconnects = 0;
