@@ -49,6 +49,7 @@ function run(argv: readonly string[], sent: unknown[]) {
     parentWatch: new FakeParentWatch(),
     readAdminTokenFile: async () => undefined,
     readConfigFile: async () => ({}),
+    configMigrationEntries: async () => ({ driverSections: [], modules: [] }),
     readEventHistory: async () => [],
     readLogFile: async () => "",
     requesterId: "test-requester",

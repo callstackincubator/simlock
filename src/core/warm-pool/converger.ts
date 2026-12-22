@@ -604,6 +604,7 @@ export class WarmPool {
         ready: last === undefined ? 0 : readyCount(this.#deviceCounts(), last),
         short: resolution.refusal,
         target: describeTarget(target),
+        ...(resolution.targetMustChange === true ? { targetMustChange: true } : {}),
       };
       this.#covers.set(report, [index]);
       refused.push(report);
@@ -1055,6 +1056,9 @@ function figureOf(report: TargetReport): WarmTargetFigures {
     ...(report.spec?.imageTag === undefined ? {} : { imageTag: report.spec.imageTag }),
     ...(report.spec?.baseline === undefined ? {} : { baseline: report.spec.baseline.name }),
     ...(report.short === undefined ? {} : { short: report.short }),
+    ...(report.targetMustChange === true && report.message !== undefined
+      ? { unmeetable: report.message }
+      : {}),
   };
 }
 

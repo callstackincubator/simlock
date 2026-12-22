@@ -40,6 +40,7 @@ export interface PlantedSource {
   readonly runtimeId: string;
   readonly sizeBytes?: number;
   readonly state?: "making" | "ready";
+  readonly setPath?: string;
   readonly throwawayUdid?: string;
   readonly udid?: string;
 }
@@ -58,7 +59,7 @@ export function plantSource(database: SqliteDatabase, source: PlantedSource): Sq
     runtimeBuild: source.runtimeBuild,
     runtimeId: source.runtimeId,
     ...(source.settleOf === undefined ? {} : { settleOf: source.settleOf }),
-    setPath: "/Devices/sources",
+    setPath: source.setPath ?? "/Devices/sources",
     sourceId,
     specKey: `${source.deviceTypeId}\u0000${source.runtimeId}`,
   });
@@ -161,4 +162,8 @@ export function appDatabaseBytes(
 }
 
 // why: the daemon's parity test holds the gateway's copy of the iOS download floor equal to the driver's, and may not import this file past its entry.
-export { belowDownloadFloor, IosDownloadFloorError } from "./runtime-versions.js";
+export {
+  belowDownloadFloor,
+  IOS_DOWNLOAD_FLOOR_VERSION,
+  IosDownloadFloorError,
+} from "./runtime-versions.js";

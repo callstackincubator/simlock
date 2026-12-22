@@ -22,12 +22,22 @@ describe("what a refused stream says", () => {
     expect(STREAM_HEAD_TIMEOUT_MS).toBe(200_000);
   });
 
-  it("keeps the daemon's own reason when it named one, and says what else to check", () => {
-    const refused = new ApiError(404, undefined, "Unknown device: dev_1");
+  it("keeps the daemon's own 404 reason and puts exactly one full stop between it and what else to check, whether the reason ends with a stop or not", () => {
+    const advice = "A stream is only offered where capabilities.stream.enabled is on.";
+    // why: the first three are the 404s `src/stream/refusal.ts` writes, with no stop; the rest stand
+    // for a worker of another build, whose relayed message a gateway forwards as written.
+    const rows: ReadonlyArray<readonly [string, string]> = [
+      ["Unknown device: dev_1", `Unknown device: dev_1. ${advice}`],
+      ["Unknown worker: w2", `Unknown worker: w2. ${advice}`],
+      ["This path names no stream", `This path names no stream. ${advice}`],
+      ["The device was retired.", `The device was retired. ${advice}`],
+      ["The device is gone!", `The device is gone! ${advice}`],
+      ["Is the worker enrolled?", `Is the worker enrolled? ${advice}`],
+    ];
 
-    expect(refusalOf(refused)).toBe(
-      "Unknown device: dev_1 A stream is only offered where capabilities.stream.enabled is on.",
-    );
+    for (const [message, expected] of rows) {
+      expect(refusalOf(new ApiError(404, undefined, message)), message).toBe(expected);
+    }
   });
 
   it("drops the transport prefix from the daemon's fallback words", () => {

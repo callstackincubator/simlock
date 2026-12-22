@@ -135,26 +135,37 @@ describe("CLI: auto-launch's handshake cut short by the launched daemon (#684)",
     });
   });
 
-  it("daemon start's wait for health to leave starting ends past the daemon's startup-read cap with DAEMON_STARTUP_FAILED, leaving the daemon running", async () => {
-    const daemon = new HelloThenDeathIpc("starting");
-    const clock = new FakeClock(0);
-    const launcher = new FakeDaemonLauncher(() => daemon.startListening());
-    const output = outputCapture({ ...realCliEnvironmentPorts(), ipc: daemon, clock, launcher });
-    const run = runCli(["daemon", "start", "--token", "probe"], output.environmentWith());
-    await advanceUntil(clock, run, { withinMs: 150_000, stepMs: 5_000 });
-    expect(
-      clock.now(),
-      "the wait outlasts the daemon's own startup read by 30 s",
-    ).toBeGreaterThanOrEqual(STARTUP_READ_LIMIT_MS + 30_000);
-    expect(await run).toBe(1);
-    expect(daemon.frameTypes, "the CLI sends the daemon no stop").not.toContain("daemon.stop");
-    expect(daemon.deaths, "the daemon is not stopped by the CLI").toBe(0);
-    expect(JSON.parse(output.stderr)).toMatchObject({
-      error: {
-        code: "DAEMON_STARTUP_FAILED",
-        message: expect.stringContaining("still starting"),
-      },
-    });
+  it("daemon start's wait for health to leave starting ends past the daemon's startup-read cap with DAEMON_STARTUP_FAILED, leaving the daemon running, and names that daemon's own status command", async () => {
+    for (const [role, command] of [
+      ["worker", "simlock daemon status"],
+      ["gateway", "simlock --gateway daemon status"],
+    ] as const) {
+      const daemon = new HelloThenDeathIpc("starting");
+      const clock = new FakeClock(0);
+      const launcher = new FakeDaemonLauncher(() => daemon.startListening());
+      const output = outputCapture({
+        ...realCliEnvironmentPorts(),
+        ipc: daemon,
+        clock,
+        launcher,
+        daemonHome: { role, dataDirectory: "/simlock", gatewayPresent: role === "gateway" },
+      });
+      const run = runCli(["daemon", "start", "--token", "probe"], output.environmentWith());
+      await advanceUntil(clock, run, { withinMs: 150_000, stepMs: 5_000 });
+      expect(
+        clock.now(),
+        "the wait outlasts the daemon's own startup read by 30 s",
+      ).toBeGreaterThanOrEqual(STARTUP_READ_LIMIT_MS + 30_000);
+      expect(await run).toBe(1);
+      expect(daemon.frameTypes, "the CLI sends the daemon no stop").not.toContain("daemon.stop");
+      expect(daemon.deaths, "the daemon is not stopped by the CLI").toBe(0);
+      expect(JSON.parse(output.stderr)).toMatchObject({
+        error: {
+          code: "DAEMON_STARTUP_FAILED",
+          message: `The daemon is still starting; check ${command} or daemon.log`,
+        },
+      });
+    }
   });
 
   it("bounds the startup status probe by the original launch deadline and closes its client", async () => {

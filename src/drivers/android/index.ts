@@ -111,6 +111,7 @@ export {
   REFUSED_ADB_SEQUENCES,
   REFUSED_ADB_VERB,
 } from "./passthrough-rules.js";
+import { withStop } from "../../shared/error-message/index.js";
 
 const DEFAULT_BOOT_TIMEOUT_MS = 300_000;
 // why: how long a lease waits for a ready emulator to answer adb before its grant (#2112); an emulator that dropped off adb is announced again and answers in seconds, so the boot timeout would only stall the request.
@@ -906,7 +907,7 @@ export class AndroidDriver implements Driver {
     return [
       {
         code: "host-gpu-not-usable",
-        message: `Android emulators on this worker draw on the CPU, because the host GPU check failed with ${answer.emulatorVersion}: ${answer.detail}. An emulator whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.`,
+        message: `Android emulators on this worker draw on the CPU, because the host GPU check failed with ${answer.emulatorVersion}: ${withStop(answer.detail)} An emulator whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.`,
       },
     ];
   }

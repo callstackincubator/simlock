@@ -381,11 +381,18 @@ export class FleetDispatch {
     );
   }
 
-  // why: the worker an operator's install command names: the first, in id order, that passes the request but for its runtime.
-  #runtimeMissingWorker(waiter: FleetWaiter, views: readonly WorkerView[]): string | undefined {
-    return this.options.routing
+  // why: the worker an operator's install command names: the first, in id order, that passes the request but for its runtime and whose `downloads.policy` is not `never`, which refuses the command; `null` when workers lack the runtime and every one of them is `never`, so no command could help.
+  #runtimeMissingWorker(
+    waiter: FleetWaiter,
+    views: readonly WorkerView[],
+  ): string | null | undefined {
+    const missing = this.options.routing
       .explain(routable(waiter), views)
-      .find((entry) => entry.filter?.reason === "runtime-missing")?.workerId;
+      .filter((entry) => entry.filter?.reason === "runtime-missing")
+      .map((entry) => entry.workerId);
+    if (missing.length === 0) return undefined;
+    const viewOf = new Map(views.map((view) => [view.id, view]));
+    return missing.find((id) => viewOf.get(id)?.downloads?.policy !== "never") ?? null;
   }
 
   // why: the one place the gateway's own count of boots goes up, and the function that lowers it, once. A request sent for a warm device or a phone boots nothing, so it is not counted.

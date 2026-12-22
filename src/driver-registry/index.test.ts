@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../core/config/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
+import { ANDROID_BACKENDS } from "../shared/android-backends/index.js";
 import { backendDefinitions, componentForOf, driverConfigEntries } from "./index.js";
 
 const configPath = "/home/agent/.simlock/config.json";
@@ -21,6 +22,13 @@ async function load(file: unknown) {
 }
 
 describe("the backend registry the config loader reads", () => {
+  it("holds the Android backends with virtual devices a gateway knows by name, and no other", () => {
+    const android = backendDefinitions.filter(
+      ({ platform, virtual }) => platform === "android" && virtual !== undefined,
+    );
+    expect(android.map(({ id }) => id)).toEqual(ANDROID_BACKENDS);
+  });
+
   it("lists avd and redroid in android.virtualDevices in either order, and names both when it refuses an unknown id", async () => {
     for (const list of [["avd", "redroid"], ["redroid", "avd"], ["redroid"]]) {
       const config = await load({ android: { virtualDevices: list } });

@@ -632,7 +632,11 @@ export class AcquisitionSpecResolver {
       );
       return { spec };
     } catch (error: unknown) {
-      return { message: asError(error).message, refusal: refusalOf(error) };
+      return {
+        message: asError(error).message,
+        refusal: refusalOf(error),
+        ...(targetMustChange(error, request) ? { targetMustChange: true } : {}),
+      };
     }
   }
 }
@@ -666,6 +670,12 @@ function checkedSpec(resolved: VirtualSpec, request: DeviceRequest, mode: Device
     );
   }
   return mode === "slim" ? resolved : fullSpec(resolved);
+}
+
+// why: a runtime the operator can install by hand meets a target that names its version; a target with no version names none to install.
+function targetMustChange(error: unknown, request: DeviceRequest): boolean {
+  if (!(error instanceof RuntimeMissingError) || error.downloadable) return false;
+  return !error.installableByHand || request.osVersion === undefined;
 }
 
 function refusalOf(error: unknown): Exclude<TargetResolution, { spec: VirtualSpec }>["refusal"] {

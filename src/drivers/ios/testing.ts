@@ -8,3 +8,6 @@ export {
   listFixture,
   listInvocation,
 } from "./test-index.js";
+
+// why: a leasing test throws the driver's own refusal and may not import this file past its entry.
+export { IosVersionOutOfRangeError } from "./runtime-versions.js";

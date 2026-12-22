@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { EventHandler, EventName } from "../bus/index.js";
 import type { Role, grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
 import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
-import type { Config } from "../core/config/index.js";
+import type { Config, ConfigMigration } from "../core/config/index.js";
 import type { LeaseRecord } from "../core/domain/index.js";
 import type { ScreenAvailability } from "../core/index.js";
 import type { DeviceInput, UnavailableDeviceInput } from "../driver-api/io/input/index.js";
@@ -28,6 +28,8 @@ export interface ModuleConfig<C> {
   readonly defaults: C;
   readonly gatewayKeys: readonly string[];
   check?(section: C, config: Config): void;
+  // why: ADR 0132 §1: renames and drops inside `capabilities.<name>`; the loader runs them and hands each that section only.
+  readonly migrations?: readonly ConfigMigration[];
 }
 
 export interface ModuleFinding {

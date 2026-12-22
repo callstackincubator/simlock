@@ -1,0 +1,21 @@
+{
+  "calls": [
+    {
+      "argv": ["-s", "emulator-5596", "shell", "getprop", "ro.build.version.sdk"],
+      "code": 0,
+      "stdout": "26\n"
+    },
+    {
+      "argv": ["-s", "emulator-5596", "shell", "sync"],
+      "code": 0,
+      "stdout": ""
+    },
+    {
+      "argv": ["-s", "emulator-5596", "shell", "reboot", "-p"],
+      "code": 255,
+      "stdout": ""
+    }
+  ],
+  "tool": "adb",
+  "version": "36.0.0-13206524"
+}

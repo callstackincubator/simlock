@@ -1,3 +1,4 @@
+import { IOS_DOWNLOAD_FLOOR_VERSION } from "../drivers/ios/testing.js";
 import { testLeaseFiles } from "./test-lease-files.js";
 import {
   testConfig as configWithDefaults,
@@ -181,6 +182,8 @@ export async function buildDispatcher(
   overrides: {
     readonly downloadsPolicy?: Config["downloads"]["policy"];
     readonly driverOptions?: Partial<FakeDriverOptions>;
+    /** why: the oldest runtime each model's own range reaches, as the iOS driver reports it to `seed.make`'s refusal; a model not listed has none. */
+    readonly oldestRuntimes?: Readonly<Record<string, string | Error>>;
     readonly awaitReady?: () => Promise<void>;
     readonly catalog?: CatalogReader;
     readonly includeNuke?: boolean;
@@ -430,6 +433,12 @@ export async function buildDispatcher(
     ...(overrides.includeNuke === true ? { nuke: new Nuke({ executor: engine, registry }) } : {}),
     seeds: {
       resolveSeedSpec: (request) => engine.leasing.resolveSeedSpec(request),
+      iosDownloadFloor: IOS_DOWNLOAD_FLOOR_VERSION,
+      oldestRuntime: async (_platform, model) => {
+        const answer = overrides.oldestRuntimes?.[model];
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
       settler: engine.core.seedSettler,
     },
     ...(overrides.warmKinds === undefined ? {} : { warmKinds: overrides.warmKinds }),
