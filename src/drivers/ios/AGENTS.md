@@ -42,8 +42,8 @@ Seeds (ADR 0061):
 Physical, passthrough, screen:
 
 - `devicectl` over `device.exec` is an allow-list (`devicectlExecCommand`): what is not on it is refused, and so is every option that names a host path.
-- Screen: stdout is the frames, stdin the program's liveness, and closing stdin is the stop. `SIMLOCK_IOS_DEVICE_SET` and `SIMLOCK_COREDEVICE_INFO_PLIST` of the daemon reach neither program; the driver sets the first for a `simlock`-set simulator only.
-- An iPhone below iOS 27 is `ScreenUnavailableError`; an unreadable version goes on. The iPhone program enforces its CoreDevice pin: another major exits 69, a 503 for the viewer.
+- Screen: stdout is the frames, stdin the program's liveness, and closing stdin is the stop. The daemon's own capture variables reach no program; the driver sets `SIMLOCK_IOS_DEVICE_SET` for a `simlock`-set simulator only.
+- An iPhone's screen (ADR 0136): CoreDevice, or USB where CoreDevice cannot serve it. Only exit 69 before a frame moves a stream to USB. The daemon never asks for the Camera.
 
 Tunnels (`device-tcp.ts`):
 
@@ -62,5 +62,6 @@ Tunnels (`device-tcp.ts`):
 - **A screen stream can freeze after a reboot:** reopen it.
 - **A foldable's stream follows SpringBoard's `DisplayContentMode` log** (ADR 0075): another wording keeps the opening panel.
 - **A SIGKILLed capture cannot stop its CoreDevice stream**.
-- **A new Xcode major turns iPhone streams off** until `vendor/screen-capture/Stubs/` is checked and the pin moves.
+- **USB is measured on an iPhone 8 only.**
+- **A new Xcode major may break CoreDevice streams** until `vendor/screen-capture/Stubs/` is checked.
 - **Untested on an iPhone:** its rotation (a Duo's panel switch is tested), DeviceHub or Xcode showing the device in a stream, the holder's `devicectl` then, and `stop()` ending it.

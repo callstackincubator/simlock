@@ -22,6 +22,8 @@ import {
   PROPERTIES_GROUP,
   READ_LIMIT_MS,
   ReadScript,
+  UDID_A,
+  UDID_B,
   appsDocument,
   enrollableLab,
   expireAfter,
@@ -678,18 +680,21 @@ describe("IosSimctlDriver physical handler: enrollment", () => {
   );
 });
 
-describe("IosSimctlDriver physical handler: stream iOS version", () => {
+describe("IosSimctlDriver physical handler: which source streams the iPhone", () => {
   const streamSettings = { bitrateKbps: 1_500, fps: 30, maxDimension: 720 };
   const DEVICE_PROGRAM = "/dist/bin/simlock-device-capture";
+  const USB_PROGRAM = "/dist/bin/simlock-usb-capture";
 
   async function streamDriver(lab: Lab, launcher: FakeBytePipeLauncher): Promise<IosSimctlDriver> {
     await lab.filesystem.mkdirp("/dist/bin");
     await lab.filesystem.writeFileAtomic(DEVICE_PROGRAM, "");
+    await lab.filesystem.writeFileAtomic(USB_PROGRAM, "");
     return lab.driver(undefined, {
       baseEnvironment: {},
       command: "/dist/bin/simlock-screen-capture",
       deviceCommand: DEVICE_PROGRAM,
       launcher,
+      usbCommand: USB_PROGRAM,
     });
   }
 
@@ -699,14 +704,53 @@ describe("IosSimctlDriver physical handler: stream iOS version", () => {
     return capture.open(PHYSICAL_DEVICE, streamSettings, new AbortController().signal);
   }
 
-  it("a listed iPhone's osVersionNumber decides the stream: iOS 18.4 is refused naming it, and nothing starts", async () => {
-    const lab = new Lab().list([listed(PHONE_UDID)]);
-    const launcher = new FakeBytePipeLauncher();
-    const driver = await streamDriver(lab, launcher);
+  it.each([
+    { claim: "deprecated keys", onlyInProperties: [] },
+    { claim: "properties alone", onlyInProperties: ["name", "osVersionNumber"] },
+  ])(
+    "one devicectl read, from its $claim, sends an iPhone on iOS 18.4 to the USB program under its name",
+    async ({ onlyInProperties }) => {
+      const lab = new Lab().list([wire(PHONE, onlyInProperties)]);
+      const launcher = new FakeBytePipeLauncher();
+      const driver = await streamDriver(lab, launcher);
 
-    await expect(openStream(driver)).rejects.toThrow(`${PHONE_UDID} runs iOS 18.4`);
-    expect(lab.calls()).toEqual([LIST_ARGV]);
-    expect(launcher.starts).toEqual([]);
+      await openStream(driver);
+      expect(lab.calls()).toEqual([LIST_ARGV]);
+      expect(launcher.starts.map(({ args, command }) => [command, ...args.slice(0, 5)])).toEqual([
+        [USB_PROGRAM, PHONE_UDID, "--device-name", "Szymon's iPhone", "--named-phones", PHONE_UDID],
+      ]);
+    },
+  );
+
+  it("another cabled iPhone of the same name keeps the USB program from starting, and one of that name on Wi-Fi does not", async () => {
+    const open = async (transportType: string) => {
+      const lab = new Lab().list([listed(PHONE_UDID), listed(UDID_A, { transportType })]);
+      const launcher = new FakeBytePipeLauncher();
+      const error = await openStream(await streamDriver(lab, launcher)).catch(String);
+      return { error, started: launcher.starts.length };
+    };
+
+    const cabled = await open("wired");
+    expect(cabled.error).toContain(`also named "Szymon's iPhone" (${UDID_A})`);
+    expect(cabled.started).toBe(0);
+    expect((await open("localNetwork")).started).toBe(1);
+  });
+
+  it("the USB program is told only of the cabled iPhones whose name and UDID were read, so any other one on USB is a stranger to it", async () => {
+    const lab = new Lab().list([
+      listed(PHONE_UDID),
+      listed(UDID_A, { name: "Ann's iPhone" }),
+      listed(UDID_B, { name: undefined }),
+      listed("00008110-00000000000C", { name: "On Wi-Fi", transportType: "localNetwork" }),
+      listed(PHONE_UDID, { udid: undefined }),
+    ]);
+    const launcher = new FakeBytePipeLauncher();
+
+    await openStream(await streamDriver(lab, launcher));
+    expect(launcher.starts[0]?.args.slice(3, 5)).toEqual([
+      "--named-phones",
+      `${PHONE_UDID},${UDID_A}`,
+    ]);
   });
 
   it("an iPhone devicectl does not list starts the device program, the program's own error deciding", async () => {
@@ -716,6 +760,95 @@ describe("IosSimctlDriver physical handler: stream iOS version", () => {
 
     await openStream(driver);
     expect(launcher.starts.map((start) => start.command)).toEqual([DEVICE_PROGRAM]);
+  });
+});
+
+describe("IosSimctlDriver physical handler: the Camera warning", () => {
+  const DEVICE_PROGRAM = "/dist/bin/simlock-device-capture";
+  const USB_PROGRAM = "/dist/bin/simlock-usb-capture";
+  const older = listed(PHONE_UDID);
+  const newer = listed(UDID_A, { osVersionNumber: "27.2" });
+
+  async function warningsFor(options: {
+    readonly phones: readonly Fields[];
+    readonly camera: string;
+    readonly coreDeviceCheck?: number;
+    readonly programs?: readonly string[];
+  }) {
+    const lab = new Lab().list(options.phones);
+    if (options.coreDeviceCheck !== undefined) {
+      lab.add({
+        match: { args: ["--check"], command: DEVICE_PROGRAM },
+        result: { code: options.coreDeviceCheck, stderr: "", stdout: "" },
+      });
+    }
+    lab.add({
+      match: { args: ["--camera-status"], command: USB_PROGRAM },
+      result: { code: 0, stderr: "", stdout: `${options.camera}\n` },
+    });
+    await lab.filesystem.mkdirp("/dist/bin");
+    for (const program of options.programs ?? [DEVICE_PROGRAM, USB_PROGRAM]) {
+      await lab.filesystem.writeFileAtomic(program, "");
+    }
+    const driver = await lab.driver(undefined, {
+      baseEnvironment: {},
+      command: "/dist/bin/simlock-screen-capture",
+      deviceCommand: DEVICE_PROGRAM,
+      launcher: new FakeBytePipeLauncher(),
+      usbCommand: USB_PROGRAM,
+    });
+    const advisories = await driver.advisories();
+    return advisories.filter(({ code }) => code === "usb-capture-camera");
+  }
+
+  it.each([
+    {
+      camera: "not-determined",
+      claim: "an iPhone below iOS 27",
+      coreDeviceCheck: 0,
+      phones: [older, newer],
+    },
+    {
+      camera: "denied",
+      claim: "an iPhone on iOS 27 with no CoreDevice program",
+      names: UDID_A,
+      phones: [newer],
+      programs: [USB_PROGRAM],
+    },
+    {
+      camera: "denied",
+      claim: "every iPhone, on a Mac whose CoreDevice is too old for the CoreDevice program,",
+      coreDeviceCheck: 69,
+      names: `${PHONE_UDID}, ${UDID_A}`,
+      phones: [older, newer],
+    },
+  ])("names $claim while the permission is $camera", async (row) => {
+    const warnings = await warningsFor(row);
+    expect(warnings).toEqual([
+      {
+        code: "usb-capture-camera",
+        message: `The screen of ${row.names ?? PHONE_UDID} streams over USB, which needs the Camera permission on this Mac, and it is ${row.camera}. Run \`simlock device allow-camera\` at the Mac.`,
+      },
+    ]);
+  });
+
+  it.each([
+    { camera: "authorized", claim: "the permission is given", phones: [older] },
+    {
+      camera: "denied",
+      claim: "every iPhone streams through CoreDevice",
+      coreDeviceCheck: 0,
+      phones: [newer],
+    },
+    { camera: "denied", claim: "no iPhone is plugged in", phones: [] },
+    {
+      camera: "denied",
+      claim: "the USB program is missing",
+      phones: [older],
+      programs: [DEVICE_PROGRAM],
+    },
+  ])("says nothing when $claim", async (row) => {
+    expect(await warningsFor(row)).toEqual([]);
   });
 });
 
