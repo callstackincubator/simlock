@@ -20,7 +20,9 @@ import { fileURLToPath } from "node:url";
 import {
   attach,
   capturedResult,
+  corrected,
   journal,
+  ownerOf,
   attempt,
   bind,
   reserve,
@@ -35,7 +37,7 @@ import { entry } from "./worker-role.mjs";
 import { headerOf } from "./delivery-metrics-index.mjs";
 export { attempt, attemptId, revision } from "./journal.mjs";
 import { option } from "./cli-args.mjs";
-import { reportOf, reviewWorkers } from "./delivery-reports.mjs";
+import { reportOf, reviewWorkers, runGuard } from "./delivery-reports.mjs";
 import {
   catalog,
   defaultProfile,
@@ -71,7 +73,8 @@ function taskText(row, context) {
     evidence: ["concrete observation"],
     detail: "specific conclusion or correction",
   };
-  if (stage === "docs")
+  if (row.combined) contract.claims = "affected claims and evidence, or searches showing no impact";
+  if (stage === "docs" || row.combined)
     contract.edits = [
       {
         path: "repository-relative file",
@@ -117,6 +120,24 @@ function checkAttempts(input, target) {
     );
 }
 
+// why: only the issuing parent can resume its worker. Changed routes, missing local
+// receipts and new reviews need fresh context. Keep audit and implementation separate.
+function previousWorker(row) {
+  if (row.worker !== "implementer" || !row.parentThreadId || !row.predecessor) return null;
+  const prior = journal().find((item) => item.id === row.predecessor);
+  if (!prior?.childThreadId || prior.outcome !== "reported" || !taskFor(prior.id)) return null;
+  if (!sameRoute(prior, row) || /^context: exhausted\b/m.test(prior.report?.text ?? ""))
+    return null;
+  return prior.childThreadId;
+}
+
+function sameRoute(prior, row) {
+  const keys = ["issue", "branch", "worker", "profile", "parentThreadId", "environmentId", "kit"];
+  return (
+    keys.every((key) => prior[key] === row[key]) && revision(prior.target) === revision(row.target)
+  );
+}
+
 export function prepare(input, context, caps, worker) {
   const { stage, profile } = input;
   if (!worker && !Object.hasOwn(verdicts, stage)) throw new Error("unknown delivery specialist");
@@ -138,6 +159,7 @@ export function prepare(input, context, caps, worker) {
     started: Date.now(),
     outcome: "prepared",
   };
+  row.continueThread = previousWorker(row);
   let task = worker ? workerTask(worker, row) : taskText(row, context);
   if (target.driverKind === "codex") task += "\n" + entry(id);
   reserve({
@@ -155,11 +177,19 @@ export function prepare(input, context, caps, worker) {
     mode: "async",
     isolation: worker ? "shared" : "worktree",
   };
-  return { type: "delegate", stage, id, request, summary: "await " + stage };
+  const action = { type: "delegate", stage, id, request, summary: "await " + stage };
+  return continuing(action, row.continueThread);
 }
 
-function workerTask(worker, { id, head, base, issue, branch, pr, stage }) {
+const continuing = (action, threadId) =>
+  threadId ? { ...action, continuation: { threadId, mode: "queue" } } : action;
+
+function workerTask(worker, { id, head, base, issue, branch, pr, stage, continueThread }) {
   const lines = [...worker.prompt];
+  if (continueThread)
+    lines.push(
+      "Where this thread holds your earlier stage of this issue, build on what you know: read the lines above for what changed and open a file again only when it moved.",
+    );
   lines.push(
     `Assigned revision: ${head}; base: ${base}. Reconcile unexpected changes before acting.`,
   );
@@ -181,7 +211,7 @@ function workerTask(worker, { id, head, base, issue, branch, pr, stage }) {
 const verdicts = {
   owner: ["plan"],
   decision: ["recommend"],
-  acceptance: ["pass", "defect"],
+  acceptance: ["pass", "defect", "edit"],
   verify: ["pass", "defect", "escalate", "copy"],
   discovery: ["inventory"],
   docs: ["pass", "edit", "defect"],
@@ -220,11 +250,23 @@ function answerIn(summary) {
 
 function report(row, summary) {
   const result = answerIn(summary);
-  const { verdict, evidence, detail } = result;
+  const { verdict } = result;
   const wrong = ["id", "stage", "issue", "pr", "head"].some((key) => result[key] !== row[key]);
   if (wrong || ![...verdicts[row.stage], "blocked"].includes(verdict))
     throw new Error("wrong attempt, identity or verdict");
-  const probes = verdict === "pass" && ["acceptance", "integration", "verify"].includes(row.stage);
+  const probes =
+    ["pass", "edit"].includes(verdict) &&
+    ["acceptance", "integration", "verify"].includes(row.stage);
+  const claims = row.combined && probes;
+  if (claims && !line(result.claims))
+    throw new Error(
+      "missing observations: give affected claims and evidence or searches showing no impact",
+    );
+  return observations(row, result, probes, claims);
+}
+
+function observations(row, result, probes, needsClaims) {
+  const { verdict, detail, evidence, claims } = result;
   if (
     !line(detail) ||
     !Array.isArray(evidence) ||
@@ -233,25 +275,73 @@ function report(row, summary) {
     new Set(evidence).size < (probes ? 2 : 1)
   )
     throw new Error("missing observations or invalid detail");
-  return { verdict, evidence, detail, edits: verdict === "edit" ? corrections(result.edits) : [] };
+  return {
+    verdict,
+    evidence,
+    detail,
+    ...(needsClaims && { claims }),
+    edits: verdict === "edit" ? corrections(result.edits) : [],
+  };
 }
 
 function checkReply(row, summary) {
   if (!row.worker) return report(row, summary);
   const checked = workerReport(row, summary);
-  if (row.worker === "implementer") {
-    const parsed = reportOf(checked.text).report;
-    if (
-      parsed.kind !== "implementer" ||
-      parsed.issue !== row.issue ||
-      parsed.branch !== row.branch ||
-      parsed.mode !== row.stage ||
-      (row.pr && parsed.pr !== row.pr) ||
-      !/\bhead: [a-f0-9]{7,40}\b/.test(checked.text)
-    )
-      throw new Error("expected issue, branch, pr, mode and head on the implementer report header");
+  if (row.worker === "implementer") checkHeader(row, checked.text);
+  if (["implementer", "reviewer"].includes(row.worker) && !row.replay) {
+    const { report } = reportOf(checked.text);
+    runGuard({ worker: { ...row, role: row.worker }, text: checked.text }, report);
+    if (row.journey && report.kind === "implementer") checkJourneyReport(report, checked.text);
   }
   return checked;
+}
+
+function checkHeader(row, text) {
+  const parsed = reportOf(text).report;
+  if (
+    parsed.kind !== "implementer" ||
+    parsed.issue !== row.issue ||
+    parsed.branch !== row.branch ||
+    parsed.mode !== row.stage ||
+    (row.pr && parsed.pr !== row.pr) ||
+    !/\bhead: [a-f0-9]{7,40}\b/.test(text)
+  )
+    throw new Error("expected issue, branch, pr, mode and head on the implementer report header");
+}
+
+export function checkJourneyReport(report, text) {
+  if (!report.complete) return;
+  if (!report.observed || !/^hardware: \S/m.test(text) || !/^run: pass\b/m.test(text))
+    throw new Error("journey needs observed outcome, hardware scope and passing run");
+}
+
+// why: reject an invalid checklist before fetching the candidate. Only the locked
+// planner can accept a result, check the live head and consume the binding.
+export function preflightResult(path) {
+  const result = read(path);
+  const id = result.taskId && ownerOf(result.taskId);
+  if (!id) throw new Error("bind the matching taskId first");
+  const row = attempt(id);
+  if (row.worker !== "implementer" || row.outcome !== "prepared") return;
+  settled(row, result);
+  if (result.status !== "completed") return;
+  try {
+    checkReply(row, result.summary);
+  } catch (error) {
+    if (corrected(id)) return;
+    throw askCorrection(row, result.childThreadId, error);
+  }
+}
+
+// why: the worker that wrote a refused report still holds the evidence. Ask it once, on the same
+// attempt; a corrected report that is refused too is recorded as rejected and needs a fresh one.
+// The refused report passed again gets the same answer.
+function askCorrection(row, threadId, error) {
+  if (!threadId || !row.parentThreadId) return error;
+  if (!row.correction) save({ ...row, correction: { threadId, reason: error.message } });
+  return new Error(
+    `report refused: ${error.message}. Ask its writer once: t3_thread_send threadId=${threadId} mode=queue clientRequestId=${row.id}-correction, with this refusal and "Supply only what is missing, then send the whole corrected report" as the message. Then pass that task's result`,
+  );
 }
 
 function verified(row, result) {

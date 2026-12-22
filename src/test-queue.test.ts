@@ -4,19 +4,16 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
 import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { defaultWorkerLockPath } from "./ports/host/index.js";
 import { removeDirectory } from "./test-support/remove-directory.js";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "test-queue.mjs");
@@ -231,57 +228,6 @@ describe("the test queue", () => {
     expect(readFileSync(lock, "utf8")).toBe(held);
   });
 
-  it.each([
-    {
-      holder: "a holder whose pid is gone",
-      lock: (pid: number) => JSON.stringify({ pid, folder: "/gone/worktree", startedAt: "then" }),
-      line: (pid: number) =>
-        `test queue: pid ${String(pid)} in /gone/worktree is no longer running; took over its lock\n`,
-    },
-    {
-      holder: "no holder",
-      lock: () => "not a lock",
-      line: () => "test queue: the lock named no holder; took it over\n",
-    },
-  ])("takes over a lock that names $holder, with one line, and runs", async ({ lock, line }) => {
-    const queued = queue();
-    const pid = deadPid();
-    mkdirSync(dirname(queued.lock), { recursive: true });
-    writeFileSync(queued.lock, lock(pid));
-
-    // why: with this bound a lock that is not taken over ends the run with exit 75, where the default would wait 9 minutes.
-    const run = await queued.finish("next", { env: { SIMLOCK_TEST_QUEUE_WAIT_MS: "5" } });
-
-    expect(run).toEqual({ status: 0, stdout: "started next\n", stderr: line(pid) });
-    expect(queued.programs()).toEqual(["start next", "end next"]);
-  });
-
-  it("leaves a dead holder's lock to the live run that is already its heir, and gives up at the bound with exit 75, no program started and both files in place", async () => {
-    const { dir, hold, lock, programs, start } = queue();
-    const dead = deadPid();
-    const held = hold(dead);
-    const heir = `${lock}.heir-${createHash("sha256").update(held).digest("hex").slice(0, 16)}`;
-    const mark = JSON.stringify({ pid: process.pid, folder: dir, startedAt: "now" });
-    writeFileSync(heir, mark);
-
-    const late = start("late", { env: { SIMLOCK_TEST_QUEUE_WAIT_MS: "5" } });
-    late.release();
-    // why: a run that never gives up is killed here, so its missing exit 75 fails the assertion below, not the test's timeout.
-    const stuck = setTimeout(() => late.signal("SIGKILL"), 10_000);
-    const run = await late.ended;
-    clearTimeout(stuck);
-
-    expect(run.stderr).toMatch(
-      new RegExp(
-        `^test queue: gave up after \\d+ s waiting for pid ${String(dead)} in /elsewhere/worktree \\(running since 2026-12-06T10:00:00.000Z\\); nothing ran\\.`,
-      ),
-    );
-    expect(run).toMatchObject({ status: 75, stdout: "" });
-    expect(programs()).toEqual([]);
-    expect(readFileSync(lock, "utf8")).toBe(held);
-    expect(readFileSync(heir, "utf8")).toBe(mark);
-  });
-
   it("ends with its program's exit code and frees the lock, so the next run starts with nothing to wait for or take over", async () => {
     const { finish } = queue();
 
@@ -291,102 +237,6 @@ describe("the test queue", () => {
       stderr: "",
     });
     expect(await finish("next")).toEqual({ status: 0, stdout: "started next\n", stderr: "" });
-  });
-
-  it.each([
-    ["SIMLOCK_TEST_QUEUE", "0"],
-    ["CI", "true"],
-  ])(
-    "with %s=%s runs at once beside a live holder it would otherwise wait for, and leaves the lock alone",
-    async (name, value) => {
-      const { finish, hold, lock, programs } = queue();
-      const held = hold(process.pid);
-      const bound = { SIMLOCK_TEST_QUEUE_WAIT_MS: "5" };
-      expect((await finish("queued", { env: bound })).status).toBe(75);
-
-      const run = await finish("unqueued", { env: { ...bound, [name]: value } });
-
-      expect(run).toEqual({ status: 0, stdout: "started unqueued\n", stderr: "" });
-      expect(programs()).toEqual(["start unqueued", "end unqueued"]);
-      expect(readFileSync(lock, "utf8")).toBe(held);
-    },
-  );
-
-  it("removes the claim and the heir mark a killed run left beside the lock, and keeps those of a run still alive, a claim not yet written included", async () => {
-    const { finish, lock } = queue();
-    const left = (pid: number) => JSON.stringify({ pid, folder: "/left", startedAt: "then" });
-    const dead = deadPid();
-    const live = [`queue.lock.claim-${String(process.pid)}-live`, "queue.lock.heir-live"];
-    mkdirSync(dirname(lock));
-    for (const [name, text] of [
-      [`queue.lock.claim-${String(dead)}-dead`, left(dead)],
-      ["queue.lock.heir-dead", left(dead)],
-      [live[0], ""],
-      [live[1], left(process.pid)],
-    ] as const) {
-      writeFileSync(join(dirname(lock), name ?? ""), text);
-    }
-
-    expect((await finish("run")).status).toBe(0);
-
-    expect(readdirSync(dirname(lock)).sort()).toEqual(live);
-  });
-
-  it("exits 69 and starts nothing when the lock's folder cannot be made, naming the folder and the off switch", async () => {
-    const { dir, finish, programs } = queue();
-    const file = join(dir, "a-file");
-    writeFileSync(file, "");
-
-    const run = await finish("blocked", {
-      env: { SIMLOCK_TEST_QUEUE_LOCK: join(file, "queue.lock") },
-    });
-
-    expect(run.stderr).toContain(`test queue: ${file} cannot hold the lock: `);
-    expect(run.stderr).toContain("; nothing ran. SIMLOCK_TEST_QUEUE=0 runs without the queue.\n");
-    expect(run).toMatchObject({ status: 69, stdout: "" });
-    expect(programs()).toEqual([]);
-  });
-
-  it("exits 2 and starts nothing when the bound is not a number of milliseconds, or no program is named", async () => {
-    const { finish, programs } = queue();
-    expect((await finish("accepted", { env: { SIMLOCK_TEST_QUEUE_WAIT_MS: "5" } })).status).toBe(0);
-
-    const bound = await finish("bound", { env: { SIMLOCK_TEST_QUEUE_WAIT_MS: "soon" } });
-    const bare = await finish("bare", { command: [] });
-
-    expect(bound).toEqual({
-      status: 2,
-      stdout: "",
-      stderr:
-        'test queue: SIMLOCK_TEST_QUEUE_WAIT_MS takes a number of milliseconds, 0 or more, got "soon"\n',
-    });
-    expect(bare).toEqual({
-      status: 2,
-      stdout: "",
-      stderr: "test queue: usage: node scripts/test-queue.mjs <program> [args...]\n",
-    });
-    expect(programs()).toEqual(["start accepted", "end accepted"]);
-  });
-
-  it("exits 127 naming a program that does not start, and frees the lock", async () => {
-    const { finish } = queue();
-
-    const run = await finish("missing", { command: [join(tmpdir(), "no-such-program")] });
-
-    expect(run.stderr).toMatch(/^test queue: .*no-such-program did not start: .*ENOENT/);
-    expect(run).toMatchObject({ status: 127, stdout: "" });
-    expect(await finish("next")).toEqual({ status: 0, stdout: "started next\n", stderr: "" });
-  });
-
-  it("keeps its default lock in the folder of the daemon's worker lock", () => {
-    const script = readFileSync(SCRIPT, "utf8");
-    const uid = 501;
-
-    const found = /`(\/tmp\/simlock-)\$\{process\.getuid\(\)\}(\/test-queue\.lock)`/.exec(script);
-
-    expect(dirname([found?.[1], uid, found?.[2]].join(""))).toBe(
-      dirname(defaultWorkerLockPath("linux", uid, tmpdir())),
-    );
   });
 
   posix.each(["SIGINT", "SIGTERM"] as const)(

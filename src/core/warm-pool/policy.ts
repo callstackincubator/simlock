@@ -69,6 +69,7 @@ export interface TargetReport {
   readonly booting: number;
   readonly short?: TargetShort;
   readonly message?: string;
+  readonly targetMustChange?: true;
 }
 
 export interface WarmPlan {

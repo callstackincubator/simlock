@@ -1,5 +1,5 @@
 {
-  "reachPercent": 16.82,
+  "reachPercent": 17.04,
   "wideIndexes": {
     "src/contract": 87
   },
@@ -37,7 +37,6 @@
     "src/contract/protocol": ["src/contract", "src/contract/errors"],
     "src/contract/relay": ["src/contract", "src/contract/grammar", "src/contract/slim-features"],
     "src/core/capacity": ["src/shared/validation"],
-    "src/core/capacity/strategies/resource": ["src/core/capacity", "src/shared/validation"],
     "src/core/config": [
       "src/auth/config",
       "src/contract",
@@ -53,6 +52,7 @@
       "src/core/warm-pool",
       "src/driver-api",
       "src/ports/logging",
+      "src/shared/error-message",
       "src/shared/stable-error",
       "src/shared/validation"
     ],
@@ -62,9 +62,10 @@
       "src/contract/grammar",
       "src/contract/slim-features",
       "src/core/errors",
-      "src/driver-api"
+      "src/driver-api",
+      "src/shared/error-message"
     ],
-    "src/core/errors": ["src/driver-api"],
+    "src/core/errors": ["src/driver-api", "src/shared/error-message"],
     "src/core/warm-pool": [
       "src/contract",
       "src/contract/catalog",
@@ -78,6 +79,7 @@
       "src/core/errors",
       "src/driver-api",
       "src/ports/logging",
+      "src/shared/error-message",
       "src/shared/stable-error",
       "src/shared/validation"
     ],

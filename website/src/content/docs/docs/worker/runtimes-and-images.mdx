@@ -97,16 +97,10 @@ simlock daemon start
 
 **Check:** `simlock config get downloads.policy` prints `"never"`.
 
-A lease that needs a component it may not download fails with `RUNTIME_MISSING`, and the message says what is missing:
+A lease for an exact OS version or a Redroid image that is not installed, and that Simlock could download, fails with `RUNTIME_MISSING`, and the message says what is missing and that downloads are disabled by configuration (an exact iOS version below 16.0 keeps its install-manually message under `never`):
 
 ```text
-iOS 26.0 is not installed; pass --allow-download (or set downloads.policy) to download it
-```
-
-When the missing component is a Redroid image, or the lease names a device class and an exact OS version and the missing component has a name, the message ends with the command that installs it:
-
-```text
-Runtime missing for android 34: install it with simlock component install android redroid-34
+iOS 26.0 is not installed (downloads are disabled by configuration: downloads.policy is "never")
 ```
 
 The warm pool never downloads anything.

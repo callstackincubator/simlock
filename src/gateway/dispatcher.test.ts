@@ -366,7 +366,7 @@ describe("GatewayDispatcher", () => {
     expect(outcome).toMatchObject({
       code: "WORKER_NOT_CONNECTED",
       details: { workerId: "wrk_1" },
-      message: "worker wrk_1 did not answer within 90 s; check simlock worker list",
+      message: "worker wrk_1 did not answer within 90 s; check simlock --gateway worker list",
     });
   });
 

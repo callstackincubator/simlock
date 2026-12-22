@@ -45,8 +45,11 @@ export function noRedroidImage(model: string, newest: string | undefined): Runti
     return new RuntimeMissingError("android", "default", { downloadable: false });
   }
   const error = new RuntimeMissingError("android", newest);
-  error.message = `No Redroid image is installed for ${model}: install one with simlock component install android ${COMPONENT_PREFIX + newest}`;
-  return error;
+  error.message = `No Redroid image is installed for ${model}`;
+  return error.withRemedy(
+    ": ",
+    `install one with simlock component install android ${COMPONENT_PREFIX + newest}`,
+  );
 }
 
 /** why: an installed image the model's API range rules out is no remedy a download offers, so the refusal names the model's range and gives no command. */

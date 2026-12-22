@@ -318,7 +318,7 @@ describe("GatewayDispatcher", () => {
         { platform: "android", version: "35" },
         "admin",
         "component.install installs on one machine; on a gateway, name the workers to install on " +
-          "(simlock component install --worker <id> or --all-workers)",
+          "(simlock --gateway component install android 35 --worker <id>, or --all-workers)",
       ],
       [
         "seed.make",

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // dispatch-plan.mjs < snapshot.json prints one action. No writes or T3 calls.
-// Supply issue, environmentId, projectId, available (picker slot), reconciled (writer
+// Supply issue, parent (open feature number for a task, otherwise null), environmentId, projectId, available (picker slot), reconciled (writer
 // and branch checked), worktrees, generation (stable per launch), profile and catalog.
 // On recovery include owner {environmentId,threadId,runId,status}, handoff {runId,text},
 // pending attempt, blocker and GitHub merged flag. Missing proof never releases a writer.
@@ -53,6 +53,15 @@ function plan(input) {
   if (input.owner || input.pending) return outcome(input);
   if (input.merged === true) return { action: "done" };
   if (input.blocker) return { action: "parked", reason: input.blocker };
+  return newStart(input);
+}
+
+function newStart(input) {
+  if ((input.role ?? "parent") === "parent" && input.parent !== null) {
+    if (!Number.isSafeInteger(input.parent) || input.parent < 1 || input.parent === input.issue)
+      return unknown("check the parent feature before starting a delivery");
+    return { action: "feature", issue: input.parent };
+  }
   if (input.available !== true) return { action: "queued" };
   return launch(input);
 }

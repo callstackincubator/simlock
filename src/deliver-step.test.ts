@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { fakeCommandEnv, writeFakeCommand } from "./test-support/fake-command.js";
+
 // @ts-expect-error why: a plain script with no types
 import { answerTo } from "../.agents/scripts/deliver-step.mjs";
 
@@ -109,6 +111,98 @@ function delivery(branch = "task/7", from: { n?: string; pr?: number } = {}) {
   return { answer, next, status: () => status };
 }
 
+const ONLINE_GH = String.raw`#!/usr/bin/env node
+const fs = require("node:fs");
+const d = process.env.FAKE_GH_DIR;
+const args = process.argv.slice(2);
+const line = args.join(" ");
+fs.appendFileSync(d + "/calls", line + "\n");
+const { head, conclusion, ready } = JSON.parse(fs.readFileSync(d + "/pr.json", "utf8"));
+const out = (v) => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exit(0); };
+const body = () => fs.readFileSync(d + "/body", "utf8");
+if (line.startsWith("run list")) out([]);
+if (line === "api user -q .login") out("me");
+if (args[1] === "graphql") {
+  const task = (number, subIssues = [], prs = []) => ({
+    number, state: "OPEN", body: number === 8 ? "## Depends on\n- #7" : "",
+    labels: { nodes: [{ name: number === 10 ? "feature:planned" : "task:ready" }] },
+    assignees: { nodes: number === 7 ? [{login:"me"}] : [] },
+    subIssues: { nodes: subIssues }, closedByPullRequestsReferences: { nodes: prs }
+  });
+  out({ data: { repository: {
+    i10: task(10, [{number:7},{number:8}]),
+    i7: task(7, [], [{number:9,state:"OPEN",isDraft:false}]), i8: task(8)
+  } } });
+}
+const at = args[3].replace("repos/o/r/", "");
+const filtered = args.includes("-q");
+if (args[2] === "PATCH") { fs.writeFileSync(d + "/body", JSON.parse(fs.readFileSync(args.at(-1), "utf8")).body); out({}); }
+if (at === "actions/variables/AGENTS_PAUSED") { process.stderr.write("HTTP 404"); process.exit(1); }
+if (at === "issues/8") out({ state: "open", labels: [{ name: "task:ready" }], assignees: [], body: "## Depends on\n- #7" });
+if (at === "issues/8/assignees") out({assignees:[{login:"me"}]});
+if (at === "issues/8/parent" || at === "issues/7/parent") out({number:10});
+if (at === "pulls?head=o:task/8&state=open") out([]);
+if (at === "issues/7") out({ labels: [{ name: "task:ready" }] });
+if (at === "issues/9") out({ pull_request: {}, body: body() });
+if (at === "pulls?head=o:task/7&state=open") {
+  const pulls = [{ number: 9, body: body() }];
+  if (fs.existsSync(d + "/body-next")) fs.renameSync(d + "/body-next", d + "/body");
+  out(pulls);
+}
+if (at === "pulls/9") out(filtered ? head + " main " + !ready + " true open\n" : { head: { ref: "task/7", sha: head }, base: { ref: "main" } });
+if (at.endsWith("/check-runs")) out(conclusion + "\n");
+if (at.endsWith("/status") || at.startsWith("stacks?")) out("");
+if (at === "actions/runs") out({ workflow_runs: [] });
+process.stderr.write("fake gh: unexpected: " + line + "\n");
+process.exit(9);
+`;
+
+// why: the script against GitHub: a real origin that holds the PR's ref, and a gh that answers
+// from files and notes each call.
+function online() {
+  const dir = mkdtempSync(join(tmpdir(), "deliver-step-online-"));
+  const file = (name: string, text: string) => {
+    writeFileSync(join(dir, name), text);
+    return join(dir, name);
+  };
+  const work = join(dir, "work");
+  const git = (...args: string[]) =>
+    spawnSync("git", args, { cwd: existsSync(work) ? work : dir, encoding: "utf8" }).stdout.trim();
+  git("init", "-q", "-b", "main", work);
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+  git("init", "-q", "--bare", join(dir, "origin"));
+  git("remote", "add", "origin", join(dir, "origin"));
+  git("push", "-q", "origin", "main", "main:refs/pull/9/head");
+  const head = git("rev-parse", "main");
+  const pr = (conclusion: string) => file("pr.json", JSON.stringify({ head, conclusion }));
+  pr("pass");
+  file("body", "Closes #7\n\n*Written by an agent.*\n");
+  file("calls", "");
+  writeFakeCommand(dir, "gh", ONLINE_GH);
+  return {
+    file,
+    head,
+    dir,
+    ready: () => {
+      git("push", "-q", "origin", "main:refs/heads/task/7");
+      file("pr.json", JSON.stringify({ head, conclusion: "pass", ready: true }));
+    },
+    fail: () => pr("fail"),
+    calls: () => readFileSync(join(dir, "calls"), "utf8"),
+    body: () => readFileSync(join(dir, "body"), "utf8"),
+    run: (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        [join(SCRIPTS, "deliver-step.mjs"), args.includes("--advance") ? "9" : "7", ...args],
+        {
+          cwd: work,
+          encoding: "utf8",
+          env: { ...process.env, ...fakeCommandEnv(dir), FAKE_GH_DIR: dir, GH_REPO: "o/r" },
+        },
+      ),
+  };
+}
+
 const implementer = (mode: string, rest = "") =>
   `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: 1111111\nAssessment: complete\ntests: 2/2  cycles: 2/2\n${rest}run: pass  ci: unchecked\n`;
 const BUILD = implementer("build");
@@ -150,67 +244,9 @@ function reviewed(hardwareLine = "hardware: none\n") {
 
 // why: the script as the orchestrator runs it, offline: the PR's Status, the pending files and
 // the two scripts' output are files in a folder of the case's own.
-function command(branch = "task/7", pr = "9", opened = false, cwd = process.cwd()) {
-  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
-  const file = (name: string, text: string) => {
-    writeFileSync(join(dir, name), text);
-    return join(dir, name);
-  };
-  const offline = ["--status-file", join(dir, "status.md"), "--state-dir", join(dir, "pending")];
-  offline.push("--branch", branch, "--shas-file", file("shas.txt", SHAS(sha(1))));
-  const run = (...args: string[]) => {
-    const triage = args.includes("--triage-file")
-      ? []
-      : ["--triage-file", file("none.txt", "none\n")];
-    // why: GitHub knows the PR once it is opened; offline, its Status file says so.
-    const known = opened || existsSync(join(dir, "status.md")) ? ["--pr", pr] : [];
-    const out = spawnSync(
-      process.execPath,
-      [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline, ...triage, ...known],
-      { cwd, encoding: "utf8", env: { ...process.env, SIMLOCK_MODEL_PROFILE: "balanced" } },
-    );
-    return {
-      status: out.status,
-      stdout: out.stdout.trim(),
-      stderr: out.stderr.trim(),
-    };
-  };
-  const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : null);
-  return {
-    file,
-    run,
-    seedStatus: (text: string) => writeFileSync(join(dir, "status.md"), text),
-    seedPending: (issue: number, text: string) => {
-      mkdirSync(join(dir, "pending"), { recursive: true });
-      writeFileSync(join(dir, "pending", `${issue}.md`), text);
-    },
-    status: () => read(join(dir, "status.md")) ?? "",
-    pending: (issue: number) => read(join(dir, "pending", `${issue}.md`)),
-    kept: join(dir, "pending", "9-findings.json"),
-  };
-}
 
 // why: every step is a node process, and each case walks a delivery of up to twenty steps.
 describe("deliver-step.mjs", { timeout: 120_000 }, () => {
-  it("keeps the general assignment in JSON and refuses a late build after the audit", () => {
-    const d = command();
-    const build = d.file("build", BUILD);
-    const audit = d.file("audit", AUDIT);
-    const json = JSON.parse(d.run("7", "--report", build, "--json").stdout);
-    expect(json.action).toMatchObject({
-      agent: "general-purpose",
-      role: "implementer",
-      model: "sonnet",
-    });
-    expect(json.action.prompt.join("\n")).toBe(
-      d.run("7", "--report", build).stdout.split("prompt:\n")[1],
-    );
-    expect(d.run("7", "--report", audit).stdout).toContain("role: reviewer");
-    const status = d.status();
-    expect(d.run("7", "--report", build).stderr).toContain("already consumed");
-    expect(d.status()).toBe(status);
-  });
-
   it("refuses a report of another issue or PR and keeps this delivery's state", () => {
     const d = delivery();
     d.answer({ report: BUILD });
@@ -254,6 +290,122 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "spawn: reviewer review fix-check",
       "park: R1 still open after its fix, past the cap",
     ]);
+  });
+
+  it("goes on once with a build or audit that stopped with nothing open, and asks when it does so again", () => {
+    const d = delivery();
+    const stopped = (mode: string, open = "") => ({
+      report: `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: 1111111\nAssessment: incomplete — the release path\n${open}run: pass  ci: unchecked\n`,
+    });
+    const build = d.answer(stopped("build"));
+    expect(build).toContain("stage=build");
+    expect(build).toContain("remaining:\n  the release path");
+    expect(d.next(stopped("build"))).toContain("decide: the build reports incomplete");
+
+    const journey = delivery();
+    const seen = (what: string) => stopped("build", `observed: ${what}\n`);
+    expect(journey.next(seen("queued"))).toBe("spawn: implementer build -");
+    expect(journey.next(seen("queued, then released"))).toContain(
+      "decide: the build reports incomplete",
+    );
+
+    const e = delivery();
+    e.answer({ report: BUILD });
+    expect(e.next(stopped("audit"))).toBe("spawn: implementer audit -");
+    expect(e.next(stopped("audit"))).toContain("decide: the audit reports incomplete");
+    const blocked = delivery();
+    expect(blocked.next(stopped("build", "open:\n  the emulator image is missing\n"))).toContain(
+      "decide: the build reports incomplete",
+    );
+  });
+
+  it("reads failed runs only when a check of the head failed, and writes a Status only when it changed", () => {
+    const g = online();
+    const built = g.run("--report", g.file("build", BUILD));
+    expect(built.stderr).toBe("");
+    expect(built.stdout).toContain("stage=audit");
+    expect(g.calls()).not.toMatch(/run list|actions\/runs/);
+    expect(g.body()).toContain("Closes #7\n\n### Status\n\nImplement: build done");
+    const writes = () => g.calls().split("PATCH").length - 1;
+    expect(writes()).toBe(1);
+
+    expect(g.run().stdout).toBe(built.stdout);
+    expect(writes()).toBe(1);
+
+    g.fail();
+    expect(g.run().stdout).toBe(built.stdout);
+    expect(g.calls()).toContain("run list --branch task/7");
+  });
+
+  it("starts the next feature task on the ready branch with the original owner plan", () => {
+    const g = online();
+    const plan = "10000000-0000-4000-8000-000000000001";
+    const combined = "10000000-0000-4000-8000-000000000002";
+    const { head } = g;
+    const quality = {
+      head,
+      base: head,
+      profile: "openai",
+      feature: 10,
+      plan,
+      combined,
+      owed: "gate",
+    };
+    const state = {
+      issue: 7,
+      pr: 9,
+      branch: "task/7",
+      commit: head,
+      checkedBase: head,
+      stacked: true,
+      quality,
+    };
+    g.file("body", "### Status\nState: " + JSON.stringify(state));
+    mkdirSync(join(g.dir, "attempts"));
+    g.file(
+      "attempts/" + plan + ".json",
+      JSON.stringify({
+        id: plan,
+        stage: "owner",
+        feature: 10,
+        outcome: "plan",
+        report: { detail: "preserve leases" },
+      }),
+    );
+    const provider = {
+      driverKind: "codex",
+      providerInstanceId: "codex",
+      constraints: [],
+      canRunChildTask: true,
+      models: [{ id: "gpt-6.2-sol", options: [{ id: "reasoningEffort", values: ["medium"] }] }],
+    };
+    const caps = g.file(
+      "caps",
+      JSON.stringify({ providers: [provider], inheritedProviderInstanceId: "codex" }),
+    );
+    const advance = () => g.run("--advance", "--state-dir", g.dir, "--json", "--caps", caps);
+    g.ready();
+    const next = advance();
+    expect(next.stderr).toBe("");
+    const { issue, action } = JSON.parse(next.stdout);
+    expect(issue).toBe(8);
+    expect(action.request.task).toContain("base: task/7");
+    expect(action.request.task).toContain("preserve leases");
+    expect(g.calls()).toContain("POST repos/o/r/issues/8/assignees");
+    g.fail();
+    expect(advance().status).toBe(1);
+  });
+
+  it("goes on from the Status a step wrote while this one was still finding the PR", () => {
+    const g = online();
+    g.run("--report", g.file("build", BUILD));
+    const before = g.body();
+    const audited = g.run("--report", g.file("audit", AUDIT));
+    expect(audited.stdout).toContain("role: reviewer");
+    g.file("body-next", g.body());
+    g.file("body", before);
+
+    expect(g.run().stdout).toBe(audited.stdout);
   });
 
   it("ends a passed review with the commands that are left: the ledger with its rounds, ready, the gate", () => {
