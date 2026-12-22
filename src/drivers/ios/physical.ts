@@ -195,6 +195,10 @@ function entryChecks(
   return refusal === undefined ? { fields } : { refusal };
 }
 
+function isCabled(entry: Raw): boolean {
+  return fieldOf(entry, "transportType") === "wired" && fieldOf(entry, "reality") !== "simulated";
+}
+
 type Listed =
   | { readonly kind: "absent"; readonly reason: AbsentReason }
   | { readonly kind: "listed"; readonly name: string | undefined; readonly osVersion: string };
@@ -287,7 +291,20 @@ export class IosPhysicalHandler {
     const presence = listedPresence(listed.entries, udid);
     if (presence.kind === "absent") return {};
     const { name, osVersion } = presence;
-    return { ...(name === undefined ? {} : { name }), osVersion };
+    if (name === undefined) return { osVersion };
+    const named = listed.entries.filter(
+      (entry) => isCabled(entry) && stringField(entry, "name") !== undefined,
+    );
+    const namesakes = named
+      .filter((entry) => stringField(entry, "name") === name)
+      .flatMap((entry) => stringField(entry, "udid") ?? [])
+      .filter((other) => !sameText(other, udid));
+    return {
+      name,
+      namedPhones: named.length,
+      osVersion,
+      ...(namesakes.length === 0 ? {} : { namesakes }),
+    };
   }
 
   async listPresent(enrolledIds: readonly string[]): Promise<readonly PresentPhysical[]> {
@@ -310,18 +327,13 @@ export class IosPhysicalHandler {
   async attachedPhones(): Promise<readonly AttachedPhone[]> {
     const listed = await this.#list();
     if (!listed.ok) throw new Error(`could not read the device list (devicectl): ${listed.why}`);
-    return listed.entries
-      .filter(
-        (entry) =>
-          fieldOf(entry, "transportType") === "wired" && fieldOf(entry, "reality") !== "simulated",
-      )
-      .flatMap((entry) => {
-        const udid = stringField(entry, "udid");
-        const osVersion = stringField(entry, "osVersionNumber");
-        return udid === undefined
-          ? []
-          : [{ udid, ...(osVersion === undefined ? {} : { osVersion }) }];
-      });
+    return listed.entries.filter(isCabled).flatMap((entry) => {
+      const udid = stringField(entry, "udid");
+      const osVersion = stringField(entry, "osVersionNumber");
+      return udid === undefined
+        ? []
+        : [{ udid, ...(osVersion === undefined ? {} : { osVersion }) }];
+    });
   }
 
   async reclaim(device: PhysicalDriverDevice): Promise<ReclaimResult> {

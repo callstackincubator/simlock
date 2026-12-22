@@ -61,7 +61,8 @@ A device that is not running has no picture, and the page says why: shut down, s
 | --- | --- | --- |
 | "Streaming is off on mac-studio-2." | `capabilities.stream.enabled` is not `true` on that worker. | Ask the operator to [turn streaming on](/simlock/docs/worker/console-and-http). |
 | The panel names the Camera permission | The iPhone streams over USB, and nobody allowed it on the worker's Mac, or a Simlock update changed the capture program. | At the worker's Mac, run `simlock device allow-camera` and select **Allow**. |
-| The panel says several iPhones have the same name | macOS tells iPhones on USB apart by name only. | Rename one in **Settings > General > About**, or unplug it. |
+| The panel says another connected iPhone has the same name | macOS identifies an iPhone's USB screen by its name only. Simlock refuses rather than risk showing you another phone. | Give each iPhone its own name in **Settings > General > About > Name**, or unplug the others. An iPhone on iOS 27 or later, with a worker on Xcode 27 or later, is not affected. |
+| The panel says another iPhone or iPad does not show its screen | A phone on the same Mac is locked or does not trust it, so Simlock cannot check its name. | Unlock it and trust the Mac, or unplug it. |
 | "The phone's screen is off and did not turn on." | The phone did not wake. | Unlock the phone, then select **Stop watching** and **Watch** again. |
 | The page gives up waiting for the first picture | The device showed nothing in time. | Select **Stop watching**, then **Watch** again. |
 | The picture stops on a device that is still running | The device stopped sending frames for 30 seconds. | Select **Stop watching**, then **Watch** again. |

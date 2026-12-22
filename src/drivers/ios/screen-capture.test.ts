@@ -164,10 +164,11 @@ describe("iOS screen capture", () => {
     expect(launcher.starts.map((start) => start.command)).toEqual([row.runs]);
   });
 
-  it("the USB program gets the phone's name beside the settings every program gets", async () => {
+  it("the USB program gets the phone's name and how many phones have one, beside the settings every program gets", async () => {
     const { capture, launcher } = await setup({
       ...PHONE_COMMANDS,
-      phoneFacts: () => Promise.resolve({ name: "Ann's iPhone", osVersion: "18.4" }),
+      phoneFacts: () =>
+        Promise.resolve({ name: "Ann's iPhone", namedPhones: 2, osVersion: "18.4" }),
     });
     await capture.open(physical, settings, new AbortController().signal);
     expect(launcher.starts).toEqual([
@@ -176,6 +177,8 @@ describe("iOS screen capture", () => {
           "UDID-1",
           "--device-name",
           "Ann's iPhone",
+          "--named-phones",
+          "2",
           "--codec",
           "avcc",
           "--fps",
@@ -199,6 +202,19 @@ describe("iOS screen capture", () => {
         "CoreDevice: it needs iOS 27 or later, and UDID-1 runs iOS 26.5.",
         `USB: simlock-usb-capture did not build on this Mac; there is none at ${USB_COMMAND}.`,
       ],
+    },
+    {
+      facts: { name: "iPhone", namesakes: ["UDID-2"], osVersion: "26.5" },
+      gone: [],
+      says: [
+        'UDID-1. USB: another connected iPhone is also named "iPhone" (UDID-2). macOS identifies',
+        "Give each iPhone its own name in Settings > General > About > Name, or unplug the others",
+      ],
+    },
+    {
+      facts: { name: "iPhone", namesakes: ["B", "C", "D", "E", "F"], osVersion: "26.5" },
+      gone: [],
+      says: ['other connected iPhones are also named "iPhone" (B, C, D, and 2 more)'],
     },
     {
       facts: { osVersion: "26.5" },
@@ -230,10 +246,15 @@ describe("iOS screen capture", () => {
   });
 
   describe("a phone whose CoreDevice program ends", () => {
-    async function openedPhone() {
+    async function openedPhone(namesakes?: readonly string[]) {
       const made = await setup({
         ...PHONE_COMMANDS,
-        phoneFacts: () => Promise.resolve({ name: "iPhone", osVersion: "27.0" }),
+        phoneFacts: () =>
+          Promise.resolve({
+            name: "iPhone",
+            osVersion: "27.0",
+            ...(namesakes === undefined ? {} : { namesakes }),
+          }),
       });
       const feed = await made.capture.open(physical, settings, new AbortController().signal);
       return { ...made, feed };
@@ -251,6 +272,16 @@ describe("iOS screen capture", () => {
       expect((await first).value).toEqual(new Uint8Array([7]));
       await feed.close();
       expect(launcher.last.stdinClosed).toBe(true);
+    });
+
+    it("with exit 69, and another iPhone of the same name, says both and starts nothing more", async () => {
+      const { feed, launcher } = await openedPhone(["UDID-2"]);
+      launcher.last.stderr("this Mac has CoreDevice 641.9");
+      launcher.last.exit({ code: 69, signal: null });
+      const ended = await readAll(feed.body).catch((error: unknown) => String(error));
+      expect(ended).toContain('also named "iPhone" (UDID-2)');
+      expect(ended).toContain("this Mac has CoreDevice 641.9");
+      expect(commands(launcher)).toEqual([DEVICE_COMMAND]);
     });
 
     it.each([
@@ -350,7 +381,7 @@ describe("iOS screen capture", () => {
       capture.open(physical, settings, new AbortController().signal),
     ).rejects.toBeInstanceOf(ScreenUnavailableError);
     await expect(capture.open(physical, settings, new AbortController().signal)).rejects.toThrow(
-      "CoreDevice: this worker was not given simlock-device-capture. USB: this worker was not given simlock-usb-capture.",
+      "USB: this worker was not given simlock-usb-capture. CoreDevice: this worker was not given simlock-device-capture.",
     );
     expect(launcher.starts).toEqual([]);
     await expect(

@@ -2,7 +2,8 @@
 //
 // Usage:
 //   simlock-usb-capture <UDID> --device-name NAME [--codec avcc] [--fps N] [--bitrate BPS]
-//                       [--max-dimension PX] [--duration SEC]
+//                       [--max-dimension PX] [--duration SEC] [--named-phones N]
+//     --named-phones: how many phones on this Mac the caller read the name of, none of them another NAME
 //   simlock-usb-capture --camera-status    prints authorized, denied, restricted or not-determined
 //   simlock-usb-capture --camera-ask       asks for the Camera permission, then prints the same
 //
@@ -30,16 +31,17 @@ default:
 // Claims the bitstream before anything can print: AVFoundation logs too.
 Wire.claimStdout()
 
-/// `--device-name` is this program's alone, so it is taken out before the shared parser reads the rest.
-func takeDeviceName() -> String? {
-    guard let flag = arguments.firstIndex(of: "--device-name"), flag + 1 < arguments.count else { return nil }
-    let name = arguments[flag + 1]
+/// Takes one of this program's own options out before the shared parser reads the rest.
+func take(_ option: String) -> String? {
+    guard let flag = arguments.firstIndex(of: option), flag + 1 < arguments.count else { return nil }
+    let value = arguments[flag + 1]
     arguments.removeSubrange(flag...(flag + 1))
-    return name.isEmpty ? nil : name
+    return value.isEmpty ? nil : value
 }
 
-guard let deviceName = takeDeviceName(), let options = parseOptions(arguments) else {
-    log("usage: simlock-usb-capture <UDID> --device-name NAME [--codec avcc|mjpeg] [--fps N] [--bitrate BPS] [--max-dimension PX] [--duration SEC]")
+let namedPhones = take("--named-phones").flatMap { Int($0) } ?? 0
+guard let deviceName = take("--device-name"), let options = parseOptions(arguments) else {
+    log("usage: simlock-usb-capture <UDID> --device-name NAME [--codec avcc|mjpeg] [--fps N] [--bitrate BPS] [--max-dimension PX] [--duration SEC] [--named-phones N]")
     exit(64)
 }
 
@@ -47,4 +49,4 @@ guard CameraAccess.current == .authorized else {
     fail(70, "Streaming an iPhone over USB needs the Camera permission on this Mac. Run `simlock device allow-camera` at the Mac.")
 }
 
-await runCapture(options: options, source: USBScreenSource(name: deviceName))
+await runCapture(options: options, source: USBScreenSource(name: deviceName, namedPhones: namedPhones))

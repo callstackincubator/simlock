@@ -4,6 +4,7 @@ import {
   ScreenUnavailableError,
 } from "../../driver-api/io/screen/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 import {
   CaptureProgramError,
   type CaptureProgramHost,
@@ -14,6 +15,10 @@ import {
 export interface PhoneFacts {
   readonly name?: string;
   readonly osVersion?: string;
+  // why: the UDIDs of the other cabled phones with this name; absent when there are none.
+  readonly namesakes?: readonly string[];
+  // why: how many cabled phones have a name we read; a phone on USB beyond those may be a namesake.
+  readonly namedPhones?: number;
 }
 
 export interface PhoneScreenSource {
@@ -39,6 +44,15 @@ export function coreDeviceSource(
     start: (udid, _phone, settings) =>
       startCaptureProgram(host, { command: command ?? "" }, udid, settings),
   };
+}
+
+const NAMESAKES_SHOWN = 3;
+
+function sameName(name: string, udids: readonly string[]): string {
+  const shown = udids.slice(0, NAMESAKES_SHOWN).join(", ");
+  const more = udids.length > NAMESAKES_SHOWN ? `, and ${udids.length - NAMESAKES_SHOWN} more` : "";
+  const others = udids.length === 1 ? "another connected iPhone is" : "other connected iPhones are";
+  return `${others} also named "${name}" (${shown}${more}). macOS identifies an iPhone's USB screen by its name only, so Simlock cannot tell whose screen it would show. Give each iPhone its own name in Settings > General > About > Name, or unplug the others, then open the stream again`;
 }
 
 export async function coreDeviceRefusal(
@@ -69,14 +83,23 @@ export function usbSource(
         return `simlock-usb-capture did not build on this Mac; there is none at ${command}`;
       }
       // why: macOS names a phone's USB screen by the phone's name only, never by its UDID.
-      return phone.name === undefined
-        ? "the iPhone's name could not be read; ask for the stream again"
-        : undefined;
+      if (phone.name === undefined) {
+        return "the iPhone's name could not be read; ask for the stream again";
+      }
+      return phone.namesakes === undefined ? undefined : sameName(phone.name, phone.namesakes);
     },
     start: (udid, phone, settings) =>
       startCaptureProgram(
         host,
-        { args: ["--device-name", phone.name ?? ""], command: command ?? "" },
+        {
+          args: [
+            "--device-name",
+            phone.name ?? "",
+            "--named-phones",
+            String(phone.namedPhones ?? 0),
+          ],
+          command: command ?? "",
+        },
         udid,
         settings,
       ),
@@ -101,22 +124,23 @@ export async function openPhoneScreen(
     else reasons.push(`${source.name}: ${reason}.`);
   }
   if (signal.aborted) throw new ScreenUnavailableError("The capture was stopped before it started");
-  const start = ([source, ...rest]: readonly PhoneScreenSource[]): ScreenFeed | undefined => {
-    if (source === undefined) return undefined;
-    const feed = source.start(udid, phone, settings);
-    return rest.length === 0 ? feed : passedOn(feed, () => start(rest));
+  const start = ([source, ...rest]: readonly PhoneScreenSource[]): ScreenFeed => {
+    if (source === undefined) throw new ScreenUnavailableError(refusal(udid, reasons));
+    return passedOn(source.start(udid, phone, settings), (error) => {
+      reasons.unshift(`${source.name}: ${errorMessage(error)}.`);
+      return start(rest);
+    });
   };
-  const feed = start(able);
-  if (feed === undefined) {
-    throw new ScreenUnavailableError(
-      `This worker cannot stream the iPhone ${udid}. ${reasons.join(" ")}`,
-    );
-  }
-  return feed;
+  return start(able);
+}
+
+// why: the last source's reason comes first, because it is the one a person can usually fix.
+function refusal(udid: string, reasons: readonly string[]): string {
+  return `This worker cannot stream the iPhone ${udid}. ${[...reasons].reverse().join(" ")}`;
 }
 
 // why: only before the first byte: a decoder that has read frames cannot take another source's.
-function passedOn(first: ScreenFeed, next: () => ScreenFeed | undefined): ScreenFeed {
+function passedOn(first: ScreenFeed, next: (error: unknown) => ScreenFeed): ScreenFeed {
   let feed = first;
   let reader = first.body.getReader();
   let settled = false;
@@ -130,9 +154,9 @@ function passedOn(first: ScreenFeed, next: () => ScreenFeed | undefined): Screen
       settled = true;
       return step;
     } catch (error) {
-      const following = settled || !cannotServe(error) ? undefined : next();
-      if (following === undefined) throw error;
+      if (settled || !cannotServe(error)) throw error;
       settled = true;
+      const following = next(error);
       feed = following;
       reader = following.body.getReader();
       return reader.read();

@@ -85,7 +85,10 @@ print`; if that text changes, time alone decides.
 ### 5. An iPhone is found by its name
 
 macOS gives a USB screen the iPhone's name and no UDID. Two iPhones with one
-name are refused, never guessed at.
+name are refused, never guessed at. The driver refuses from the names `devicectl`
+reads, before anything starts. macOS lists screens one by one, so while a phone
+whose name nobody could read is on USB, the program waits for every phone to show
+before it trusts a name.
 
 ## Consequences
 

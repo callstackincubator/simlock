@@ -21,8 +21,14 @@ final class USBCaptureTests: XCTestCase {
         XCTAssertNil(try find(["iPhone (2)", "iphone"]))
         XCTAssertNil(try find([]))
         XCTAssertThrowsError(try find(["iPhone", "iPad", "iPhone"])) { error in
-            XCTAssertTrue("\(error)".hasPrefix("2 iPhones on USB are named \"iPhone\""), "\(error)")
+            XCTAssertTrue("\(error)".hasPrefix("2 connected iPhones are named \"iPhone\""), "\(error)")
         }
+    }
+
+    func testANameIsTrustedOnceNoPhoneOnUSBCanBeAnUnseenNamesake() {
+        XCTAssertTrue(nameIsSure(listed: 1, onUSB: 3, named: 3), "every name was read, and none is a second one")
+        XCTAssertFalse(nameIsSure(listed: 1, onUSB: 2, named: 1), "the phone nobody could name may be the namesake")
+        XCTAssertTrue(nameIsSure(listed: 2, onUSB: 2, named: 1), "every phone shows, and the match was the only one")
     }
 
     func testOneCaptureStartsAtATimeAndTheNextOneGetsTheLockOnceItIsReleased() throws {

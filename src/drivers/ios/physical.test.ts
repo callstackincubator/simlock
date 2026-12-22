@@ -715,11 +715,25 @@ describe("IosSimctlDriver physical handler: which source streams the iPhone", ()
 
       await openStream(driver);
       expect(lab.calls()).toEqual([LIST_ARGV]);
-      expect(launcher.starts.map(({ args, command }) => [command, ...args.slice(0, 3)])).toEqual([
-        [USB_PROGRAM, PHONE_UDID, "--device-name", "Szymon's iPhone"],
+      expect(launcher.starts.map(({ args, command }) => [command, ...args.slice(0, 5)])).toEqual([
+        [USB_PROGRAM, PHONE_UDID, "--device-name", "Szymon's iPhone", "--named-phones", "1"],
       ]);
     },
   );
+
+  it("another cabled iPhone of the same name keeps the USB program from starting, and one of that name on Wi-Fi does not", async () => {
+    const open = async (transportType: string) => {
+      const lab = new Lab().list([listed(PHONE_UDID), listed(UDID_A, { transportType })]);
+      const launcher = new FakeBytePipeLauncher();
+      const error = await openStream(await streamDriver(lab, launcher)).catch(String);
+      return { error, started: launcher.starts.length };
+    };
+
+    const cabled = await open("wired");
+    expect(cabled.error).toContain(`also named "Szymon's iPhone" (${UDID_A})`);
+    expect(cabled.started).toBe(0);
+    expect((await open("localNetwork")).started).toBe(1);
+  });
 
   it("an iPhone devicectl does not list starts the device program, the program's own error deciding", async () => {
     const lab = new Lab().list([]);

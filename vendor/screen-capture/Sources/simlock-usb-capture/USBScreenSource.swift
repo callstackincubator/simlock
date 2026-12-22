@@ -23,6 +23,7 @@ private func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
 final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
     private let name: String
+    private let namedPhones: Int
     /// AVFoundation delivers pictures here, and everything below is touched only on it.
     private let queue = DispatchQueue(label: "dev.simlock.usb-capture")
     private var session: AVCaptureSession?
@@ -36,8 +37,9 @@ final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
     private let deadline = uptime() + startDeadlineSeconds
     private var stopping = false
 
-    init(name: String) {
+    init(name: String, namedPhones: Int) {
         self.name = name
+        self.namedPhones = namedPhones
     }
 
     func start(
@@ -112,6 +114,7 @@ final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
         var turn = AskTurn()
         var askedAt: TimeInterval?
         var helper: ScreenHelper?
+        var missing = false
         while uptime() < deadline {
             try refuseIfStopping()
             helper = ScreenHelper.read()
@@ -121,9 +124,10 @@ final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
                     deviceTypes: [.external], mediaType: .muxed, position: .unspecified
                 ).devices
                 if let found = try matchSource(named: name, among: listed, nameOf: \.localizedName) {
-                    return found
+                    missing = !nameIsSure(listed: listed.count, onUSB: applePhonesOnUSB(), named: namedPhones)
+                    if !missing { return found }
                 }
-                if uptime() - asked >= answerSeconds {
+                if uptime() - asked >= answerSeconds, !missing {
                     log("macOS listed no iPhone screen; asking again when it can answer")
                     try showScreens(false)
                     askedAt = nil
@@ -137,6 +141,11 @@ final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
                 try showScreens(true)
             }
             try await Task.sleep(for: .seconds(pollSeconds))
+        }
+        if missing {
+            throw CaptureError(
+                "Another iPhone or iPad on USB does not show its screen to this Mac, so Simlock cannot be sure that \"\(name)\" names one iPhone only. Unlock it and trust this Mac, or unplug it, then open the stream again."
+            )
         }
         guard askedAt != nil, helper?.state != .queued else {
             throw CaptureError("macOS is still ending an earlier USB capture; ask for the stream again in a few seconds")
