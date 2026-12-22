@@ -1,4 +1,5 @@
-import { AVD_BACKEND, BackendRejectedError, REDROID_BACKEND } from "../../driver-api/index.js";
+import { AVD_BACKEND, BackendRejectedError } from "../../driver-api/index.js";
+import { REDROID_BACKEND } from "../../shared/android-backends/index.js";
 import type { AndroidBackend } from "./backend.js";
 import type { AndroidDriver } from "./index.js";
 import { REDROID_SAVE_REFUSAL, startRedroidBackend } from "./redroid/index.js";

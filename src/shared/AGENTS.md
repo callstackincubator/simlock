@@ -9,4 +9,4 @@ Does: small pure helpers two or more components use.
 
 Families:
 
-- One directory per family: `error-message`, `failure-message`, `loopback-host`, `stable-error`, `tag-only`, `validation`. Another component imports only its index; none sits above them, so a change reruns only the tests that load it.
+- One directory per family: `android-backends`, `error-message`, `failure-message`, `loopback-host`, `stable-error`, `tag-only`, `validation`. Another component imports only its index; none sits above them, so a change reruns only the tests that load it.

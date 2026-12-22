@@ -14,13 +14,14 @@ import {
   fitsPhysical,
   unmetNames,
 } from "../../core/domain/index.js";
-import { ANDROID_BACKENDS, AVD_BACKEND, type DeviceClass } from "../../driver-api/index.js";
+import { type DeviceClass } from "../../driver-api/index.js";
 import {
   findCatalogModel,
   modelClass,
   pairedRuntimes,
   untaggedRuntimes,
 } from "../../contract/catalog/index.js";
+import { ANDROID_BACKENDS, AVD_BACKEND } from "../../shared/android-backends/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
 

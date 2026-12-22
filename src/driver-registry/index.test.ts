@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { loadConfig } from "../core/config/index.js";
-import { ANDROID_BACKENDS } from "../driver-api/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
+import { ANDROID_BACKENDS } from "../shared/android-backends/index.js";
 import { backendDefinitions, driverConfigEntries } from "./index.js";
 
 const configPath = "/home/agent/.simlock/config.json";

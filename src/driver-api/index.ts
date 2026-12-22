@@ -1,8 +1,6 @@
 export {
-  ANDROID_BACKENDS,
   AVD_BACKEND,
   DEVICE_CLASSES,
-  REDROID_BACKEND,
   type AbsentReason,
   type DeviceClass,
   type DeviceMode,
