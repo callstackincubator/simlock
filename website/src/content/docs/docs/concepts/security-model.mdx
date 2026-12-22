@@ -1,0 +1,52 @@
+---
+title: Security model
+description: What each Simlock credential reaches, who should hold it, and a checklist for deploying workers and a gateway that other machines reach.
+sidebar:
+  order: 11
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Simlock trusts whoever holds a credential with everything that credential reaches. Use this page to decide who gets which credential and how to set up a worker or gateway that other machines reach. To report a vulnerability, see the repository's [security policy](https://github.com/callstackincubator/simlock/blob/main/SECURITY.md).
+
+## What each credential reaches
+
+| Credential | Held by | Reaches |
+| --- | --- | --- |
+| `agent` token | A coding agent or CI job. | Its own leases, and the worker that holds each lease: commands on a leased device run on that worker as the user who runs the daemon. |
+| `viewer` token | A person or script that watches. | Read-only fleet state and live screens. No leases, commands or changes. |
+| `operator` token | A person or script that manages the fleet. | Everything, on the daemon that made it and, through a gateway, on every worker. |
+| `worker` token | One worker machine. | Joining that one worker to the gateway that made it. |
+| Handover credential | An agent you hand one lease to. | That one lease: its screen, input, tunnels and files. No commands, no other lease. |
+| Sign-in proxy | Every person the proxy signs in. | The same as an operator token. |
+| Local admin | The user who runs the daemon, on its own machine. | Everything on that daemon, with no token, through the data folder. |
+
+Each token works only on the daemon that made it. What each role may do in detail: [Tokens and roles](/simlock/docs/concepts/tokens-and-roles).
+
+## An agent token is shell access
+
+Commands an agent runs on its device, such as `adb` or `simctl`, run on the worker that holds the lease, as the user who runs the daemon. Give an agent token only to something you would let run commands on that worker.
+
+Lease ownership keeps agents from using each other's leases by accident. Agents that do not trust each other need workers of their own.
+
+To give an agent you do not fully trust one device, keep your token and hand it the lease instead: `simlock lease handover <lease-id>` prints a credential that reaches that lease alone. See [Hand one lease to an agent](/simlock/docs/concepts/tokens-and-roles#hand-one-lease-to-an-agent).
+
+A sandboxed iOS worker keeps an app in a simulator away from the worker's files. It does not change what an agent token reaches. See [What the iOS sandbox covers](/simlock/docs/worker/ios-sandbox).
+
+## A joined worker trusts its gateway
+
+A worker that joins a gateway gives that gateway admin over itself: the gateway grants and releases its leases and runs commands on its devices. Join a worker only to a gateway you run, and treat everyone with operator rights on the gateway as an operator of every worker.
+
+## Deployment checklist
+
+<Aside type="caution">
+Simlock does no TLS. Without HTTPS, every token, join tokens included, crosses the network in plain text.
+</Aside>
+
+- **HTTPS in front of every listener another machine reaches**, gateway or worker. Keep the daemon on `127.0.0.1` behind a reverse proxy: see [Set up a gateway behind HTTPS](/simlock/docs/gateway/setup#2-put-https-in-front).
+- **`wss://` in every worker's `gateway.url`.** See [Add a worker](/simlock/docs/gateway/add-a-worker).
+- **One token per agent**, each with a label, so you can see and revoke one without the others. See [Give agents and people access](/simlock/docs/gateway/access).
+- **Expiring tokens for people and CI:** `simlock token create --expires-in 7d`. Revoke a token as soon as its holder no longer needs it.
+- **A viewer token for anyone who only watches.**
+- **Only operators past the sign-in proxy.** Restrict who may pass it in your identity provider or proxy policy. See [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy).
+- **An owner-only data folder.** `config.json` and the daemon's credential live in it. Simlock creates it readable by its user only; keep it that way. See [Where files live](/simlock/docs/worker/daemon#where-files-live).
