@@ -382,9 +382,12 @@ simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]
 simlock device tag <id> [<a,b>] [--json]
 simlock device remove <id> [--json]
 simlock device attached [--json]
+simlock device allow-camera [--json]
 ```
 
 `attached` lists connected phones that are not yet enrolled; `tag` with no tags clears them.
+
+`allow-camera` asks macOS for the Camera permission that [streams an iPhone over USB](/simlock/docs/using-devices/watch-the-screen). Run it on the worker's Mac, logged in to its desktop. It needs no daemon, and exits 12 when the permission is not given.
 
 ## simlock token
 

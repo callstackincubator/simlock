@@ -353,7 +353,7 @@ A release is cut by hand from the Release workflow
 `auto` (`feature` when a commit since the last tag is a `feat` or a
 breaking change, else `patch`). There is no semantic versioning. The run
 checks that main's CI passed on the commit, builds both packages (`simlock`
-and `@simlock/e2e`, one version) on macOS so both iOS capture programs ship,
+and `@simlock/e2e`, one version) on macOS so the three iOS capture programs ship,
 pushes the release commit (both `package.json` files, `CHANGELOG.md`), the
 tag `v0.X.Y` and, after the tag, a `chore(release): record` commit that
 records the release for the fleet window (ADR 0126; `plan` and the CI check
