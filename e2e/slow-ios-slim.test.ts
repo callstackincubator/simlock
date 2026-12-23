@@ -1,9 +1,12 @@
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { access, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it, type TestContext } from "vitest";
 
-import { SLIM_CATEGORIES, SLIM_FEATURES, labelsFor } from "../src/drivers/ios/index.js";
 import { waitFor, withDaemon } from "./helpers/index.js";
 import type { TestEnv } from "./helpers/env.js";
+import { REPO_ROOT } from "./helpers/repo-root.js";
 import {
   iosDeviceSet,
   processesInDeviceSet,
@@ -31,10 +34,94 @@ interface CatalogPlatform {
   readonly modelRuntimes: Readonly<Record<string, readonly string[]>>;
 }
 
+const execFileAsync = promisify(execFile);
+
+interface SimslimGroup {
+  readonly id: string;
+  readonly labels: readonly string[];
+}
+
+/** why: the shipped program is asked itself, so the test holds no copy of its lists either. */
+async function simslim<Answer>(...args: string[]): Promise<Answer> {
+  const program = `simslim-darwin-${process.arch === "arm64" ? "arm64" : "amd64"}`;
+  const { stdout } = await execFileAsync(
+    join(REPO_ROOT, "dist", "vendor", "simslim", program),
+    args,
+  );
+  return JSON.parse(stdout) as Answer;
+}
+
+const slimCategories = () => simslim<readonly SimslimGroup[]>("profiles", "--json");
+const slimFeatures = () => simslim<readonly SimslimGroup[]>("doctor", "--list", "--json");
+
+/** why: a category left on wins over a slimmed one that shares a service. */
+function servicesOff(
+  categories: readonly SimslimGroup[],
+  { except = [], keep = [] }: { except?: readonly string[]; keep?: readonly string[] } = {},
+): readonly string[] {
+  const on = new Set([...keep, ...servicesOf(categories, except)]);
+  return [...new Set(categories.flatMap((category) => category.labels))].filter(
+    (label) => !on.has(label),
+  );
+}
+
+function servicesOf(groups: readonly SimslimGroup[], ids: readonly string[]): readonly string[] {
+  return groups.filter((group) => ids.includes(group.id)).flatMap((group) => group.labels);
+}
+
+/** why: which of `labels` are not in the state a test names, so a failure prints them. */
+async function wrongServices(
+  grant: LeaseGrant,
+  expected: { readonly off?: readonly string[]; readonly on?: readonly string[] },
+): Promise<{ readonly stillOn: string[]; readonly wronglyOff: string[] }> {
+  const disabled = await printDisabled(grant);
+  return {
+    stillOn: (expected.off ?? []).filter((label) => !disabled.has(label)),
+    wronglyOff: (expected.on ?? []).filter((label) => disabled.has(label)),
+  };
+}
+
+const NONE_WRONG = { stillOn: [], wronglyOff: [] };
+
+/** why: every command the daemon ran on this simulator, from its debug log: a slim one is written once, booted once and checked once, and simslim is told not to boot. */
+async function slimmingCommands(env: TestEnv, udid: string): Promise<string[]> {
+  const log = await readFile(env.logPath, "utf8");
+  return log.split("\n").flatMap((line) => {
+    if (!line.includes(udid)) return [];
+    const { fields } = JSON.parse(line) as { fields?: { args?: string[]; code?: number } };
+    const args = fields?.args;
+    if (args === undefined || fields?.code !== 0) return [];
+    if (args.includes("on")) return [args.includes("--no-boot") ? "on --no-boot" : "on"];
+    return args.includes("verify") ? ["verify"] : args.includes("boot") ? ["boot"] : [];
+  });
+}
+
+const SLIMMED_IN_ONE_BOOT = ["on --no-boot", "boot", "verify"];
+
+/** why: neither simctl nor simslim removes this folder, and one left per lease would fill the disk. */
+async function settingsFolderExists(udid: string): Promise<boolean> {
+  return access(`/private/var/tmp/com.apple.CoreSimulator.SimDevice.${udid}`).then(
+    () => true,
+    () => false,
+  );
+}
+
+async function deleteAll(env: TestEnv, ...grants: readonly LeaseGrant[]): Promise<void> {
+  const nuked = await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
+  expect(nuked.code, `nuke failed: ${nuked.stderr}`).toBe(0);
+  for (const { udid } of grants) {
+    expect(await settingsFolderExists(udid), `the settings folder of ${udid} is left`).toBe(false);
+  }
+}
+
 const usedDeviceSets: string[] = [];
 
 async function withRealDaemon(configOverrides: Record<string, unknown> = {}): Promise<TestEnv> {
-  const env = await withDaemon({ driver: "real", configOverrides, keepSeeds: true });
+  const env = await withDaemon({
+    driver: "real",
+    configOverrides: { log: { level: "debug" }, ...configOverrides },
+    keepSeeds: true,
+  });
   usedDeviceSets.push(iosDeviceSet(env.home));
   return env;
 }
@@ -172,9 +259,6 @@ async function expectSlim(env: TestEnv, mode: LeaseGrant["mode"], message: strin
   expect(mode, `${message}\n${mode === "slim" ? "" : await slimSkips(env)}`).toBe("slim");
 }
 
-const ALL_LABELS = new Set(labelsFor(SLIM_CATEGORIES));
-const ALL_CATEGORY_NAMES = new Set(SLIM_CATEGORIES.map((category) => category.name));
-
 // why: This lane needs the real simctl toolchain and real launchd behaviour inside the simulator,
 // hence darwin-only. Never installs a runtime itself (no --allow-download).
 describe.skipIf(process.platform !== "darwin")(
@@ -182,7 +266,7 @@ describe.skipIf(process.platform !== "darwin")(
   { tags: ["slow", "ios"] },
   () => {
     it(
-      "on a default-slim worker, a cold lease naming no mode boots slim with every label disabled, and runs at least 30% fewer launchd jobs than a --mode full device beside it; a slim simulator leased after its release is a new one, slim with every label disabled after one boot",
+      "on a default-slim worker, a cold lease naming no mode boots slim with every slim service off after one boot, and runs at least 30% fewer launchd jobs than a --mode full device beside it; a slim simulator leased after its release is a new one, slim after one boot, and the released one leaves no settings folder",
       { timeout: 900_000 },
       async () => {
         await sweepStaleDeviceSets();
@@ -194,44 +278,34 @@ describe.skipIf(process.platform !== "darwin")(
         const slimDurationMs = Date.now() - slimStart;
         await expectSlim(env, slimGrant.mode, "a lease naming no mode must be slim");
 
-        // why: only a real simulator shows that launchd took every label from the one boot.
-        const slimDisabled = await printDisabled(slimGrant);
-        const missing = [...ALL_LABELS].filter((label) => !slimDisabled.has(label));
-        expect(
-          missing.length,
-          `expected every slim label disabled on a slim device, missing ${missing.length} of ${ALL_LABELS.size}: ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? "..." : ""}`,
-        ).toBe(0);
+        const categories = await slimCategories();
+        const off = servicesOff(categories);
+        // why: only a real simulator shows that launchd took every service from the one boot.
+        expect(await wrongServices(slimGrant, { off })).toEqual(NONE_WRONG);
+        expect(await slimmingCommands(env, slimGrant.udid)).toEqual(SLIMMED_IN_ONE_BOOT);
         const booted = await setDevices(slimGrant.deviceSet);
         expect(booted.find((device) => device.udid === slimGrant.udid)?.state).toBe("Booted");
 
         const recorded = await env.expectEvents(["device.slimmed"], { since: "1h" });
         const slimmedEvents = recorded.filter((event) => event.event === "device.slimmed");
         expect(slimmedEvents.length).toBe(1);
-        const slimmedFact = slimmedEvents[0]?.payload as {
-          categories: readonly string[];
-          labelCount: number;
-          unknownLabels: readonly string[];
-        };
-        expect(new Set(slimmedFact.categories)).toEqual(ALL_CATEGORY_NAMES);
-        expect(slimmedFact.labelCount).toBe(ALL_LABELS.size);
-        // why: reported, not asserted empty: Apple can rename or drop a daemon between runtimes,
-        // and that is evidence for the report, not a failure.
-        console.log(
-          `[slim e2e] unknownLabels (${slimmedFact.unknownLabels.length}): ` +
-            JSON.stringify(slimmedFact.unknownLabels),
-        );
+        expect(slimmedEvents[0]?.payload).toEqual({
+          address: slimGrant.udid,
+          categories: categories.map((category) => category.id),
+          deviceId: expect.any(String),
+          durationMs: expect.any(Number),
+          platform: "ios",
+          simslimVersion: expect.stringMatching(/^0\.18\.0-simlock\.\d+$/),
+        });
 
         // why: The slim device stays leased, so the full one is a second device by construction.
         const fullStart = Date.now();
         const fullGrant = await leaseDetached(env, model, os, "full-beside", ["--mode", "full"]);
         const fullDurationMs = Date.now() - fullStart;
         expect(fullGrant.mode, "a --mode full lease's grant must carry mode: full").toBe("full");
-        const fullDisabled = await printDisabled(fullGrant);
-        const fullOverlap = [...ALL_LABELS].filter((label) => fullDisabled.has(label));
-        expect(
-          fullOverlap,
-          `a full device must have none of the slim labels disabled, found: ${fullOverlap.join(", ")}`,
-        ).toEqual([]);
+        expect(await wrongServices(fullGrant, { on: off }), "a full device has all on").toEqual(
+          NONE_WRONG,
+        );
 
         const slimProcessCount = await processCount(slimGrant);
         const fullProcessCount = await processCount(fullGrant);
@@ -262,6 +336,7 @@ describe.skipIf(process.platform !== "darwin")(
           },
           { timeout: 60_000, label: "device is deleted after release" },
         );
+        expect(await settingsFolderExists(slimGrant.udid), "the released one's folder").toBe(false);
 
         const second = await leaseDetached(env, model, os, "slim-second");
 
@@ -271,9 +346,9 @@ describe.skipIf(process.platform !== "darwin")(
           second.mode,
           "the slim simulator leased after a release must be slim",
         );
-        const disabled = await printDisabled(second);
-        expect([...ALL_LABELS].filter((label) => !disabled.has(label))).toEqual([]);
-        await env.cli(["nuke", "--yes"], { timeout: 180_000 });
+        expect(await wrongServices(second, { off })).toEqual(NONE_WRONG);
+        expect(await slimmingCommands(env, second.udid)).toEqual(SLIMMED_IN_ONE_BOOT);
+        await deleteAll(env, second, fullGrant);
       },
     );
 
@@ -288,8 +363,8 @@ describe.skipIf(process.platform !== "darwin")(
         const { model, os } = await catalogModelAndOs(env);
         const grant = await leaseDetached(env, model, os, "slim-recovery", []);
         await expectSlim(env, grant.mode, "a default-slim lease must be slim");
-        const disabledBefore = await printDisabled(grant);
-        expect([...ALL_LABELS].filter((label) => !disabledBefore.has(label)).length).toBe(0);
+        const off = servicesOff(await slimCategories());
+        expect(await wrongServices(grant, { off })).toEqual(NONE_WRONG);
 
         const eventsBefore = await env.events("1h");
         const slimmedBefore = eventsBefore.filter(
@@ -306,11 +381,14 @@ describe.skipIf(process.platform !== "darwin")(
         const booted = await setDevices(grant.deviceSet);
         expect(booted.find((device) => device.udid === grant.udid)?.state).toBe("Booted");
 
-        const disabledAfter = await printDisabled(grant);
-        const missingAfter = [...ALL_LABELS].filter((label) => !disabledAfter.has(label));
-        expect(missingAfter, "expected the device to still be fully slim after recovery").toEqual(
-          [],
-        );
+        expect(
+          await wrongServices(grant, { off }),
+          "expected the device to still be fully slim after recovery",
+        ).toEqual(NONE_WRONG);
+        expect(
+          (await slimmingCommands(env, grant.udid)).filter((command) => command !== "boot"),
+          "simslim runs for the prepare boot only",
+        ).toEqual(["on --no-boot", "verify"]);
 
         const eventsAfter = await env.events("1h");
         const slimmedAfter = eventsAfter.filter((event) => event.event === "device.slimmed").length;
@@ -319,8 +397,7 @@ describe.skipIf(process.platform !== "darwin")(
           "recovery must not fire a new device.slimmed (recover purpose never slims)",
         ).toBe(slimmedBefore);
 
-        await env.cli(["release", grant.lease]).catch(() => undefined);
-        await env.cli(["nuke", "--yes"], { timeout: 180_000 });
+        await deleteAll(env, grant);
       },
     );
 
@@ -331,12 +408,12 @@ describe.skipIf(process.platform !== "darwin")(
         (versions: readonly string[]) => versions.find((v) => v.startsWith("26.")),
       ],
     ])(
-      "a lease of --mode slim --except store,other on %s finds every store and other label enabled",
+      "a lease of --mode slim --except store on %s boots once with every store service on and the rest of slim off",
       { timeout: 900_000 },
       async ([label, pick], context) => {
         const env = await withRealDaemon();
         const { model, os } = await catalogModelWithOs(env, context, label, pick);
-        const except = ["store", "other"];
+        const except = ["store"];
 
         const grant = await leaseDetached(env, model, os, "slim-except", [
           "--mode",
@@ -347,20 +424,20 @@ describe.skipIf(process.platform !== "darwin")(
 
         await expectSlim(env, grant.mode, "a --mode slim lease with --except must be slim");
         expect(grant.except).toEqual(except);
-        const disabled = await printDisabled(grant);
-        const kept = labelsFor(
-          SLIM_CATEGORIES.filter((category) => except.includes(category.name)),
-        );
+        const categories = await slimCategories();
         expect(
-          kept.filter((label) => disabled.has(label)),
-          "a label of an excepted category is still disabled",
-        ).toEqual([]);
-        await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
+          await wrongServices(grant, {
+            off: servicesOff(categories, { except }),
+            on: servicesOf(categories, except),
+          }),
+        ).toEqual(NONE_WRONG);
+        expect(await slimmingCommands(env, grant.udid)).toEqual(SLIMMED_IN_ONE_BOOT);
+        await deleteAll(env, grant);
       },
     );
 
     it(
-      "a lease of --mode slim --needs push on the newest iOS 26.x finds the push labels enabled",
+      "a lease of --mode slim --needs widgets on the newest iOS 26.x boots once with linkd, chronod and the other widget services on and the rest of slim off",
       { timeout: 900_000 },
       async (context) => {
         const env = await withRealDaemon();
@@ -372,32 +449,26 @@ describe.skipIf(process.platform !== "darwin")(
           "--mode",
           "slim",
           "--needs",
-          "push",
+          "widgets",
         ]);
 
         await expectSlim(env, grant.mode, "a --mode slim lease with --needs must be slim");
-        expect(grant.needs).toEqual(["push"]);
-        const disabled = await printDisabled(grant);
-        const pushLabels = SLIM_FEATURES.filter((feature) => feature.name === "push").flatMap(
-          (feature) => feature.labels,
-        );
-        expect(pushLabels.length, "push names at least one launchd label").toBeGreaterThan(0);
+        expect(grant.needs).toEqual(["widgets"]);
+        const needed = servicesOf(await slimFeatures(), ["widgets"]);
+        expect(needed).toEqual(expect.arrayContaining(["com.apple.linkd", "com.apple.chronod"]));
         expect(
-          pushLabels.filter((label) => disabled.has(label)),
-          "a label of the needed push feature is still disabled",
-        ).toEqual([]);
-        const others = labelsFor(SLIM_CATEGORIES).filter((label) => !pushLabels.includes(label));
-        expect(others.length, "slim turns off labels besides push").toBeGreaterThan(0);
-        expect(
-          others.filter((label) => !disabled.has(label)),
-          "a label outside the needed push feature is not disabled",
-        ).toEqual([]);
-        await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
+          await wrongServices(grant, {
+            off: servicesOff(await slimCategories(), { keep: needed }),
+            on: needed,
+          }),
+        ).toEqual(NONE_WRONG);
+        expect(await slimmingCommands(env, grant.udid)).toEqual(SLIMMED_IN_ONE_BOOT);
+        await deleteAll(env, grant);
       },
     );
 
     it(
-      "on the newest iOS 26.x, excepting each category in turn finds its labels enabled",
+      "on the newest iOS 26.x, excepting each category in turn finds its services on",
       { timeout: 7_200_000 },
       async (context) => {
         const env = await withRealDaemon();
@@ -407,24 +478,24 @@ describe.skipIf(process.platform !== "darwin")(
           "the newest iOS 26.x",
           (versions) => versions.find((version) => version.startsWith("26.")),
         );
-        for (const category of SLIM_CATEGORIES) {
-          const grant = await leaseDetached(env, model, os, `slim-except-${category.name}`, [
+        const categories = await slimCategories();
+        for (const category of categories) {
+          const grant = await leaseDetached(env, model, os, `slim-except-${category.id}`, [
             "--mode",
             "slim",
             "--except",
-            category.name,
+            category.id,
           ]);
           await expectSlim(
             env,
             grant.mode,
-            `a --mode slim lease excepting ${category.name} must be slim`,
+            `a --mode slim lease excepting ${category.id} must be slim`,
           );
-          expect(grant.except).toEqual([category.name]);
-          const disabled = await printDisabled(grant);
+          expect(grant.except).toEqual([category.id]);
           expect(
-            labelsFor([category]).filter((label) => disabled.has(label)),
-            `a label of the excepted category ${category.name} is still disabled`,
-          ).toEqual([]);
+            await wrongServices(grant, { on: category.labels }),
+            `a service of the excepted category ${category.id} is still off`,
+          ).toEqual(NONE_WRONG);
           await env.cli(["release", grant.lease]);
         }
         await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
@@ -471,12 +542,9 @@ describe.skipIf(process.platform !== "darwin")(
 
         expect(grant.udid, "the warm device is the one granted").toBe(warmUdid);
         expect(grant.except).toEqual(["store"]);
-        const disabled = await printDisabled(grant);
         expect(
-          labelsFor(SLIM_CATEGORIES.filter((category) => category.name === "store")).filter(
-            (label) => disabled.has(label),
-          ),
-        ).toEqual([]);
+          await wrongServices(grant, { on: servicesOf(await slimCategories(), ["store"]) }),
+        ).toEqual(NONE_WRONG);
         await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
       },
     );
@@ -489,36 +557,36 @@ describe.skipIf(process.platform !== "darwin")(
         const apsd = "com.apple.apsd";
         // why: one lane home serves one env at a time (keepSeeds), so one daemon runs both configs in turn.
         const env = await withRealDaemon({ ios: { defaultMode: "slim" } });
+        const categories = await slimCategories();
+        const except = categories.map((category) => category.id);
         const { model, os } = await catalogModelWithOs(
           env,
           context,
           "iOS 26 or newer",
           (versions) => versions.find((version) => Number(version.split(".")[0]) >= 26),
         );
-        await env.withConfig(
-          { ios: { slim: { except: [...ALL_CATEGORY_NAMES], exclude: [diagnosticd] } } },
-          async () => {
-            const excluded = await leaseDetached(env, model, os, "slim-exclude");
-            await expectSlim(env, excluded.mode, "a worker with only an exclude must grant slim");
-            expect((await printDisabled(excluded)).has(diagnosticd)).toBe(true);
-            expect(
-              await runtimeRootProcesses("diagnosticd", excluded),
-              "no diagnosticd runs while the excluding worker's device is booted",
-            ).toEqual([]);
-            await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
-          },
-        );
+        await env.withConfig({ ios: { slim: { except, exclude: [diagnosticd] } } }, async () => {
+          const excluded = await leaseDetached(env, model, os, "slim-exclude");
+          await expectSlim(env, excluded.mode, "a worker with only an exclude must grant slim");
+          expect((await printDisabled(excluded)).has(diagnosticd)).toBe(true);
+          expect(
+            await runtimeRootProcesses("diagnosticd", excluded),
+            "no diagnosticd runs while the excluding worker's device is booted",
+          ).toEqual([]);
+          expect(await slimmingCommands(env, excluded.udid)).toEqual(SLIMMED_IN_ONE_BOOT);
+          await deleteAll(env, excluded);
+        });
 
         await env.withConfig({ ios: { slim: { keep: [apsd] } } }, async () => {
           const kept = await leaseDetached(env, model, os, "slim-keep");
           await expectSlim(env, kept.mode, "a worker with only a keep list must grant slim");
-          const disabled = await printDisabled(kept);
-          expect(disabled.has(apsd), "apsd is kept running by ios.slim.keep").toBe(false);
           expect(
-            [...ALL_LABELS].filter((label) => label !== apsd && !disabled.has(label)),
-            "every other category label is disabled",
-          ).toEqual([]);
-          await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
+            await wrongServices(kept, {
+              off: servicesOff(categories, { keep: [apsd] }),
+              on: [apsd],
+            }),
+          ).toEqual(NONE_WRONG);
+          await deleteAll(env, kept);
         });
       },
     );
