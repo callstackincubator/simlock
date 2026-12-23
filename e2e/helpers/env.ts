@@ -802,7 +802,7 @@ async function isProcessAlive(pid: number): Promise<boolean> {
   }
 }
 
-async function pidsHoldingSocket(socketPath: string): Promise<number[]> {
+export async function pidsHoldingSocket(socketPath: string): Promise<number[]> {
   if (!existsSync(socketPath)) return [];
   try {
     const { stdout } = await execFileAsync("lsof", ["-t", socketPath]);

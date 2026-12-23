@@ -28,7 +28,7 @@ Start and stop:
 - `dispose` stops the event history after the drivers are disposed, and closes `state.db` last.
 - A history file that fails costs only history. A start the history refuses (a newer stored projection version, a failed migration) stops the daemon (`history-refused`).
 - The Windows supervisor (`service-main.ts`, ADR 0086) imports only `ports/` and `shared/`.
-- A daemon works in its own role's data directory. Its one look outside is the update's `socketHeld` probe of the other role's socket (`composition-support.ts`).
+- A daemon works in its own role's data directory. Updates also read the other role's socket and the root's `updater.json`.
 
 Connections:
 
@@ -47,17 +47,17 @@ Settings (ADR 0099):
 
 Update:
 
-- A gateway's update holds no leases, so it never waits.
+- A gateway's update never waits.
 - `query` starts nothing. A call during an update follows it; `force` on `waiting` installs now.
-- `daemon.restart` (ADR 0099 §6) is no update: it sets no `update`, emits no event and holds no leases, and a `daemon.update` that would start one while it runs answers `DAEMON_STOPPING`.
-- `DaemonServer.start` calls `readResultFile()` after convergence and before health is `running`, so a `running` daemon already shows the failure. `announceResultFile()` emits `daemon.update-failed` once the daemon serves, so a parked `events.subscribe` receives it.
+- `daemon.restart` (ADR 0099 §6) is no update: no `update`, event or lease hold; a `daemon.update` that would start one meanwhile answers `DAEMON_STOPPING`.
+- `DaemonServer.start` calls `readResultFile()` before health is `running`; `announceResultFile()` emits `daemon.update-failed` once the daemon serves, so a parked `events.subscribe` receives it. Once an updater of an earlier daemon ends, the file is read again.
 
 Relays (worker side):
 
 - `relay.request` runs only on the uplink connection.
 - A `twoWay` relay runs no body cut-off. Its target answers a refusal before touching the pipe, or a 2xx with no body and then uses the pipe; the call answers once both directions have ended. The silence bound is the gateway's.
 - `files` is the one relay target the core names: the lease files of a worker, served for a gateway (ADR 0067 §7). A module cannot take the name.
-- `GatewayUplink` retries forever.
+- `GatewayUplink` retries forever. Only a link's `GatewayLinkReport` makes `GatewayState` `connected`.
 
 ## Security model
 

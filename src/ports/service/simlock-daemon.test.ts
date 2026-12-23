@@ -20,6 +20,10 @@ import { createInterface } from "node:readline";
 
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { NodeFilesystem } from "../filesystem/index.js";
+import { LaunchdServiceManager, serviceDefinition } from "./service-manager.js";
+import { FakeLaunchd, parsePlist, SkippingClock } from "./test-launchd.js";
+
 const SOURCES = join(import.meta.dirname, "launcher");
 // why: `xcode-select -p` answers without the install dialog that `xcrun` opens on a Mac with no tools.
 const hasSwift =
@@ -208,6 +212,50 @@ describe.skipIf(process.platform !== "darwin" || !hasSwift)(
       process.kill(node, "SIGUSR2");
       expect(await launcher.exited).toBe(7);
       expect(nodesOf(worker)).toEqual([]);
+    });
+
+    it("starts from the plist, the app copy and the service.json that daemon install wrote, for a worker and a gateway", async () => {
+      for (const role of ["worker", "gateway"] as const) {
+        const { folder: home } = service();
+        const dist = join(home, "package", "dist");
+        cpSync(app, join(dist, "bin", "Simlock.app"), { recursive: true });
+        mkdirSync(join(dist, "daemon"));
+        writeFileSync(join(dist, "daemon", "main.js"), STAND_IN);
+        const root = join(home, ".simlock");
+        const definition = serviceDefinition({
+          role,
+          root,
+          dataDirectory: role === "gateway" ? join(root, "gateway") : root,
+          home,
+          nodePath: process.execPath,
+          mainPath: join(dist, "daemon", "main.js"),
+          env: { PATH: "/usr/bin:/odd path" },
+        });
+        const filesystem = new NodeFilesystem();
+        await new LaunchdServiceManager({
+          runner: new FakeLaunchd(filesystem),
+          filesystem,
+          uid: 501,
+          clock: new SkippingClock(),
+        }).install(definition);
+
+        const plist = parsePlist(readFileSync(definition.path, "utf8")) as {
+          ProgramArguments: string[];
+        };
+        const [program = "", ...args] = plist.ProgramArguments;
+        const launcher = new Launcher(spawn(program, args, { stdio: ["ignore", "pipe", "pipe"] }));
+        const line = await launcher.next();
+
+        expect(JSON.parse(line.slice(line.indexOf("{"))), role).toEqual({
+          ...(role === "gateway" ? { argument: "--gateway" } : {}),
+          path: "/usr/bin:/odd path",
+          home: root,
+          leaked: [],
+        });
+        expect(statSync(program).mode & 0o777, role).toBe(
+          statSync(join(app, "Contents", "MacOS", "simlock-daemon")).mode & 0o777,
+        );
+      }
     });
 
     it("ends with 128 and the signal's number when Node is killed, and when Node is still there at the stop limit after a SIGTERM", async () => {

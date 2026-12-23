@@ -122,6 +122,24 @@ describe("WebSocketUplinkListenerFactory / P3", () => {
 });
 
 describe("WebSocketUplinkListenerFactory refusals", () => {
+  it("says what went wrong when a name with more than one address refuses the connection", async () => {
+    const closed = createTcpServer();
+    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+    const { port } = closed.address() as AddressInfo;
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+
+    await expect(
+      new WebSocketUplinkConnector().connect({
+        token: "slk_x",
+        url: `ws://localhost:${String(port)}`,
+        workerId: "wrk_1",
+      }),
+    ).rejects.toMatchObject({
+      code: "unreachable",
+      message: expect.stringContaining("ECONNREFUSED"),
+    });
+  });
+
   it("answers 401 for an unauthenticated join, and 403 for a forbidden one or a worker-mismatch", async () => {
     for (const [outcome, status] of [
       ["unauthenticated", 401],
