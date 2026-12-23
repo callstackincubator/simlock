@@ -1,3 +1,6 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { waitFor, withHttpDaemon, type TestEnv } from "./helpers/index.js";
@@ -85,5 +88,89 @@ describe("GET /v1/tokens", () => {
       role: "agent",
     });
     expect(unlabelled.token).not.toHaveProperty("label");
+  });
+});
+
+interface Recorded {
+  readonly event: string;
+  readonly payload: Record<string, unknown>;
+}
+
+const CREDENTIAL_EVENTS = ["token.created", "token.revoked", "lease.handover-created"];
+
+function credentialEvents(events: readonly unknown[]): Recorded[] {
+  return (events as Recorded[])
+    .filter(({ event }) => CREDENTIAL_EVENTS.includes(event))
+    .map(({ event, payload }) => ({ event, payload }));
+}
+
+describe("credential events", () => {
+  it("a token made and revoked and a lease handed over are each in simlock events and GET /v1/events once after a daemon restart, and no secret is in the history's files", async () => {
+    const daemon = await httpDaemon("worker");
+    const { env } = daemon;
+    await env.driverScript.set({
+      ios: { knownModels: ["iPhone 16"], availableOsVersions: ["18.4"] },
+    });
+    const viewer = await mint(env, "viewer", "dashboard");
+    const agent = await mint(env, "agent");
+    const lease = await env.cli([
+      "lease",
+      "--platform",
+      "ios",
+      "--device",
+      "iPhone 16",
+      "--os",
+      "18.4",
+      "--detach",
+    ]);
+    expect(lease.code, lease.stderr).toBe(0);
+    const leaseId = (lease.json as { lease: { id: string } }).lease.id;
+    const handed = await env.cli(["lease", "handover", leaseId]);
+    expect(handed.code, handed.stderr).toBe(0);
+    const handover = handed.json as { secret: string; handover: { id: string } };
+    for (const id of [agent.token.id, agent.token.id]) {
+      expect((await env.cli(["token", "revoke", id])).code).toBe(0);
+    }
+
+    await env.restartDaemon();
+
+    const requesterId = expect.stringMatching(/./);
+    const expected = [
+      {
+        event: "token.created",
+        payload: { tokenId: viewer.token.id, role: "viewer", label: "dashboard", requesterId },
+      },
+      {
+        event: "token.created",
+        payload: { tokenId: agent.token.id, role: "agent", requesterId },
+      },
+      {
+        event: "lease.handover-created",
+        payload: { leaseId, handoverId: handover.handover.id, requesterId },
+      },
+      {
+        event: "token.revoked",
+        payload: { tokenId: agent.token.id, role: "agent", requesterId },
+      },
+    ];
+    expect(credentialEvents(await env.events())).toEqual(expected);
+    const read = async () =>
+      fetch(`${daemon.baseUrl}/v1/events?since=1h`, {
+        headers: { authorization: `Bearer ${viewer.secret}` },
+      });
+    await waitFor(async () => (await read().catch(() => undefined))?.ok === true, {
+      label: "HTTP listener accepting connections after the restart",
+    });
+    const { events } = (await (await read()).json()) as { events: unknown[] };
+    expect(credentialEvents(events)).toEqual(expected);
+
+    const files = (await readdir(env.home)).filter((name) => name.startsWith("history.db"));
+    expect(files).toContain("history.db");
+    for (const name of files) {
+      const contents = await readFile(join(env.home, name), "latin1");
+      for (const { secret } of [viewer, agent, handover]) {
+        expect(contents, name).not.toContain(secret);
+      }
+    }
   });
 });

@@ -33,6 +33,8 @@ function scratchRepo(server: string, digest: string): string {
   cpSync(SCRIPT, join(root, "scripts", "build-capture.mjs"));
   mkdirSync(join(root, "src", "drivers", "ios", "jail"), { recursive: true });
   writeFileSync(join(root, "src", "drivers", "ios", "jail", "profile.sb"), "the jail's profile");
+  mkdirSync(join(root, "src", "ports", "service", "launcher"), { recursive: true });
+  writeFileSync(join(root, "src", "ports", "service", "launcher", "Info.plist"), "the app's plist");
   writeFileSync(join(root, "vendor", "scrcpy", "scrcpy-server-v5.0.1"), server);
   writeFileSync(
     join(root, "vendor", "scrcpy", "SHA256SUMS.txt"),
@@ -85,13 +87,14 @@ function fakeSwift(repo: string): string {
     ].join("\n"),
   );
   chmodSync(join(bin, "swift"), 0o755);
-  // why: marks what it was asked to sign, and fails on demand like the fake `swift`.
+  // why: marks what it was asked to sign, an app in a file of its own as the real one does, and fails on demand like the fake `swift`.
   writeFileSync(
     join(bin, "codesign"),
     [
       "#!/bin/sh",
       '[ "$SIMLOCK_FAKE_SWIFT_FAIL" = codesign ] && exit 1',
-      'for last; do :; done; echo "signed: $*" | /usr/bin/sed "s# /.*##" >> "$last"',
+      'for last; do :; done; [ -d "$last" ] && last="$last/signature"',
+      'echo "signed: $*" | /usr/bin/sed "s# /.*##" >> "$last"',
     ].join("\n"),
   );
   chmodSync(join(bin, "codesign"), 0o755);
@@ -284,8 +287,50 @@ describe("scripts/build-capture.mjs", () => {
     },
   );
 
+  it.skipIf(process.platform !== "darwin")(
+    "builds Simlock.app with simlock-daemon for arm64 and x86_64 in one file and signs the app as dev.simlock.daemon, ad hoc or with the certificate SIMLOCK_CODESIGN_IDENTITY names, and leaves no app behind when a slice or the signature fails",
+    () => {
+      const repo = scratchRepo("the real server", sha256("the real server"));
+      vi.stubEnv("SIMLOCK_CODESIGN_IDENTITY", "");
+      const run = (fail: Record<string, string> = {}) =>
+        spawnSync(process.execPath, [join(repo, "scripts", "build-capture.mjs")], {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${fakeXcrun(repo)}:${fakeSwift(repo)}`, ...fail },
+        });
+      const app = join(repo, "dist", "bin", "Simlock.app");
+      const program = join(app, "Contents", "MacOS", "simlock-daemon");
+
+      run();
+      expect(readFileSync(program, "utf8")).toBe(
+        "arm64-apple-macos14.0 on macosx\nx86_64-apple-macos14.0 on macosx\n",
+      );
+      expect(statSync(program).mode & 0o777).toBe(0o755);
+      expect(readFileSync(join(app, "Contents", "Info.plist"), "utf8")).toBe("the app's plist");
+      expect(readFileSync(join(app, "signature"), "utf8")).toBe(
+        "signed: --force --sign - --identifier dev.simlock.daemon\n",
+      );
+
+      vi.stubEnv("SIMLOCK_CODESIGN_IDENTITY", "Developer ID Application: Example");
+      run();
+      vi.unstubAllEnvs();
+      expect(readFileSync(join(app, "signature"), "utf8")).toBe(
+        "signed: --force --sign Developer ID Application: Example --timestamp --identifier dev.simlock.daemon\n",
+      );
+
+      const unsigned = run({ SIMLOCK_FAKE_SWIFT_FAIL: "codesign" });
+      expect(existsSync(app)).toBe(false);
+      expect(unsigned.stderr).toMatch(/could not sign Simlock.app/u);
+
+      run();
+      expect(existsSync(app)).toBe(true);
+      const oneSlice = run({ SIMLOCK_FAKE_XCRUN_FAIL: "simlock-daemon" });
+      expect(existsSync(app)).toBe(false);
+      expect(oneSlice.stderr).toMatch(/could not build simlock-daemon/u);
+    },
+  );
+
   it.skipIf(process.platform === "darwin")(
-    "builds no simulator jail and says nothing about Xcode when the host is not a Mac",
+    "builds no simulator jail and no Simlock.app, and says nothing about Xcode when the host is not a Mac",
     () => {
       const repo = scratchRepo("the real server", sha256("the real server"));
       const result = spawnSync(process.execPath, [join(repo, "scripts", "build-capture.mjs")], {
@@ -293,6 +338,7 @@ describe("scripts/build-capture.mjs", () => {
         env: { ...process.env, PATH: fakeXcrun(repo) },
       });
       expect(existsSync(join(repo, "dist", "jail"))).toBe(false);
+      expect(existsSync(join(repo, "dist", "bin"))).toBe(false);
       expect(result.stdout + result.stderr).not.toMatch(/xcode/iu);
     },
   );

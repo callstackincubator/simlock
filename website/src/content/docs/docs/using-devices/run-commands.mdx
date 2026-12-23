@@ -101,6 +101,7 @@ simlock --gateway simctl --lease 3f81a2c4-9b7d-4e21-8a55-1c0e6f2d7b93.lse_9f2c6a
 - Commands that need a terminal, such as a bare `adb shell`, are refused.
 - The command gets no input unless you pass `--stdin`, which sends everything you pipe in (or type, up to Ctrl-D) once, up to 8,388,608 characters. Put it before the command's own arguments, next to `--lease`.
 - Some `simctl` subcommands require you to supply the leased simulator's UDID. For example, use `simctl logverbose <UDID> enable` or `simctl diagnose --udid=<UDID>` (a sandboxed worker refuses `diagnose`). `pbsync` also needs it. `list`, `help`, and the allowed `runtime` subcommands need no device. `pair`, `unpair`, `pair_activate` and `personalization` are refused.
+- A command still running when its lease ends is stopped, and `simlock` exits 13 with `EXEC_LEASE_ENDED`. Commands you run on the worker's own machine are not stopped.
 - A command that names another device, such as `booted`, another UDID, a simulator's name after `shutdown`, `pbsync` or `diagnose --udid=`, or `adb -s` with another serial, `-e`, `-d` or `-t`, is refused.
 
 **Check:** the command prints the same output it would on the worker. Output arrives byte for byte on both streams, so `simlock adb exec-out screencap -p > home.png` saves a valid PNG on your machine.
@@ -157,6 +158,7 @@ Phones are not kept apart at all: every tool on the worker sees them.
 | `No lease is held by <your id>` | 2 | You hold no lease under this requester, or the worker restarted less than a minute ago. | Check `simlock status`; pass `--lease`, or wait and retry. |
 | A `notice` on stderr naming `simlock files put` | the tool's | The command ran on the worker and named a path that exists only on your machine. | Upload the file or folder first. |
 | `BAD_REQUEST` | 2 | `--stdin` input over 8,388,608 characters. | Upload the input as a file. |
+| `EXEC_LEASE_ENDED` | 13 | Through a gateway or a farm URL, the lease ended while the command ran. | Lease again, and renew the lease while a long command runs. |
 | The plain tool lists no device | — | It is not pointed at Simlock's devices. | Use `simlock simctl` / `simlock adb`, or the lease's environment. |
 
 Every `simctl` and `adb` flag: [CLI reference](/simlock/docs/reference/cli#simlock-simctl).

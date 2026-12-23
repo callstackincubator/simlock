@@ -5,6 +5,7 @@ import type { BackendModule, BackendRejection, Driver } from "../../driver-api/i
 import type { Logger } from "../../ports/logging/index.js";
 import { createPlatformDriver, type PlatformDriverShared } from "../platform/index.js";
 import { testBackendModule, type TestBackendModule } from "../platform/testing.js";
+export { SAVE_MARKER } from "./guest-writes.js";
 export {
   ANDROID_SDK_ROOT,
   ANDROID_HOME_DIRECTORY,
@@ -45,6 +46,7 @@ export {
   defaultWindowFlags,
   bootingAt,
   seedStages,
+  guestWriteSteps,
   makingTheSeed,
   writeSeedFiles,
   androidFilesystem,

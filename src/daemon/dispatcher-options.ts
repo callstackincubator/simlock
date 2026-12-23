@@ -32,6 +32,7 @@ import type { ProcessRunner } from "../ports/process/index.js";
 import type { StatusLoad, StatusMemoryPressure } from "../contract/index.js";
 import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
+import type { ExecRuns } from "./exec-runs.js";
 import type { SeedMaking } from "./dispatcher-seed.js";
 import type { Settings } from "./settings.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
@@ -81,6 +82,8 @@ export interface DispatcherOptions {
   /** why: the lease's device input, which `device.rotate` writes to; optional so tests that never rotate need none. */
   readonly inputs?: ModuleInputs;
   readonly processRunner?: ProcessRunner;
+  /** why: the running `device.exec` commands, shared with the composition that ends them with their lease (ADR 0139). */
+  readonly execRuns?: ExecRuns;
   readonly leaseFiles?: Pick<LeaseFiles, "folderOf" | "openFile">;
   /**
    * why: The environment a `device.exec` child starts from, before the driver's own scoping keys are
@@ -118,7 +121,7 @@ export interface DispatcherOptions {
   readonly awaitReady: () => Promise<void>;
   readonly instanceId: string;
   readonly version: string;
-  readonly eventBus?: Pick<EventBus, "subscribe">;
+  readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
   readonly update?: UpdateCoordinator;
   // why: ADR 0099 §2; optional so a test that reads no settings builds none, and `settings.get` then answers `INTERNAL`.
   readonly settings?: Settings;

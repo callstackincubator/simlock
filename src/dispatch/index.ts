@@ -13,4 +13,6 @@ export {
   type SeedKind,
   type SessionRelays,
 } from "./dispatch.js";
+export { CredentialEvents } from "./credential-events.js";
+export { securityFindings } from "./security-findings.js";
 export { OwnerRoutedFactBus, type OwnerRoutedFacts } from "./owner-routed-facts.js";

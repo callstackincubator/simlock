@@ -79,20 +79,24 @@ simlock --gateway token revoke tok_5e2b8d1c-4a7f-4c9e-b3d6-0f1a2c8e7b45
 
 **Check:** `simlock --gateway token list` no longer lists the id.
 
+To see who created or revoked a token, look for `token.created` and `token.revoked` in `simlock --gateway events --since 7d`. See [Events](/simlock/docs/reference/events#tokens).
+
 ## Admin commands from the CLI
 
 Commands such as `token create`, `worker drain` or `config get` need admin rights. The CLI uses the first of these it finds:
 
-1. `--token <secret>` on the command line.
+1. `--token-file <path>`, `--token -` (the first line of stdin) or `--token <secret>` on the command line.
 2. The `SIMLOCK_ADMIN_TOKEN` environment variable.
 3. The `admin.token` file in the daemon's folder: `~/.simlock/gateway/admin.token` for the gateway, `~/.simlock/admin.token` for the worker.
 
-The daemon writes a new `admin.token` each time it starts, readable only by its user. As that user on that machine, admin commands work with no setup. As another user, or from another machine, pass an operator token:
+The daemon writes a new `admin.token` each time it starts, readable only by its user. As that user on that machine, admin commands work with no setup. As another user, or from another machine, pass an operator token, from a file only you can read (`chmod 600`):
 
 ```sh
-simlock --gateway --token slk_Qm9vdHN0cmFwIHRoZSBjb25zb2xlIGFuZCBzaWduIGl worker list
-SIMLOCK_URL=https://gateway.example.com SIMLOCK_TOKEN=slk_Qm9vdHN0cmFwIHRoZSBjb25zb2xlIGFuZCBzaWduIGl simlock worker list
+simlock --gateway --token-file ~/.config/simlock/operator.token worker list
+simlock --url https://gateway.example.com --token-file ~/.config/simlock/operator.token worker list
 ```
+
+A token written out after `--token` shows in the machine's process list, where other users can read it. Use a file, stdin or an environment variable instead.
 
 **Check:** `simlock --gateway whoami` reports role `admin`.
 
@@ -102,7 +106,7 @@ To sign people in to the console through your company's sign-in proxy instead of
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| `{"notice":"admin credential unavailable; connecting as agent (admin-only commands will fail with FORBIDDEN)"}` on stderr | The CLI found no admin credential, or the daemon refused it. It goes on as an agent. | Pass an operator token with `--token` or `SIMLOCK_ADMIN_TOKEN`. Right after a daemon restart, run the command again. |
+| `{"notice":"admin credential unavailable; connecting as agent (admin-only commands will fail with FORBIDDEN)"}` on stderr | The CLI found no admin credential, or the daemon refused it. It goes on as an agent. | Pass an operator token with `--token-file` or `SIMLOCK_ADMIN_TOKEN`. Right after a daemon restart, run the command again. |
 | `FORBIDDEN` (exit 1, HTTP 403) | The token's role may not do this, or the lease belongs to another requester. | Use a token of the right role. |
 | `UNAUTHENTICATED` (exit 1, HTTP 401) | The token is unknown, revoked or expired, or made on another daemon. | Make a new token on this daemon. |
 | Two agents block each other with `REQUESTER_ALREADY_LEASED` | They share one agent token, so they are one requester. | Give each agent its own token. |

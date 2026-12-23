@@ -88,6 +88,7 @@ import { DaemonEndpointHost } from "./connection-host.js";
 import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
+import { ExecRuns } from "./exec-runs.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
@@ -487,6 +488,7 @@ export async function composeWorker(
     ...(options.leaseFilesLimits === undefined ? {} : { limits: options.leaseFilesLimits }),
     logger: logger.child("lease-files"),
   });
+  const execRuns = new ExecRuns(clock);
   const leasing = createLeasing({
     clock,
     components,
@@ -499,6 +501,8 @@ export async function composeWorker(
     eventBus,
     idGenerator,
     leaseEndParticipants: [
+      // why: first, so a running command has its signal before the lease's folder goes.
+      execRuns.leaseEnd,
       leaseInputs.leaseEnd,
       leaseFiles.leaseEnd,
       ...moduleHost.leaseEndParticipants,
@@ -697,6 +701,7 @@ export async function composeWorker(
     passthrough: core.catalog,
     inputs: leaseInputs,
     processRunner,
+    execRuns,
     leaseFiles,
     execEnv: execBaseEnvironment(process.env),
     queue: leasing,
@@ -752,6 +757,8 @@ export async function composeWorker(
     converge: convergeStartup,
     settle: async () => {
       stopping = true;
+      // why: ADR 0139 §3: before anything acts on the devices, and no command outlives the daemon.
+      await execRuns.stop();
       await leasing.settle();
       await core.autoEnrollment.settle();
       // why: before the drain cancels a creation: a cancelled make frees its slot, and a queued request would start its own creation in front of the stop.

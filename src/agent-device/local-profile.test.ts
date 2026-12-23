@@ -343,7 +343,7 @@ describe("the local agent-device profile", () => {
     });
   });
 
-  it("keeps the profile across a restart, and replaces a token that no longer verifies", async () => {
+  it("keeps the profile across a restart, and replaces a token that no longer verifies, announcing none of the tokens the daemon makes or removes itself", async () => {
     const readProfile = async (rig: Rig) => {
       const text = await rig.filesystem.readFile(rig.profilePath);
       return {
@@ -407,6 +407,17 @@ describe("the local agent-device profile", () => {
         (await allocateWith(current, replaced.profile.daemonAuthToken, 2 + index)).status,
         name,
       ).toBe(200);
+      const announced = (await current.daemon.dispatch(
+        "events.replay",
+        {},
+        adminSession,
+      )) as never as { event: string }[];
+      const names = announced.map(({ event }) => event);
+      expect(names, name).toContain("daemon.started");
+      expect(
+        names.filter((event) => event.startsWith("token.")),
+        name,
+      ).toEqual([]);
     }
     // why: the test restarts the worker ten times and a start takes about 2 s on a Windows runner, which ran past the 20 s default.
   }, 60_000);

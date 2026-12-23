@@ -194,7 +194,7 @@ async function treeOf(answer: Response): Promise<MemoryFilesystem> {
 }
 
 describe("a folder get from a lease's files", () => {
-  it("is the folder's tar with what a command left that no tar may hold missing, and a file and a folder are each refused on the other's route", async () => {
+  it("is an attachment holding the folder's tar with what a command left that no tar may hold missing, and a file and a folder are each refused on the other's route", async () => {
     const filesystem = new FaultyFilesystem();
     const { at, call, getFolder, put, putTar } = rig(undefined, false, { filesystem });
     await putTar("MyApp.app", [
@@ -242,6 +242,7 @@ describe("a folder get from a lease's files", () => {
     expect(folder.headers.get("content-type")).toBe("application/octet-stream");
     expect(folder.headers.get("cache-control")).toBe("no-store");
     expect(folder.headers.get("content-length")).toBeNull();
+    expect(folder.headers.get("content-disposition")).toBe('attachment; filename="MyApp.app"');
     const tree = await treeOf(folder);
     expect((await tree.readdir("/out")).sort()).toEqual(["Info.plist", "d", "inner"]);
     expect(await tree.readFile("/out/Info.plist")).toBe("<plist/>");
