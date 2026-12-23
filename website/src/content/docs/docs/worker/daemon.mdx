@@ -57,7 +57,8 @@ The command returns once the new daemon runs, normally after 1 to 3 seconds. Lea
 - **A long restart says what it waits for.** The old daemon first finishes the work it started. Ctrl-C stops waiting and exits 1; the restart goes on.
 - **A restart that fails exits 1** with `DAEMON_STARTUP_FAILED` and the reason. `daemon.log` has it too, as `restart failed: <reason>`.
 - **`restart` is refused** while an update runs (`DAEMON_UPDATING`) and while `config.json` does not load, because the daemon would stop and not come back.
-- **With no daemon running**, `restart` prints `Daemon not running` (`Gateway not running` for a gateway) and exits 0.
+- **With no daemon running**, `restart` prints `Daemon not running` (`Gateway not running` for a gateway) and exits 0. During another restart it waits for that one.
+- **A `stop` during a restart wins.** A `restart` that finds no daemon at its end exits 1 and says that it was stopped.
 - **`stop` and `uninstall` wait for a restart that is running.** They print `A restart is running; waiting for it to end.`, then stop the daemon.
 
 An admin can also restart it with `POST /v1/restart`, or `restartDaemon()` in the [Node client](/simlock/docs/reference/node-client). Both answer before the daemon is back.

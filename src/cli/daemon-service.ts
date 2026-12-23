@@ -5,6 +5,8 @@ const STOP_LIMIT_MS = 300_000;
 const STOP_POLL_MS = 100;
 const UPDATE_ANSWER_LIMIT_MS = 1_000;
 const RESTART_POLL_MS = 100;
+/** why: one stop, and one more for the restart that began beside it; a third covers a second restart. */
+const STOP_ROUNDS = 3;
 /** why: past the restart helper's own limits, so this ends only a wait for one that is stuck. */
 const RESTART_END_LIMIT_MS = 15 * 60_000;
 
@@ -26,7 +28,21 @@ export async function stopRunningDaemon(
     readonly onRestart?: (() => void) | undefined;
   } = {},
 ): Promise<boolean> {
-  await waitForRestartEnd(environment, onRestart);
+  let stopped = false;
+  for (let round = 0; round < STOP_ROUNDS; round += 1) {
+    await waitForRestartEnd(environment, onRestart);
+    stopped = (await stopOnce(environment, token, onUpdate)) || stopped;
+    // why: a restart asked for just before this stop names itself only once its helper runs, and starts a daemon if its own stop was accepted beside this one.
+    if (!(await restartRuns(environment))) break;
+  }
+  return stopped;
+}
+
+async function stopOnce(
+  environment: CliEnvironment,
+  token: string | undefined,
+  onUpdate: ((update: RunningUpdate) => void) | undefined,
+): Promise<boolean> {
   let client;
   try {
     client = await connectDaemonClient(environment, token, { launch: false });
@@ -47,17 +63,22 @@ export async function stopRunningDaemon(
 }
 
 /** why: a restart's helper starts a daemon after the stop it asked for, so a stop beside it would be undone. */
-async function waitForRestartEnd(
-  { clock, service, sleep }: CliEnvironment,
+export async function waitForRestartEnd(
+  environment: CliEnvironment,
   onRestart: (() => void) | undefined,
 ): Promise<void> {
+  const { clock, sleep } = environment;
   const deadline = clock.now() + RESTART_END_LIMIT_MS;
   let told = false;
-  while ((await service?.restart?.())?.live === true && clock.now() < deadline) {
+  while ((await restartRuns(environment)) && clock.now() < deadline) {
     if (!told) onRestart?.();
     told = true;
     await sleep(RESTART_POLL_MS);
   }
+}
+
+async function restartRuns({ service }: CliEnvironment): Promise<boolean> {
+  return (await service?.restart?.())?.live === true;
 }
 
 /** why: what a running daemon says of its update; one that is absent, refuses or does not answer in time says nothing. */

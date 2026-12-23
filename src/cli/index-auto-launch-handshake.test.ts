@@ -116,8 +116,11 @@ describe("CLI: auto-launch's handshake cut short by the launched daemon (#684)",
     },
   );
 
-  it("reports a daemon that answers the startup status probe with DAEMON_STOPPING as its own start error and closes its client", async () => {
-    const daemon = new HelloThenDeathIpc("stopping");
+  it.each([
+    ["answers the startup status probe with DAEMON_STOPPING", "stopping"],
+    ["closes its connection before it answers the startup status probe", "hello"],
+  ] as const)("reports a daemon that %s as its own start error", async (_label, ending) => {
+    const daemon = new HelloThenDeathIpc(ending);
     const launcher = new FakeDaemonLauncher(() => daemon.startListening(), {
       exit: { code: 1, signal: null },
       output: `${JSON.stringify({ message: "Daemon failed to start", fields: { message: "listen EADDRINUSE: address already in use :::7777" } })}\n`,
@@ -126,7 +129,7 @@ describe("CLI: auto-launch's handshake cut short by the launched daemon (#684)",
     expect(await runCli(["daemon", "start", "--token", "probe"], output.environmentWith())).toBe(1);
     expect(launcher.launches).toBe(1);
     expect(daemon.helloReplies).toBe(1);
-    expect(daemon.clientCloses).toBe(1);
+    if (ending === "stopping") expect(daemon.clientCloses).toBe(1);
     expect(JSON.parse(output.stderr)).toMatchObject({
       error: {
         code: "DAEMON_STARTUP_FAILED",

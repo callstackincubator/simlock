@@ -87,6 +87,7 @@ function bytesSinkOf(
 
 class AutoLaunchAdminConnector {
   private startupDeadline: number | undefined;
+  private launched: LaunchedDaemon | undefined;
 
   constructor(
     private readonly connectClient: (
@@ -103,12 +104,13 @@ class AutoLaunchAdminConnector {
     options: { readonly untilStarted?: boolean } | undefined = undefined,
   ): Promise<SimlockAdminClient> {
     try {
-      return await this.finishConnection(this.connectClient(resolveCredential));
+      return await this.finishConnection(this.connectClient(resolveCredential), options);
     } catch (error: unknown) {
       if (!(await isUnavailable(error))) throw error;
     }
     await this.checkConfig();
     const launched = await this.launcher.launch();
+    this.launched = launched;
     let exit: DaemonExit | undefined;
     void launched.exited.then((value) => {
       exit = value;
@@ -120,7 +122,7 @@ class AutoLaunchAdminConnector {
     let lastError: unknown;
     while (this.clock.now() < deadline) {
       try {
-        const client = await this.finishConnection(this.connectClient(resolveCredential));
+        const client = await this.finishConnection(this.connectClient(resolveCredential), options);
         return options?.untilStarted === true ? await this.untilStarted(client, launched) : client;
       } catch (error: unknown) {
         await this.failStoppingStart(error, options, launched);
@@ -229,6 +231,7 @@ class AutoLaunchAdminConnector {
 
   private async finishConnection(
     connecting: Promise<SimlockAdminClient>,
+    options?: { readonly untilStarted?: boolean },
   ): Promise<SimlockAdminClient> {
     const { isSimlockError, SimlockError } = await import("../contract/errors/index.js");
     let client: SimlockAdminClient | undefined;
@@ -264,6 +267,10 @@ class AutoLaunchAdminConnector {
         isSimlockError(error) &&
         error.code === "DAEMON_CONNECTION_LOST"
       ) {
+        // why: a daemon whose start failed may close the connection before it answers anything, and its log holds the reason.
+        if (options?.untilStarted === true && this.launched !== undefined) {
+          throw await this.failedStart(this.launched);
+        }
         throw new SimlockError(
           "DAEMON_STARTUP_FAILED",
           "transport",

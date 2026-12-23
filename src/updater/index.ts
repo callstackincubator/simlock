@@ -63,6 +63,7 @@ const POLL_MS = 500;
 const STOP_LIMIT_MS = 10 * 60_000;
 const KILL_LIMIT_MS = 30_000;
 const STOP_AGAIN_MS = 30_000;
+const STOPPED_LIMIT_MS = 30_000;
 const START_LIMIT_MS = 2 * 60_000;
 const CALL_LIMIT_MS = 30_000;
 const RESULT_FILE = "update-result.json";
@@ -159,12 +160,15 @@ async function killOldDaemon(options: RunCommon, old: OldDaemon): Promise<void> 
   else if (before !== undefined) supervisor.signal(pid, "SIGKILL");
 }
 
-async function stopOldDaemon(
+function watchOldDaemon({ pid, supervisor }: RunCommon): OldDaemon {
+  return { line: supervisor.commandLine(pid), gone: false };
+}
+
+async function awaitOldDaemon(
   options: RunCommon,
+  old: OldDaemon,
   judge: Judge,
 ): Promise<"free" | "keep" | { readonly held: string }> {
-  const old: OldDaemon = { line: options.supervisor.commandLine(options.pid), gone: false };
-  await options.probe.stop();
   let settled = await settle(options, old, judge, STOP_LIMIT_MS);
   if (settled === "held" && !old.gone) {
     await killOldDaemon(options, old);
@@ -254,17 +258,37 @@ async function runRestart(given: RestartRun): Promise<number> {
 
 async function stopAndStart(options: RestartRun): Promise<string | undefined> {
   // why: any other daemon already runs the installed version and the config on disk; a failed one is going away.
-  const settled = await stopOldDaemon(options, ({ health }) =>
-    health === "failed" ? "wait" : "keep",
-  );
+  const judge: Judge = ({ health }) => (health === "failed" ? "wait" : "keep");
+  const old = watchOldDaemon(options);
+  try {
+    await options.probe.stop();
+  } catch (error: unknown) {
+    return stoppedByAnother(options, old, judge, error);
+  }
+  const settled = await awaitOldDaemon(options, old, judge);
   if (settled === "keep") return undefined;
   return settled === "free" ? startDaemon(options, undefined) : settled.held;
+}
+
+/** why: a stopping daemon removes its admin.token before it frees the socket, so a stop that could not be asked for may be one the user asked for first; starting a daemon would undo it. One that goes on listening was not stopped, and the error stands. */
+async function stoppedByAnother(
+  options: RestartRun,
+  old: OldDaemon,
+  judge: Judge,
+  error: unknown,
+): Promise<string | undefined> {
+  const settled = await settle(options, old, judge, STOPPED_LIMIT_MS);
+  if (settled === "keep") return undefined;
+  if (settled === "held" && (await options.probe.listening())) throw error;
+  return "the daemon was stopped meanwhile";
 }
 
 async function replaceDaemon(
   options: UpdateRun,
 ): Promise<{ readonly copied: boolean; readonly reason: string | undefined }> {
-  const settled = await stopOldDaemon(options, keepRunning(options.to));
+  const old = watchOldDaemon(options);
+  await options.probe.stop();
+  const settled = await awaitOldDaemon(options, old, keepRunning(options.to));
   if (settled === "keep") return { copied: false, reason: undefined };
   if (settled !== "free") return { copied: false, reason: settled.held };
   await backupDatabases(options);
@@ -421,7 +445,7 @@ async function startDaemon(
   return awaitRunning(options, version);
 }
 
-/** why: the CLI ends a failure with one JSON line; its message alone is what a person reads. */
+/** why: the CLI ends a failure with one JSON line; its message alone is what a person reads, and a start that timed out adds log lines to it. What Node prints when the CLI cannot even load names the reason on a later line, so that text is kept whole. Either way it is one line, as `daemon.log` and an update's failure expect. */
 function startError(stderr: string): string {
   const text = stderr.trim();
   try {
@@ -429,10 +453,11 @@ function startError(stderr: string): string {
       readonly error?: { readonly message?: unknown };
     } | null;
     const message = line?.error?.message;
-    return typeof message === "string" ? message : text;
+    if (typeof message === "string") return message.split("\n", 1)[0] ?? "";
   } catch {
-    return text;
+    // why: not the CLI's own error line.
   }
+  return text.replace(/\s*\n\s*/g, " ");
 }
 
 async function awaitRunning(

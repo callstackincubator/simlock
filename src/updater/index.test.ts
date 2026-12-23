@@ -1151,7 +1151,9 @@ describe("runUpdater in restart mode", () => {
     readonly running?: { health: string; version: string } | undefined;
     readonly start?: { code: number; stderr: string };
     readonly hangs?: boolean;
-    readonly stopFails?: boolean;
+    readonly stopFails?: "still running" | "already stopped";
+    /** why: the restart after this one may begin before this one has ended. */
+    readonly nextRestart?: number;
   }) => {
     const clock = new FakeClock(EPOCH);
     const filesystem = new MemoryFilesystem();
@@ -1168,7 +1170,8 @@ describe("runUpdater in restart mode", () => {
     let recordAtStop: unknown;
     probe.onStop = async () => {
       recordAtStop = await readRecord();
-      if (spec.stopFails === true) throw new Error("no admin.token");
+      if (spec.stopFails === "already stopped") probe.drain?.();
+      if (spec.stopFails !== undefined) throw new Error("no admin.token");
     };
     probe.drain = () => {
       probe.oldDaemonListening = false;
@@ -1183,6 +1186,14 @@ describe("runUpdater in restart mode", () => {
         result: { stdout: "", ...(spec.start ?? { code: 0, stderr: "" }) },
         ...(spec.hangs === true ? { hangs: true } : {}),
         onSpawn: () => {
+          if (spec.nextRestart !== undefined) {
+            supervisor.markAlive(spec.nextRestart);
+            supervisor.answerCommandLine(spec.nextRestart, UPDATER_LINE);
+            void filesystem.writeFileAtomic(
+              `${dataDirectory}/restart.json`,
+              JSON.stringify({ pid: spec.nextRestart }),
+            );
+          }
           probe.newDaemon =
             "running" in spec ? spec.running : { health: "running", version: "0.9.9" };
         },
@@ -1264,17 +1275,44 @@ describe("runUpdater in restart mode", () => {
     expect(stuck.waitedMs).toBeGreaterThanOrEqual(600_000);
   });
 
-  it("a restart that fails leaves its reason for the command that waits, a failed start as the message of its error alone", async () => {
+  it("a restart that fails leaves its reason for the command that waits, a failed start as the first line of its error's message", async () => {
     const notice = '{"notice":"admin credential unavailable"}';
     const error = '{"error":{"code":"DAEMON_STARTUP_FAILED","message":"port 4701 is taken"}}';
     const start = { code: 1, stderr: `${notice}\n${error}\n` };
+    const timedOut = {
+      code: 1,
+      stderr: JSON.stringify({ error: { message: "Timed out\ndaemon.log since the start:\n{}" } }),
+    };
+    const unloadable = { code: 1, stderr: "node:internal/modules:1\n    ^\n\nError: no zod\n" };
     for (const [spec, failed] of [
       [{ start }, "daemon start: port 4701 is taken"],
-      [{ stopFails: true }, "no admin.token"],
+      [{ start: timedOut }, "daemon start: Timed out"],
+      [{ start: unloadable }, "daemon start: node:internal/modules:1 ^ Error: no zod"],
+      [{ stopFails: "still running" }, "no admin.token"],
     ] as const) {
       expect(await restart({ role: "worker", ...spec })).toMatchObject({
         exit: 1,
         record: { pid: HOME.ownPid, live: false, failed },
+      });
+    }
+  });
+
+  it("a restart whose daemon another command stopped first starts none and says so", async () => {
+    expect(await restart({ role: "worker", stopFails: "already stopped" })).toMatchObject({
+      exit: 1,
+      starts: [],
+      record: { pid: HOME.ownPid, live: false, failed: "the daemon was stopped meanwhile" },
+    });
+  });
+
+  it("a restart that ends, well or not, leaves the record of the one that began meanwhile", async () => {
+    for (const start of [
+      { code: 0, stderr: "" },
+      { code: 1, stderr: "port 4701 is taken" },
+    ]) {
+      expect(await restart({ role: "worker", start, nextRestart: 888 })).toMatchObject({
+        exit: start.code,
+        record: { pid: 888, live: true },
       });
     }
   });
@@ -1310,6 +1348,30 @@ describe("runUpdater in restart mode", () => {
       live: false,
       failed: "taken",
     });
+  });
+
+  it("a restart that replaces the record of an earlier one while it is read is live, whether the earlier one failed or ended", async () => {
+    const dataDirectory = "/home/.simlock";
+    const path = join(dataDirectory, "restart.json");
+    for (const [earlier, first] of [
+      ['{"pid":6,"failed":"taken"}', { pid: 6, live: false, failed: "taken" }],
+      ['{"pid":6}', { pid: 7, live: true }],
+    ] as const) {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp(dataDirectory);
+      await filesystem.writeFileAtomic(path, earlier);
+      const supervisor = new FakeProcessSupervisor([7]);
+      supervisor.answerCommandLine(7, UPDATER_LINE);
+      const readFile = filesystem.readFile.bind(filesystem);
+      filesystem.readFile = async (file: string) => {
+        const contents = await readFile(file);
+        await filesystem.writeFileAtomic(path, '{"pid":7}');
+        return contents;
+      };
+      const read = () => readRestart({ dataDirectory, filesystem, supervisor });
+      expect(await read(), earlier).toEqual(first);
+      expect(await read(), earlier).toEqual({ pid: 7, live: true });
+    }
   });
 
   it("a start that fails ends with one stderr line and exit 1, and reinstalls nothing", async () => {

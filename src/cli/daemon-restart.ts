@@ -79,47 +79,61 @@ class RestartWait {
 
   constructor(
     private readonly context: CommandContext,
-    private readonly asked: SimlockAdminClient,
+    private readonly asked: SimlockAdminClient | undefined,
     private readonly before: RestartRecord | undefined,
     private readonly say: (line: string) => void,
   ) {
+    // why: with no daemon to ask, the restart waited for is the one whose record was seen.
+    if (asked === undefined) {
+      this.#old = "gone";
+      this.#recorded = true;
+    }
     this.#startedAt = this.#oldSince = context.environment.clock.now();
   }
 
   /** why: `undefined` while the restart goes on. */
   async look(): Promise<Restarted | undefined> {
+    // why: a helper writes its record before it stops the old daemon, so with the old daemon looked at first, no record means there was none by then.
+    await this.#seeOld();
     const record = await this.#record();
     if (record?.failed !== undefined) {
       throw failed(`The daemon did not restart: ${withStop(record.failed)}`);
     }
-    await this.#seeOld();
     this.#checkLimit(record);
-    const restarted = record?.live === true ? undefined : await this.#seeNew();
+    const restarted = record?.live === true ? undefined : await this.#seeNew(record);
     if (restarted === undefined) this.#sayWhatIsAwaited();
     return restarted;
   }
 
   /** why: with the helper gone, or none to be seen, the daemons decide; one still starting may yet run. */
-  async #seeNew(): Promise<Restarted | undefined> {
+  async #seeNew(record: RestartRecord | undefined): Promise<Restarted | undefined> {
     const daemon = this.#old === "gone" ? await lookAtNew(this.context) : undefined;
     if (daemon?.state === "running") return { interrupted: false, status: daemon.status };
-    if (this.#recorded && (daemon === undefined || daemon.state === "gone")) {
+    // why: a helper that crashed leaves its record.
+    if (record !== undefined && (daemon === undefined || daemon.state === "gone")) {
       throw this.#lost("The restart ended and no new daemon runs.");
+    }
+    // why: only a good restart removes its record, so a daemon ran and has gone since. Exit 1 all the same: what a script runs next needs a daemon.
+    if (this.#recorded && daemon?.state === "gone") {
+      throw this.#lost("The daemon restarted and has stopped since.");
     }
     return undefined;
   }
 
-  /** why: the record of an earlier restart that failed or crashed says nothing about this one. */
+  /** why: the record of an earlier restart says nothing about this one. A restart asked of a daemon that already restarts shares its helper, so a record seen before the request counts once the old daemon stops; one that ends while that daemon still answers was the helper that had started it. */
   async #record(): Promise<RestartRecord | undefined> {
     const record = await readRestartRecord(this.context);
-    const earlier = this.before?.live === false && record?.pid === this.before.pid;
-    if (record === undefined || earlier) return undefined;
+    if (record === undefined) return undefined;
+    if (record.pid === this.before?.pid) {
+      if (!this.before.live) return undefined;
+      if (this.#old === "answers") return record.live ? record : undefined;
+    }
     this.#recorded = true;
     return record;
   }
 
   async #seeOld(): Promise<void> {
-    if (this.#old === "gone") return;
+    if (this.#old === "gone" || this.asked === undefined) return;
     const old = await lookAtOld(this.context, this.asked);
     if (old !== this.#old) this.#oldSince = this.context.environment.clock.now();
     this.#old = old;
@@ -153,14 +167,17 @@ class RestartWait {
 /** why: ADR 0099 §6: the restart is a detached helper's, and until it has ended it may still start a daemon, so a stop right after this command would be undone. */
 export async function awaitRestart(
   context: CommandContext,
-  asked: SimlockAdminClient,
+  asked: SimlockAdminClient | undefined,
   before: RestartRecord | undefined,
   say: (line: string) => void,
 ): Promise<Restarted> {
   const { environment } = context;
   const termination = waitForTermination(environment.signals);
-  const interrupted = termination.settled.then((): Restarted => ({ interrupted: true }));
   let waiting = true;
+  const interrupted = termination.settled.then((): Restarted => {
+    waiting = false;
+    return { interrupted: true };
+  });
   // why: a look still under way at Ctrl-C must not print after the command has said that it stopped.
   const wait = new RestartWait(context, asked, before, (line) => {
     if (waiting) say(line);
@@ -172,8 +189,7 @@ export async function awaitRestart(
       await Promise.race([interrupted, environment.sleep(POLL_MS)]);
     }
   } finally {
-    waiting = false;
     termination.dispose();
-    void asked.close().catch(() => undefined);
+    void asked?.close().catch(() => undefined);
   }
 }

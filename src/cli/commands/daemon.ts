@@ -3,12 +3,17 @@ import { connectDaemonClient } from "../connect.js";
 import { escapeControl, escapeControlLines } from "../escape.js";
 import { callRunningDaemon } from "../daemon-call.js";
 import { awaitRestart, readRestartRecord } from "../daemon-restart.js";
-import { readRunningUpdate, stopRunningDaemon, type RunningUpdate } from "../daemon-service.js";
+import {
+  readRunningUpdate,
+  stopRunningDaemon,
+  waitForRestartEnd,
+  type RunningUpdate,
+} from "../daemon-service.js";
 import { followUp } from "../follow-up.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
 import { nameOf, nodeWarningLine, serviceNode } from "../service-node.js";
-import type { StatusGetOutput } from "../../admin/index.js";
+import type { SimlockAdminClient, StatusGetOutput } from "../../admin/index.js";
 import type {
   AtBootAccount,
   ServiceDefinition,
@@ -238,8 +243,38 @@ function runningLines(status: StatusGetOutput): string {
   return `${["Daemon running", ...consoleLines(status.daemon)].join("\n")}\n`;
 }
 
+/** why: a restart that already runs leaves a time with no daemon, or with one that refuses because it stops; `refusal` is the latter's. */
+async function askForRestart(context: CommandContext): Promise<{
+  readonly asked?: SimlockAdminClient | undefined;
+  readonly refusal?: unknown;
+}> {
+  try {
+    const asked = await callRunningDaemon(
+      context,
+      RESTART_LOST_MESSAGES,
+      async (client) => {
+        await client.restartDaemon();
+        return client;
+      },
+      { keepOpen: true },
+    );
+    return { asked };
+  } catch (refusal: unknown) {
+    const { isSimlockError } = await import("../../contract/errors/index.js");
+    const leaving =
+      isSimlockError(refusal) &&
+      (refusal.code === "DAEMON_STOPPING" || refusal.code === "DAEMON_CONNECTION_LOST");
+    if (!leaving) throw refusal;
+    return { refusal };
+  }
+}
+
 /** why: Ctrl-C ends the command before the daemon is known to run, so it fails: what a script runs next must not take the daemon for back. */
-async function restartDaemon(context: CommandContext, json: boolean): Promise<number> {
+async function restartDaemon(
+  context: CommandContext,
+  json: boolean,
+  onRestart: (() => void) | undefined,
+): Promise<number> {
   const { environment } = context;
   const write = (value: string): void => {
     environment.stdout.write(value);
@@ -248,21 +283,17 @@ async function restartDaemon(context: CommandContext, json: boolean): Promise<nu
     if (!json) write(`${line}\n`);
   };
   const before = await readRestartRecord(context);
-  const asked = await callRunningDaemon(
-    context,
-    RESTART_LOST_MESSAGES,
-    async (client) => {
-      await client.restartDaemon();
-      return client;
-    },
-    { keepOpen: true },
-  );
+  const { asked, refusal } = await askForRestart(context);
   if (asked === undefined) {
-    if (json) writeResult(write, { status: "not-running" });
-    say(notRunning(environment));
-    return 0;
-  }
-  say("Daemon restarting");
+    const running = before?.live === true || (await readRestartRecord(context))?.live === true;
+    if (!running) {
+      if (refusal !== undefined) throw refusal;
+      if (json) writeResult(write, { status: "not-running" });
+      say(notRunning(environment));
+      return 0;
+    }
+    onRestart?.();
+  } else say("Daemon restarting");
   const restarted = await awaitRestart(context, asked, before, say);
   if (restarted.interrupted) {
     if (json) writeResult(write, { status: "restarting" });
@@ -374,7 +405,8 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     }
     await refuseWhileUpdating(context);
     await manager.prepare(service, "uninstall");
-    // why: an update that waited for its leases may have begun while the user typed the sudo password.
+    await waitForRestartEnd(environment, onRestart);
+    // why: an update that waited for its leases may have begun while the user typed the sudo password, and one may have been asked for while the restart ended.
     await refuseWhileUpdating(context);
     const stopped = await stopRunningDaemon(environment, token, { onRestart });
     await manager.uninstall(service);
@@ -403,7 +435,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     }
     return 0;
   }
-  if (command === "restart") return restartDaemon(context, values.json === true);
+  if (command === "restart") return restartDaemon(context, values.json === true, onRestart);
   if (command === "status") return daemonStatus(context, values.json === true);
   if (command === "logs" && values.follow) {
     if (values.json) throw new UsageError("--follow cannot be combined with --json");

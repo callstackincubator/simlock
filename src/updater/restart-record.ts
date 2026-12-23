@@ -36,12 +36,12 @@ async function read({
 export async function readRestart(ports: RestartRecordPorts): Promise<RestartRecord | undefined> {
   const seen = await read(ports);
   if (seen === undefined) return undefined;
-  if (seen.failed === undefined && (await isUpdater(ports.supervisor, seen.pid))) {
-    return { ...seen, live: true };
-  }
-  // why: a restart that ended between the read and the look at its pid has written its outcome by now.
+  if (seen.failed !== undefined) return { ...seen, live: false };
+  if (await isUpdater(ports.supervisor, seen.pid)) return { ...seen, live: true };
+  // why: a restart that ended between the read and the look at its pid has written its outcome by now, or the next one has written its own record.
   const last = await read(ports);
-  return last === undefined ? undefined : { ...last, live: false };
+  if (last === undefined) return undefined;
+  return { ...last, live: last.pid !== seen.pid && last.failed === undefined };
 }
 
 /** why: the record only tells a waiting command how the restart goes, so one that cannot be written never fails the restart. Another restart may have begun meanwhile; its record stays. */
