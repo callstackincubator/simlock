@@ -84,11 +84,34 @@ interface Row {
   }>;
   readonly started: readonly string[];
   readonly skip?: "fleet-window";
+  /** why: I4's text of the skip, as the status and the event carry it. */
+  readonly message?: string;
   readonly window?: string;
   readonly halted?: true;
   readonly busy?: true;
   /** why: workers that connect after the daily check, as at a gateway's start, when the first check runs before any worker dialled in. */
   readonly later?: ReadonlyArray<{ readonly version: string }>;
+}
+
+async function addRowWorkers(fleet: RolloutFleet, workers: Row["workers"]): Promise<void> {
+  for (const [index, { version, drained, disconnected }] of workers.entries()) {
+    const id = `wrk_${index}`;
+    addWorker(fleet, id, version);
+    if (drained === true) await fleet.workers.setDrained(id, true);
+    if (disconnected === true) fleet.workers.disconnected(id);
+  }
+}
+
+function haltedRecord(to: string) {
+  return {
+    halted: {
+      to,
+      workerId: null,
+      reason: "worker-failed",
+      message: "worker wrk_0 failed to update (restarting): no",
+      at: 1,
+    },
+  } as const;
 }
 
 const ROWS: readonly Row[] = [
@@ -170,6 +193,8 @@ const ROWS: readonly Row[] = [
     workers: [{ version: "0.11.0" }],
     started: [],
     skip: "fleet-window",
+    message:
+      "0.12.0 serves workers from 0.12.0 on, and wrk_0 runs 0.11.0: update the fleet by hand",
   },
   {
     name: "the nearer release is deprecated and the farther one skips a release",
@@ -178,6 +203,15 @@ const ROWS: readonly Row[] = [
     workers: [{ version: "0.11.0" }],
     started: [],
     skip: "fleet-window",
+    message:
+      "0.13.0 serves workers from 0.12.0 on, and wrk_0 runs 0.11.0: update the fleet by hand",
+  },
+  {
+    name: "every release is deprecated: nothing to step to, so no skip says a release closed the window",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { deprecated: true }, "0.13.0": { deprecated: true } },
+    workers: [{ version: "0.11.0" }],
+    started: [],
   },
   {
     name: "a worker that connected after the daily check is older than the step's oldest worker",
@@ -187,6 +221,8 @@ const ROWS: readonly Row[] = [
     later: [{ version: "0.11.0" }],
     started: [],
     skip: "fleet-window",
+    message:
+      "0.13.0 serves workers from 0.12.0 on, and wrk_late0 runs 0.11.0: update the fleet by hand",
   },
   {
     name: "the daily check ran before any worker dialled in, and a worker on the gateway's release connects after it: the nearer release that serves it",
@@ -224,36 +260,20 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
       workers,
       started: expected,
       skip,
+      message,
       window,
       halted,
       later,
       busy,
     }) => {
       const fleet = buildFleet();
-      for (const [index, { version, drained, disconnected }] of workers.entries()) {
-        const id = `wrk_${index}`;
-        addWorker(fleet, id, version);
-        if (drained === true) await fleet.workers.setDrained(id, true);
-        if (disconnected === true) fleet.workers.disconnected(id);
-      }
+      await addRowWorkers(fleet, workers);
       const check = await dailyCheck(fleet, gateway, releases);
       for (const [index, { version }] of (later ?? []).entries()) {
         addWorker(fleet, `wrk_late${index}`, version);
       }
       const started: string[] = [];
-      const file = memoryFile(
-        halted === true
-          ? {
-              halted: {
-                to: gateway,
-                workerId: null,
-                reason: "worker-failed",
-                message: "worker wrk_0 failed to update (restarting): no",
-                at: 1,
-              },
-            }
-          : {},
-      );
+      const file = memoryFile(halted === true ? haltedRecord(gateway) : {});
       const rollout = rolloutOver(fleet, 1, file, window, {
         version: gateway,
         step: () => check.pick(),
@@ -275,6 +295,7 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
 
       expect(started).toEqual(expected);
       expect(rollout.status().lastSkip?.reason).toBe(skip);
+      expect(rollout.status().lastSkip?.message).toBe(message);
       expect(skips).toHaveLength(skip === undefined ? 0 : 1);
     },
   );
@@ -322,7 +343,11 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
 
     expect(started).toEqual([]);
     expect(file.record.now).toBeDefined();
-    expect(rollout.status().lastSkip).toMatchObject({ reason: "fleet-queue", to: "0.12.0" });
+    expect(rollout.status().lastSkip).toMatchObject({
+      reason: "fleet-queue",
+      to: "0.12.0",
+      message: "a fleet request is waiting",
+    });
     const another = fleet.coordinator.request(REQUEST, requestOptions({ requesterId: "agent-2" }));
     const anotherState = promiseState(another);
     await tick();
@@ -573,7 +598,7 @@ describe("the gateway's own update and a worker that refused (ADR 0125 §6)", ()
     expect(rollout.status().lastSkip).toMatchObject({
       reason: "workers-behind",
       to: "0.12.0",
-      message: expect.stringContaining("wrk_a"),
+      message: "worker wrk_a runs 0.10.0, behind this gateway (shared-install)",
     });
   });
 });

@@ -76,6 +76,16 @@ export interface FleetRolloutStatus {
   readonly held: ReadonlyArray<{ readonly workerId: string; readonly at: number }>;
   readonly lastSkip: AutoUpdateStatus["lastSkip"];
   readonly paused: boolean;
+  /** why: S2 (ADR 0125 §7): when the first worker came back on the gateway's release, null until one has. */
+  readonly firstBackAt: number | null;
+  /** why: the count of workers sent this release, which `fleet.update-finished` reports. */
+  readonly sentCount: number;
+  /** why: the sent workers still watched, with when each was sent and when it was first seen back. */
+  readonly sent: ReadonlyArray<{
+    readonly workerId: string;
+    readonly at: number;
+    readonly backAt: number | null;
+  }>;
   readonly skipped: ReadonlyArray<{ readonly workerId: string; readonly reason: SkipReason }>;
 }
 
@@ -184,7 +194,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   const send = async (stale: WorkerView): Promise<void> => {
     const view = startable(stale.id);
-    if (view === undefined || sent.has(view.id)) return;
+    // why: a refusal with a skip code ends this round's tries for the worker, a connected one and an incompatible one alike (I6, B12).
+    if (view === undefined || sent.has(view.id) || skipped.has(view.id)) return;
     // why: an incompatible view keeps the leases of its earlier session and serves none, so only a connected worker's leases keep its update waiting.
     if (view.connection !== "incompatible" && leaseCount(view) > 0) return;
     const client = directory.target(view.id)?.client();
@@ -268,14 +279,31 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       ? { ok: true, to: nearer.to, oldestWorker: nearer.oldestWorker }
       : picked;
   };
+  // why: I4's text for a release that closes the window: the counted worker furthest behind is the one named, the gateway's own update waiting for the operator to catch it up.
+  const updateByHand = (to: string, oldestWorker: string): void => {
+    const oldest = workers
+      .views()
+      .filter(
+        (view) => view.connection === "connected" && !view.drained && view.version !== undefined,
+      )
+      .sort((left, right) =>
+        left.version === right.version
+          ? left.id.localeCompare(right.id)
+          : isNewerVersion(left.version ?? "", right.version ?? "")
+            ? 1
+            : -1,
+      )[0];
+    if (oldest === undefined) return;
+    skip(
+      to,
+      "fleet-window",
+      `${to} serves workers from ${oldestWorker} on, and ${oldest.id} runs ${oldest.version}: update the fleet by hand`,
+    );
+  };
   const ownUpdateHeld = (picked: Extract<FleetStep, { ok: true }>): boolean => {
     if (picked.to === null) {
-      if (picked.blocked !== undefined) {
-        skip(
-          picked.blocked,
-          "fleet-window",
-          `no release between ${version} and ${picked.blocked} keeps the fleet within one release`,
-        );
+      if (picked.blocked !== undefined && picked.oldestWorker !== undefined) {
+        updateByHand(picked.blocked, picked.oldestWorker);
       }
       return true;
     }
@@ -285,11 +313,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       picked.oldestWorker !== undefined &&
       isNewerVersion(picked.oldestWorker, version)
     ) {
-      skip(
-        picked.to,
-        "fleet-window",
-        `${picked.to} serves no worker older than ${picked.oldestWorker}`,
-      );
+      updateByHand(picked.to, picked.oldestWorker);
       return true;
     }
     return false;
@@ -300,7 +324,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     refusing = true;
     if (options.coordinator.waitingRequests().length > 0) {
       endRefusal();
-      skip(to, "fleet-queue", "a fleet request is waiting for a worker");
+      skip(to, "fleet-queue", "a fleet request is waiting");
       return "waiting";
     }
     const launch = (
@@ -452,8 +476,19 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   // why: a sent worker must be back on the gateway's version within 30 minutes and then stay connected for the 10-minute soak (ADR 0125 §7); a worker past both is no longer watched.
   const isBack = (view: WorkerView | undefined): boolean =>
     view?.connection === "connected" && view.version === version && view.health === "running";
-  const soaked = (entry: { backAt?: number }, now: number): boolean =>
-    entry.backAt !== undefined && now - entry.backAt >= SOAK_MS;
+  // why: the 30 minutes end the wait for the return, so a worker first seen healthy past them is not back in time. The health deadline and the soak read one observation of a sent worker, made in every tick, a paused or halted one too, so a worker back while the rollout stood still is seen back and one gone at the soak's end is not passed; the soak ends only for a worker seen healthy once it is over.
+  const observe = (id: string, entry: { readonly at: number; backAt?: number }): void => {
+    const now = clock.now();
+    const back = isBack(workers.view(id));
+    if (entry.backAt === undefined && back && now - entry.at < HEALTH_MS) {
+      entry.backAt = now;
+      firstBackAt ??= now;
+    }
+    if (back && entry.backAt !== undefined && now - entry.backAt >= SOAK_MS) sent.delete(id);
+  };
+  const observeSent = (): void => {
+    for (const [id, entry] of sent) observe(id, entry);
+  };
   const updateFailure = (
     id: string,
     view: WorkerView | undefined,
@@ -476,19 +511,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const now = clock.now();
     const failure = updateFailure(id, view, entry.at);
     if (failure !== undefined) return { reason: "worker-failed", message: failure };
-    const late = now - entry.at >= HEALTH_MS;
-    // why: the 30 minutes end the wait for the return, so a worker first seen healthy past them is not back in time.
-    if (entry.backAt === undefined && isBack(view) && !late) entry.backAt = now;
-    if (soaked(entry, now)) {
-      sent.delete(id);
-      return undefined;
-    }
+    observe(id, entry);
+    if (!sent.has(id)) return undefined;
     if (entry.backAt !== undefined) {
       return isBack(view)
         ? undefined
         : { reason: "worker-unhealthy", message: soakMessage(id, view) };
     }
-    return late
+    return now - entry.at >= HEALTH_MS
       ? {
           reason: "worker-unhealthy",
           message: `worker ${id} was not back on ${version} within 30 minutes`,
@@ -602,7 +632,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       skip(
         picked.to,
         "workers-behind",
-        `worker ${stuck.id} is behind ${version} and refused its update (${skipped.get(stuck.id)})`,
+        `worker ${stuck.id} runs ${stuck.version}, behind this gateway (${skipped.get(stuck.id)})`,
       );
     }
   };
@@ -630,10 +660,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   ): Promise<void> => {
     warnStuck(behind);
     if (back.length > 0) firstBackAt ??= clock.now();
-    const inFlight = behind.filter((view) => held.has(view.id));
+    // why: a sent worker that is not back yet is in flight whether or not it is still held, since a pause or a halt releases every hold.
+    const inFlight = behind.filter((view) => held.has(view.id) || sent.has(view.id));
     for (const view of inFlight) await send(view);
     await holdNext(
-      behind.filter((candidate) => !held.has(candidate.id) && !skipped.has(candidate.id)),
+      behind.filter((candidate) => !inFlight.includes(candidate) && !skipped.has(candidate.id)),
       roomFor(back, inFlight.length),
     );
     if (live() && !startedThisTick && behind.every((view) => skipped.has(view.id))) {
@@ -659,6 +690,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       held: [...held].map(([workerId, at]) => ({ workerId, at })),
       lastSkip,
       paused: record?.paused === true,
+      firstBackAt: firstBackAt ?? null,
+      sentCount: everSent.size,
+      sent: [...sent].map(([workerId, entry]) => ({
+        workerId,
+        at: entry.at,
+        backAt: entry.backAt ?? null,
+      })),
       skipped: [...skipped].map(([workerId, reason]) => ({ workerId, reason })),
     }),
     async pause() {
@@ -671,7 +709,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       if (stopped) return;
       endRefusal();
       expireRestarts();
-      if (!(await readRecord())) return;
+      if (!(await readRecord())) {
+        observeSent();
+        return;
+      }
       const open = openNow();
       await catchUpIncompatible();
       if (await checkHealth()) return;

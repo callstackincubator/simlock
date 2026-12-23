@@ -304,8 +304,9 @@ export class WorkerRegistry {
     };
     // why: ADR 0008 §8: host facts come from `status.get`, which an incompatible worker is never
     // asked. A view left over from an earlier, compatible session must not keep showing them,
-    // nor the installs or waiting requests that status listed (ADR 0010 §7).
+    // nor the installs or waiting requests that status listed (ADR 0010 §7), nor the `autoUpdate` a status read carried: no status read follows to replace it, and `refreshUpdate` keeps what is there.
     const {
+      autoUpdate: _staleAutoUpdate,
       capabilities: _staleCapabilities,
       host: _stale,
       installs: _staleInstalls,
