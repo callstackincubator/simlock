@@ -446,6 +446,50 @@ describe("the fleet rollout's sent worker, by state and deadline", () => {
   });
 });
 
+// why: a sent worker that has not come back is in flight whether or not it is still held, since a pause or a halt releases every hold and a resume does not send it again (I6, B10).
+describe("the fleet rollout's in-flight workers after a pause", () => {
+  it.each([
+    { name: "the canary, which has not come back", maxUnavailable: 1, canaryBack: false },
+    {
+      name: "maxUnavailable workers, behind a canary that is back",
+      maxUnavailable: 2,
+      canaryBack: true,
+    },
+  ])(
+    "starts no worker beyond the ones still restarting after pause and resume: $name",
+    async ({ maxUnavailable, canaryBack }) => {
+      const fleet = buildFleet();
+      const ids = ["wrk_a", "wrk_b", "wrk_c", "wrk_d"];
+      const clients = ids.map((id) => addWorker(fleet, id, "0.11.0"));
+      const rollout = rolloutOver(fleet, maxUnavailable);
+      await rollout.tick();
+      if (canaryBack) {
+        fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
+        await rollout.tick();
+        fleet.clock.advance(10 * 60_000);
+        await rollout.tick();
+      }
+      const inFlight = ids.filter(
+        (_, index) => clients[index]?.updateInputs.length === 1 && !(canaryBack && index === 0),
+      );
+      expect(inFlight).toHaveLength(maxUnavailable);
+      for (const id of inFlight) fleet.workers.disconnected(id);
+      // why: a worker that joins meanwhile and sorts before the ones sent would take the room of one that is still restarting.
+      const late = addWorker(fleet, "wrk_0", "0.11.0");
+
+      await rollout.pause();
+      await rollout.resume();
+      await rollout.tick();
+      await rollout.tick();
+
+      expect(late.updateInputs).toEqual([]);
+      expect(clients.filter((client) => client.updateInputs.length > 0)).toHaveLength(
+        maxUnavailable + (canaryBack ? 1 : 0),
+      );
+    },
+  );
+});
+
 describe("the fleet rollout's rest", () => {
   it("holds maxUnavailable workers at a time, the ones with the fewest leases first", async () => {
     const fleet = buildFleet();
@@ -1227,6 +1271,32 @@ describe("the fleet rollout's catch-up", () => {
     expect(clients.get("wrk_a")?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(clients.get("wrk_b")?.updateInputs).toEqual([]);
     expect(level.updateInputs).toEqual([]);
+  });
+
+  it("sends an incompatible worker that refused with a skip code no more in the round, on a tick or a restart mark, and again in the next round", async () => {
+    const fleet = buildFleet();
+    const protocol = { gateway: { max: 9, min: 9 }, worker: { max: 8, min: 8 } };
+    const client = new ScriptedWorkerClient();
+    client.updateFailWith = new SimlockError("UPDATE_SHARED_INSTALL", "domain", "shared", {});
+    fleet.directory.add("wrk_a", client);
+    fleet.workers.incompatible("wrk_a", undefined, protocol, "0.10.0");
+    const rollout = rolloutOver(fleet);
+
+    await rollout.tick();
+    fleet.workers.setRestarting("wrk_a", GATEWAY_VERSION);
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(client.updateInputs).toHaveLength(1);
+    expect(rollout.status().skipped).toEqual([{ workerId: "wrk_a", reason: "shared-install" }]);
+
+    fleet.clock.advance(60 * 60_000);
+    await rollout.tick();
+    fleet.clock.advance(23 * 60 * 60_000 + 30 * 60_000);
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(client.updateInputs).toHaveLength(2);
   });
 
   it("updates an incompatible worker behind the gateway that still lists the leases of its earlier session", async () => {

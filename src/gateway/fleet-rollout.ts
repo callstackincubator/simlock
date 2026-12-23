@@ -192,7 +192,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   const send = async (stale: WorkerView): Promise<void> => {
     const view = startable(stale.id);
-    if (view === undefined || sent.has(view.id)) return;
+    // why: a refusal with a skip code ends this round's tries for the worker, a connected one and an incompatible one alike (I6, B12).
+    if (view === undefined || sent.has(view.id) || skipped.has(view.id)) return;
     // why: an incompatible view keeps the leases of its earlier session and serves none, so only a connected worker's leases keep its update waiting.
     if (view.connection !== "incompatible" && leaseCount(view) > 0) return;
     const client = directory.target(view.id)?.client();
@@ -592,10 +593,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   ): Promise<void> => {
     warnStuck(behind);
     if (back.length > 0) firstBackAt ??= clock.now();
-    const inFlight = behind.filter((view) => held.has(view.id));
+    // why: a sent worker that is not back yet is in flight whether or not it is still held, since a pause or a halt releases every hold.
+    const inFlight = behind.filter((view) => held.has(view.id) || sent.has(view.id));
     for (const view of inFlight) await send(view);
     await holdNext(
-      behind.filter((candidate) => !held.has(candidate.id) && !skipped.has(candidate.id)),
+      behind.filter((candidate) => !inFlight.includes(candidate) && !skipped.has(candidate.id)),
       roomFor(back, inFlight.length),
     );
     if (live() && !startedThisTick && behind.every((view) => skipped.has(view.id))) {

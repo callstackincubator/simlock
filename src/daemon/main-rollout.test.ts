@@ -71,6 +71,26 @@ class ReleaseNpm extends FakeNpmCli {
   }
 }
 
+// why: the stop test reads which timers of one length are still armed, so the clock keeps each pending timer's delay.
+class TimersByDelay extends FakeClock {
+  readonly #delays = new Map<unknown, number>();
+
+  override setTimer(delayMs: number, callback: () => void) {
+    const handle = super.setTimer(delayMs, callback);
+    this.#delays.set(handle, delayMs);
+    return handle;
+  }
+
+  override cancel(handle: Parameters<FakeClock["cancel"]>[0]): void {
+    this.#delays.delete(handle);
+    super.cancel(handle);
+  }
+
+  armed(delayMs: number): number {
+    return [...this.#delays.values()].filter((delay) => delay === delayMs).length;
+  }
+}
+
 async function startGateway(
   options: {
     auto?: boolean;
@@ -88,7 +108,7 @@ async function startGateway(
   for (const [name, contents] of Object.entries(options.files ?? {})) {
     await filesystem.writeFileAtomic(join(directory, name), contents);
   }
-  const clock = new FakeClock(1_000);
+  const clock = new TimersByDelay(1_000);
   const npm = options.npm ?? new ReleaseNpm();
   if (npm instanceof ReleaseNpm) npm.down = options.registryDown === true;
   const { port, started: daemon } = await startOnFreePort((port) =>
@@ -307,5 +327,17 @@ describe("a gateway's rollout composed by startDaemon", () => {
     await flush();
 
     expect(gateway.clock.pendingTimerCount).toBe(0);
+  });
+
+  // why: the stop's own teardown disposes the ticks too, later; only the disposal the stop's first step makes keeps a tick from firing while the stop still waits on the listener, so it is read in the same turn the stop is asked for.
+  it("cancels the rollout's tick timer in the turn the stop is asked for, not only once the stop has finished", async () => {
+    const gateway = await startGateway({ registryDown: true });
+    await flush();
+    expect(gateway.clock.armed(TICK_MS)).toBeGreaterThan(0);
+
+    const stopped = gateway.daemon.stop("test");
+
+    expect(gateway.clock.armed(TICK_MS)).toBe(0);
+    await stopped;
   });
 });
