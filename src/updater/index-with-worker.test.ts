@@ -62,7 +62,11 @@ interface StartStep {
 
 async function run(
   starts: readonly StartStep[],
-  options: { readonly workerStaysUp?: true; readonly workerDown?: true } = {},
+  options: {
+    readonly workerStaysUp?: true;
+    readonly workerDown?: true;
+    readonly gatewayTakenOver?: true;
+  } = {},
 ) {
   const clock = new FakeClock(EPOCH);
   const filesystem = new MemoryFilesystem();
@@ -76,7 +80,14 @@ async function run(
       options.workerStaysUp === true,
       options.workerDown === true,
     ),
-    gateway: new RoleProbe("gateway", log, () => supervisor.markDead(PID)),
+    gateway: new RoleProbe("gateway", log, () => {
+      supervisor.markDead(PID);
+      // why: another command started a gateway on the new version once the old one was gone.
+      if (options.gatewayTakenOver === true) {
+        probes.gateway.listeningNow = true;
+        probes.gateway.running = { health: "running", version: "0.4.0" };
+      }
+    }),
   };
   const directories = { worker: WORKER_DIRECTORY, gateway: GATEWAY_DIRECTORY };
   for (const directory of Object.values(directories)) {
@@ -238,6 +249,16 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
     expect(down.exit, "a worker that is not running is started on the new version").toBe(0);
     expect(down.installs).toEqual(["simlock@0.4.0"]);
     expect(down.log).toEqual(["stop:worker", "stop:gateway", "start:worker", "start:gateway"]);
+
+    const takenOver = await run([{ role: "worker", running: "0.4.0" }], { gatewayTakenOver: true });
+
+    expect(takenOver.exit, "a gateway of the new version another command started stays").toBe(0);
+    expect(takenOver.log, "only the worker is started").toEqual([
+      "stop:worker",
+      "stop:gateway",
+      "start:worker",
+    ]);
+    expect(await takenOver.backups()).toEqual({ worker: false, gateway: false });
 
     const stuck = await run([], { workerStaysUp: true });
 
