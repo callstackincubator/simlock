@@ -794,6 +794,32 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
   const UPDATER_LINE = `/usr/bin/node ${join(PACKAGE_ROOT, "dist", "updater", "main.js")}`;
   const LOCK = `${HOME.simlockHome}/updater.json`;
 
+  interface Held {
+    readonly pid: number;
+    readonly line?: string;
+    readonly endsAfterMs?: number;
+  }
+
+  const holdLock = async (
+    { pid, line, endsAfterMs }: Held,
+    ports: {
+      readonly clock: FakeClock;
+      readonly filesystem: MemoryFilesystem;
+      readonly supervisor: FakeProcessSupervisor;
+    },
+  ): Promise<void> => {
+    const { clock, filesystem, supervisor } = ports;
+    await filesystem.writeFileAtomic(LOCK, JSON.stringify({ pid, role: "worker", to: "0.3.9" }));
+    if (line !== undefined) {
+      supervisor.markAlive(pid);
+      supervisor.answerCommandLine(pid, line);
+    }
+    if (endsAfterMs !== undefined) clock.setTimer(endsAfterMs, () => supervisor.markDead(pid));
+  };
+
+  const readResult = async (filesystem: MemoryFilesystem, path: string): Promise<unknown> =>
+    (await filesystem.exists(path)) ? JSON.parse(await filesystem.readFile(path)) : undefined;
+
   const orphan = async (
     spec: {
       readonly role?: DaemonRole;
@@ -802,11 +828,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       readonly runs?: readonly boolean[];
       readonly pipe?: "throws" | "emits";
       readonly uninstalledBeforeStart?: boolean;
-      readonly lock?: {
-        readonly pid: number;
-        readonly line?: string;
-        readonly endsAfterMs?: number;
-      };
+      readonly lock?: Held;
     } = {},
   ) => {
     const role = spec.role ?? "worker";
@@ -817,17 +839,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     await filesystem.mkdirp(PACKAGE_ROOT);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
     const supervisor = new FakeProcessSupervisor();
-    if (spec.lock !== undefined) {
-      const { pid, line, endsAfterMs } = spec.lock;
-      await filesystem.writeFileAtomic(LOCK, JSON.stringify({ pid, role: "worker", to: "0.3.9" }));
-      if (line !== undefined) {
-        supervisor.markAlive(pid);
-        supervisor.answerCommandLine(pid, line);
-      }
-      if (endsAfterMs !== undefined) {
-        clock.setTimer(endsAfterMs, () => supervisor.markDead(pid));
-      }
-    }
+    if (spec.lock !== undefined) await holdLock(spec.lock, { clock, filesystem, supervisor });
     let running: { health: string; version: string } | undefined;
     const probe: DaemonProbe = {
       stop: async () => {
@@ -891,7 +903,6 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       }),
       clock,
     );
-    const resultPath = `${dataDirectory}/update-result.json`;
     return {
       exit,
       errors,
@@ -899,9 +910,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       running: running?.version,
       installs: npm.calls.map((call) => call.spec),
       lockLeft: await filesystem.exists(LOCK),
-      result: (await filesystem.exists(resultPath))
-        ? (JSON.parse(await filesystem.readFile(resultPath)) as unknown)
-        : undefined,
+      result: await readResult(filesystem, `${dataDirectory}/update-result.json`),
     };
   };
 

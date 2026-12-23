@@ -1,5 +1,7 @@
 import { join } from "node:path";
 
+import { z } from "zod";
+
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonRole } from "../ports/service/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
@@ -23,18 +25,18 @@ const POLL_MS = 500;
 /** why: a daemon runs the new version a moment before its updater has ended, and an update asked for right then must not fail. */
 const ENDING_LIMIT_MS = 10_000;
 
+const lockSchema = z.object({
+  pid: z.number().int().min(1),
+  role: z.enum(["worker", "gateway"]),
+  to: z.string(),
+});
+
 function parseLock(contents: string): LiveUpdater | undefined {
-  let value: unknown;
   try {
-    value = JSON.parse(contents);
+    return lockSchema.safeParse(JSON.parse(contents)).data;
   } catch {
     return undefined;
   }
-  if (typeof value !== "object" || value === null) return undefined;
-  const { pid, role, to } = value as Record<string, unknown>;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 1) return undefined;
-  if ((role !== "worker" && role !== "gateway") || typeof to !== "string") return undefined;
-  return { pid, role, to };
 }
 
 /** why: the file of a crashed updater stays behind, so it counts only while its pid is an updater; a pid whose command line cannot be read may be one. */
