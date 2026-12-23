@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { SimlockError } from "../contract/errors/index.js";
 import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { CONFIG, LOGIN_PLIST, TestMac, USE, type Visit, WORKER_ID } from "./test-setup.js";
 import { GATEWAY_CONFIG, GATEWAY_PLIST, TestOwnGateway } from "./test-setup-gateway.js";
 
@@ -401,6 +402,178 @@ describe.skipIf(process.platform === "win32")("simlock setup --as gateway", () =
   });
 });
 
+describe.skipIf(process.platform === "win32")("a gateway that starts again during setup", () => {
+  const moveTo = (mac: TestMac, port: number) =>
+    mac.put(GATEWAY_CONFIG, JSON.stringify({ http: { port } }));
+
+  it("is told as restarted when a start at login is installed under it, answers at its new address in all that follows, and is left running when nothing changes", async () => {
+    for (const port of [4700, 4800]) {
+      const { gateway, mac } = await machine();
+      expect((await mac.run(GATEWAY)).code).toBe(0);
+      await moveTo(mac, port);
+      const argv = [...GATEWAY, "--start-at-login", "--public-url", PUBLIC, "--json"];
+      const visit = await mac.run(argv);
+      expect(gateway.starts).toBe(2);
+      expect(outcomes(visit)).toMatchObject({ "gateway-service": "done", gateway: "done" });
+      expect(reasonOf(visit, "gateway-service")).toBe("The gateway was restarted");
+      expect(reasonOf(visit, "gateway")).toContain(
+        `It answers at http://127.0.0.1:${String(port)}`,
+      );
+      expect(reasonOf(visit, "gateway")).toContain("It was restarted");
+      expect(
+        reasonOf(visit, "gateway")?.includes("no longer answers at http://127.0.0.1:4700"),
+      ).toBe(port !== 4700);
+      expect(visit.stderr).toContain(`reverse_proxy 127.0.0.1:${String(port)}`);
+
+      const again = await mac.run(argv);
+      expect(outcomes(again)).toMatchObject({
+        "gateway-service": "unchanged",
+        gateway: "unchanged",
+      });
+      expect(reasonOf(again, "gateway")).not.toContain("restarted");
+      expect(gateway.starts).toBe(2);
+    }
+  });
+
+  it("is not stopped for a port that another program holds, and the message names the port and how to set another", async () => {
+    for (const argv of [[...GATEWAY, "--start-at-login"], BOTH]) {
+      const { gateway, mac } = await machine();
+      expect((await mac.run(GATEWAY)).code).toBe(0);
+      await moveTo(mac, 4800);
+      gateway.ports.busy.add(4800);
+      const visit = await mac.run([...argv, "--json"]);
+      expect(visit.code).toBe(1);
+      expect(gateway.calls).not.toContain("stop");
+      expect(await gateway.running()).toBe(true);
+      expect(visit.stdout).toContain("Another program holds port 4800");
+      expect(visit.stdout).toContain("still answers at http://127.0.0.1:4700");
+      expect(visit.stdout).toContain("simlock --gateway config set http.port");
+    }
+  });
+
+  it("is said to be stopped, with the command that starts it, when it does not come up again", async () => {
+    const { gateway, mac } = await machine();
+    expect((await mac.run(GATEWAY)).code).toBe(0);
+    await moveTo(mac, 4800);
+    gateway.startFails = new Error("EADDRINUSE");
+    const visit = await mac.run([...BOTH, "--json"]);
+    expect(visit.code).toBe(1);
+    expect(reasonOf(visit, "gateway")).toMatch(
+      /4700 was stopped, and did not start again: EADDRINUSE.*simlock --gateway daemon start/,
+    );
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a worker that is in its own gateway already", () => {
+  const KEYS = { localLeases: "deny", headers: { "x-proxy": "hush" } };
+
+  /** why: the worker joined at this address, and its settings then got the keys a person sets by hand. */
+  async function joinedAt(url: string) {
+    const made = await machine();
+    const { mac } = made;
+    expect((await mac.run(BOTH)).code).toBe(0);
+    const own = mac.gateways.get(OWN);
+    if (own === undefined) throw new Error("No gateway has started");
+    mac.gateways.set(url, own);
+    const { gateway } = (await mac.config()) as { gateway: object };
+    const config = { gateway: { ...gateway, url, ...KEYS } };
+    await mac.put(CONFIG, JSON.stringify(config));
+    expect((await mac.run(["setup", "--as", "worker"])).code).toBe(0);
+    expect(mac.gatewayNow()).toBe("connected");
+    return { ...made, config };
+  }
+
+  it("keeps its join as it is, with its other gateway settings, when the gateway was stopped, at whatever address it joined, also while it holds a lease", async () => {
+    for (const url of ["ws://localhost:4700", "ws://127.0.0.1:4700/", "wss://own.example.com"]) {
+      const { config, gateway, mac } = await joinedAt(url);
+      await gateway.stop();
+      expect(await gateway.running()).toBe(false);
+      let writes = 0;
+      mac.onSettings = () => void (writes += 1);
+      const visit = await mac.run([...BOTH, "--json"]);
+      expect(visit.code, visit.stdout).toBe(0);
+      expect(outcomes(visit)).toMatchObject({ gateway: "done", join: "unchanged" });
+      expect(reasonOf(visit, "join"), url).toBe(`Connected to this machine's gateway at ${url}.`);
+      expect(writes, url).toBe(0);
+      expect(await mac.config(), url).toEqual(config);
+      expect(gateway.made).toHaveLength(1);
+    }
+    const { gateway, mac } = await joinedAt("ws://localhost:4700");
+    await gateway.stop();
+    mac.leases = [{ id: "lse_1" }];
+    const busy = await mac.run([...BOTH, "--json"]);
+    expect(busy.code, busy.stderr).toBe(0);
+    expect(outcomes(busy)).toMatchObject({ join: "unchanged" });
+  });
+
+  it("follows the gateway to a changed port with its token and its other gateway settings, and says what changed", async () => {
+    const { config, gateway, mac } = await joinedAt(OWN);
+    await mac.put(GATEWAY_CONFIG, JSON.stringify({ http: { port: 4800 } }));
+    const visit = await mac.run([...BOTH, "--json"]);
+    expect(visit.code, visit.stdout).toBe(0);
+    expect(await mac.config()).toEqual({
+      gateway: { ...config.gateway, url: "ws://127.0.0.1:4800" },
+    });
+    const said = reasonOf(visit, "join");
+    expect(said).toContain(
+      "joined at ws://127.0.0.1:4800 now, and no longer at ws://127.0.0.1:4700",
+    );
+    expect(said).toContain("Your other gateway settings stay");
+    expect(said).not.toMatch(/another gateway|dropped/);
+    expect(gateway.made).toHaveLength(1);
+  });
+
+  it("joins at the gateway's own address when the one it had leads nowhere any more, keeps its settings and says so", async () => {
+    const { config, gateway, mac } = await joinedAt("wss://own.example.com");
+    await gateway.stop();
+    mac.gateways.delete("wss://own.example.com");
+    const running = mac.run([...BOTH, "--json"]);
+    await advanceUntil(mac.clock, running, { withinMs: 61_000, stepMs: 100 });
+    const visit = await running;
+    expect(visit.code, visit.stdout).toBe(0);
+    expect(await mac.config()).toEqual({ gateway: { ...config.gateway, url: OWN } });
+    expect(reasonOf(visit, "join")).toContain("no longer at wss://own.example.com");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a token of setup that could be left behind", () => {
+  const ASKED = ["--new-operator-token", "alex", "--new-join-token", "mini-2"];
+
+  it("is revoked also when a second signal comes while the first is answered", async () => {
+    const { gateway, mac } = await machine();
+    gateway.onToken = () => void mac.signals.emit("SIGINT");
+    const held: number[] = [];
+    gateway.onRevoke = () => {
+      // why: with nobody listening the second signal ends the real command here.
+      held.push(mac.signals.listenerCount("SIGINT"));
+      mac.signals.emit("SIGINT");
+    };
+    expect((await mac.run([...GATEWAY, ...ASKED])).code).toBe(130);
+    expect(held).toHaveLength(2);
+    expect(Math.min(...held)).toBeGreaterThan(0);
+    expect(gateway.tokens).toEqual([]);
+  });
+
+  it("is named with the commands that find and revoke it when the answer of the gateway was lost", async () => {
+    for (const [argv, step] of [
+      [[...GATEWAY, "--new-operator-token", "alex"], "operator-token"],
+      [BOTH, "join"],
+    ] as const) {
+      const { gateway, mac } = await machine();
+      gateway.onToken = () => {
+        throw new SimlockError("DAEMON_CONNECTION_LOST", "transport", "closed", {});
+      };
+      const visit = await mac.run([...argv, "--json"]);
+      expect(visit.code).toBe(1);
+      expect(gateway.tokens).toHaveLength(1);
+      const label = step === "join" ? "this machine" : "alex";
+      expect(reasonOf(visit, step)).toContain(`The token ${label} may have been made`);
+      expect(reasonOf(visit, step)).toContain("simlock --gateway token list");
+      expect(reasonOf(visit, step)).toContain("simlock --gateway token revoke <id>");
+    }
+  });
+});
+
 describe.skipIf(process.platform === "win32")("the wizard with a gateway", () => {
   const closingCommand = (screen: string): string[] => {
     const [, shown = ""] = screen.split("The same setup in a script\n");
@@ -427,13 +600,13 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     const { code, terminal, ...rest } = await visit(
       mac,
       [USE, "3", "enter"],
+      [START, "enter"],
       [REACH, "enter"],
       typed("Public address", PUBLIC),
       [OPERATOR, "enter"],
       typed("Name of the operator token", "alex"),
       [JOIN, "y"],
       typed("Name of the worker", "mini-2"),
-      [START, "enter"],
       [AGENTS, "enter"],
     );
     expect(code, terminal.screen).toBe(0);
@@ -478,9 +651,9 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
   it("sets up both in use 4 without a token on the screen, chooses use 4 and makes none the next time, and its closing command does the same", async () => {
     const { gateway, mac } = await machine();
     const answers: readonly ScriptedAnswer[] = [
+      [START, "enter"],
       [REACH, "enter"],
       ...NO_TOKENS,
-      [START, "enter"],
       [AGENTS, "enter"],
     ];
     const first = await visit(mac, [USE, "4", "enter"], ...answers);
@@ -511,9 +684,9 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     const { code, terminal } = await visit(
       mac,
       [USE, "4", "enter"],
+      [START, "2", "enter"],
       [REACH, "n"],
       ...NO_TOKENS,
-      [START, "2", "enter"],
       [AGENTS, "y"],
       ["Where should your agents", "enter"],
       ["Also connect", "n"],
@@ -532,9 +705,9 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     const { code, terminal } = await visit(
       mac,
       [USE, "4", "enter"],
+      [START, "enter"],
       [REACH, "n"],
       ...NO_TOKENS,
-      [START, "enter"],
       [AGENTS, "enter"],
     );
     expect(code).toBe(1);
@@ -549,7 +722,12 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
 
   it("does the same for Ctrl-C while use 4 joins, and stops there", async () => {
     const { gateway, mac } = await withWorker(OLD);
-    const terminal = new FakeTerminal([[USE, "4", "enter"], [REACH, "n"], ...NO_TOKENS]);
+    const terminal = new FakeTerminal([
+      [USE, "4", "enter"],
+      [START, "enter"],
+      [REACH, "n"],
+      ...NO_TOKENS,
+    ]);
     gateway.takes = false;
     let stopped = false;
     gateway.onWorker = () => {
@@ -572,10 +750,10 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     const { code, terminal } = await visit(
       mac,
       [USE, "4", "enter"],
+      [START, "enter"],
       [REACH, "n"],
       ...NO_TOKENS,
       ["Restart this worker anyway?", "n"],
-      [START, "enter"],
       [AGENTS, "enter"],
     );
     expect(code).toBe(1);
@@ -585,15 +763,51 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     expect(wordsOf(terminal.screen)).toContain("This worker keeps the start it has");
   });
 
+  it("says before the answer that it restarts the gateway, and shows only the address the gateway has after it", async () => {
+    const { gateway, mac } = await machine();
+    expect((await mac.run(GATEWAY)).code).toBe(0);
+    await mac.put(GATEWAY_CONFIG, JSON.stringify({ http: { port: 4800 } }));
+    const answers = (start: ScriptedAnswer): readonly ScriptedAnswer[] => [
+      [USE, "enter"],
+      start,
+      [REACH, "y"],
+      typed("Public address", PUBLIC),
+      ...NO_TOKENS,
+      [AGENTS, "enter"],
+    ];
+    const { terminal } = await visit(mac, ...answers([START, "1", "enter"]));
+    const asked = terminal.asked.find((screen) => screen.includes("When you log in"));
+    expect(asked).toContain("no password needed; restarts the gateway");
+    expect(gateway.starts).toBe(2);
+    const { screen } = terminal;
+    expect(screen.indexOf("This restarts the gateway")).toBeGreaterThan(0);
+    expect(screen.indexOf("This restarts the gateway")).toBeLessThan(
+      screen.indexOf("Installing the gateway's service"),
+    );
+    const after = screen.slice(screen.indexOf(REACH));
+    expect(after).toContain("runs at http://127.0.0.1:4800");
+    expect(after).toContain("reverse_proxy 127.0.0.1:4800");
+    expect(after).not.toContain("4700");
+
+    const kept = await visit(mac, ...answers([START, "enter"]));
+    expect(kept.terminal.screen).not.toContain("This restarts the gateway");
+    expect(gateway.starts).toBe(2);
+
+    const never = await visit(mac, ...answers([START, "2", "enter"]));
+    expect(never.terminal.screen).toContain("This restarts the gateway");
+    expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(false);
+    expect(await gateway.running()).toBe(true);
+  });
+
   it("reports a public address that does not answer, shows the proxy for it, and still finishes with the gateway up", async () => {
     const { gateway, mac } = await machine();
     const { code, terminal } = await visit(
       mac,
       [USE, "3", "enter"],
+      [START, "enter"],
       [REACH, "enter"],
       typed("Public address", PUBLIC),
       ...NO_TOKENS,
-      [START, "enter"],
       [AGENTS, "enter"],
     );
     expect(code).toBe(1);
@@ -610,9 +824,9 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     const { code, terminal } = await visit(
       mac,
       [USE, "3", "enter"],
+      [START, "2", "enter"],
       [REACH, "n"],
       ...NO_TOKENS,
-      [START, "2", "enter"],
       [AGENTS, "enter"],
     );
     expect(code, terminal.screen).toBe(0);
@@ -625,14 +839,10 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     gateway.launchd.atScreen = true;
     expect((await mac.run([...GATEWAY, "--start-at-login"])).code).toBe(0);
     await gateway.launchd.logOut();
-    const there = await visit(
-      mac,
-      [USE, "enter"],
-      [REACH, "n"],
-      ...NO_TOKENS,
-      [START, "enter"],
-      [AGENTS, "enter"],
-    );
+    const there = await visit(mac, [USE, "enter"], [START, "enter"], [REACH, "n"], ...NO_TOKENS, [
+      AGENTS,
+      "enter",
+    ]);
     expect(there.code, there.terminal.screen).toBe(0);
     expect(there.terminal.asked.join("\n")).toMatch(/When you log in {2}needs you logged in/);
     expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(true);
@@ -644,9 +854,9 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     const starts = mac.startedWith.length;
     const files = [CONFIG, LOGIN_PLIST];
     const alone: readonly ScriptedAnswer[] = [
+      [START, "enter"],
       [REACH, "n"],
       ...NO_TOKENS,
-      [START, "enter"],
       [AGENTS, "enter"],
     ];
     expect((await visit(mac, [USE, "3", "enter"], ...alone)).code).toBe(0);

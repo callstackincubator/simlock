@@ -26,9 +26,9 @@ simlock setup
 
 It starts the gateway, then asks for:
 
+- **When Simlock should start.** A gateway starts when you log in, or only when you start it. Installing or removing the login service restarts a running gateway: requests waiting for a lease end, and workers join again by themselves.
 - **The public address**, if other machines will reach the gateway. Setup checks it. If your proxy is not up yet, setup prints an example for it and leaves the gateway running: go on with [step 2](#2-put-https-in-front).
 - **An operator token** for you, and **a join token** for a worker on another machine. Each secret is shown once. With the join token comes the command to run on that worker.
-- **When Simlock should start.** A gateway starts when you log in, or only when you start it.
 
 The gateway keeps its configuration, tokens, log and usage history in `~/.simlock/gateway`, apart from any worker on the same machine. What it needs to start after a reboot: [Start, stop and update the daemon](/simlock/docs/worker/daemon).
 

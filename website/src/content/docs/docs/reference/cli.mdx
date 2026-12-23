@@ -245,7 +245,9 @@ When a change of the service fails, or the worker does not start with it, the pr
 
 A join restarts the worker and waits up to 60 seconds until the gateway has connected it. When the gateway refuses it, or the time is up, the old gateway settings come back and the worker runs with them again; Ctrl-C does the same. The wizard first offers another token, or to keep the settings. A worker that is in use is not restarted for a join: with flags the command exits 1, names the lease and changes nothing, and the wizard asks. `gateway.headers` and `gateway.localLeases` belong to one gateway: a join of another address drops them and says so. Without `--join`, a joined worker stays joined.
 
-With `gateway+worker`, setup makes the worker's token itself and revokes it when the join fails. A run on a machine that is joined already makes none. A gateway whose `http.host` or `http.port` was changed since it started is restarted first.
+With `gateway+worker`, setup makes the worker's token itself and revokes it when the join fails. A run on a machine that is joined already makes none. A gateway whose `http.host` or `http.port` was changed since it started is restarted first, and the worker follows it to the new address with its other `gateway` settings.
+
+With `gateway` alone, a changed address is only reported, unless `--start-at-login` installs the login service: that restarts the gateway, and it then answers at the new address. The report says so. When another program holds the new port, the gateway is not restarted.
 
 With `--as` and `--json`, the report has one entry per step. `outcome` is `done`, `unchanged`, `skipped` or `failed`:
 
