@@ -256,6 +256,8 @@ describe("CLI: daemon install (#830)", () => {
     readonly refusal?: string;
     readonly query?: () => Promise<{ readonly update: unknown }>;
     readonly updatingTo?: string;
+    /** why: an update that waited for its leases begins while the user types the sudo password. */
+    readonly updatingFromPrepare?: string;
   }): Promise<{
     readonly exitCode: number;
     readonly output: ReturnType<typeof outputCapture>;
@@ -321,8 +323,10 @@ describe("CLI: daemon install (#830)", () => {
         checkConfig: async () => {},
         home: "/Users/me",
         windowSettings: async () => options.windowSettings ?? [],
-        updater: async () =>
-          options.updatingTo === undefined ? undefined : { to: options.updatingTo },
+        updater: async () => {
+          const to = options.updatingTo ?? (prepares > 0 ? options.updatingFromPrepare : undefined);
+          return to === undefined ? undefined : { to };
+        },
         definition: async () =>
           serviceDefinition({
             ...(options.manager === undefined ? {} : { manager: options.manager }),
@@ -427,6 +431,9 @@ describe("CLI: daemon install (#830)", () => {
     for (const running of [true, false]) {
       const base = { argv: ["daemon", "uninstall"], running, socketHeldPolls: 0, state };
       expect((await runWithService(base)).serviceManager.uninstalls).toHaveLength(1);
+      const begunLate = await runWithService({ ...base, updatingFromPrepare: "0.7.0" });
+      expect(begunLate).toMatchObject({ exitCode: 1, stops: 0, prepares: 1 });
+      expect(begunLate.serviceManager.uninstalls).toEqual([]);
       const refused = await runWithService({ ...base, updatingTo: "0.7.0" });
       expect(refused).toMatchObject({ exitCode: 1, stops: 0, prepares: 0 });
       expect(refused.serviceManager.uninstalls).toEqual([]);

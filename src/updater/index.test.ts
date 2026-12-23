@@ -1079,7 +1079,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       expect(second, moment).toMatchObject({
         exit: 1,
         installs: [],
-        errors: ["update to 0.4.0 failed: the update to 0.3.9 is still running\n"],
+        errors: ["update to 0.4.0 failed: the update to 0.3.9 was running\n"],
       });
       expect(await filesystem.readFile(LOCK), moment).toBe(other);
     }
@@ -1103,9 +1103,22 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
         daemonEndsAfterMs: 3_000,
         installs: false,
       },
-      { name: "still runs", lock: { pid: 555, line: UPDATER_LINE }, installs: false },
+      {
+        name: "still runs",
+        lock: { pid: 555, line: UPDATER_LINE },
+        others: [{ pid: PID, line: DAEMON_LINE }],
+        installs: false,
+      },
+      {
+        name: "ends just before the limit",
+        lock: { pid: 555, line: UPDATER_LINE, endsAfterMs: 9_800 },
+        others: [{ pid: PID, line: DAEMON_LINE }],
+        installs: true,
+      },
     ];
     for (const { name, lock, others, daemonEndsAfterMs, installs } of cases) {
+      const daemonGone = daemonEndsAfterMs !== undefined;
+      const reason = `the update to 0.3.9 ${daemonGone ? "was" : "is still"} running`;
       const second = await orphan({
         role: "gateway",
         lock: daemonEndsAfterMs === undefined ? lock : { ...lock, daemonEndsAfterMs },
@@ -1117,8 +1130,11 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
           : {
               exit: 1,
               installs: [],
-              errors: ["update to 0.4.0 failed: the update to 0.3.9 is still running\n"],
-              result: undefined,
+              errors: [`update to 0.4.0 failed: ${reason}\n`],
+              // why: with its daemon gone only the file can tell the user.
+              result: daemonGone
+                ? expect.objectContaining({ stage: "installing", to: "0.4.0", message: reason })
+                : undefined,
               lockLeft: true,
             },
       );

@@ -124,17 +124,22 @@ export async function takeUpdaterLock(
   const path = join(simlockHome, LOCK_FILE);
   const deadline = clock.now() + ENDING_LIMIT_MS;
   let waitedFor: LiveUpdater | undefined;
+  let lastTry = false;
   for (;;) {
     const { contents, live } = await readLock(ports);
     if (live !== undefined && live.pid !== own.pid) waitedFor = live;
-    // why: the other updater replaced the daemon that asked for this update, so what it would update from, and roll back to, is gone.
+    // why: the daemon that asked is gone, replaced by the other updater or stopped by the user, and with it the version to update from and roll back to.
     if (waitedFor !== undefined && !ports.supervisor.isAlive(ports.pid)) {
       await releaseUpdaterLock(ports, own.pid);
       return waitedFor;
     }
     // why: taken only when it is still there a poll later: another updater that judged the stale file may have moved this one aside meanwhile.
     if (contents === JSON.stringify(own)) return undefined;
-    if (clock.now() >= deadline) return live ?? cannotTake(path);
+    if (clock.now() >= deadline) {
+      if (live !== undefined || lastTry) return live ?? cannotTake(path);
+      // why: a lock that comes free just before the limit is still tried once.
+      lastTry = true;
+    }
     if (live === undefined) await claim(filesystem, path, own, contents);
     await pause(clock);
   }

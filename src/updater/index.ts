@@ -269,8 +269,7 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
     return failInstall(options, `the update lock could not be taken: ${errorMessage(error)}`);
   }
   if (other !== undefined) {
-    // why: no result file: the other updater may be about to write its own.
-    return refuseInstall(options, `the update to ${other.to} is still running`);
+    return yieldTo(options, other);
   }
   try {
     return await installAndReplace(options);
@@ -278,6 +277,18 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
     // why: a lock left behind is stale once this process has ended, so it changes nothing about the update.
     await releaseUpdaterLock(options, pid).catch(() => undefined);
   }
+}
+
+async function yieldTo(options: UpdateRun, other: LiveUpdater): Promise<number> {
+  const message = `the update to ${other.to} is still running`;
+  if (options.supervisor.isAlive(options.pid) || other.to === options.to) {
+    return refuseInstall(options, message);
+  }
+  // why: with its daemon gone nobody reads the pipe, so the next daemon says it; a failure the other updater left there is not replaced.
+  const written = await options.filesystem.exists(join(options.dataDirectory, RESULT_FILE));
+  return written
+    ? refuseInstall(options, message)
+    : failInstall(options, `the update to ${other.to} was running`);
 }
 
 function refuseInstall(options: UpdateRun, message: string): number {

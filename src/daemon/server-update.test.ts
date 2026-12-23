@@ -588,6 +588,30 @@ describe("daemon.update", () => {
     expect(failuresOf(other)).toBe(0);
   });
 
+  it("a stop that comes while the updater is being started ends the daemon only after that start", async () => {
+    let open: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    const launcher = new (class extends FakeUpdaterLauncher {
+      override async launch(...args: Parameters<FakeUpdaterLauncher["launch"]>) {
+        await opened;
+        return super.launch(...args);
+      }
+    })();
+    const rig = await updateRig(0, 2, { launcher });
+    const asked = rig.client.request("daemon.update", {}).catch(() => undefined);
+    await expect.poll(rig.updateOf).toMatchObject({ stage: "installing" });
+    const stopped = rig.daemon.stop("test");
+    const stoppingEvents = () =>
+      rig.eventBus.replay().filter(({ event }) => event === "daemon.stopping").length;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(stoppingEvents()).toBe(0);
+    open();
+    await stopped;
+    expect(stoppingEvents()).toBe(1);
+    expect(launcher.launches).toHaveLength(1);
+    await asked;
+  });
+
   it("refuses an update that cannot resolve, change or install anything, and answers upToDate when nothing is needed", async () => {
     const newerThanLatest = { version: "0.5.0-rc.1" };
     const cases: readonly {
