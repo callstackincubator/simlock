@@ -1,6 +1,6 @@
 # 0031. A physical iPhone streams through CoreDevice's media stream, behind a screen-source seam
 
-- **Status:** Accepted
+- **Status:** Accepted; §1 and §3 narrowed by [ADR 0136](0136-a-physical-iphone-coredevice-cannot-serve-streams-over-usb-through-coremediaio.md)
 - **Date:** 2026-10-16
 - **Amended:** §4 on 2026-10-23, on the maintainer's decision: a later
   CoreDevice major goes on instead of being refused.

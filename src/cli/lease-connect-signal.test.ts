@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { SimlockError } from "../contract/errors/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { FakeStdinLine } from "../ports/host/index.js";
 import { FakeHttpJsonClient, FakeHttpStreamClient } from "../ports/http/index.js";
 import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";
 import { FakeWebSocketClientConnector } from "../ports/websocket/index.js";
@@ -54,6 +55,7 @@ describe("CLI: simlock lease while it connects", () => {
     let connectStarted = false;
     const environment: CliEnvironment = {
       clock: new FakeClock(0),
+      stdinLine: new FakeStdinLine(""),
       configPath: "/simlock/config.json",
       daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
       requesterId: "test-requester",
@@ -74,6 +76,7 @@ describe("CLI: simlock lease while it connects", () => {
       readAdminTokenFile: async () => undefined,
       sleep: async () => {},
       readConfigFile: async () => ({}),
+      configMigrationEntries: async () => ({ driverSections: [], modules: [] }),
       writeConfigFile: async () => {},
       validateConfig: async () => {},
       readLogFile: async () => "",

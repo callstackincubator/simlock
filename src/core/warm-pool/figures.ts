@@ -8,6 +8,8 @@ export interface WarmTargetFigures extends TargetKind {
   readonly ready: number;
   readonly booting: number;
   readonly short?: TargetShort;
+  /** why: the driver's own reason when the target has to change, which the doctor gives in place of an install command. */
+  readonly unmeetable?: string;
 }
 
 export interface WarmPoolFigures {

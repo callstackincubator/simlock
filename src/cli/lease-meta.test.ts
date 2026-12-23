@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LeaseGrant } from "../admin/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { FakeStdinLine } from "../ports/host/index.js";
 import { FakeHttpJsonClient, FakeHttpStreamClient } from "../ports/http/index.js";
 import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";
 import { FakeWebSocketClientConnector } from "../ports/websocket/index.js";
@@ -32,6 +33,7 @@ function run(argv: readonly string[], sent: unknown[]) {
   } as unknown as SimlockAdminClient;
   const environment: CliEnvironment = {
     clock: new FakeClock(0),
+    stdinLine: new FakeStdinLine(""),
     configPath: "/simlock/config.json",
     confirm: async () => true,
     connectAdmin: async () => client,
@@ -49,6 +51,7 @@ function run(argv: readonly string[], sent: unknown[]) {
     parentWatch: new FakeParentWatch(),
     readAdminTokenFile: async () => undefined,
     readConfigFile: async () => ({}),
+    configMigrationEntries: async () => ({ driverSections: [], modules: [] }),
     readEventHistory: async () => [],
     readLogFile: async () => "",
     requesterId: "test-requester",

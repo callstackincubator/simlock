@@ -30,7 +30,7 @@ export interface ExactDeviceRequest {
   readonly osVersion?: string;
   readonly mode?: DeviceMode;
   readonly imageTag?: string;
-  /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on iOS and phones, and on a request that names none. */
+  /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on a request that names none. */
   readonly backend?: string;
   readonly except?: readonly string[];
   /** why: set only by leasing's attempt with a worker's default image tag, never from the wire; the Android driver then counts only images built for its host CPU (ADR 0078 §2). */
@@ -73,6 +73,8 @@ export function isPhysicalDriverDevice(device: DriverDevice): device is Physical
 export interface EnrolledPhysical {
   readonly driverDeviceId: string;
   readonly hardwareSerial?: string;
+  /** why: ADR 0131 I8: the backend the phone's record names, so a platform of several physical backends asks the one that serves it. */
+  readonly backend?: string;
 }
 
 export interface PresentPhysical {
@@ -96,6 +98,7 @@ export function toDriverDevice(device: DeviceRecord): VirtualDriverDevice | Phys
         ...base,
         enrolledApps: device.enrolledApps,
         ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),
+        ...(device.spec.backend === undefined ? {} : { backend: device.spec.backend }),
         physical: true,
       }
     : {
@@ -260,6 +263,8 @@ export type PhysicalInspection =
       readonly apps: readonly string[];
       /** why: a network phone's `ro.serialno`, so one phone keeps one record whatever address it is reached at (ADR 0080 §2); absent for USB phones. */
       readonly hardwareSerial?: string;
+      /** why: ADR 0131 I8: the backend that read the phone, written by the platform driver; enrolment stores it. */
+      readonly backend?: string;
     }
   | {
       readonly enrollable: false;
@@ -303,6 +308,8 @@ export interface Driver {
   readonly nameForLease?:
     | ((device: VirtualDriverDevice, label: string) => Promise<void>)
     | undefined;
+  /** why: the oldest runtime version the model's own range reaches, installed or not, so a refusal can tell a range the model pairs below from one no runtime of it could fill; `undefined` for an unknown model. */
+  oldestRuntime?(model: string): Promise<string | undefined>;
   /** why: ADR 0105 §4: a driver that can keep a lease's needs on answers whether a slim boot on this worker turns off a service of any of them, so a ready device is booted again only then. */
   readonly slimTurnsOff?: ((needs: readonly string[]) => boolean) | undefined;
   /** why: ADR 0061 §4: the words that refuse `baseline save` for a device of a backend that keeps no sources, asked before the lease ends so the lease goes on; absent or `undefined` saves. */
@@ -318,7 +325,8 @@ export interface Driver {
    * `doctor --purge-orphans` would destroy them. Only the driver can re-run the check,
    * because only it knows how its root was built (architecture rule 2).
    */
-  revalidateRoot(): Promise<void>;
+  /** why: a driver whose set has no owned root (iOS under `default`, ADR 0048 §2) proves a device ours by its durable mark, read again for the `device` given. */
+  revalidateRoot(device?: DriverDevice): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
   findComponent(component: string): Promise<InstalledComponent | undefined>;
   /** why: the OS version and backend a component supplies, so a model is checked against what the install makes; a driver that leaves it out has each component serve its own id as the version, on no named backend. */
@@ -358,6 +366,8 @@ export interface Driver {
   /** why: ready sources only; a source being made is never listed (ADR 0061 §1). */
   listSources(): Promise<readonly DriverSource[]>;
   destroySource(sourceId: string): Promise<void>;
+  /** why: a refused driver lists sources without deleting interrupted makes. Nuke retries those explicitly. */
+  cleanupInterruptedSources?(): Promise<void>;
   /**
    * why: the pid of the virtual device's topmost process in `processes`, so core can add up the CPU of its tree; pure, no I/O. `undefined` when none or more than one process fits, and a throw is read as `undefined`. A driver without it shows no CPU figure.
    */
@@ -436,6 +446,10 @@ export interface Driver {
     readonly fresh?: boolean;
     readonly backend?: string;
   }): Promise<DriverCatalogEntry>;
+  /** why: ADR 0131 §4: the platform's declared default backend (I5), which answers where nothing names one; a driver without backends has none. */
+  readonly defaultBackend?: string | undefined;
+  /** why: I14: how a refusal words this device when its backend declares a noun for it; undefined where the platform's wording stands. */
+  deviceNoun?(device: VirtualDriverDevice | PhysicalDriverDevice): string | undefined;
   /** why: the ids of the backends of this platform that are running, in the operator's order; a driver with one way to make devices leaves it out. */
   readonly backends?: (() => readonly string[]) | undefined;
 
@@ -614,6 +628,8 @@ export type DriverRejection =
 /** why: ADR 0102 §7: why a backend an operator listed is not running; the words are the ones `driver.backend-rejected` carries. */
 export type BackendRejectionReason = EventMap["driver.backend-rejected"]["reason"];
 
+const BACKEND_REASON_WORD = /^[a-z][a-z-]{0,63}$/;
+
 /** why: a backend that cannot start costs only itself: the platform's other backends and its phones run, and the daemon says why. */
 export class BackendRejectedError extends Error {
   constructor(
@@ -621,6 +637,9 @@ export class BackendRejectedError extends Error {
     message: string,
   ) {
     super(message);
+    if (!BACKEND_REASON_WORD.test(reason)) {
+      throw new TypeError(`A backend's rejection reason is a lowercase word, not "${reason}"`);
+    }
     this.name = "BackendRejectedError";
   }
 }
@@ -747,8 +766,11 @@ function runtimeMissingFor(platform: Platform, osVersion: string): string {
 }
 
 export class RuntimeMissingError extends Error {
+  /** why: a runtime no download supplies may still be one the platform's own tools install, so advice can tell that from a request nothing meets. */
+  readonly installableByHand: boolean = false;
   readonly downloadable: boolean;
   readonly component?: string;
+  #beforeRemedy: string | undefined;
 
   constructor(
     readonly platform: Platform,
@@ -772,9 +794,32 @@ export class RuntimeMissingError extends Error {
     if (component !== undefined) {
       const joiner =
         this.message === runtimeMissingFor(this.platform, this.osVersion) ? ": " : ", or ";
-      this.message += `${joiner}install it with simlock component install ${this.platform} ${component}`;
+      this.withRemedy(
+        joiner,
+        `install it with simlock component install ${this.platform} ${component}`,
+      );
     }
     return this;
+  }
+
+  /** why: the one wording of the policy as the reason a download cannot supply the runtime; the daemon's seed refusal reads it here, not a copy (architecture rule 10). */
+  static readonly DOWNLOADS_DISABLED =
+    '(downloads are disabled by configuration: downloads.policy is "never")';
+
+  /** why: a driver's own remedy for a download it cannot start (`--allow-download`) is kept apart from what the refusal says is missing, so `RuntimeMissingError.withDownloadsDisabled` can put the policy in the remedy's place. */
+  withRemedy(joiner: string, remedy: string): this {
+    this.#beforeRemedy ??= this.message;
+    this.message += `${joiner}${remedy}`;
+    return this;
+  }
+
+  /** why: a worker whose downloads policy is `never` refuses `component install` and a download, so the refusal gives that reason in place of the remedy it would otherwise end with; a refusal no download could supply is left as it is. */
+  static withDownloadsDisabled(error: RuntimeMissingError): void {
+    if (error.message.endsWith(RuntimeMissingError.DOWNLOADS_DISABLED)) return;
+    if (error.downloadable || error.#beforeRemedy !== undefined) {
+      error.message = `${error.#beforeRemedy ?? error.message} ${RuntimeMissingError.DOWNLOADS_DISABLED}`;
+      error.#beforeRemedy = undefined;
+    }
   }
 }
 
@@ -849,7 +894,7 @@ export class BootTimeoutError extends Error {
 }
 
 export class DriverCrashError extends Error {
-  /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and `AndroidPlatformDriver` keeps the error as it is. */
+  /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and the platform driver keeps the error as it is. */
   readonly answered: boolean;
   /** why: a download that broke part way: the wire answers `DOWNLOAD_FAILED`, since running the same command again may succeed. */
   readonly downloadFailed: boolean;
@@ -865,7 +910,7 @@ export class DriverCrashError extends Error {
   }
 }
 
-/** why: a call a driver made to its backend's engine ended by its time limit: still a crash to every caller, but a removal of the engine's image reads it as an engine that does not answer (`AndroidPlatformDriver`), which a slow `create` or `stop` must not. */
+/** why: a call a driver made to its backend's engine ended by its time limit: still a crash to every caller, but a removal of the engine's image reads it as an engine that does not answer (the platform driver), which a slow `create` or `stop` must not. */
 export class DriverTimeoutError extends DriverCrashError {
   constructor(message: string) {
     super(message);
@@ -875,8 +920,8 @@ export class DriverTimeoutError extends DriverCrashError {
 
 /**
  * why: thrown by a platform driver for any verb on a device of a backend that is not running (its
- * engine is down). Core and leasing treat it as a wait; `component remove` answers it as
- * `CAPABILITY_MISSING` (`ComponentHandlers.componentRemove`).
+ * engine is down). Core and leasing treat it as a wait; `component install` and `component remove` answer it as
+ * `CAPABILITY_MISSING` (`engineNotAnswering` in `daemon/dispatcher-components.ts`).
  */
 export class BackendNotRunningError extends Error {
   constructor(

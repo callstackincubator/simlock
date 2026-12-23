@@ -499,7 +499,7 @@ describe("Doctor", () => {
         serviceCheck: {
           manager: "launchd",
           name: "com.callstack.simlock.worker",
-          check: async () => ["/gone/node"],
+          check: async () => ({ name: "com.callstack.simlock.worker", missing: ["/gone/node"] }),
         },
       });
 

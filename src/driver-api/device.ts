@@ -4,9 +4,6 @@
  */
 export type Platform = "ios" | "android";
 
-/** why: the one Android backend there is today, the emulator, as a spec and a record name it. */
-export const AVD_BACKEND = "avd";
-
 export const DEVICE_CLASSES = [
   "phone",
   "tablet",
@@ -45,8 +42,8 @@ export interface VirtualSpec {
    */
   readonly imageTag?: string;
   /**
-   * why: the Android backend that made this device (`avd` for every one today), part of spec
-   * identity so devices of two backends never share a pool; absent on iOS.
+   * why: the backend that made this device (`simctl`, `avd`, `redroid`), part of spec identity so
+   * devices of two backends never share a pool; absent only on a record no driver wrote.
    */
   readonly backend?: string;
   /**
@@ -73,7 +70,8 @@ export interface PhysicalSpec {
   readonly class: PhysicalClass;
   readonly mode?: undefined;
   readonly imageTag?: undefined;
-  readonly backend?: undefined;
+  /** why: ADR 0131 I8: the backend that serves this phone (`devicectl`, `adb`), shown and never a tag; absent on a record enrolled before backends. */
+  readonly backend?: string | undefined;
   readonly baseline?: undefined;
 }
 

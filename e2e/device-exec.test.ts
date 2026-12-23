@@ -108,6 +108,47 @@ async function fleet(): Promise<Fleet> {
   };
 }
 
+/** why: reads the stream up to the tool's first output, which carries its pid, and leaves the rest to the caller. */
+async function startLong(
+  response: Response,
+): Promise<{ readonly pid: number; rest(): Promise<string>; disconnect(): Promise<void> }> {
+  expect(response.status).toBe(200);
+  const reader = response.body?.getReader();
+  if (reader === undefined) throw new Error("the exec answer has no body");
+  const decoder = new TextDecoder();
+  let text = "";
+  let pid: number | undefined;
+  while (pid === undefined) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error(`the exec ended before it reported a pid: ${text}`);
+    text += decoder.decode(value, { stream: true });
+    const found = /pid\\":(\d+)/.exec(text)?.[1];
+    if (found !== undefined) pid = Number(found);
+  }
+  return {
+    disconnect: () => reader.cancel(),
+    pid,
+    rest: async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return text;
+        text += decoder.decode(value, { stream: true });
+      }
+    },
+  };
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const LONG = { args: ["list", "--fake-exec-pid", "--fake-exec-sleep=120000"], tool: "simctl" };
+
 function chunksOf(frames: readonly SseFrame[], stream: "stdout" | "stderr"): string {
   return frames
     .filter((frame) => frame.event === "output")
@@ -259,6 +300,49 @@ describe("device.exec over HTTP", () => {
     expect(await realpath(second.cwd)).toBe(await realpath(first.cwd));
 
     await env.cli(["release", leaseId]);
+  });
+
+  it("a disconnect leaves a command running, the release of its lease ends every command on it with EXEC_LEASE_ENDED, and the next lease runs commands again", async () => {
+    const { env, exec, lease, token } = await fleet();
+    const auth = await token("agent");
+    const phone = { device: "iPhone 16", os: "18.4", platform: "ios" };
+    const leaseId = await lease(phone, auth);
+
+    const listening = await startLong(await exec(leaseId, LONG, auth));
+    const abandoned = await startLong(await exec(leaseId, LONG, auth));
+    await abandoned.disconnect();
+    // why: a command answered after the disconnect shows the daemon has served requests since, so the check below is not only early.
+    const beside = await exec(leaseId, { args: ["list"], tool: "simctl" }, auth);
+    expect((await readSse(beside)).at(-1)).toEqual({ data: { exitCode: 0 }, event: "exit" });
+    expect([listening.pid, abandoned.pid].map(isAlive)).toEqual([true, true]);
+
+    expect((await env.cli(["release", leaseId])).code).toBe(0);
+    await waitFor(async () => !isAlive(listening.pid) && !isAlive(abandoned.pid), {
+      label: "both commands are gone",
+    });
+    const body = await listening.rest();
+    expect(body).toContain('"code":"EXEC_LEASE_ENDED"');
+    expect(body).toContain(`was stopped: lease ${leaseId} ended (explicit)`);
+    expect(body).not.toContain("event: exit");
+
+    const next = await lease(phone, auth);
+    const after = await exec(next, { args: ["list"], tool: "simctl" }, auth);
+    expect((await readSse(after)).at(-1)).toEqual({ data: { exitCode: 0 }, event: "exit" });
+    await env.cli(["release", next]);
+  });
+
+  it("a stop of the daemon leaves no command of a lease running", async () => {
+    const { env, exec, lease, token } = await fleet();
+    const auth = await token("agent");
+    const leaseId = await lease({ device: "iPhone 16", os: "18.4", platform: "ios" }, auth);
+    const running = await startLong(await exec(leaseId, LONG, auth));
+    expect(isAlive(running.pid)).toBe(true);
+
+    const stopped = await env.cli(["daemon", "stop"], { timeout: 30_000 });
+    expect(stopped.code, stopped.stderr).toBe(0);
+
+    expect(isAlive(running.pid)).toBe(false);
+    await running.rest().catch(() => undefined);
   });
 
   it("refuses through the fake driver's own mirrored list, and never runs what it refuses", async () => {

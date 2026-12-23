@@ -74,6 +74,8 @@ export async function setup(
       supports: (named) => named === "android",
       supportsEmulatorPort: (named, device) =>
         named === "android" && !device.physical && device.backend !== "redroid",
+      deviceNoun: (_platform, device) =>
+        device.backend === "redroid" ? "a Redroid device" : undefined,
       connectEmulatorPort: (_platform, device, name, signal) =>
         deviceTcp.connectEmulatorPort(device, name, signal),
       reverse: (_platform, device, port, signal) => deviceTcp.reverse(device, port, signal),

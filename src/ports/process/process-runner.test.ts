@@ -593,6 +593,33 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     },
   );
 
+  // why: sudo finds its password prompt and an earlier approval through the caller's terminal, and a
+  // child in a session of its own has no terminal. `ps` prints the group; the session follows it here.
+  it.skipIf(process.platform === "win32")(
+    "a keepsTerminal child stays in the caller's process group, any other child leads its own, and killing it leaves the caller running",
+    async () => {
+      const runner = new NodeProcessRunner();
+      const groupOf = async (pid: number): Promise<number> =>
+        Number(
+          (await runner.run("ps", ["-o", "pgid=", "-p", String(pid)], longDeadline)).stdout.trim(),
+        );
+      const idle = ["-e", "console.log('ready'); setInterval(() => {}, 1_000)"];
+      const kept = runner.spawn(process.execPath, idle, { keepsTerminal: true });
+      const own = runner.spawn(process.execPath, idle);
+      try {
+        for (const handle of [kept, own])
+          for await (const line of handle.stdout) if (line === "ready") break;
+
+        expect(await groupOf(kept.pid)).toBe(await groupOf(process.pid));
+        expect(await groupOf(own.pid)).toBe(own.pid);
+      } finally {
+        kept.kill("SIGKILL");
+        own.kill("SIGKILL");
+      }
+      await expect(kept.wait()).resolves.toMatchObject({ code: null });
+    },
+  );
+
   it("kills the grandchildren too, because the signal goes to the process group", async () => {
     // why: The reason `kill` signals `-pid` rather than the child: a tool that forks (an
     // `adb`/`emulator` wrapper script, `simctl spawn`) leaves the work in a *grandchild*, and a
@@ -630,6 +657,36 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     await waitUntil(() => !isAlive(grandchildPid));
     expect(isAlive(grandchildPid)).toBe(false);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "a SIGTERM that ends the child also ends a grandchild that ignores SIGTERM",
+    async () => {
+      let stdout = "";
+      const handle = new NodeProcessRunner().spawnStreaming(
+        process.execPath,
+        [
+          "-e",
+          "const { spawn } = require('node:child_process');" +
+            "spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); process.stdout.write(String(process.pid)); setInterval(() => {}, 1000)\"], { stdio: ['ignore', 'inherit', 'ignore'] });" +
+            "setInterval(() => {}, 1000);",
+        ],
+        {
+          onChunk: (_stream, chunk) => {
+            stdout += chunk;
+          },
+        },
+      );
+      await waitUntil(() => stdout !== "");
+      const grandchildPid = Number(stdout);
+      expect(isAlive(grandchildPid)).toBe(true);
+
+      handle.kill("SIGTERM");
+
+      await expect(handle.wait()).resolves.toMatchObject({ signal: "SIGTERM" });
+      await waitUntil(() => !isAlive(grandchildPid));
+      expect(isAlive(grandchildPid)).toBe(false);
+    },
+  );
 
   it("reports a spawn that never produced a process, like `spawn` does", async () => {
     const runner = new NodeProcessRunner();

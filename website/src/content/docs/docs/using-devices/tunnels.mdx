@@ -104,6 +104,7 @@ A simulator has no network of its own: an app in it listens on the worker's loop
 | `TUNNEL_LIMIT` | 1 | The lease already has 8 tunnels. | Close one. |
 | `TUNNEL_UNSUPPORTED` | 1 | `emulator adb` on a phone, a Redroid device or an iOS simulator, or a tunnel on a physical iPhone. | Lease an Android emulator. |
 | `TUNNEL_DISCONNECTED` | 1 | The connection dropped, or the worker stopped answering. | Run the command again. |
+| `UNAUTHENTICATED` | 1 | The token is wrong, or it expired or was revoked, also while the tunnel was open. | Pass a valid token. |
 | `TUNNEL_LEASE_ENDED` | 14 | The lease ended. | Lease again. |
 | `adb answered: failed to authenticate` | — | A Play Store image. | Lease a `google_apis` image. |
 | A usage error | 2 | No `--url`, token or lease; a bad port; a caller port below 1024 for `forward` or `emulator`; a repeated caller port. | Fix the command. |

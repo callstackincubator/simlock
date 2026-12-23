@@ -1,7 +1,6 @@
 import { type OsRange } from "../contract/grammar/index.js";
 import { requestedClass } from "../contract/index.js";
 import {
-  AVD_BACKEND,
   BadDeviceRequestError,
   type DeviceRequest,
   type Driver,
@@ -606,13 +605,15 @@ export class AcquisitionSpecResolver {
     return spec;
   }
 
-  /** why: ADR 0102 §3: seeds stay with the `avd` backend, so a seed's spec names it and walks no backends; with it not running, no driver settles seeds on the platform. */
+  /** why: ADR 0102 §3 and ADR 0131 §4: seeds stay with the platform's default backend, so a seed's spec names it and walks no backends; with it not running, no driver settles seeds on the platform. A platform with virtual devices off is refused by the resolution that follows (`VirtualDevicesOffError`), before any backend is chosen. */
   #seedBackend(platform: Platform): { readonly backend?: string } {
-    if (!this.options.catalog.hasBackends(platform)) return {};
-    if (!this.options.catalog.backends(platform).includes(AVD_BACKEND)) {
+    const { catalog } = this.options;
+    if (!catalog.hasBackends(platform) || !catalog.virtualDevices(platform)) return {};
+    const standing = catalog.defaultBackend(platform);
+    if (standing === undefined || !catalog.backends(platform).includes(standing)) {
       throw new Error(`no ${platform} driver settles seeds`);
     }
-    return { backend: AVD_BACKEND };
+    return { backend: standing };
   }
 
   async resolve(request: DeviceRequest): Promise<TargetResolution> {
@@ -631,7 +632,11 @@ export class AcquisitionSpecResolver {
       );
       return { spec };
     } catch (error: unknown) {
-      return { message: asError(error).message, refusal: refusalOf(error) };
+      return {
+        message: asError(error).message,
+        refusal: refusalOf(error),
+        ...(targetMustChange(error, request) ? { targetMustChange: true } : {}),
+      };
     }
   }
 }
@@ -640,7 +645,7 @@ export class AcquisitionSpecResolver {
 export function baselineSpec(current: CurrentBaseline): VirtualSpec {
   return {
     baseline: { name: current.name, version: current.version },
-    ...(current.platform === "android" ? { backend: current.backend ?? AVD_BACKEND } : {}),
+    ...(current.backend === undefined ? {} : { backend: current.backend }),
     model: current.model,
     osVersion: current.osVersion,
     physical: false,
@@ -665,6 +670,12 @@ function checkedSpec(resolved: VirtualSpec, request: DeviceRequest, mode: Device
     );
   }
   return mode === "slim" ? resolved : fullSpec(resolved);
+}
+
+// why: a runtime the operator can install by hand meets a target that names its version; a target with no version names none to install.
+function targetMustChange(error: unknown, request: DeviceRequest): boolean {
+  if (!(error instanceof RuntimeMissingError) || error.downloadable) return false;
+  return !error.installableByHand || request.osVersion === undefined;
 }
 
 function refusalOf(error: unknown): Exclude<TargetResolution, { spec: VirtualSpec }>["refusal"] {

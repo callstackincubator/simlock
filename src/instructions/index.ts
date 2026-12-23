@@ -69,7 +69,7 @@ When Simlock is connected to you as an MCP server, it has six tools:
 - \`lease_simulator\`: lease one device. It is renewed for you and released when the server exits.
 - \`release_simulator\`: give the device back.
 - \`lease_status\`: whether you still hold a lease, and which. Call it after a context compaction.
-- \`run_on_device\`: run one \`simctl\`, \`adb\` or \`devicectl\` command on your leased device, for example install and launch an app. Leave the device out; Simlock fills it in. It returns \`exitCode\`, \`stdout\`, \`stderr\` and \`truncated\`; a non-zero exit code is the command's answer, not an error.
+- \`run_on_device\`: run one \`simctl\`, \`adb\` or \`devicectl\` command on your leased device, for example install and launch an app. Leave the device out: Simlock fills it in, and a refusal says when a command must name it. It returns \`exitCode\`, \`stdout\`, \`stderr\` and \`truncated\`; a non-zero exit code is the command's answer, not an error.
 - \`rotate_device\`: turn your leased iOS simulator to \`portrait\`, \`portrait-upside-down\`, \`landscape-left\` or \`landscape-right\`. It returns \`leaseId\` and \`orientation\`; an Android emulator is refused.
 
 Under Codex and pi, the MCP server and the CLI are two identities: use only one of them per session.`;

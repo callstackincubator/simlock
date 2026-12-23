@@ -12,7 +12,6 @@ import type { MemoryPressureReader } from "../core-ports.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "../device-operation-claims.js";
 import type { DeviceProvisioner } from "../device-provisioner.js";
 import {
-  AVD_BACKEND,
   type DeviceMode,
   type VirtualDevice,
   type VirtualSpec,
@@ -272,7 +271,7 @@ export class WarmPool {
 
   /** why: ADR 0102 §5: a plain learned kind is stored with no backend, because it is learned only from a grant on the platform's first running backend, so it is warmed there: on whichever backend is first now. */
   #onFirstRunning(spec: VirtualSpec): VirtualSpec {
-    if (spec.platform !== "android" || spec.baseline !== undefined) return spec;
+    if (spec.baseline !== undefined) return spec;
     const running = this.options.catalog.backends(spec.platform);
     // why: a lease naming an image tag is made only on a backend that takes tags, so a tagged kind is warmed on the first of those.
     const first =
@@ -337,7 +336,7 @@ export class WarmPool {
       osVersion: current.osVersion,
       physical: false,
       platform: current.platform,
-      ...(current.platform === "android" ? { backend: current.backend ?? AVD_BACKEND } : {}),
+      ...(current.backend === undefined ? {} : { backend: current.backend }),
       ...(current.mode === "slim" ? { mode: "slim" as const } : {}),
       ...(current.imageTag === undefined ? {} : { imageTag: current.imageTag }),
       baseline: { name: named.name, version: current.version },
@@ -605,6 +604,7 @@ export class WarmPool {
         ready: last === undefined ? 0 : readyCount(this.#deviceCounts(), last),
         short: resolution.refusal,
         target: describeTarget(target),
+        ...(resolution.targetMustChange === true ? { targetMustChange: true } : {}),
       };
       this.#covers.set(report, [index]);
       refused.push(report);
@@ -1056,6 +1056,9 @@ function figureOf(report: TargetReport): WarmTargetFigures {
     ...(report.spec?.imageTag === undefined ? {} : { imageTag: report.spec.imageTag }),
     ...(report.spec?.baseline === undefined ? {} : { baseline: report.spec.baseline.name }),
     ...(report.short === undefined ? {} : { short: report.short }),
+    ...(report.targetMustChange === true && report.message !== undefined
+      ? { unmeetable: report.message }
+      : {}),
   };
 }
 

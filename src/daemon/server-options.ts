@@ -48,6 +48,8 @@ import { type UpdateCoordinator } from "./update-coordinator.js";
  * and omitting `queue` from a worker's options stays a compile error.
  */
 export interface DaemonServerEngineOptions {
+  // why: a revoked token's sessions, streams and sockets close at once; the HTTP frontend tracks them.
+  readonly closeConnectionsForToken?: (tokenId: string) => void;
   readonly capabilitySources?: DispatcherOptions["capabilitySources"];
   readonly capacity: CapacityReader;
   readonly warmPool: WarmPoolReader;
@@ -78,6 +80,7 @@ export interface DaemonServerEngineOptions {
   readonly inputs?: DispatcherOptions["inputs"];
   readonly processRunner?: ProcessRunner;
   readonly leaseFiles?: DispatcherOptions["leaseFiles"];
+  readonly execRuns?: DispatcherOptions["execRuns"];
   readonly relayTargets?: RelayTargets;
   readonly relayTwoWayTargets?: TwoWayRelayTargets;
   readonly execEnv?: NodeJS.ProcessEnv;
@@ -209,7 +212,6 @@ export function buildDispatcher(
   hooks: {
     readonly awaitReady: () => Promise<void>;
     readonly health: () => DaemonHealth;
-    readonly closeSessionsForToken: (tokenId: string) => void;
   },
 ): Dispatcher {
   return new Dispatcher({
@@ -247,6 +249,7 @@ export function buildDispatcher(
     ...(options.passthrough === undefined ? {} : { passthrough: options.passthrough }),
     ...(options.inputs === undefined ? {} : { inputs: options.inputs }),
     ...(options.processRunner === undefined ? {} : { processRunner: options.processRunner }),
+    ...(options.execRuns === undefined ? {} : { execRuns: options.execRuns }),
     ...(options.leaseFiles === undefined ? {} : { leaseFiles: options.leaseFiles }),
     ...(options.execEnv === undefined ? {} : { execEnv: options.execEnv }),
     queue: options.queue,
@@ -257,7 +260,9 @@ export function buildDispatcher(
     ...(options.stalls === undefined ? {} : { stalls: options.stalls }),
     ...(options.tokens === undefined ? {} : { tokens: options.tokens }),
     ...(options.handovers === undefined ? {} : { handovers: options.handovers }),
-    closeSessionsForToken: hooks.closeSessionsForToken,
+    ...(options.closeConnectionsForToken === undefined
+      ? {}
+      : { closeConnectionsForToken: options.closeConnectionsForToken }),
     ...(options.update === undefined ? {} : { update: options.update }),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     version: options.version,

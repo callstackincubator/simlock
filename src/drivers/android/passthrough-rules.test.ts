@@ -1,35 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { PassthroughRefusedError, type PassthroughContext } from "../../driver-api/index.js";
-import { FakeClock } from "../../ports/clock/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/testing.js";
-import { AdbTools } from "./adb-tools.js";
 import { PassthroughRules } from "./passthrough-rules.js";
 
 const adbServerPort = 5038;
 const sdkAdb = "/android-sdk/platform-tools/adb";
 
 function rulesFor(): PassthroughRules {
-  const processRunner = new ScriptedProcessRunner([]);
-  return new PassthroughRules({
-    adb: sdkAdb,
-    adbServerPort,
-    adbTools: new AdbTools({
-      adb: sdkAdb,
-      adbServerPort,
-      baseEnv: {},
-      clock: new FakeClock(),
-      deviceRoot: "/devices/android",
-      emulator: "/android-sdk/emulator/emulator",
-      processRunner,
-    }),
-    physical: {
-      passthrough: () => Promise.reject(new Error("a phone's passthrough is not under test")),
-      runAdb: () => Promise.reject(new Error("a phone's adb is not under test")),
-    },
-    platform: "android",
-    processRunner,
-  });
+  return new PassthroughRules({ adb: sdkAdb, adbServerPort });
 }
 
 /** why: every case below asks for the adb tool, so this one place leaves the device and context optional. */

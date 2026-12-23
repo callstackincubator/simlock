@@ -77,7 +77,7 @@ export type DoctorFinding =
     }
   | {
       /**
-       * why: the worker's login service names a Node or `main.js` that is gone. Like
+       * why: the worker's service names a Node or `main.js` that is gone. Like
        * `driver-advisory` it is not drift: `--fix` never acts on it, and `doctor.reconciled` does not carry it.
        */
       readonly kind: "service-broken";
@@ -110,12 +110,13 @@ export type DoctorFinding =
 
 /**
  * why: the service manager's answer for this role's service, injected so the core checks no path
- * itself; `check` returns the paths the service names that are gone, none when whole or absent.
+ * itself; `check` returns the paths the service names that are gone, none when whole or absent,
+ * and the name of the service it found, which a macOS service that starts at boot has of its own.
  */
 export interface ServiceCheck {
   readonly manager: "launchd" | "systemd" | "task-scheduler";
   readonly name: string;
-  readonly check: () => Promise<readonly string[]>;
+  readonly check: () => Promise<{ readonly name: string; readonly missing: readonly string[] }>;
 }
 
 export type OptionalModuleFinding = Extract<
@@ -153,6 +154,8 @@ export interface DoctorQuarantine {
 
 export type DoctorConfig = Pick<Config, "stalledTransition" | "warmPool"> & {
   readonly android: Pick<Config["android"], "virtualDevices">;
+  /** why: under `never` the worker refuses every `component install`, so a remedy must not name one (#2594). */
+  readonly downloads: Pick<Config["downloads"], "policy">;
   /** why: `modes` is the list a `mode-unavailable` finding names (ADR 0082 §2). */
   readonly ios: Pick<Config["ios"], "modes" | "virtualDevices">;
 };
@@ -176,9 +179,9 @@ export interface DoctorOptions {
   readonly optionalModules?: () =>
     | readonly OptionalModuleFinding[]
     | Promise<readonly OptionalModuleFinding[]>;
-  /** why: ADR 0102 §5: the ids of every backend the registry defines and the tag lists the operator wrote (`key` is the config key), so a tag equal to a backend this worker does not run is a finding. */
+  /** why: ADR 0102 §5: every backend with a virtual part the registry defines, with its platform, and the tag lists the operator wrote (`key` is the config key), so a tag equal to a backend this worker does not run is a finding. A phone's backend id is no tag. */
   readonly backendTags?: {
-    readonly backendIds: readonly string[];
+    readonly backends: readonly { readonly id: string; readonly platform: Platform }[];
     readonly lists: readonly { readonly key: string; readonly tags: readonly string[] }[];
   };
   readonly warmPool?: {

@@ -115,7 +115,7 @@ warm pool: enabled, reserve ios 1 android 0
 | Reason | Fix |
 | --- | --- |
 | `disabled` | `warmPool.enabled` is `false`. Set it to `true`. |
-| `runtime-missing` | Install the runtime or system image. See [Install iOS runtimes and Android images](/simlock/docs/worker/runtimes-and-images). |
+| `runtime-missing` | Install the runtime or system image, or change the target when its model does not run that version. See [Install iOS runtimes and Android images](/simlock/docs/worker/runtimes-and-images). |
 | `unknown-model` | The model does not exist on this machine, or `<platform>.virtualDevices` is `false`. Check `simlock catalog`. |
 | `mode-unavailable` | The target's mode is not in `ios.modes`, or it is a slim target on iOS below 18.5 (always full) and `ios.modes` has no `full`. Remove the target, or add the mode to `ios.modes`. |
 | `unresolvable` | No device can be made for it. Check its OS version and mode. |

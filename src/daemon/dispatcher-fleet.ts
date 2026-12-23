@@ -41,10 +41,11 @@ export class FleetHandlers {
     },
   ) {
     for (const event of WORKER_VIEW_CATALOG_EVENTS) {
-      const unsubscribe = options.eventBus?.subscribe(event, () => {
-        this.#viewCatalog = undefined;
-      });
-      if (unsubscribe !== undefined) this.#unsubscribe.push(unsubscribe);
+      this.#unsubscribe.push(
+        options.eventBus.subscribe(event, () => {
+          this.#viewCatalog = undefined;
+        }),
+      );
     }
   }
 

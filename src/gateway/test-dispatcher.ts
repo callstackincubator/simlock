@@ -16,6 +16,7 @@ import { GatewayDispatcher, type GatewayDispatcherOptions } from "./dispatcher.j
 import { MemoryDrainStore } from "./drain-store.js";
 import type { AdmissionOptions } from "./admission.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
+import { testComponentFor, testRequiredBackendFor } from "./test-fleet.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
 import { indexLiveLeases } from "../daemon/live-leases.js";
 import { FleetLeaseIndex } from "./lease-index.js";
@@ -32,8 +33,14 @@ export const gatewayConfig = testConfig(
   "gateway",
 );
 
+interface FakeTokenRecord {
+  readonly id: string;
+  readonly label?: string;
+  readonly role?: "agent" | "operator";
+}
+
 class FakeTokens implements TokenOperations {
-  constructor(private readonly records: readonly { id: string; label?: string }[] = []) {}
+  constructor(private readonly records: readonly FakeTokenRecord[] = []) {}
 
   readonly created: string[] = [];
   readonly revoked: string[] = [];
@@ -71,7 +78,7 @@ class FakeTokens implements TokenOperations {
 
   async revoke(id: string) {
     this.revoked.push(id);
-    return id === "tok_1";
+    return (await this.list()).find((record) => record.id === id);
   }
 }
 
@@ -172,7 +179,7 @@ export function harness(
     readonly downloads?: GatewayDownloads;
     readonly eventHistory?: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
     readonly historyPath?: string;
-    readonly tokenRecords?: readonly { id: string; label?: string }[];
+    readonly tokenRecords?: readonly FakeTokenRecord[];
     readonly withoutTokens?: boolean;
     readonly http?: (typeof gatewayConfig)["http"];
     readonly health?: "starting" | "running" | "failed";
@@ -199,6 +206,8 @@ export function harness(
   const directory = new FakeDirectory();
   const leaseIndex = new FleetLeaseIndex(GATEWAY_REQUESTER_PREFIX);
   const coordinator = new FleetLeaseCoordinator({
+    componentFor: testComponentFor,
+    requiredBackendFor: testRequiredBackendFor,
     ...(options.admission === undefined ? {} : { admission: options.admission }),
     ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
     clock,
@@ -250,6 +259,7 @@ export function harness(
     config: options.http === undefined ? gatewayConfig : { ...gatewayConfig, http: options.http },
     coordinator,
     directory,
+    eventBus,
     eventHistory: options.eventHistory ?? ringEventHistory(eventBus),
     ...(options.historyPath === undefined ? {} : { historyPath: options.historyPath }),
     health: () => options.health ?? "running",

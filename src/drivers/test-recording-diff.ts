@@ -1,5 +1,5 @@
 // fallow-ignore-file unused-file -- the setup file `recording-diff.config.ts` names; vitest loads it by path, no module imports it.
-import { afterEach, expect } from "vitest";
+import { afterEach, expect, vi } from "vitest";
 
 import {
   type BoundedRunOptions,
@@ -8,8 +8,7 @@ import {
   type ProcessRunOptions,
 } from "../ports/process/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
-import { AndroidDriver } from "./android/index.js";
-import { IosSimctlDriver } from "./ios/index.js";
+
 import { toolName } from "./recording-process-runner.js";
 import { answerDiff, isHelpCall, loadRecordings, optionDiff } from "./test-recordings.js";
 
@@ -82,7 +81,7 @@ function watch(inner: ProcessRunner): ProcessRunner {
   };
 }
 
-// why: tests of a driver's parts hand the shared scripted runner to the part itself, past both `create`s below.
+// why: tests of a driver's parts hand the shared scripted runner to the part itself, past both services below.
 const scriptedRun = ScriptedProcessRunner.prototype.run;
 ScriptedProcessRunner.prototype.run = function watchedRun(
   this: ScriptedProcessRunner,
@@ -96,13 +95,27 @@ ScriptedProcessRunner.prototype.run = function watchedRun(
   return answer;
 };
 
-const createAndroid = AndroidDriver.create.bind(AndroidDriver);
-AndroidDriver.create = (options) =>
-  createAndroid({ ...options, processRunner: watched(options.processRunner) });
+// why: every driver is built from its services, so the runner is watched where they are made.
+vi.mock("./android/index.js", async (original) => {
+  const android = await original<typeof import("./android/index.js")>();
+  return {
+    ...android,
+    createAndroidServices: (options: Parameters<typeof android.createAndroidServices>[0]) =>
+      android.createAndroidServices({
+        ...options,
+        processRunner: watched(options.processRunner),
+      }),
+  };
+});
 
-const createIos = IosSimctlDriver.create.bind(IosSimctlDriver);
-IosSimctlDriver.create = (options) =>
-  createIos({ ...options, processRunner: watched(options.processRunner) });
+vi.mock("./ios/index.js", async (original) => {
+  const ios = await original<typeof import("./ios/index.js")>();
+  return {
+    ...ios,
+    createIosServices: (options: Parameters<typeof ios.createIosServices>[0]) =>
+      ios.createIosServices({ ...options, processRunner: watched(options.processRunner) }),
+  };
+});
 
 afterEach(async () => {
   // why: a scripted child that hangs never settles; the diff reads the ones that ended.

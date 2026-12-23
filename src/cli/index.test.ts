@@ -556,12 +556,21 @@ describe("CLI: exit codes", () => {
     );
   });
 
-  it("names the lease on stderr when --export-env has no environment to export", async () => {
+  it("names the lease, and the release with the flags the command had, on stderr when --export-env has no environment to export", async () => {
     const output = outputCapture();
 
     await expect(
       runCli(
-        ["lease", "--platform", "ios", "--device", "iPhone 17 Pro", "--detach", "--export-env"],
+        [
+          "--local",
+          "lease",
+          "--platform",
+          "ios",
+          "--device",
+          "iPhone 17 Pro",
+          "--detach",
+          "--export-env",
+        ],
         output.environmentWith({
           connectAdmin: async () =>
             fakeClient({ requestLease: (_input, _options) => Promise.resolve(detachedGrant) }),
@@ -571,7 +580,7 @@ describe("CLI: exit codes", () => {
     // why: stdout stays empty so `eval "$(...)"` is unaffected, but the lease is committed and
     // TTL-bound: a caller told nothing at all could neither renew nor release it.
     expect(output.stdout).toBe("");
-    expect(output.stderr).toContain(detachedGrant.lease.id);
+    expect(output.stderr).toContain(`simlock --local release ${detachedGrant.lease.id}`);
     expect(output.stderr).toContain("no environment");
   });
 

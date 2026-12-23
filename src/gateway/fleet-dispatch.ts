@@ -6,7 +6,7 @@ import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import { installVersion, refuseDownload } from "./fleet-download-policy.js";
+import { installVersion, refuseDownload, type ComponentFor } from "./fleet-download-policy.js";
 import type { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import type { FleetGrants } from "./fleet-grant.js";
 import { classifyRelayedError, type FleetForwarding } from "./fleet-forwarding.js";
@@ -16,6 +16,7 @@ import { FleetRefusals, refusedCapacityReason, type WorkerEntry } from "./fleet-
 import {
   forwardedModel,
   physicalMatchKey,
+  type RequiredBackendFor,
   routable,
   type ModelName,
 } from "./fleet-request-shape.js";
@@ -85,6 +86,8 @@ export interface FleetDispatchOptions {
   readonly outcomes: FleetOutcomes;
   readonly grants: FleetGrants;
   readonly downloads?: GatewayDownloads;
+  readonly componentFor: ComponentFor;
+  readonly requiredBackendFor: RequiredBackendFor;
 }
 
 export class FleetDispatch {
@@ -236,7 +239,7 @@ export class FleetDispatch {
     const views = allViews.filter(
       (worker) => refusals?.has(worker.id) !== true && tooOld?.has(worker.id) !== true,
     );
-    const request = routable(waiter);
+    const request = routable(waiter, this.options.requiredBackendFor);
     const verdict = this.options.routing.assess(request, views);
     if (verdict.kind === "reject") {
       if (tooOld !== undefined && refusals === undefined) {
@@ -313,7 +316,11 @@ export class FleetDispatch {
       this.#installs.recheck(waiter);
       return true;
     }
-    const target = installVersion(waiter, this.options.downloads ?? { policy: "never" });
+    const target = installVersion(
+      waiter,
+      this.options.downloads ?? { policy: "never" },
+      this.options.componentFor,
+    );
     if (target === undefined) return false;
     return this.#installs.start(waiter, target, request, new Set(tooOld?.keys()));
   }
@@ -369,17 +376,25 @@ export class FleetDispatch {
             verdict,
             this.options.downloads ?? { policy: "never" },
             this.#runtimeMissingWorker(waiter, views),
+            this.options.componentFor,
           )
         : undefined) ?? new DispatchError(verdict.code, verdict.message, verdict.details),
       verdict.reason,
     );
   }
 
-  // why: the worker an operator's install command names: the first, in id order, that passes the request but for its runtime.
-  #runtimeMissingWorker(waiter: FleetWaiter, views: readonly WorkerView[]): string | undefined {
-    return this.options.routing
-      .explain(routable(waiter), views)
-      .find((entry) => entry.filter?.reason === "runtime-missing")?.workerId;
+  // why: the worker an operator's install command names: the first, in id order, that passes the request but for its runtime and whose `downloads.policy` is not `never`, which refuses the command; `null` when workers lack the runtime and every one of them is `never`, so no command could help.
+  #runtimeMissingWorker(
+    waiter: FleetWaiter,
+    views: readonly WorkerView[],
+  ): string | null | undefined {
+    const missing = this.options.routing
+      .explain(routable(waiter, this.options.requiredBackendFor), views)
+      .filter((entry) => entry.filter?.reason === "runtime-missing")
+      .map((entry) => entry.workerId);
+    if (missing.length === 0) return undefined;
+    const viewOf = new Map(views.map((view) => [view.id, view]));
+    return missing.find((id) => viewOf.get(id)?.downloads?.policy !== "never") ?? null;
   }
 
   // why: the one place the gateway's own count of boots goes up, and the function that lowers it, once. A request sent for a warm device or a phone boots nothing, so it is not counted.
@@ -683,7 +698,7 @@ export class FleetDispatch {
       waiter,
       this.#refusals.reasonsFor(
         waiter,
-        routable(waiter),
+        routable(waiter, this.options.requiredBackendFor),
         this.options.views.routingViews(),
         options.unreachable === true ? { unreachable: workerId } : {},
       ),

@@ -5,12 +5,7 @@ import { FakeSystemStats } from "../../ports/stats/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { CapacityCoordinator, createCapacityStrategy } from "../capacity/index.js";
 import type { MemoryPressureReader } from "../core-ports.js";
-import {
-  AVD_BACKEND,
-  type VirtualSpec,
-  type DriverSettleResult,
-  type DriverSource,
-} from "../../driver-api/index.js";
+import type { VirtualSpec, DriverSettleResult, DriverSource } from "../../driver-api/index.js";
 import { FakeDriver } from "../../driver-api/testing.js";
 import { SerializedDecision } from "../domain/index.js";
 import { flush, createHarness } from "../test-component-installer.js";
@@ -101,14 +96,21 @@ export interface RigOptions {
 export async function settlerRig(options: RigOptions = {}) {
   const harness = await createHarness({
     drivers: (clock) => [
-      new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" }),
+      new FakeDriver({
+        availableOsVersions: ["26.5"],
+        backend: "simctl",
+        clock,
+        defaultBackend: "simctl",
+        platform: "ios",
+      }),
       ...(options.androidApi === undefined
         ? []
         : [
             new FakeDriver({
               availableOsVersions: [options.androidApi],
-              backend: AVD_BACKEND,
+              backend: "avd",
               clock,
+              defaultBackend: "avd",
               platform: "android",
             }),
           ]),
@@ -137,6 +139,7 @@ export async function settlerRig(options: RigOptions = {}) {
     needsVerb = true,
   ): SettlerDriver => ({
     platform,
+    defaultBackend: platform === "android" ? "avd" : "simctl",
     ...(early ? { settlesSeedsEarly: true } : {}),
     listSources: async () => {
       rig.listCalls += 1;

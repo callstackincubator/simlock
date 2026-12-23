@@ -14,12 +14,23 @@ import {
   FakeTcpStreamConnector,
 } from "../../ports/tcp/index.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
-import { androidDriverConfig } from "./definition.js";
-import type { RedroidSettings } from "./redroid/definition.js";
+import { avdDriverConfig } from "./backends/avd/definition.js";
+import type { RedroidSettings } from "./backends/redroid/definition.js";
+import type {
+  BackendModule,
+  BackendRejection,
+  Driver,
+  DriverDevice,
+} from "../../driver-api/index.js";
+import type { DeviceTcp } from "../../driver-api/io/tcp/index.js";
+import { createPlatformDriver } from "../platform/index.js";
 import {
-  AndroidDriver,
+  androidBackendModules,
   type AndroidDriverDiagnostic,
+  type AndroidDriverOptions,
   type AndroidEmulatorLaunchOptions,
+  type AndroidServices,
+  createAndroidServices,
 } from "./index.js";
 import {
   sdk,
@@ -45,6 +56,75 @@ export function bootProbes(runner: ScriptedProcessRunner): number {
   return runner.calls.filter((call) => call.args.includes("sys.boot_completed")).length;
 }
 
+type LooseDevice = DriverDevice & { readonly physical?: boolean };
+
+type Loose<Verb> = Verb extends (device: infer _Device, ...rest: infer Rest) => infer Result
+  ? (device: LooseDevice, ...rest: Rest) => Result
+  : never;
+
+/** why: the platform driver with the verbs the emulator backend always offers, which `Driver` leaves optional for other platforms; a device is taken as these tests write it, without the `physical` a virtual one leaves false. */
+export type AndroidTestDriver = Omit<
+  Driver,
+  "deviceTcp" | "makeReady" | "shutdown" | "destroy" | "saveSource" | "reclaim" | "reclaimStrategy"
+> &
+  Required<
+    Pick<
+      Driver,
+      | "advisories"
+      | "appFiles"
+      | "cpuRoot"
+      | "defaultSeedImageTag"
+      | "dispose"
+      | "ensureSeed"
+      | "findLegacy"
+      | "needsSeedMake"
+      | "passthrough"
+      | "revalidateRoot"
+      | "toolVersions"
+    >
+  > & {
+    readonly appFiles: NonNullable<Driver["appFiles"]>;
+    readonly componentFootprint: (component: string) => ReturnType<Driver["componentFootprint"]>;
+    readonly deviceTcp: Required<DeviceTcp> | undefined;
+    readonly destroy: Loose<Driver["destroy"]>;
+    readonly destroyLegacy: Loose<NonNullable<Driver["destroyLegacy"]>>;
+    readonly leaseEnvironment: Loose<Driver["leaseEnvironment"]>;
+    readonly makeReady: (
+      device: LooseDevice,
+      options?: Pick<Parameters<Driver["makeReady"]>[1], "purpose">,
+    ) => ReturnType<Driver["makeReady"]>;
+    readonly reclaim: Loose<Driver["reclaim"]>;
+    readonly reclaimStrategy: Loose<Driver["reclaimStrategy"]>;
+    readonly saveSource: Loose<Driver["saveSource"]>;
+    /** why: what the platform lends its backends, for a test of a part that no verb of the driver shows, such as the end of a device's tunnels. */
+    readonly services: AndroidServices;
+    readonly shutdown: Loose<Driver["shutdown"]>;
+  };
+
+/** why: the Android platform as the daemon builds it: the services, then the platform driver over the build's modules, with the emulator backend listed. */
+export async function androidDriverOver(
+  options: AndroidDriverOptions,
+  over: {
+    readonly listed?: readonly string[];
+    readonly modules?: readonly BackendModule<AndroidServices>[];
+    readonly onRejected?: (payload: BackendRejection["payload"]) => void;
+  } = {},
+): Promise<AndroidTestDriver> {
+  const { services, shared } = await createAndroidServices(options);
+  const { driver } = await createPlatformDriver({
+    // why: only the 30 s check of a backend's engine runs on it; a clock of its own keeps that timer out of the ones a test counts and advances.
+    clock: new FakeClock(),
+    listed: over.listed ?? ["avd"],
+    modules: over.modules ?? androidBackendModules,
+    ...(over.onRejected === undefined ? {} : { onRejected: over.onRejected }),
+    platform: "android",
+    recorded: [],
+    services,
+    shared,
+  });
+  return Object.assign(driver, { services }) as AndroidTestDriver;
+}
+
 export const adbServerPort = 5038;
 
 export const adbServerPid = 4242;
@@ -67,7 +147,7 @@ export const PHYSICAL_DEVICE = {
 
 /** why: X10: the shared helpers launch with the emulator's own GPU choice unless a test names a mode, since `host-if-usable` would make every scripted seed start with a trial boot. */
 export const autoGpuLaunch: AndroidEmulatorLaunchOptions = {
-  ...androidDriverConfig.defaults.emulator,
+  ...avdDriverConfig.defaults.emulator,
   gpu: "auto",
 };
 
@@ -171,7 +251,8 @@ export async function createDriver(
     readonly tcpProbe?: FakeTcpProbe;
     readonly tcpStreamConnector?: FakeTcpStreamConnector;
   } = {},
-) {
+  over?: Parameters<typeof androidDriverOver>[1],
+): Promise<AndroidTestDriver> {
   let nextId = 0;
   const driverConfig = options.driverConfig ?? {};
   const configuredPort =
@@ -179,31 +260,34 @@ export async function createDriver(
       ? driverConfig["adbServerPort"]
       : adbServerPort;
   await recordRunningAdbServer(filesystem, configuredPort);
-  return AndroidDriver.create({
-    ...onlyProvided(options),
-    clock: options.clock ?? new FakeClock(),
-    database: options.database ?? (await memoryAndroidSourceDatabase()),
-    driverConfig,
-    env: {
-      ANDROID_HOME: sdk,
-      ...options.extraEnv,
-      ...(options.avdHome === undefined ? {} : { ANDROID_AVD_HOME: options.avdHome }),
+  return androidDriverOver(
+    {
+      ...onlyProvided(options),
+      clock: options.clock ?? new FakeClock(),
+      database: options.database ?? (await memoryAndroidSourceDatabase()),
+      driverConfig,
+      env: {
+        ANDROID_HOME: sdk,
+        ...options.extraEnv,
+        ...(options.avdHome === undefined ? {} : { ANDROID_AVD_HOME: options.avdHome }),
+      },
+      filesystem,
+      homeDirectory: home,
+      hostAbi: options.hostAbi ?? "arm64-v8a",
+      idGenerator: {
+        generate: () => options.ids?.[nextId++] ?? `device-${nextId}`,
+      },
+      instanceId,
+      processRunner,
+      processSupervisor: new FakeProcessSupervisor([adbServerPid]),
+      simlockHome,
+      tcpProbe: options.tcpProbe ?? new FakeTcpProbe([configuredPort]),
     },
-    filesystem,
-    homeDirectory: home,
-    hostAbi: options.hostAbi ?? "arm64-v8a",
-    idGenerator: {
-      generate: () => options.ids?.[nextId++] ?? `device-${nextId}`,
-    },
-    instanceId,
-    processRunner,
-    processSupervisor: new FakeProcessSupervisor([adbServerPid]),
-    simlockHome,
-    tcpProbe: options.tcpProbe ?? new FakeTcpProbe([configuredPort]),
-  });
+    over,
+  );
 }
 
-/** why: the options this helper only forwards when a test actually set one -- `AndroidDriver.create`
+/** why: the options this helper only forwards when a test actually set one -- `createAndroidServices`
  * declares them optional under `exactOptionalPropertyTypes`, so an absent one must be absent
  * rather than `undefined`. Split out of `createDriver` so that the list can keep growing
  * without the helper itself turning into a pile of conditionals. */
@@ -235,12 +319,12 @@ function onlyProvided(options: {
       onDiagnostic: options.onDiagnostic,
       platform: options.platform,
       processTable: options.processTable,
-      redroid: options.redroid,
     }),
     config: omitUndefined({
       emulator: options.emulator ?? autoGpuLaunch,
       bootTimeoutMs: options.bootTimeoutMs,
       dnsServers: options.dnsServers,
+      redroid: options.redroid,
     }),
   };
 }

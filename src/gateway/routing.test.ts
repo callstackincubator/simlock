@@ -125,6 +125,53 @@ describe("the registered warm-then-free policy", () => {
     });
   });
 
+  it("counts a ready Android device as a warm hit for a lease that requires one backend only when the device is of that backend", () => {
+    const pixel = (id: string, backend: string) => ({
+      ...deviceFixture(id, "ready"),
+      spec: {
+        backend,
+        model: "Pixel 8",
+        osVersion: "34",
+        physical: false,
+        platform: "android" as const,
+      },
+    });
+    const both = (id: string, device: ReturnType<typeof pixel>) =>
+      view(id, {
+        catalog: catalogFixture([
+          {
+            models: ["Pixel 8"],
+            platform: "android",
+            runtimes: ["34"],
+            virtualTags: ["avd", "redroid"],
+          },
+        ]).platforms,
+        devices: [device],
+      });
+    const android = { model: "Pixel 8", osVersion: "34", platform: "android" as const };
+    // why: workers are walked in id order, so each row puts the worker of the other backend first.
+    const pick = (backend: "avd" | "redroid", other: "avd" | "redroid") => {
+      const first = both(`wrk_0_${other}`, pixel(`dev_${other}`, other));
+      const second = both(`wrk_1_${backend}`, pixel(`dev_${backend}`, backend));
+      const request = {
+        ...android,
+        requires: [backend],
+        backend: { id: backend, imageTags: backend === "avd" },
+      };
+      return [backend, policy.select(request, [first, second]), warmHit.score(first, request)];
+    };
+
+    expect(policy.select(android, [both("wrk_0_avd", pixel("dev_avd", "avd"))])).toEqual({
+      reason: "warm-hit",
+      stage: "warm-hit",
+      workerId: "wrk_0_avd",
+    });
+    expect([pick("redroid", "avd"), pick("avd", "redroid")]).toEqual([
+      ["redroid", { reason: "warm-hit", stage: "warm-hit", workerId: "wrk_1_redroid" }, 0],
+      ["avd", { reason: "warm-hit", stage: "warm-hit", workerId: "wrk_1_avd" }, 0],
+    ]);
+  });
+
   it.each([
     ["starting", "starting" as const],
     ["failed", "failed" as const],
