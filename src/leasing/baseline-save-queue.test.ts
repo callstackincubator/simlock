@@ -17,19 +17,23 @@ async function queuedSaves(lease: { idleAfterMs: number } = { idleAfterMs: 0 }) 
   const first = await leaseFor("one");
   const second = await leaseFor("two");
   const saveSource = harness.driver.saveSource.bind(harness.driver);
-  let finishFirst = (): void => undefined;
-  const held = new Promise<void>((resolve) => (finishFirst = resolve));
-  vi.spyOn(harness.driver, "saveSource").mockImplementationOnce(async (device) => {
-    await held;
-    return saveSource(device);
-  });
+  const holdNextSave = (): (() => void) => {
+    let finish = (): void => undefined;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    vi.spyOn(harness.driver, "saveSource").mockImplementationOnce(async (device) => {
+      await held;
+      return saveSource(device);
+    });
+    return finish;
+  };
+  const finishFirst = holdNextSave();
   const save = (leaseId: string, name: string) =>
     harness.engine.core.baselines.save({ leaseId, name, requesterId: "admin" });
   const savingFirst = save(first.lease.id, "first");
   const savingSecond = save(second.lease.id, "second");
   savingSecond.catch(() => undefined);
   await flush();
-  return { finishFirst, first, harness, second, savingFirst, savingSecond };
+  return { finishFirst, first, harness, holdNextSave, second, savingFirst, savingSecond };
 }
 
 describe("a baseline save that waits for another save", () => {
@@ -73,15 +77,20 @@ describe("a baseline save that waits for another save", () => {
   });
 
   it("is waited for by a stop, which finishes once the queued save has saved its device and not before", async () => {
-    const { finishFirst, harness, savingFirst, savingSecond } = await queuedSaves();
+    const { finishFirst, harness, holdNextSave, savingFirst, savingSecond } = await queuedSaves();
+    const finishSecond = holdNextSave();
 
     const stopping = harness.engine.leasing.settle();
-    const pending = await settledOrPending(stopping);
+    const whileFirstSaves = await settledOrPending(stopping);
     finishFirst();
+    await savingFirst;
+    const whileSecondSaves = await settledOrPending(stopping);
+    finishSecond();
     await stopping;
-    await Promise.all([savingFirst, savingSecond]);
+    await savingSecond;
 
-    expect(pending).toBe("still pending");
+    expect(whileFirstSaves).toBe("still pending");
+    expect(whileSecondSaves).toBe("still pending");
     expect(harness.engine.core.baselines.current("second")).toMatchObject({ version: 1 });
     expect(
       harness.engine.core.registry.snapshot.devices.filter(

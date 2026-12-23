@@ -39,7 +39,7 @@ Every copy holds what you save, including signed-in accounts. Save no credential
    ```
 
 3. Finish preparing before this step. Saving **ends the lease and deletes the device**; only the saved copy is left.
-   A worker saves one device at a time. A save asked for while another runs ends its lease at once and waits for its turn, so the lease can no longer be renewed or released meanwhile.
+   A worker saves one device at a time. A save asked for while another runs ends its lease at once and waits for its turn, so the lease can no longer be renewed or released meanwhile. If the device cannot be saved, the save is refused at once with `BAD_REQUEST` and the lease goes on.
 
    ```sh
    simlock baseline save checkout --lease lse_3c9a7e10-52b4-4f6d-8e21-b07d4a9c6f35 --note "app 4.2, test user"
