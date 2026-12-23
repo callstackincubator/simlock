@@ -1,9 +1,9 @@
 # 0141. A command run for a remote caller is boxed in to its lease
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-23
-- **Issue:** none yet; written for the maintainer's decision. Messages,
-  limits and test cases belong to the feature that follows.
+- **Issue:** [#2839](https://github.com/callstackincubator/simlock/issues/2839).
+  Messages, limits and test cases belong to the feature that follows.
 - **Narrows:** [ADR 0005][5] §19a (how a command runs), §19b′ (a build on a
   shared volume or a checkout on the worker) and §19e (no cap per lease);
   [0023][23] §3 (the daemon's environment) and §4 (what the front refuses);
@@ -66,7 +66,9 @@ and CoreDevice act for a command in processes of their own.
    - `simctl` takes the allow-list of ADR 0103 §5 on every worker. Added are
      screenshots, recordings, `push` and `keychain` with files in the lease's
      folder and, without the sandbox, `boot`, `shutdown` and `reboot` of the
-     lease's own simulator. `spawn` needs a sandboxed simulator;
+     lease's own simulator. `spawn` needs a sandboxed simulator, `install` and
+     `launch` do not. Whether new joined workers get `ios.sandbox` is left to a
+     second ADR;
    - `adb` gets an allow-list too. Off it are the subcommands that act on no
      device (but `version` and `help`), `emu`, `forward` and `reverse`.
      `devicectl` keeps its own.
@@ -76,7 +78,8 @@ and CoreDevice act for a command in processes of their own.
 6. **`exec.isolation` is `"on"` or `"off"`.** The default is `"on"` where
    Simlock has a box and `"off"`, today's behaviour, on a platform that has
    none yet. Like the keys that name a program, it is changed only on the
-   worker itself. `doctor` warns about `"off"` on a joined worker.
+   worker itself. `doctor` warns about `"off"` on a joined worker. The release
+   that brings a platform its box changes the default there.
 7. **An upgrade keeps the old default, in `state.db`.** This is a new kind
    beside the migrations of ADR 0132, the *pinned default*:
    - A `state.db` that existed before the start gets a row with the key's old
@@ -90,8 +93,12 @@ and CoreDevice act for a command in processes of their own.
      any command runs. Only a key first read after that may be pinned.
      `simlock config get` asks the daemon, so it prints the effective value.
    - A file value other than the pinned one is the operator's and ends the pin.
+   - Where the box comes later, the release that brings it pins `"off"` in the
+     same way on the workers that exist by then.
    - A later release, announced in the one before it, ends the pins, and those
-     workers turn `"on"`. An `"off"` set through the daemon stays.
+     workers turn `"on"`. An `"off"` the operator chose stays: one set through
+     the daemon, or one in a file where Simlock wrote no copy. Typing `"off"`
+     over the copy changes nothing, so the announcement names the command.
 8. **A lease's leftover processes end with it**, also when the command that
    started them has exited.
    - *On the worker, boxed.* The box carries a mark that names the lease, and
@@ -154,7 +161,7 @@ install that needs a helper process; anything on Linux or Windows.
 First what helps alone: decisions 3, 8 (unboxed), 9 and 10. Then the macOS box,
 proved on devices before its default changes; then Linux, then Windows.
 
-**A second ADR** would decide whether new joined workers get `ios.sandbox`, once
+**A second ADR** decides whether new joined workers get `ios.sandbox`, once
 its boot time is measured and it supports agent-device installs from an upload.
 
 ## Consequences
