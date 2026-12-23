@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { renderSkill } from "../src/instructions/index.js";
-import { REPO_ROOT, withDaemon, type TestEnv } from "./helpers/index.js";
+import {
+  mintJoinToken,
+  REPO_ROOT,
+  waitFor,
+  withDaemon,
+  withHttpDaemon,
+  type TestEnv,
+} from "./helpers/index.js";
 
 async function operatorDirectories(env: TestEnv): Promise<{ home: string; project: string }> {
   const home = join(env.home, "operator-home");
@@ -59,6 +66,21 @@ function inTerminal(
       resolve({ code, screen });
     });
   });
+}
+
+/** why: a gateway of its own on a free port, as a worker on another machine dials it. */
+async function gatewayOnAPort(): Promise<{ gateway: TestEnv; url: string }> {
+  const { env: gateway, port } = await withHttpDaemon((free) => ({
+    configOverrides: { http: { enabled: true, host: "127.0.0.1", port: free } },
+    role: "gateway",
+    driver: "none",
+  }));
+  return { gateway, url: `ws://127.0.0.1:${String(port)}` };
+}
+
+async function gatewayState(worker: TestEnv): Promise<string | undefined> {
+  const { json } = await worker.cli(["status", "--json"]);
+  return (json as { gateway?: { state: string } }).gateway?.state;
 }
 
 describe("simlock setup", () => {
@@ -155,7 +177,7 @@ describe("simlock setup", () => {
       const { home, project } = await operatorDirectories(env);
       const visit = await inTerminal(
         { ...env.env, HOME: home, TERM: "xterm-256color" },
-        { cwd: project, keys: "\u0003", question: "When should Simlock start?" },
+        { cwd: project, keys: "\u0003", question: "How will you use Simlock here?" },
       );
       expect(visit.code, visit.screen).toBe(130);
       expect(visit.screen).toContain("Stopped. Nothing more was changed.");
@@ -165,4 +187,57 @@ describe("simlock setup", () => {
       expect(await readdir(home)).toEqual([]);
     },
   );
+
+  it("a join of another gateway with a bad token exits 1 and leaves the worker connected to the old one, and with a good token moves it, with no token in the output or the log", async () => {
+    const [{ gateway: a, url: urlA }, { gateway: b, url: urlB }] = await Promise.all([
+      gatewayOnAPort(),
+      gatewayOnAPort(),
+    ]);
+    const tokenA = await mintJoinToken(a);
+    const tokenB = await mintJoinToken(b);
+    const bad = "slk_not-a-token-of-this-gateway";
+    const worker = await withDaemon({
+      mode: "auto",
+      configOverrides: { gateway: { url: urlA, token: tokenA, label: "mac-mini-2" } },
+    });
+    const { project } = await operatorDirectories(worker);
+    await writeFile(join(project, "bad"), `${bad}\n`);
+    await writeFile(join(project, "good"), `${tokenB}\n`);
+    await worker.startDaemon();
+    await waitFor(async () => (await gatewayState(worker)) === "connected", {
+      label: "the worker joins A",
+    });
+    const config = await readFile(worker.configPath, "utf8");
+    const joinB = (file: string) =>
+      worker.cli(["setup", "--as", "worker", "--join", urlB, "--join-token-file", file, "--json"], {
+        cwd: project,
+      });
+
+    const refused = await joinB("./bad");
+    expect(refused.code, refused.stderr).toBe(1);
+    expect(refused.json).toMatchObject({
+      steps: expect.arrayContaining([
+        {
+          step: "join",
+          outcome: "failed",
+          reason: expect.stringMatching(/^refused: .*HTTP 401.*The old settings are back\.$/),
+        },
+      ]),
+    });
+    expect(JSON.parse(await readFile(worker.configPath, "utf8"))).toEqual(JSON.parse(config));
+    expect(await gatewayState(worker)).toBe("connected");
+    expect((await a.cli(["worker", "list"])).stdout).toContain("(mac-mini-2): connected");
+    expect((await b.cli(["worker", "list"])).stdout).not.toContain("mac-mini-2");
+
+    const joined = await joinB("./good");
+    expect(joined.code, joined.stdout + joined.stderr).toBe(0);
+    expect(joined.json).toMatchObject({
+      steps: expect.arrayContaining([expect.objectContaining({ step: "join", outcome: "done" })]),
+    });
+    expect((await b.cli(["worker", "list"])).stdout).toContain("(mac-mini-2): connected");
+
+    const seen = [refused, joined].map(({ stderr, stdout }) => stdout + stderr);
+    seen.push(await readFile(worker.logPath, "utf8"));
+    for (const token of [tokenA, tokenB, bad]) expect(seen.join("\n")).not.toContain(token);
+  });
 });

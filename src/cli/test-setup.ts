@@ -5,8 +5,20 @@ import { dirname, join } from "node:path";
 
 import type { DoctorReport, StatusGetOutput } from "../admin/index.js";
 import type { ToolOutcome } from "../instructions/index.js";
+import {
+  type Config,
+  checkConfigFile,
+  createLiveSettings,
+  loadConfig,
+  readConfigWithText,
+  redactConfig,
+  saveConfigFile,
+} from "../core/config/index.js";
+import { createConfigSettings, type Settings } from "../daemon/settings.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { FakeStdinLine, FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
 import { IpcError } from "../ports/link/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
@@ -17,11 +29,13 @@ import {
 } from "../ports/service/index.js";
 import { FakeLaunchd, SkippingClock } from "../ports/service/testing.js";
 import { runCli, type CliEnvironment } from "./index.js";
-import { EMPTY_STATUS, fakeClient, outputCapture } from "./test-index.js";
+import { EMPTY_STATUS, fakeClient, gibibyte, outputCapture } from "./test-index.js";
 
 export const HOME = "/Users/me";
 const ROOT = join(HOME, ".simlock");
+export const CONFIG = join(ROOT, "config.json");
 const PROJECT = "/work/project";
+export const USE = "How will you use";
 export const LOGIN_PLIST = join(
   HOME,
   "Library",
@@ -31,6 +45,10 @@ export const LOGIN_PLIST = join(
 export const BOOT_PLIST = "/Library/LaunchDaemons/com.callstack.simlock.worker.u501.plist";
 export const NODE = "/opt/node/bin/node";
 export const MAIN = "/opt/simlock/dist/daemon/main.js";
+
+type GatewayStatus = NonNullable<StatusGetOutput["gateway"]>;
+/** why: what a gateway makes of a worker with this token, so many ms after the worker started. `undefined` is a worker too old to say. */
+export type TestGateway = (token: string, upMs: number) => Omit<GatewayStatus, "since"> | undefined;
 
 export interface MacOptions {
   /** why: false is a checkout with no launcher built, whose plist holds the variables itself, so a changed folder changes a file of root. */
@@ -87,6 +105,19 @@ export class TestMac {
   /** why: the Android folder each start of the worker was given, in order. */
   readonly startedWith: (string | undefined)[] = [];
   user = "me";
+  /** why: the gateways there are, by address. */
+  readonly gateways = new Map<string, TestGateway>();
+  /** why: each gateway state a worker told, with the address and token it ran on. */
+  readonly told: string[] = [];
+  /** why: how many of the next starts are lost to a daemon another command had launched on the settings of the one that stopped. */
+  racers = 0;
+  /** why: runs when a change of the settings has reached the worker, before its answer. */
+  onSettings: () => void | Promise<void> = () => undefined;
+  /** why: runs at each start of the worker, before it answers. */
+  onStart: () => void = () => undefined;
+  stdin: FakeStdinLine = new FakeStdinLine("");
+  #config: Config | undefined;
+  #startedAt = 0;
   windowSettings: readonly string[] = [];
   #spawned = false;
   #android = false;
@@ -163,8 +194,65 @@ export class TestMac {
     await this.#lookForTools(this.shell);
   }
 
+  get #layers() {
+    return {
+      role: "worker" as const,
+      systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+    };
+  }
+
+  /** why: a worker reads its settings once, when it starts. */
+  async #readConfig(): Promise<void> {
+    if (this.racers > 0 && this.#config !== undefined) this.racers -= 1;
+    else {
+      this.#config = await loadConfig({
+        configPath: CONFIG,
+        filesystem: this.filesystem,
+        ...this.#layers,
+      });
+    }
+    this.#startedAt = this.clock.now();
+    this.onStart();
+  }
+
+  /** why: the real settings of a worker, which never answer a secret. */
+  #settings(config: Config): Settings {
+    return createConfigSettings({
+      configPath: CONFIG,
+      dataDirectory: ROOT,
+      eventBus: { emit: (() => undefined) as never },
+      filesystem: this.filesystem,
+      layerOptions: this.#layers,
+      live: createLiveSettings(config),
+      logger: new NoopLogger(),
+      role: "worker",
+      running: config,
+      version: "1.2.3",
+    });
+  }
+
+  #gatewayOf({ gateway: { token = "", url } }: Config): GatewayStatus | undefined {
+    if (url === undefined) return undefined;
+    const answer = this.gateways.get(url) ?? (() => ({ state: "unreachable" as const }));
+    const status = answer(token, this.clock.now() - this.#startedAt);
+    this.told.push(`${url} ${token} ${status?.state ?? "nothing"}`);
+    return status === undefined ? undefined : { ...status, since: this.#startedAt };
+  }
+
+  /** why: the settings file as a person would read it, `undefined` when there is none. */
+  async config(): Promise<Record<string, unknown> | undefined> {
+    if (!(await this.filesystem.exists(CONFIG))) return undefined;
+    return JSON.parse(await this.filesystem.readFile(CONFIG)) as Record<string, unknown>;
+  }
+
+  /** why: the state the running worker has now. */
+  gatewayNow(): string | undefined {
+    return this.#config === undefined ? undefined : this.#gatewayOf(this.#config)?.state;
+  }
+
   async #lookForTools({ ANDROID_HOME }: Readonly<Record<string, string>>): Promise<void> {
     this.startedWith.push(ANDROID_HOME);
+    await this.#readConfig();
     const folder = ANDROID_HOME ?? join(HOME, "Library", "Android", "sdk");
     this.#android = await this.filesystem.exists(folder);
     await this.put(join(ROOT, "instance.json"), "{}");
@@ -187,14 +275,28 @@ export class TestMac {
   }
 
   #client() {
-    const status = {
-      ...EMPTY_STATUS,
-      leases: this.leases,
-      ...this.status,
-    } as unknown as StatusGetOutput;
+    // why: a test that starts no worker of its own talks to one on the defaults.
+    const config = this.#config;
+    if (config === undefined) throw new Error("No worker has started");
+    const settings = this.#settings(config);
     const versions = this.options.runtimes ?? [];
     return fakeClient({
-      getStatus: async () => status,
+      getStatus: async () => {
+        const gateway = this.#gatewayOf(config);
+        return {
+          ...EMPTY_STATUS,
+          leases: this.leases,
+          ...(gateway === undefined ? {} : { gateway }),
+          ...this.status,
+        } as unknown as StatusGetOutput;
+      },
+      getConfig: async () => redactConfig(config) as never,
+      getSettings: async () => settings.get() as never,
+      setSettings: async ({ set = {}, unset = [] }) => {
+        const answer = await settings.set({ set, unset }, { via: "socket" } as never);
+        await this.onSettings();
+        return answer as never;
+      },
       runDoctor: async () => {
         await this.onDoctor();
         return this.#doctor();
@@ -227,6 +329,18 @@ export class TestMac {
       signals: this.signals as unknown as CliEnvironment["signals"],
       hostPlatform: manager.manager === "launchd" ? "darwin" : "linux",
       filesystem: this.filesystem,
+      stdinLine: this.stdin,
+      configPath: CONFIG,
+      readConfigFile: async () => (await readConfigWithText(this.filesystem, CONFIG)).file,
+      validateConfig: async (file, read) => void checkConfigFile(file, this.#layers, read),
+      writeConfigFile: async (file, saved) =>
+        saveConfigFile(this.filesystem, {
+          configPath: CONFIG,
+          original: undefined,
+          file,
+          carried: saved?.carried ?? false,
+          version: "1.2.3",
+        }),
       homeDirectory: HOME,
       workingDirectory: PROJECT,
       daemonHome: this.options.gatewayOnly
@@ -282,9 +396,9 @@ export class TestMac {
     };
   }
 
-  /** why: a person at a terminal, who answers each question as it comes. */
+  /** why: a person at a terminal who keeps the present use of the machine, and answers each later question as it comes. */
   visit(...answers: readonly ScriptedAnswer[]): Promise<Visit> {
-    return this.run(["setup"], new FakeTerminal(answers));
+    return this.run(["setup"], new FakeTerminal([[USE, "enter"], ...answers]));
   }
 
   /** why: every file a setup leaves behind, so "nothing changed" is looked for everywhere. */

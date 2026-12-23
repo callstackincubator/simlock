@@ -30,6 +30,15 @@ import {
   type Platform,
 } from "./setup-machine.js";
 import {
+  gatewayNow,
+  leftJoined,
+  NotRestoredError,
+  readJoin,
+  shownAddress,
+  type PresentJoin,
+} from "./setup-join.js";
+import { askJoin, joinFlags, TOKEN_FILE } from "./setup-wizard-join.js";
+import {
   changeStart,
   readPlan,
   refreshWorker,
@@ -49,6 +58,9 @@ const STARTS: Readonly<Record<Start, string>> = {
   never: "when an agent needs it. To change it: simlock setup",
 };
 const COMMAND_WIDTH = 70;
+
+/** why: what the machine is for. */
+type Use = "agents" | "gateway";
 
 /** why: what the visit adds up to: the closing lines, the same setup as flags, and whether a step failed. */
 interface Visit {
@@ -447,6 +459,58 @@ async function setUpAgents(
   }
 }
 
+async function askUse({ prompts }: Visit, { url }: PresentJoin): Promise<Use> {
+  return prompts.select<Use>(
+    "How will you use Simlock here?",
+    [
+      { value: "agents", label: "Lease devices to agents on this machine" },
+      { value: "gateway", label: "Lease devices to a gateway on another machine" },
+    ],
+    url === undefined ? "agents" : "gateway",
+  );
+}
+
+/** why: agents of a machine that is also in a fleet may lease here too, so this answer takes no worker out of it. */
+async function leaveJoin({ context, prompts, summary }: Visit, url: string): Promise<void> {
+  prompts.info([esc(withStop(leftJoined(url, await gatewayNow(context))))]);
+  summary.push(["Gateway", `still joined to ${esc(shownAddress(url))}`]);
+  prompts.gap();
+}
+
+async function joinStep(visit: Visit): Promise<void> {
+  const { context, flags, prompts, summary } = visit;
+  try {
+    const { connected, settings } = await askJoin(context, prompts);
+    if (!connected) visit.failed = true;
+    if (settings === undefined) {
+      summary.push(["Gateway", "not joined. Run simlock setup again"]);
+    } else {
+      const url = esc(shownAddress(settings.url));
+      summary.push(["Gateway", connected ? `connected to ${url}` : `not connected yet to ${url}`]);
+      flags.push(...joinFlags(context, settings));
+    }
+  } catch (error: unknown) {
+    if (error instanceof InterruptedError || error instanceof NotRestoredError) throw error;
+    visit.failed = true;
+    prompts.failure("This worker did not join", esc(withStop(errorMessage(error))));
+    summary.push(["Gateway", "not joined. Run simlock setup again"]);
+  }
+  showNotices(visit);
+  prompts.gap();
+}
+
+async function wantsAgents({ context, prompts }: Visit, use: Use): Promise<boolean> {
+  if (use === "agents") return true;
+  const { localLeases } = await readJoin(context);
+  return prompts.confirm(
+    "Will agents on this machine lease devices too?",
+    false,
+    localLeases === "deny"
+      ? "This worker refuses them now: gateway.localLeases is deny."
+      : undefined,
+  );
+}
+
 async function agentStep(visit: Visit): Promise<void> {
   const { context, prompts } = visit;
   const scope = await prompts.select<SetupScope>(
@@ -481,6 +545,21 @@ function commandRows(parts: readonly string[]): string[] {
   );
 }
 
+/** why: a gateway ties a token to the first worker that uses it. */
+function tokenNote({ flags, prompts }: Visit): void {
+  if (!flags.some((flag) => flag.startsWith("--join "))) return;
+  prompts.note(`Put the join token in ${TOKEN_FILE} first. Each machine needs a token of its own.`);
+}
+
+function nextCommands(
+  { context: { environment } }: Visit,
+  local: string,
+  leases: boolean,
+): readonly string[] {
+  const platform = environment.hostPlatform === "darwin" ? "ios" : "android";
+  return [...(leases ? [`${local} lease --platform ${platform}`] : []), `${local} status`];
+}
+
 /** why: the command names the start, and a start named in this shell writes its folders too. With no start it installs no service and takes none away. */
 function commandNote({ flags, left, prompts }: Visit, program: string): void {
   if (!flags.some((flag) => flag.startsWith("--start-at-"))) {
@@ -498,10 +577,9 @@ function hasFailed({ failed, lost }: Visit): boolean {
   return failed || lost !== undefined;
 }
 
-function finish(visit: Visit): void {
+function finish(visit: Visit, leases: boolean): void {
   const { context, flags, prompts, summary } = visit;
   const local = context.daemonFlag === "local" ? "simlock --local" : "simlock";
-  const lease = context.environment.hostPlatform === "darwin" ? "ios" : "android";
   prompts.say(
     hasFailed(visit)
       ? `${prompts.dim("○")} ${prompts.bold("Simlock is set up, but not every step worked.")}`
@@ -510,8 +588,7 @@ function finish(visit: Visit): void {
     ...summary.map(([name, value]) => `  ${prompts.dim(name.padEnd(10))}${value}`),
     "",
     "  Next",
-    `    ${prompts.accent(`${local} lease --platform ${lease}`)}`,
-    `    ${prompts.accent(`${local} status`)}`,
+    ...nextCommands(visit, local, leases).map((command) => `    ${prompts.accent(command)}`),
     "",
     `  ${prompts.dim("The same setup in a script")}`,
     ...commandRows([`${local} setup --as worker`, ...flags]).map((row) =>
@@ -519,6 +596,7 @@ function finish(visit: Visit): void {
     ),
   );
   commandNote(visit, local);
+  tokenNote(visit);
   prompts.say("");
 }
 
@@ -538,13 +616,18 @@ export async function runWizard(outer: CommandContext, terminal: Terminal): Prom
   };
   try {
     prompts.say("", `${prompts.accent("simlock")} ${prompts.bold("setup")}`, "");
+    const present = await readJoin(context);
+    const use = await askUse(visit, present);
     const plan = await readPlan(context);
     await machineStep(visit, plan);
+    if (use === "gateway") await joinStep(visit);
+    else if (present.url !== undefined) await leaveJoin(visit, present.url);
     await startStep(visit, plan.used);
-    await agentStep(visit);
+    const agents = await wantsAgents(visit, use);
+    if (agents) await agentStep(visit);
     prompts.stopIfInterrupted();
     showNotices(visit);
-    finish(visit);
+    finish(visit, agents);
     return hasFailed(visit) ? 1 : 0;
   } catch (error: unknown) {
     if (!(error instanceof InterruptedError)) throw error;

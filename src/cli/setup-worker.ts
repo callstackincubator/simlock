@@ -218,8 +218,13 @@ export function busyMessage(busy: string): string {
   return `The worker was not restarted and its service was not changed: ${busy}. Run setup again when that has ended.`;
 }
 
+/** why: what a restart would break off now. */
+export async function readBusy(context: CommandContext): Promise<string | undefined> {
+  return (await readWorker(context)).busy;
+}
+
 async function refuseWhileBusy(context: CommandContext): Promise<void> {
-  const { busy } = await readWorker(context);
+  const busy = await readBusy(context);
   if (busy !== undefined) throw new ServiceFailedError(busyMessage(busy));
 }
 
@@ -326,7 +331,7 @@ export async function refreshWorker(
   }
   // why: the plan may be as old as a question a person thought about, and a restart that runs brings another daemon.
   await waitForRestartEnd(context.environment);
-  const late = (await readWorker(context)).busy;
+  const late = await readBusy(context);
   if (late !== undefined) return leftAlone(plan, late);
   await holdingSignals(context.environment, async () => {
     if (running) {

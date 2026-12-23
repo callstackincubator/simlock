@@ -6,7 +6,7 @@ import { FakeServiceManager, SystemdServiceManager } from "../ports/service/inde
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { BOOT_PLIST, HOME, LOGIN_PLIST, TestMac } from "./test-setup.js";
+import { BOOT_PLIST, HOME, LOGIN_PLIST, TestMac, USE } from "./test-setup.js";
 
 const START = "When should Simlock start?";
 const SCOPE = "Where should your agents find Simlock?";
@@ -146,7 +146,12 @@ describe.skipIf(process.platform === "win32")("simlock setup in a terminal", () 
       mac.launchd.approved = false;
       mac.launchd.sudo = sudo;
       const held: boolean[] = [];
-      const terminal = new FakeTerminal([[START, "2", "enter"], [START, "enter"], ...AGENTS]);
+      const terminal = new FakeTerminal([
+        [USE, "enter"],
+        [START, "2", "enter"],
+        [START, "enter"],
+        ...AGENTS,
+      ]);
       let startsAtPrompt = 0;
       mac.launchd.onPasswordPrompt = () => {
         held.push(terminal.raw);
@@ -175,7 +180,10 @@ describe.skipIf(process.platform === "win32")("simlock setup in a terminal", () 
     expect(await ssh.savedVariables()).toBeUndefined();
 
     const shown = async (mac: TestMac): Promise<string> => {
-      const terminal = new FakeTerminal([[START, "ctrl-c"]]);
+      const terminal = new FakeTerminal([
+        [USE, "enter"],
+        [START, "ctrl-c"],
+      ]);
       await mac.run(["setup"], terminal);
       return terminal.asked.join("\n");
     };
@@ -251,6 +259,7 @@ describe.skipIf(process.platform === "win32")("simlock setup in a terminal", () 
     for (const code of [0, 1]) {
       const mac = await TestMac.create();
       const terminal = new FakeTerminal([
+        [USE, "enter"],
         [START, "enter"],
         [SCOPE, "enter"],
         [MCP, "y"],
@@ -267,7 +276,7 @@ describe.skipIf(process.platform === "win32")("simlock setup in a terminal", () 
 
   it("closes the connection of a check that Ctrl-C ended, before the worker answers it", async () => {
     const mac = await TestMac.create();
-    const terminal = new FakeTerminal();
+    const terminal = new FakeTerminal([[USE, "enter"]]);
     let before = 0;
     mac.onDoctor = () => {
       before = mac.closed;
@@ -280,10 +289,24 @@ describe.skipIf(process.platform === "win32")("simlock setup in a terminal", () 
 
   it("draws every question on a terminal of a few columns", async () => {
     for (const columns of [4, 5, 8]) {
-      const mac = await TestMac.create();
-      const terminal = new FakeTerminal([], { columns });
-      expect((await mac.run(["setup"], terminal)).code, String(columns)).toBe(130);
-      expect(terminal.unexpected, String(columns)).toBeDefined();
+      for (const answers of [
+        [
+          ["", "1", "enter"],
+          ["", "enter"],
+          ["", "enter"],
+          ["", "ctrl-c"],
+        ],
+        [
+          ["", "2", "enter"],
+          ["", ..."wss://gateway.example.com", "enter"],
+          ["", ..."slk_secret", "ctrl-c"],
+        ],
+      ] as const satisfies readonly (readonly ScriptedAnswer[])[]) {
+        const mac = await TestMac.create();
+        const terminal = new FakeTerminal(answers, { columns });
+        expect((await mac.run(["setup"], terminal)).code, String(columns)).toBe(130);
+        expect(terminal.unanswered, String(columns)).toEqual([]);
+      }
     }
   });
 
