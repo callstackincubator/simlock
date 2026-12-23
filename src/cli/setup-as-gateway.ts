@@ -25,7 +25,7 @@ const FLAGS = ["public-url", "new-operator-token", "new-join-token"] as const;
 
 export const GATEWAY_DOWN: StepResult = {
   outcome: "skipped",
-  reason: "The gateway does not run",
+  reason: "The gateway is not ready",
 };
 
 export function parseGateway(
@@ -59,12 +59,17 @@ export function askedTokens({ joinToken, operatorToken }: GatewayFlags): readonl
 export async function gatewayServiceStep(
   gateway: CommandContext,
   start: "login" | "boot" | undefined,
+  onStopped: () => void,
 ): Promise<StepResult> {
   if (start === undefined) return { outcome: "skipped" };
   const plan = await readGatewayPlan(gateway);
   if (plan.start === "login" && plan.sound) return { outcome: "unchanged" };
-  await changeGatewayStart(gateway, plan, "login");
-  return { outcome: "done" };
+  let stopped = false;
+  await changeGatewayStart(gateway, plan, "login", () => {
+    stopped = true;
+    onStopped();
+  });
+  return stopped ? { outcome: "done", reason: "The gateway was restarted" } : { outcome: "done" };
 }
 
 export interface GatewayAddresses {

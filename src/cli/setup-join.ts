@@ -45,6 +45,8 @@ export interface JoinAnswer {
   readonly url: string;
   readonly token: string;
   readonly label?: string | undefined;
+  /** why: the gateway the worker is joined to already, at another address, so what is set for it stays. */
+  readonly sameGateway?: true;
 }
 
 /** why: what `config.json` itself holds, since a daemon's answer masks the token and the headers. */
@@ -57,6 +59,11 @@ export interface PresentJoin {
   readonly localLeases: unknown;
   /** why: `undefined` when the file does not say. */
   readonly http: unknown;
+}
+
+/** why: keeps what belongs to one gateway: it is the one the worker is joined to, at this address or another. */
+function keepsGateway(present: PresentJoin, answer: JoinAnswer): boolean {
+  return answer.sameGateway === true || keepsAddress(present, answer);
 }
 
 export type JoinOutcome =
@@ -153,7 +160,7 @@ export function isJoinedAs(present: PresentJoin, answer: JoinAnswer): boolean {
 
 function newSettings(present: PresentJoin, answer: JoinAnswer): ConfigChange {
   const kept = isPlain(present.gateway?.value) ? { ...present.gateway.value } : {};
-  if (!keepsAddress(present, answer)) for (const key of OLD_ADDRESS_ONLY) delete kept[key];
+  if (!keepsGateway(present, answer)) for (const key of OLD_ADDRESS_ONLY) delete kept[key];
   const { label, token, url } = answer;
   return {
     set: {
@@ -179,10 +186,16 @@ function oldSettings({ gateway, http }: PresentJoin): ConfigChange {
 export function joinNotes(present: PresentJoin, answer: JoinAnswer): readonly string[] {
   if (isJoinedAs(present, answer)) return [];
   const old = isPlain(present.gateway?.value) ? present.gateway.value : {};
-  const dropped = keepsAddress(present, answer)
+  const dropped = keepsGateway(present, answer)
     ? []
     : OLD_ADDRESS_ONLY.filter((key) => old[key] !== undefined);
+  const moved = answer.sameGateway === true && !keepsAddress(present, answer);
   return [
+    ...(moved
+      ? [
+          `This machine's gateway is joined at ${answer.url} now, and no longer at ${shownAddress(present.url ?? "")}. Your other gateway settings stay.`,
+        ]
+      : []),
     ...(present.url === undefined && present.http !== false
       ? ["A joined worker serves no HTTP and no console of its own: use the gateway's."]
       : []),

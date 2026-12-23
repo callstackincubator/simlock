@@ -29,7 +29,14 @@ import {
   renderNewTokens,
   type GatewayFlags,
 } from "../setup-as-gateway.js";
-import { joinOwnGateway, readOwnJoin, type OwnJoin } from "../setup-gateway-join.js";
+import {
+  firstAnswer,
+  joinOwnGateway,
+  mayStay,
+  planOwnJoin,
+  readOwnJoin,
+  type OwnJoin,
+} from "../setup-gateway-join.js";
 import {
   checkPublicUrl,
   contextOf,
@@ -38,8 +45,8 @@ import {
   makeTokens,
   proxyExample,
   runGateway,
-  uplinkOf,
   type GatewayAddress,
+  type RunningGateway,
   type NewToken,
 } from "../setup-gateway.js";
 import {
@@ -172,7 +179,8 @@ function parseStart(values: Readonly<Record<string, unknown>>): SetupFlags["star
   );
   const start = values["start-at-boot"] ? "boot" : values["start-at-login"] ? "login" : undefined;
   if (start !== undefined && values.as === undefined) {
-    throw new UsageError(`--start-at-${start} needs --as worker`);
+    const others = start === "login" ? ", gateway or gateway+worker" : "";
+    throw new UsageError(`--start-at-${start} needs --as worker${others}`);
   }
   if (start === "boot" && parseAs((values.as ?? []) as string[]) !== "worker") {
     throw new UsageError(
@@ -368,7 +376,7 @@ async function joinStep(
   if (join === undefined) return leaveJoin(context);
   const { answer, present } = join;
   return joinThrough(context, present, joinNotes(present, answer), {
-    connected: `Connected to ${answer.url}.`,
+    connected: () => `Connected to ${answer.url}.`,
     work: (change) => change.join(answer, { readBusy: () => readBusy(context) }),
   });
 }
@@ -379,9 +387,12 @@ async function joinThrough(
   notes: readonly string[],
   {
     connected,
+    notesAfter = () => [],
     work,
   }: {
-    readonly connected: string;
+    readonly connected: () => string;
+    /** why: what the join came to change beyond what was said before it. */
+    readonly notesAfter?: () => readonly string[];
     readonly work: (change: JoinChange) => Promise<JoinOutcome>;
   },
 ): Promise<StepResult> {
@@ -396,7 +407,9 @@ async function joinThrough(
       const back = undone ? " The old settings are back." : "";
       return { outcome: "failed", reason: `${withStop(outcome.reason)}${back}` };
     }
-    const reason = [connected, ...notes].join(" ");
+    const more = notesAfter().filter((note) => !notes.includes(note));
+    for (const note of more) noticeTo(context.environment)(note);
+    const reason = [connected(), ...notes, ...more].join(" ");
     return { outcome: outcome.changed ? "done" : "unchanged", reason };
   } catch (error: unknown) {
     return failed(context, error);
@@ -556,13 +569,15 @@ async function runAs(flags: SetupFlags, context: CommandContext): Promise<number
 }
 
 /** why: a worker in use ends the command here, before anything changed, unless the join and the service it has are the ones asked for. */
-async function prepareOwnJoin(own: OwnJoin, start: SetupFlags["start"]): Promise<OwnJoin> {
-  const { present, stays, worker } = own;
+async function prepareOwnJoin(
+  own: OwnJoin,
+  before: GatewayAddress | undefined,
+  start: SetupFlags["start"],
+): Promise<OwnJoin> {
+  const { worker } = own;
   const busy = await readBusy(worker);
   if (busy === undefined) return own;
-  if (stays === undefined || !isJoinedAs(present, stays)) {
-    throw new ServiceFailedError(busyJoin(busy));
-  }
+  if (!mayStay(own, before)) throw new ServiceFailedError(busyJoin(busy));
   if (start !== undefined) {
     const plan = await readPlan(worker);
     if (plan.start !== "boot" && !isAsAsked(plan, start)) {
@@ -590,21 +605,31 @@ async function ownServiceStep(
 async function ownWorkerSteps(
   own: OwnJoin,
   start: SetupFlags["start"],
-  url: string | undefined,
+  running: RunningGateway | undefined,
 ): Promise<{ readonly steps: readonly Step[]; readonly check: MachineCheck | undefined }> {
-  const { present, stays, worker } = own;
+  const { worker } = own;
   const service = await ownServiceStep(worker, start);
   const machine = await machineStep(worker, service);
-  let join: StepResult = GATEWAY_DOWN;
-  if (url !== undefined) {
-    const address = uplinkOf(url);
-    const notes = stays === undefined ? joinNotes(present, { url: address, token: "" }) : [];
-    join = await joinThrough(worker, present, notes, {
-      connected: `Connected to this machine's gateway at ${stays === undefined ? address : shownAddress(stays.url)}.`,
-      work: (change) => joinOwnGateway(own, change, url),
-    });
-  }
+  const join =
+    running === undefined
+      ? GATEWAY_DOWN
+      : await ownJoinStep(own, running).catch((error: unknown) => failed(worker, error));
   return { steps: workerSteps(service, machine.result, join), check: machine.check };
+}
+
+async function ownJoinStep(own: OwnJoin, running: RunningGateway): Promise<StepResult> {
+  const { present, worker } = own;
+  const plan = await planOwnJoin(own, running);
+  let used = firstAnswer(own, plan, running.url);
+  return joinThrough(worker, present, joinNotes(present, used), {
+    connected: () => `Connected to this machine's gateway at ${shownAddress(used.url)}.`,
+    notesAfter: () => joinNotes(present, used),
+    work: async (change) => {
+      const { answer, outcome } = await joinOwnGateway(own, change, running.url, plan);
+      used = answer;
+      return outcome;
+    },
+  });
 }
 
 /** why: the last step, so nothing that fails or stops after it can lose a secret that is shown once. */
@@ -634,25 +659,26 @@ async function gatewaySteps(
   gateway: CommandContext,
   before: GatewayAddress | undefined,
   flags: SetupFlags,
-): Promise<{ readonly steps: readonly Step[]; readonly url: string | undefined }> {
-  const service = await gatewayServiceStep(gateway, flags.start).catch((error: unknown) =>
-    failed(gateway, error),
-  );
+): Promise<{ readonly steps: readonly Step[]; readonly running: RunningGateway | undefined }> {
+  let restarted = false;
+  const service = await gatewayServiceStep(gateway, flags.start, () => {
+    restarted = true;
+  }).catch((error: unknown) => failed(gateway, error));
   const steps: Step[] = [{ step: "gateway-service", ...service }];
-  let url: string | undefined;
+  let running: RunningGateway | undefined;
   try {
-    const running = await runGateway(gateway, before, { settle: flags.as === "gateway+worker" });
-    url = running.url;
+    const settle = flags.as === "gateway+worker";
+    running = await runGateway(gateway, before, { restarted, settle });
     steps.push({ step: "gateway", ...running.result });
   } catch (error: unknown) {
     steps.push({ step: "gateway", ...(await failed(gateway, error)) });
   }
   const { publicUrl } = flags.gateway;
   if (publicUrl !== undefined) {
-    const result = url === undefined ? GATEWAY_DOWN : await checkPublicUrl(gateway, publicUrl);
+    const result = running === undefined ? GATEWAY_DOWN : await checkPublicUrl(gateway, publicUrl);
     steps.push({ step: "public-url", ...result });
   }
-  return { steps, url };
+  return { steps, running };
 }
 
 /** why: `undefined` for a gateway alone, which leaves the worker beside it as it is. */
@@ -665,7 +691,7 @@ async function ownJoinOf(
   if (as !== "gateway+worker") return undefined;
   const worker = await contextOf(context, "worker");
   await workerAccess(worker).checkConfig();
-  return prepareOwnJoin(await readOwnJoin(worker, gateway, before, label), start);
+  return prepareOwnJoin(await readOwnJoin(worker, gateway, before, label), before, start);
 }
 
 async function runAsGateway(as: Use, flags: SetupFlags, context: CommandContext): Promise<number> {
@@ -675,11 +701,12 @@ async function runAsGateway(as: Use, flags: SetupFlags, context: CommandContext)
   // why: before any change, so a gateway of another release ends the command here.
   const before = await lookAtGateway(gateway);
   const own = await ownJoinOf(context, gateway, before, flags);
-  const { steps: gatewayDone, url } = await gatewaySteps(gateway, before, flags);
+  const { running, steps: gatewayDone } = await gatewaySteps(gateway, before, flags);
+  const url = running?.url;
   const { check, steps: workerDone } =
     own === undefined
       ? { check: undefined, steps: [] }
-      : await ownWorkerSteps(own, flags.start, url);
+      : await ownWorkerSteps(own, flags.start, running);
   const agents = await agentStep(context, flags);
   const tokens = await tokenSteps(gateway, flags.gateway, url);
   const steps: Step[] = [

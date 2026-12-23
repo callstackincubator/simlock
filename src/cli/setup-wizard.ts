@@ -44,6 +44,7 @@ import {
   askOwnJoin,
   readOwn,
   setUpGateway,
+  sumUpStart,
   type OwnGateway,
 } from "./setup-wizard-gateway.js";
 import { askJoin, joinFlags, TOKEN_FILE } from "./setup-wizard-join.js";
@@ -664,13 +665,18 @@ async function gatewaySteps(visit: Visit, use: Use): Promise<void> {
   await gatewayAccess(gateway).checkConfig();
   const withWorker = use === "own-gateway-and-worker";
   const own = withWorker ? await readOwn(worker, gateway) : undefined;
-  const running = await setUpGateway(visit, gateway, { settle: withWorker });
+  const running = await setUpGateway(visit, gateway, { withWorker });
   showNotices(visit);
   if (own !== undefined) {
     await machineStep(visit, await readPlan(worker));
     await ownJoinStep(visit, own, running);
   }
-  await askGatewayStart(visit, gateway, running, withWorker ? workerStart(visit) : undefined);
+  let { start } = running;
+  // why: the service of the worker could not be changed as the gateway's was, so the one answer is asked for again.
+  while (withWorker && !(await tookWorkerStart(visit, start))) {
+    ({ start } = await askGatewayStart(visit, gateway, { running, used: true, withWorker }));
+  }
+  sumUpStart(visit, start);
   showNotices(visit);
 }
 
@@ -685,17 +691,15 @@ async function ownJoinStep(
 }
 
 /** why: the one answer about the start is for the gateway and this worker. A worker in use, or one that starts before login, keeps what it has. */
-function workerStart(visit: Visit): (start: "login" | "never") => Promise<boolean> {
-  return async (start) => {
-    const { context, declined, lost, prompts } = visit;
-    const plan = await readPlan(context, { lost: lost?.saved, keepFolders: declined });
-    if (plan.start === "boot" || (plan.busy !== undefined && start !== plan.start)) {
-      const why = plan.start === "boot" ? "it starts before login" : plan.busy;
-      prompts.info([esc(`This worker keeps the start it has: ${String(why)}.`)]);
-      return true;
-    }
-    return tookStart(visit, plan, start);
-  };
+async function tookWorkerStart(visit: Visit, start: "login" | "never"): Promise<boolean> {
+  const { context, declined, lost, prompts } = visit;
+  const plan = await readPlan(context, { lost: lost?.saved, keepFolders: declined });
+  if (plan.start === "boot" || (plan.busy !== undefined && start !== plan.start)) {
+    const why = plan.start === "boot" ? "it starts before login" : plan.busy;
+    prompts.info([esc(`This worker keeps the start it has: ${String(why)}.`)]);
+    return true;
+  }
+  return tookStart(visit, plan, start);
 }
 
 /** why: an interrupt and a worker that setup cannot talk to end the visit in words; anything else is the command's error. */

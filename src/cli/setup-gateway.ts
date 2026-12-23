@@ -6,7 +6,9 @@ import {
   type SavedDaemon,
   type ServiceDefinition,
 } from "../ports/service/index.js";
-import { errorMessage, withoutFinalStop } from "../shared/error-message/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { errorMessage, withoutFinalStop, withStop } from "../shared/error-message/index.js";
+import { isLoopbackHost } from "../shared/loopback-host/index.js";
 import { callRunningDaemon } from "./daemon-call.js";
 import {
   holdingSignals,
@@ -122,22 +124,57 @@ async function healthProblem(
 
 export interface RunningGateway {
   readonly url: string;
+  /** why: this run started it or moved it, so a worker that is not connected may still be on its way back. */
+  readonly fresh: boolean;
   readonly result: StepResult;
 }
 
-/** why: `before` is what ran when setup began. With `settle` a gateway whose address will change at its next start starts again first, because a worker that joins keeps the address it joined at. */
+/** why: a restart that cannot end well must not take down a gateway that works. Only a loopback port can be tried from here. */
+async function refuseTakenPort(
+  { environment }: CommandContext,
+  { next, url }: GatewayAddress,
+): Promise<void> {
+  const wanted = new URL(next);
+  const port = Number(wanted.port);
+  if (wanted.port === new URL(url).port || port === 0 || !isLoopbackHost(wanted.hostname)) return;
+  const listener = await environment.tcpListeners.listen(port);
+  if (listener !== undefined) return listener.close();
+  throw new ServiceFailedError(
+    `Another program holds port ${wanted.port}, which the gateway's settings name now, so the gateway was not restarted and still answers at ${url}. Free the port, or set another: simlock --gateway config set http.port <port>`,
+  );
+}
+
+/** why: a gateway this run stopped and could not start again is said to be down, with the way back. */
+async function startAgain(
+  gateway: CommandContext,
+  before: GatewayAddress | undefined,
+): Promise<void> {
+  try {
+    await startDaemon(gateway);
+  } catch (error: unknown) {
+    const other = await asOtherRelease(gateway, error);
+    if (before === undefined || other !== undefined) throw other ?? error;
+    throw new ServiceFailedError(
+      `The gateway that answered at ${before.url} was stopped, and did not start again: ${withoutFinalStop(errorMessage(error))}. When that is put right, run ${followUp(gateway, "daemon start")}`,
+      { cause: error },
+    );
+  }
+}
+
+/** why: `restarted` says that a change of the service has stopped and started it already. `before` is what ran when setup began. With `settle` a gateway whose address will change at its next start starts again first, because a worker that joins keeps the address it joined at. */
 export async function runGateway(
   gateway: CommandContext,
   before: GatewayAddress | undefined,
-  { settle }: { readonly settle: boolean },
+  { restarted = false, settle }: { readonly settle: boolean; readonly restarted?: boolean },
 ): Promise<RunningGateway> {
   const { environment, token } = gateway;
   const present = await lookAtGateway(gateway);
   const moves = settle && present !== undefined && present.url !== present.next;
+  if (moves) await refuseTakenPort(gateway, present);
   if (present === undefined || moves) {
     await holdingSignals(environment, async () => {
       if (moves) await stopRunningDaemon(environment, token, { onWait: noticeTo(environment) });
-      await startDaemon(gateway);
+      await startAgain(gateway, before);
     });
   }
   const now = await lookAtGateway(gateway);
@@ -148,15 +185,31 @@ export async function runGateway(
   if (problem !== undefined) {
     throw new Error(`The gateway runs, but does not answer at ${now.url}: ${problem}`);
   }
-  const reason = [
-    `It answers at ${now.url}`,
-    ...(moves ? ["It was restarted to use its new address"] : []),
-    ...(now.url === now.next ? [] : [`From its next start it answers at ${now.next}`]),
-  ].join(". ");
+  const stopped = before !== undefined && (moves || restarted || present === undefined);
   return {
     url: now.url,
-    result: { outcome: before === undefined || moves ? "done" : "unchanged", reason },
+    fresh: before === undefined || before.url !== now.url,
+    result: {
+      outcome: before === undefined || stopped ? "done" : "unchanged",
+      reason: whereItAnswers(before, now, stopped),
+    },
   };
+}
+
+function whereItAnswers(
+  before: GatewayAddress | undefined,
+  now: GatewayAddress,
+  stopped: boolean,
+): string {
+  const moved = before !== undefined && before.url !== now.url;
+  const restart = moved
+    ? `It was restarted to use its new address, and no longer answers at ${before.url}`
+    : "It was restarted";
+  return [
+    `It answers at ${now.url}`,
+    ...(moved || stopped ? [restart] : []),
+    ...(now.url === now.next ? [] : [`From its next start it answers at ${now.next}`]),
+  ].join(". ");
 }
 
 export function publicUrlProblem(text: string): string | undefined {
@@ -253,14 +306,19 @@ export async function changeGatewayStart(
   gateway: CommandContext,
   { definition }: GatewayPlan,
   start: GatewayStart,
+  onStopped?: () => void,
 ): Promise<void> {
   const { manager } = gatewayAccess(gateway);
+  const running = await lookAtGateway(gateway);
+  if (running !== undefined) await refuseTakenPort(gateway, running);
   try {
     await manager.prepare(definition, start === "never" ? "uninstall" : "install");
-    if (start === "login") await installService(gateway, { manager, definition });
+    if (start === "login") await installService(gateway, { manager, definition, onStopped });
     else {
       const check = (): Promise<void> => refuseWhileUpdating(gateway);
-      await uninstallService(gateway, { manager, definition, check });
+      await uninstallService(gateway, { manager, definition, check, onStopped });
+      // why: no agent starts a gateway, so one that ran keeps running without its service.
+      if (running !== undefined) await startAgain(gateway, running);
     }
   } catch (error: unknown) {
     const other = await asOtherRelease(gateway, error);
@@ -275,6 +333,26 @@ export type NewToken = TokenCreateOutput;
 export interface AskedToken {
   readonly role: "operator" | "worker";
   readonly label: string;
+}
+
+/** why: a gateway whose answer was lost may have made the token, and nobody holds its secret or knows its id. */
+export async function createToken(
+  gateway: CommandContext,
+  { label, role }: AskedToken,
+): Promise<NewToken> {
+  let sent = false;
+  try {
+    return await askGateway(gateway, (client) => {
+      sent = true;
+      return client.createToken({ role, label });
+    });
+  } catch (error: unknown) {
+    if (!sent || !isSimlockError(error) || error.code !== "DAEMON_CONNECTION_LOST") throw error;
+    throw new Error(
+      `${withStop(error.message)} The token ${label} may have been made all the same. Look for it with ${followUp(gateway, "token list")}, and take it back with ${followUp(gateway, "token revoke <id>")}`,
+      { cause: error },
+    );
+  }
 }
 
 /** why: a token nobody was shown the secret of is of no use, and must not stay valid. */
@@ -297,17 +375,16 @@ export async function makeTokens(
   try {
     await holdingSignals(gateway.environment, async () => {
       for (const token of asked) {
-        answers.push(
-          await askGateway(gateway, (client) => client.createToken(token)).catch(
-            (error: unknown) => ({ error }),
-          ),
-        );
+        answers.push(await createToken(gateway, token).catch((error: unknown) => ({ error })));
       }
     });
   } catch (error: unknown) {
-    for (const answer of answers) {
-      if ("token" in answer) await revokeMade(gateway, answer.token.id);
-    }
+    // why: a second signal must not end the command between two of these. The first one is the answer.
+    await holdingSignals(gateway.environment, async () => {
+      for (const answer of answers) {
+        if ("token" in answer) await revokeMade(gateway, answer.token.id);
+      }
+    }).catch(() => undefined);
     throw error;
   }
   return answers;

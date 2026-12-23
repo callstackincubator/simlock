@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { SimlockAdminClient, StatusGetOutput } from "../admin/index.js";
 import { FakeHttpJsonClient } from "../ports/http/index.js";
 import { IpcError } from "../ports/link/index.js";
+import { FakeTcpListenerFactory } from "../ports/tcp/index.js";
 import { LaunchdServiceManager, serviceDefinition } from "../ports/service/index.js";
 import { FakeLaunchd, SkippingClock } from "../ports/service/testing.js";
 import type { CliEnvironment } from "./index.js";
@@ -38,6 +39,7 @@ export class TestOwnGateway implements SecondDaemon {
   readonly http = new FakeHttpJsonClient();
   readonly #manager: LaunchdServiceManager;
   #spawned = false;
+  #up = false;
   /** why: the address of the gateway that runs, which its settings file may no longer name. */
   #port = 0;
   starts = 0;
@@ -48,6 +50,10 @@ export class TestOwnGateway implements SecondDaemon {
   /** why: runs when a token was made, before the command has the answer. */
   onToken: (token: Token) => void | Promise<void> = () => undefined;
   onWorker: () => void = () => undefined;
+  /** why: runs when a token is about to be revoked. */
+  onRevoke: () => void = () => undefined;
+  /** why: the ports of this machine, some held by other programs. */
+  readonly ports = new FakeTcpListenerFactory();
 
   constructor(private readonly mac: TestMac) {
     this.launchd = new FakeLaunchd(mac.filesystem);
@@ -80,6 +86,12 @@ export class TestOwnGateway implements SecondDaemon {
     return this.#spawned || (await this.mac.filesystem.exists(join(FOLDER, "daemon.sock")));
   }
 
+  async stop(): Promise<void> {
+    this.#spawned = false;
+    this.#up = false;
+    await this.launchd.stopJob("gui/501/com.callstack.simlock.gateway");
+  }
+
   addToken(token: Omit<Token, "id">): Token {
     const made = { ...token, id: `tok_${String(this.made.length + 1)}` };
     this.tokens.push(made);
@@ -97,13 +109,14 @@ export class TestOwnGateway implements SecondDaemon {
 
   async #started(): Promise<void> {
     this.starts += 1;
+    this.#up = true;
     this.#port = await this.#portOf();
     this.answers(`${this.url}/v1/healthz`);
     const { url } = this;
     this.mac.gateways.set(url.replace("http", "ws"), (secret) => {
       this.onWorker();
-      // why: a gateway that moved does not answer at its old address any more.
-      if (url !== this.url) return { state: "unreachable", reason: "ECONNREFUSED" };
+      // why: a gateway that stopped or moved does not answer at its old address any more.
+      if (!this.#up || url !== this.url) return { state: "unreachable", reason: "ECONNREFUSED" };
       return this.#uplink(secret);
     });
     await this.mac.put(join(FOLDER, "instance.json"), "{}");
@@ -148,6 +161,7 @@ export class TestOwnGateway implements SecondDaemon {
         return { secret: token.secret, token: view(token) } as never;
       }),
       revokeToken: answer("revoke", async ({ id }) => {
+        this.onRevoke();
         const index = this.tokens.findIndex((token) => token.id === id);
         if (index >= 0) this.tokens.splice(index, 1);
         return { revoked: index >= 0 };
@@ -161,8 +175,7 @@ export class TestOwnGateway implements SecondDaemon {
       updateDaemon: async () => ({ update: null }) as never,
       stopDaemon: async () => {
         this.calls.push("stop");
-        this.#spawned = false;
-        await this.launchd.stopJob("gui/501/com.callstack.simlock.gateway");
+        await this.stop();
         return { stopping: true };
       },
     });
@@ -173,6 +186,7 @@ export class TestOwnGateway implements SecondDaemon {
     const known = (token: string | undefined) => this.tokens.some(({ secret }) => secret === token);
     return {
       ...base,
+      tcpListeners: this.ports,
       httpJson: {
         get: async (url, token) => {
           if (url !== `${this.url}/v1/identity`) return this.http.get(url, token);
