@@ -395,7 +395,6 @@ export function outputCapture(
           connectAdmin: async () => fakeClient(),
           connectExistingAdmin: async () => fakeClient(),
           daemonEndpointPresent: async () => false,
-          askUpdatersToStop: async () => false,
           isDaemonAbsent: async (error) => isEndpointAbsent(error),
           readAdminTokenFile: async () => undefined,
           sleep: async () => {},

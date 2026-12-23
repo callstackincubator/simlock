@@ -5,10 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { promiseState } from "../test-support/promise-state.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {
-  askUpdatersToStop,
   FakeNpmCli,
   resolveDaemonSocketPath,
-  restartRecordPath,
   type DaemonRole,
   type NpmOutcome,
 } from "../ports/service/index.js";
@@ -28,7 +26,6 @@ const PACKAGE_ROOT = "/global/node_modules/simlock";
 // why: the updater joins the package root with the host's `join`, so a Windows host has backslashes.
 const CLI = join(PACKAGE_ROOT, "dist", "cli", "main.js");
 const PID = 4242;
-const UPDATER_PID = 5151;
 const DAEMON_LINE = `/usr/bin/node ${join(PACKAGE_ROOT, "dist", "daemon", "main.js")}`;
 const EPOCH = 1_700_000_000_000;
 
@@ -107,7 +104,7 @@ interface Scenario {
     readonly stdout: readonly string[];
     readonly exit: number;
     readonly installs: readonly string[];
-    readonly stops: number | { readonly atLeast: number };
+    readonly stops: number;
     readonly startArgs: readonly (readonly string[])[];
     readonly signals: readonly string[];
     readonly waitedAtLeastMs: number;
@@ -356,7 +353,7 @@ const SCENARIOS: readonly Scenario[] = [
       stdout: ['{"stage":"installing"}', '{"stage":"restarting"}'],
       exit: 1,
       installs: ["simlock@0.4.0", "simlock@0.3.0"],
-      stops: { atLeast: 3 },
+      stops: 3,
       stderr: [
         "rollback to 0.3.0 failed: a daemon still holds the socket, so the database copy was not restored",
       ],
@@ -616,7 +613,6 @@ describe("runUpdater", () => {
           to: "0.4.0",
           role,
           pid: PID,
-          updaterPid: UPDATER_PID,
           npm,
           probe,
           processes,
@@ -637,8 +633,7 @@ describe("runUpdater", () => {
       expect(
         npm.calls.filter((call) => call.method === "install").map((call) => call.spec),
       ).toEqual(expected.installs);
-      if (typeof expected.stops === "number") expect(probe.stops).toBe(expected.stops);
-      else expect(probe.stops).toBeGreaterThanOrEqual(expected.stops.atLeast);
+      expect(probe.stops).toBe(expected.stops);
       if (expected.stopsBeforeEachInstall !== undefined) {
         expect(npm.stopsBeforeInstall).toEqual(expected.stopsBeforeEachInstall);
       }
@@ -718,7 +713,6 @@ describe("runUpdater", () => {
           to,
           role: "worker",
           pid: PID,
-          updaterPid: UPDATER_PID,
           npm: new FakeNpmCli({ install }),
           probe,
           processes,
@@ -822,7 +816,6 @@ describe("runUpdater in restart mode", () => {
         restart: true,
         role: spec.role,
         pid: PID,
-        updaterPid: UPDATER_PID,
         npm,
         probe,
         processes,
@@ -933,60 +926,52 @@ describe("runUpdater in restart mode", () => {
   });
 });
 
-describe("runUpdater when another command starts or stops a daemon meanwhile", () => {
+describe("runUpdater when the socket or the old pid is another's by now", () => {
   const dataDirectory = "/home/.simlock";
-  const record = restartRecordPath(dataDirectory, UPDATER_PID);
+  type Daemon = { health: string; version: string };
 
-  /** why: one socket that any daemon may hold; a daemon is its version, health and whether it obeys `daemon.stop`. */
   const race = async (spec: {
     readonly update?: true;
     /** why: the daemon a command started once the old one was gone. */
-    readonly raced?: { health: string; version: string };
-    readonly racedDies?: true;
-    readonly oldStuck?: "another process has its pid" | "its command line cannot be read";
-    readonly userStops?: "while it waits" | "while it starts";
+    readonly raced?: Daemon;
+    readonly racedEndsAfterMs?: number;
+    /** why: what the pid's command line reads at the start and at the stop limit, for an old daemon that never exits. */
+    readonly stuck?: readonly [string | undefined, string | undefined];
   }) => {
     const clock = new FakeClock(EPOCH);
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp(dataDirectory);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
     const supervisor = new FakeProcessSupervisor([PID]);
-    supervisor.answerCommandLine(PID, DAEMON_LINE);
-    if (spec.oldStuck === "another process has its pid") {
-      supervisor.answerCommandLine(PID, DAEMON_LINE, "/usr/bin/vim notes.txt");
-    } else if (spec.oldStuck !== undefined) {
-      supervisor.answerCommandLine(PID, undefined);
-    }
-    let holder: { health: string; version: string } | "old" | undefined = "old";
-    const askToStop = () =>
-      askUpdatersToStop({ filesystem, dataDirectory, isAlive: (pid) => pid === UPDATER_PID });
-    const stoppedVersions: string[] = [];
+    supervisor.answerCommandLine(PID, ...(spec.stuck ?? [DAEMON_LINE]));
+    let holder: Daemon | "old" | undefined = "old";
+    const stopped: string[] = [];
     const probe: DaemonProbe = {
       stop: async () => {
         if (holder === "old") {
-          if (spec.oldStuck !== undefined) return;
-          if (spec.userStops === "while it waits") expect(await askToStop()).toBe(true);
-          supervisor.markDead(PID);
-          holder = spec.raced;
-          if (spec.racedDies === true) clock.setTimer(3_000, () => (holder = undefined));
+          // why: a pid another program has now says nothing about the socket, which the old daemon freed.
+          holder = spec.stuck?.[1] === undefined && spec.stuck !== undefined ? "old" : spec.raced;
+          if (spec.stuck === undefined) supervisor.markDead(PID);
+          if (spec.racedEndsAfterMs !== undefined) {
+            clock.setTimer(spec.racedEndsAfterMs, () => (holder = undefined));
+          }
         } else if (holder !== undefined) {
-          stoppedVersions.push(holder.version);
+          stopped.push(holder.version);
           holder = undefined;
         }
       },
       listening: async () => holder !== undefined,
       state: async () => (holder === "old" ? undefined : holder),
     };
-    const processes = new ScriptedProcessRunner(
-      [0, 1].map((index) => ({
+    const processes = new ScriptedProcessRunner([
+      {
         match: { command: process.execPath, args: started() },
         result: { code: 0, stdout: "", stderr: "" },
         onSpawn: () => {
-          if (spec.userStops === "while it starts") void askToStop();
-          else holder = { health: "running", version: index === 0 ? "0.4.0" : "0.3.0" };
+          holder = { health: "running", version: "0.4.0" };
         },
-      })),
-    );
+      },
+    ]);
     const npm = new FakeNpmCli();
     const errors: string[] = [];
     const exit = await settle(
@@ -994,7 +979,6 @@ describe("runUpdater when another command starts or stops a daemon meanwhile", (
         ...(spec.update === true ? { from: "0.3.0", to: "0.4.0" } : { restart: true as const }),
         role: "worker",
         pid: PID,
-        updaterPid: UPDATER_PID,
         npm,
         probe,
         processes,
@@ -1008,75 +992,65 @@ describe("runUpdater when another command starts or stops a daemon meanwhile", (
       }),
       clock,
     );
-    expect(await filesystem.exists(record)).toBe(false);
     return {
       exit,
       errors,
       starts: processes.calls.length,
-      stoppedVersions,
+      stopped,
       installs: npm.calls.filter((call) => call.method === "install").length,
-      signals: supervisor.signals,
+      signals: supervisor.signals.length,
       waitedMs: clock.now() - EPOCH,
       database: await filesystem.readFile(`${dataDirectory}/state.db`),
       resultFile: await filesystem.exists(`${dataDirectory}/update-result.json`),
     };
   };
 
-  it("a restart ends with no start of its own once the old daemon is gone and another one runs, and starts one when that one dies before it ran", async () => {
-    const kept = await race({ raced: { health: "running", version: "0.3.0" } });
-    const died = await race({ raced: { health: "starting", version: "0.3.0" }, racedDies: true });
-
-    expect(kept).toMatchObject({ exit: 0, errors: [], starts: 0, stoppedVersions: [] });
-    expect(kept.waitedMs).toBeLessThan(30_000);
-    expect(died).toMatchObject({ exit: 0, errors: [], starts: 1 });
+  it("a restart ends with no start once the old daemon is gone and another one answers, even while that one is starting, and starts one when that one failed and went away", async () => {
+    for (const health of ["running", "starting"]) {
+      const left = await race({ raced: { health, version: "0.3.0" } });
+      expect(left).toMatchObject({ exit: 0, errors: [], starts: 0, stopped: [] });
+      expect(left.waitedMs).toBeLessThan(30_000);
+    }
+    const failed = await race({
+      raced: { health: "failed", version: "0.3.0" },
+      racedEndsAfterMs: 3_000,
+    });
+    expect(failed).toMatchObject({ exit: 0, errors: [], starts: 1 });
   });
 
-  it("an update keeps a daemon of the new version another command started, and stops and replaces one of the old version", async () => {
+  it("an update keeps a running daemon of the new version another command started, and stops and replaces one of the old version", async () => {
     const kept = await race({ update: true, raced: { health: "running", version: "0.4.0" } });
     const replaced = await race({ update: true, raced: { health: "running", version: "0.3.0" } });
 
-    expect(kept).toMatchObject({ exit: 0, installs: 1, starts: 0, stoppedVersions: [] });
-    expect(replaced).toMatchObject({
-      exit: 0,
-      installs: 1,
-      starts: 1,
-      stoppedVersions: ["0.3.0"],
+    expect(kept).toMatchObject({ exit: 0, installs: 1, starts: 0, stopped: [] });
+    expect(replaced).toMatchObject({ exit: 0, installs: 1, starts: 1, stopped: ["0.3.0"] });
+  });
+
+  it("a pid that is another program after 10 minutes is not killed and counts as gone, so the restart and the update go on", async () => {
+    for (const mode of [{}, { update: true }] as const) {
+      const result = await race({ ...mode, stuck: [DAEMON_LINE, "/usr/bin/vim notes.txt"] });
+      expect(result).toMatchObject({ exit: 0, errors: [], starts: 1, signals: 0 });
+    }
+  });
+
+  it("a pid whose command line cannot be read is not killed: the restart reports it and starts nothing, and the update rolls back and leaves the databases alone", async () => {
+    const restarted = await race({ stuck: [DAEMON_LINE, undefined] });
+    expect(restarted).toMatchObject({
+      exit: 1,
+      errors: [`restart failed: the old daemon (pid ${PID}) did not stop\n`],
+      starts: 0,
+      signals: 0,
     });
-  });
 
-  it("a daemon stop during a restart or an update leaves no daemon: nothing starts after it, and an update rolls nothing back", async () => {
-    for (const update of [{}, { update: true }] as const) {
-      const waiting = await race({ ...update, userStops: "while it waits" });
-      const starting = await race({ ...update, userStops: "while it starts" });
-
-      expect(waiting).toMatchObject({ exit: 0, errors: [], starts: 0, resultFile: false });
-      expect(starting).toMatchObject({ exit: 0, errors: [], starts: 1, resultFile: false });
-      expect(starting.waitedMs).toBeLessThan(60_000);
-    }
-  });
-
-  it("a pid that is not proven to be the old daemon after 10 minutes is not killed: the restart reports it, and an update rolls back without touching the databases", async () => {
-    for (const oldStuck of [
-      "another process has its pid",
-      "its command line cannot be read",
-    ] as const) {
-      const restarted = await race({ oldStuck });
-      expect(restarted).toMatchObject({
-        exit: 1,
-        errors: [`restart failed: the old daemon (pid ${PID}) did not stop\n`],
-        starts: 0,
-        signals: [],
-      });
-      const updated = await race({ update: true, oldStuck });
-      expect(updated).toMatchObject({
-        exit: 1,
-        installs: 2,
-        starts: 0,
-        signals: [],
-        database: "original",
-        resultFile: true,
-      });
-    }
+    const updated = await race({ update: true, stuck: [DAEMON_LINE, undefined] });
+    expect(updated).toMatchObject({
+      exit: 1,
+      installs: 2,
+      starts: 0,
+      signals: 0,
+      database: "original",
+      resultFile: true,
+    });
   });
 });
 

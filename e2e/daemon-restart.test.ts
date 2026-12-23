@@ -72,8 +72,8 @@ describe("daemon stop then start", () => {
 });
 
 // why: the processes of one home are told apart by their environment, which Windows does not show.
-describe.skipIf(process.platform === "win32")("daemon stop after or during daemon restart", () => {
-  it("a daemon stopped after a restart that other commands raced, or while it restarts, stays stopped with no updater left, on a worker and on a gateway", async () => {
+describe.skipIf(process.platform === "win32")("daemon stop after daemon restart", () => {
+  it("after a restart that other commands raced, one daemon and no updater is left, and a daemon stop then leaves neither, on a worker and on a gateway", async () => {
     for (const role of ["worker", "gateway"] as const) {
       const env = await startedEnv(role);
       expect(await processesOf(env), `${role}: before the restart`).toEqual(["daemon"]);
@@ -82,15 +82,17 @@ describe.skipIf(process.platform === "win32")("daemon stop after or during daemo
       expect(restarted.code, restarted.stderr).toBe(0);
       // why: each command starts a daemon when it finds none, so one after another they cover the gap.
       for (let call = 0; call < 4; call += 1) await env.cli(["status"]);
+      await waitFor(async () => (await processesOf(env)).join() === "daemon", {
+        timeout: 10_000,
+        label: `the ${role}'s updater ends and one daemon runs`,
+      });
+
       const stopped = await env.cli(["daemon", "stop"]);
       expect(stopped.code, stopped.stderr).toBe(0);
-      expect(await processesOf(env), `${role}: after the raced restart`).toEqual([]);
-
-      expect((await env.cli(["daemon", "start"])).code).toBe(0);
-      expect((await env.cli(["daemon", "restart"])).code).toBe(0);
-      const during = await env.cli(["daemon", "stop"]);
-      expect(during.code, during.stderr).toBe(0);
-      expect(await processesOf(env), `${role}: stopped while it restarted`).toEqual([]);
+      await waitFor(async () => (await processesOf(env)).length === 0, {
+        timeout: 10_000,
+        label: `the ${role}'s daemon exits and none comes back`,
+      });
     }
   }, 60_000);
 });

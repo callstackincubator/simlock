@@ -72,7 +72,6 @@ describe("CLI: simlock lease while it connects", () => {
       },
       connectExistingAdmin: async () => client,
       daemonEndpointPresent: async () => false,
-      askUpdatersToStop: async () => false,
       isDaemonAbsent: async () => false,
       readAdminTokenFile: async () => undefined,
       sleep: async () => {},

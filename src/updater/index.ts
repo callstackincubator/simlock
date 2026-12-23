@@ -2,12 +2,7 @@ import { join } from "node:path";
 
 import { isMissingPathError } from "../ports/filesystem/index.js";
 import type { Clock } from "../ports/clock/index.js";
-import {
-  restartRecordPath,
-  stopAsked,
-  type DaemonRole,
-  type NpmCli,
-} from "../ports/service/index.js";
+import type { DaemonRole, NpmCli } from "../ports/service/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
@@ -28,8 +23,6 @@ export interface DaemonProbe {
 interface RunCommon {
   readonly role: DaemonRole;
   readonly pid: number;
-  /** why: the updater's own pid, which names the file a `daemon stop` marks (`restart-record.ts`). */
-  readonly updaterPid: number;
   readonly npm: NpmCli;
   readonly probe: DaemonProbe;
   readonly processes: ProcessRunner;
@@ -58,8 +51,8 @@ export type RunUpdaterOptions = UpdateRun | RestartRun;
 const POLL_MS = 500;
 const STOP_LIMIT_MS = 10 * 60_000;
 const KILL_LIMIT_MS = 30_000;
-const START_LIMIT_MS = 2 * 60_000;
 const STOP_AGAIN_MS = 30_000;
+const START_LIMIT_MS = 2 * 60_000;
 const CALL_LIMIT_MS = 30_000;
 const RESULT_FILE = "update-result.json";
 const BACKUP_DIRECTORY = "update-backup";
@@ -75,63 +68,63 @@ function sleep(clock: Clock, milliseconds: number): Promise<void> {
   });
 }
 
+// why: a daemon that accepted daemon.stop still holds the socket and databases while it settles, so "stopped" is a refused connection (and, for the old daemon, an exited pid), never a failed handshake.
+async function waitUntilStopped({ clock, probe }: RunCommon): Promise<boolean> {
+  const deadline = clock.now() + STOP_LIMIT_MS;
+  while (await probe.listening()) {
+    if (clock.now() >= deadline) return false;
+    await sleep(clock, POLL_MS);
+  }
+  return true;
+}
+
 /** why: `gone` latches, so a pid another process takes later is never read as the old daemon again; `line` is read at once, while the pid is still that daemon's. */
 interface OldDaemon {
   readonly line: Promise<string | undefined>;
   gone: boolean;
 }
 
-type Settled = "free" | "running" | "stop-asked" | "held";
+/** why: what to do with a daemon another command started once the old one was gone. */
+type Judge = (other: DaemonState) => "keep" | "stop" | "wait";
 
-interface SettleOptions {
-  readonly limitMs: number;
-  /** why: true for a daemon another command started that may stay; every other one is stopped. */
-  readonly keep: (version: string) => boolean;
-  readonly heedStop: boolean;
-  readonly askedAt?: number;
-}
+const keepRunning =
+  (installed: string): Judge =>
+  ({ health, version }) => {
+    if (version !== installed) return "stop";
+    return health === "running" ? "keep" : "wait";
+  };
 
 const DAEMON_ENTRY = /[\\/]daemon[\\/]main\.js(?: |$)/;
 
-function userAskedToStop(options: RunCommon): Promise<boolean> {
-  return stopAsked(
-    options.filesystem,
-    restartRecordPath(options.dataDirectory, options.updaterPid),
-  );
-}
-
-function judge(
-  other: DaemonState | undefined,
-  keep: SettleOptions["keep"],
-): "running" | "unwanted" | "unknown" {
-  if (other === undefined) return "unknown";
-  if (!keep(other.version) || other.health === "failed") return "unwanted";
-  return other.health === "running" ? "running" : "unknown";
-}
-
 async function look(
+  { pid, probe, supervisor }: RunCommon,
+  old: OldDaemon,
+  judge: Judge,
+): Promise<"free" | ReturnType<Judge>> {
+  // why: read before the socket, so a daemon found behind the socket of a gone pid is never the old one.
+  old.gone ||= !supervisor.isAlive(pid);
+  const listening = await probe.listening();
+  if (!old.gone) return "wait";
+  if (!listening) return "free";
+  const other = await probe.state();
+  return other === undefined ? "wait" : judge(other);
+}
+
+// why: once the old pid is gone, whatever answers is a daemon another command started. Waiting for that one to go away would end only at the user's own `daemon stop`, and start a daemon again right after it.
+async function settle(
   options: RunCommon,
   old: OldDaemon,
-  { keep, heedStop }: SettleOptions,
-): Promise<"free" | "stop-asked" | "running" | "unwanted" | "unknown"> {
-  if (heedStop && (await userAskedToStop(options))) return "stop-asked";
-  // why: read before the socket, so a daemon found behind the socket of a gone pid is never the old one.
-  old.gone ||= !options.supervisor.isAlive(options.pid);
-  const listening = await options.probe.listening();
-  if (!old.gone) return "unknown";
-  return listening ? judge(await options.probe.state(), keep) : "free";
-}
-
-// why: a daemon that accepted daemon.stop still holds the socket and databases while it settles, so "stopped" is a refused connection and an exited pid, never a failed handshake. Once the old pid is gone, whatever answers is a daemon another command started: waiting for that one to go away would end only at the user's own `daemon stop`, and start a daemon again right after it.
-async function settle(options: RunCommon, old: OldDaemon, how: SettleOptions): Promise<Settled> {
+  judge: Judge,
+  limitMs: number,
+): Promise<"free" | "keep" | "held"> {
   const { clock, probe } = options;
-  const deadline = clock.now() + how.limitMs;
-  let asked = how.askedAt ?? -Infinity;
+  const deadline = clock.now() + limitMs;
+  let askAt = clock.now();
   for (;;) {
-    const seen = await look(options, old, how);
-    if (seen !== "unwanted" && seen !== "unknown") return seen;
-    if (seen === "unwanted" && clock.now() - asked >= STOP_AGAIN_MS) {
-      asked = clock.now();
+    const seen = await look(options, old, judge);
+    if (seen === "free" || seen === "keep") return seen;
+    if (seen === "stop" && clock.now() >= askAt) {
+      askAt = clock.now() + STOP_AGAIN_MS;
       await probe.stop();
     }
     if (clock.now() >= deadline) return "held";
@@ -139,29 +132,32 @@ async function settle(options: RunCommon, old: OldDaemon, how: SettleOptions): P
   }
 }
 
-// why: a pid may belong to another process by now, so only one that still shows the command line the old daemon had is killed.
-async function isOldDaemon(options: RunCommon, old: OldDaemon): Promise<boolean> {
-  const before = await old.line;
-  if (before === undefined || !DAEMON_ENTRY.test(before)) return false;
-  return (await options.supervisor.commandLine(options.pid)) === before;
+// why: a pid may be another program's by now, which means the old daemon is gone. One whose command line cannot be read proves nothing, so it is neither killed nor taken for gone.
+async function killOldDaemon(options: RunCommon, old: OldDaemon): Promise<void> {
+  const { pid, supervisor } = options;
+  const [before, now] = [await old.line, await supervisor.commandLine(pid)];
+  if (now === undefined) return;
+  if (!DAEMON_ENTRY.test(now) || (before !== undefined && now !== before)) old.gone = true;
+  else if (before !== undefined) supervisor.signal(pid, "SIGKILL");
 }
 
 async function stopOldDaemon(
   options: RunCommon,
-  old: OldDaemon,
-  keep: SettleOptions["keep"],
-): Promise<Settled> {
+  judge: Judge,
+): Promise<"free" | "keep" | { readonly held: string }> {
+  const old: OldDaemon = { line: options.supervisor.commandLine(options.pid), gone: false };
   await options.probe.stop();
-  const settled = await settle(options, old, { limitMs: STOP_LIMIT_MS, keep, heedStop: true });
-  if (settled !== "held" || old.gone || !(await isOldDaemon(options, old))) return settled;
-  options.supervisor.signal(options.pid, "SIGKILL");
-  return settle(options, old, { limitMs: KILL_LIMIT_MS, keep, heedStop: true });
-}
-
-function heldReason(options: RunCommon, old: OldDaemon): string {
-  return old.gone
-    ? "another daemon holds the socket and is not running"
-    : `the old daemon (pid ${String(options.pid)}) did not stop`;
+  let settled = await settle(options, old, judge, STOP_LIMIT_MS);
+  if (settled === "held" && !old.gone) {
+    await killOldDaemon(options, old);
+    settled = await settle(options, old, judge, KILL_LIMIT_MS);
+  }
+  if (settled !== "held") return settled;
+  return {
+    held: old.gone
+      ? "another daemon holds the socket and does not run"
+      : `the old daemon (pid ${String(options.pid)}) did not stop`,
+  };
 }
 
 // why: a daemon that holds the socket but never answers must cost one call's limit, not the whole update.
@@ -191,32 +187,33 @@ function writeLine(options: RunUpdaterOptions, line: unknown): void {
   options.stdout.write(`${JSON.stringify(line)}\n`);
 }
 
-async function runRestart(options: RestartRun, old: OldDaemon): Promise<number> {
-  const settled = await stopOldDaemon(options, old, () => true);
-  if (settled === "running" || settled === "stop-asked") return 0;
-  const reason =
-    settled === "held" ? heldReason(options, old) : await startDaemon(options, undefined);
+async function runRestart(given: RestartRun): Promise<number> {
+  const options = { ...given, probe: boundProbe(given.clock, given.probe) };
+  // why: any other daemon already runs the installed version and the config on disk; a failed one is going away.
+  const settled = await stopOldDaemon(options, ({ health }) =>
+    health === "failed" ? "wait" : "keep",
+  );
+  if (settled === "keep") return 0;
+  const reason = settled === "free" ? await startDaemon(options, undefined) : settled.held;
   if (reason === undefined) return 0;
   options.stderr.write(`restart failed: ${reason}\n`);
   return 1;
 }
 
-export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
-  const options = { ...given, probe: boundProbe(given.clock, given.probe) };
-  const { filesystem, supervisor } = options;
-  const record = restartRecordPath(options.dataDirectory, options.updaterPid);
-  // why: the launcher wrote it before the daemon answered; a daemon older than that did not. A record that cannot be written costs only a stop during the wait.
-  await filesystem.writeFileExclusive(record, "", { mode: 0o600 }).catch(() => undefined);
-  const old: OldDaemon = { line: supervisor.commandLine(options.pid), gone: false };
-  try {
-    return await (options.restart === true ? runRestart(options, old) : runUpdate(options, old));
-  } finally {
-    await filesystem.rm(record).catch(() => undefined);
-  }
+async function replaceDaemon(
+  options: UpdateRun,
+): Promise<{ readonly copied: boolean; readonly reason: string | undefined }> {
+  const settled = await stopOldDaemon(options, keepRunning(options.to));
+  if (settled === "keep") return { copied: false, reason: undefined };
+  if (settled !== "free") return { copied: false, reason: settled.held };
+  await backupDatabases(options);
+  return { copied: true, reason: await startDaemon(options, options.to) };
 }
 
-async function runUpdate(options: UpdateRun, old: OldDaemon): Promise<number> {
-  const { npm, to } = options;
+export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
+  if (given.restart === true) return runRestart(given);
+  const options = { ...given, probe: boundProbe(given.clock, given.probe) };
+  const { clock, npm, probe, to } = options;
   writeLine(options, { stage: "installing" });
   const installed = await npm.install(`simlock@${to}`);
   if (!installed.ok) {
@@ -224,31 +221,14 @@ async function runUpdate(options: UpdateRun, old: OldDaemon): Promise<number> {
     return 1;
   }
   writeLine(options, { stage: "restarting" });
-  const settled = await stopOldDaemon(options, old, (version) => version === to);
-  if (settled === "running" || settled === "stop-asked") return 0;
-  let reason: string | undefined;
-  if (settled === "held") {
-    reason = heldReason(options, old);
-  } else {
-    await backupDatabases(options);
-    reason = await startDaemon(options, to);
-  }
+  const { copied, reason } = await replaceDaemon(options);
   if (reason === undefined) {
     await options.filesystem.rm(join(options.dataDirectory, BACKUP_DIRECTORY));
     return 0;
   }
-  await rollBack(options, old, { reason, copied: settled === "free" });
-  return 1;
-}
-
-async function rollBack(
-  options: UpdateRun,
-  old: OldDaemon,
-  { reason, copied }: { readonly reason: string; readonly copied: boolean },
-): Promise<void> {
-  const { clock, npm, probe, to } = options;
   if ((await probe.state()) !== undefined) {
-    await stopAnsweringDaemon(options, old);
+    await probe.stop();
+    await waitUntilStopped(options);
   }
   await options.filesystem.writeFileAtomic(
     join(options.dataDirectory, RESULT_FILE),
@@ -265,7 +245,7 @@ async function rollBack(
   const reinstalled = await npm.install(`simlock@${options.from}`);
   let rollbackFailure: string | undefined;
   if (reinstalled.ok) {
-    if (!(await probe.listening()) || (await stopAnsweringDaemon(options, old))) {
+    if (await stopAnsweringDaemon(options)) {
       // why: with no copy taken, a restore would delete the live files.
       if (copied) await restoreDatabases(options);
       rollbackFailure = await startDaemon(options, options.from);
@@ -280,18 +260,14 @@ async function rollBack(
   } else {
     options.stderr.write(`rollback to ${options.from} failed: ${rollbackFailure}\n`);
   }
+  return 1;
 }
 
-// why: a service manager, or another command, may have started a daemon by now; its live databases must not be overwritten, so none is kept.
-async function stopAnsweringDaemon(options: RunCommon, old: OldDaemon): Promise<boolean> {
+// why: under a service manager the service may have restarted a daemon by now; its live databases must not be overwritten.
+async function stopAnsweringDaemon(options: RunUpdaterOptions): Promise<boolean> {
+  if (!(await options.probe.listening())) return true;
   await options.probe.stop();
-  const settled = await settle(options, old, {
-    limitMs: STOP_LIMIT_MS,
-    keep: () => false,
-    heedStop: false,
-    askedAt: options.clock.now(),
-  });
-  return settled === "free";
+  return waitUntilStopped(options);
 }
 
 async function backupDatabases(options: RunUpdaterOptions): Promise<void> {
@@ -321,17 +297,7 @@ async function restoreDatabases(options: RunUpdaterOptions): Promise<void> {
   }
 }
 
-// why: a stop the user asked for ends the start as done: the daemon is meant to stay down, and calling it a failed start would roll back and start another.
 async function startDaemon(
-  options: RunCommon,
-  version: string | undefined,
-): Promise<string | undefined> {
-  if (await userAskedToStop(options)) return undefined;
-  const reason = await tryStart(options, version);
-  return (await userAskedToStop(options)) ? undefined : reason;
-}
-
-async function tryStart(
   options: RunCommon,
   version: string | undefined,
 ): Promise<string | undefined> {
@@ -356,15 +322,13 @@ async function tryStart(
 }
 
 async function awaitRunning(
-  options: RunCommon,
+  { clock, probe }: RunCommon,
   version: string | undefined,
 ): Promise<string | undefined> {
-  const { clock, probe } = options;
   const deadline = clock.now() + START_LIMIT_MS;
   for (;;) {
-    if (await userAskedToStop(options)) return undefined;
     const state = await probe.state();
-    if (judge(state, (found) => version === undefined || found === version) === "running") {
+    if (state?.health === "running" && (version === undefined || state.version === version)) {
       return undefined;
     }
     if (state?.health === "failed") return "health failed";

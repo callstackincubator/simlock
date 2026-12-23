@@ -545,23 +545,6 @@ export function buildCliEnvironment(
         return !isEndpointAbsent(error);
       }
     },
-    askUpdatersToStop: async () => {
-      const [{ askUpdatersToStop }, { NodeProcessSupervisor }, { NodeProcessRunner }] =
-        await Promise.all([
-          import("../ports/service/index.js"),
-          import("../ports/supervision/index.js"),
-          import("../ports/process/index.js"),
-        ]);
-      const supervisor = new NodeProcessSupervisor({
-        platform: ports.hostPlatform ?? process.platform,
-        processRunner: new NodeProcessRunner(),
-      });
-      return askUpdatersToStop({
-        filesystem,
-        dataDirectory,
-        isAlive: (pid) => supervisor.isAlive(pid),
-      });
-    },
     ...(env.SIMLOCK_ADMIN_TOKEN === undefined
       ? {}
       : { adminTokenFromEnv: env.SIMLOCK_ADMIN_TOKEN }),

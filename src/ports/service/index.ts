@@ -42,4 +42,3 @@ export {
   NodeUpdaterLauncher,
   type UpdaterLauncher,
 } from "./updater-launcher.js";
-export { askUpdatersToStop, restartRecordPath, stopAsked } from "./restart-record.js";
