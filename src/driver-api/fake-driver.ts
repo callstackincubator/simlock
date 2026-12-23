@@ -117,6 +117,7 @@ export interface FakeDriverOptions {
   /** why: components whose install reserves no disk space, as a Docker image's does. */
   readonly componentsWithoutFootprint?: readonly string[];
   readonly installProgress?: readonly number[];
+  readonly keptBytes?: number;
   readonly componentSizes?: Readonly<Record<string, number>>;
   readonly foreignDevices?: Readonly<Record<string, number>>;
   readonly removalResidue?: string;
@@ -214,6 +215,7 @@ export class FakeDriver implements Driver {
     | "componentSizes"
     | "foreignDevices"
     | "installProgress"
+    | "keptBytes"
     | "removalResidue"
   >;
   #holdInstalls = false;
@@ -503,7 +505,14 @@ export class FakeDriver implements Driver {
     const receipt = { install: String(this.#installCount), version };
     this.#availableOsVersions.add(version);
     this.#receipts.set(version, receipt);
-    return { outcome: "installed", receipt, serves: this.#serves(version), version };
+    const { keptBytes } = this.#install;
+    return {
+      outcome: "installed",
+      receipt,
+      serves: this.#serves(version),
+      version,
+      ...(keptBytes === undefined ? {} : { keptBytes }),
+    };
   }
 
   async listComponents(

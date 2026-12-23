@@ -25,14 +25,18 @@ async function twoPlatforms(options: {
   readonly freeBytes: number;
   readonly keepFreeBytes?: number;
   readonly estimated?: boolean;
+  readonly iosKeptBytes?: number;
+  readonly decisions?: { readonly run: () => Promise<never> };
 }) {
-  const { estimated = false } = options;
+  const { decisions, estimated = false, iosKeptBytes } = options;
   const harness = await createHarness({
+    ...(decisions === undefined ? {} : { decisions }),
     drivers: (clock) => [
       new FakeDriver({
         availableOsVersions: [],
         clock,
         componentFootprint: { bytes: options.iosBytes * gibibyte, estimated, path: IOS_FOLDER },
+        ...(iosKeptBytes === undefined ? {} : { keptBytes: iosKeptBytes * gibibyte }),
         platform: "ios",
       }),
       new FakeDriver({
@@ -159,12 +163,21 @@ describe("the disk space an install needs", () => {
     await expect(harness.installer.install(android("33"))).rejects.toMatchObject(REFUSED);
   });
 
-  it("keeps counting a finished install's space while another still runs, and gives a failed one's back", async () => {
-    for (const [ends, freeAfter, starts] of [
-      ["installed", 19, false],
-      ["failed", 30, true],
+  it("counts what a finished install kept while another still runs: all it needed when that was not measured or its record failed, and nothing of a failed one", async () => {
+    const unrecorded = { run: () => Promise.reject(new Error("the disk is gone")) };
+    for (const [ends, options, freeAfter, starts] of [
+      ["not measured", {}, 19, false],
+      ["measured", { iosKeptBytes: 7 }, 23, true],
+      ["measured, and only its blocks do not fit", { iosKeptBytes: 9 }, 21, false],
+      ["not recorded", { decisions: unrecorded }, 19, false],
+      ["failed", {}, 30, true],
     ] as const) {
-      const harness = await twoPlatforms({ androidBytes: 10, freeBytes: 30, iosBytes: 11 });
+      const harness = await twoPlatforms({
+        androidBytes: 10,
+        freeBytes: 30,
+        iosBytes: 11,
+        ...options,
+      });
       // why: this install has written nothing yet when the third starts, so all it needs is still to come.
       void harness.installer.install(android("33")).catch(() => undefined);
       await flush();
@@ -201,6 +214,34 @@ describe("the disk space an install needs", () => {
     harness.ios.releaseInstalls();
     await flush();
     expect(sizesRead()).toEqual(["27.0", "28.0"]);
+  });
+
+  it("starts nothing when the installer closes while the driver reads what a component means, and ends the read", async () => {
+    let ended = false;
+    class ReadingDriver extends FakeDriver {
+      override findComponent(
+        _component: string,
+        options?: { readonly signal: AbortSignal },
+      ): ReturnType<FakeDriver["findComponent"]> {
+        return new Promise((resolve) => {
+          options?.signal.addEventListener("abort", () => {
+            ended = true;
+            resolve(undefined);
+          });
+        });
+      }
+    }
+    const harness = await createHarness({
+      drivers: (clock) => [new ReadingDriver({ availableOsVersions: [], clock, platform: "ios" })],
+    });
+    void harness.installer.install(ios("27")).catch(() => undefined);
+    await flush();
+
+    void harness.installer.close();
+    await flush();
+
+    expect(ended).toBe(true);
+    expect(installs(harness.ios)).toEqual([]);
   });
 
   it("starts nothing when the installer closes while a size is read, and ends the read", async () => {

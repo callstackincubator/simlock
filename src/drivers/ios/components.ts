@@ -28,6 +28,7 @@ import {
   isBeingDeleted,
   runtimeReceipt,
   imageReceipt,
+  imageOf,
   isIosImage,
   type ListedImage,
   leftoverDownloadsSentence,
@@ -45,7 +46,9 @@ import {
   runtimeForComponent,
   findInstalledRuntime,
   compareVersions,
+  newestInstalledOf,
 } from "./runtime-versions.js";
+import type { Runtime, SimctlCatalog } from "./simctl-parse.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: `xcodebuild -version` answers in about a second; a first run after an Xcode update can take
@@ -80,13 +83,33 @@ export class RuntimeComponents {
     this.#simctl = options.simctl;
   }
 
-  async findComponent(component: string): Promise<InstalledComponent | undefined> {
+  async findComponent(
+    component: string,
+    releaseOf: (component: string) => Promise<string | undefined>,
+  ): Promise<InstalledComponent | undefined> {
     const [catalog, images] = await Promise.all([
       this.#simctl.loadCatalog(),
       this.#simctl.loadRuntimeImages(),
     ]);
-    const runtime = findInstalledRuntime(catalog, component);
+    const runtime = await this.#installedRuntime(catalog, component, releaseOf);
     return runtime === undefined ? undefined : installedComponent(runtime, images);
+  }
+
+  async #installedRuntime(
+    catalog: SimctlCatalog,
+    component: string,
+    releaseOf: (component: string) => Promise<string | undefined>,
+  ): Promise<Runtime | undefined> {
+    if (component === LATEST_COMPONENT) {
+      const sdkVersion = await releaseOf(component);
+      return sdkVersion === undefined ? undefined : newestInstalledOf(catalog, sdkVersion);
+    }
+    if (component.includes(".")) return findInstalledRuntime(catalog, component);
+    const newest = newestInstalledOf(catalog, component);
+    if (newest === undefined) return undefined;
+    const release = await releaseOf(component);
+    // why: with no list to name a newer release, the one that is there answers, so an install that may add nothing is never refused for space.
+    return release === undefined ? newest : findInstalledRuntime(catalog, release);
   }
 
   async installComponent(
@@ -122,7 +145,31 @@ export class RuntimeComponents {
     }
     const installed = installedComponent(runtime, images);
     const wasThere = before.some((receipt) => sameReceipt(receipt, installed.receipt));
-    return { ...installed, outcome: wasThere ? "already-installed" : "installed" };
+    if (wasThere) return { ...installed, outcome: "already-installed" };
+    const keptBytes = await this.#keptBytes(runtime, images);
+    return {
+      ...installed,
+      outcome: "installed",
+      ...(keptBytes === undefined ? {} : { keptBytes }),
+    };
+  }
+
+  /**
+   * why: measured on 2026-12-23: an iOS 18 runtime is on the disk twice, as the download macOS keeps and
+   * as an image of its own elsewhere; a newer one is mounted from the download. `undefined` when
+   * either part cannot be seen.
+   */
+  async #keptBytes(runtime: Runtime, images: readonly RuntimeImage[]): Promise<number | undefined> {
+    const image = imageOf(runtime, images);
+    if (image?.path === undefined) return undefined;
+    const downloads = await this.#downloadsOf(image, runtime.version);
+    if (downloads.length === 0) return undefined;
+    const downloadBytes = await this.#assetsSize(downloads);
+    const isDownload = image.path.startsWith(`${IOS_RUNTIME_ASSET_ROOT}/`);
+    const imageBytes = isDownload ? 0 : image.sizeBytes;
+    return downloadBytes === undefined || imageBytes === undefined
+      ? undefined
+      : downloadBytes + imageBytes;
   }
 
   async listComponents(): Promise<readonly DriverComponent[]> {
@@ -197,14 +244,18 @@ export class RuntimeComponents {
   }
 
   async #downloadResidue(image: RuntimeImage, version: string): Promise<{ residue?: string }> {
-    const left = (await this.#downloadedRuntimeAssets()).filter((asset) =>
-      image.build === undefined ? asset.version === version : asset.build === image.build,
-    );
+    const left = await this.#downloadsOf(image, version);
     if (left.length === 0) return {};
     const label = image.build === undefined ? version : `${version} (${image.build})`;
     return {
       residue: leftoverDownloadsSentence([label], left.length, await this.#assetsSize(left)),
     };
+  }
+
+  async #downloadsOf(image: RuntimeImage, version: string): Promise<readonly RuntimeAsset[]> {
+    return (await this.#downloadedRuntimeAssets()).filter((asset) =>
+      image.build === undefined ? asset.version === version : asset.build === image.build,
+    );
   }
 
   async #assetsSize(assets: readonly RuntimeAsset[]): Promise<number | undefined> {

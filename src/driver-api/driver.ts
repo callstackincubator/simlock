@@ -330,7 +330,11 @@ export interface Driver {
   /** why: a driver whose set has no owned root (iOS under `default`, ADR 0048 §2) proves a device ours by its durable mark, read again for the `device` given. */
   revalidateRoot(device?: DriverDevice): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
-  findComponent(component: string): Promise<InstalledComponent | undefined>;
+  /** why: a component can name whatever is newest, so a driver may have to ask the vendor which release that is; `signal` ends that read. */
+  findComponent(
+    component: string,
+    options?: { readonly signal: AbortSignal },
+  ): Promise<InstalledComponent | undefined>;
   /** why: the OS version and backend a component supplies, so a model is checked against what the install makes; a driver that leaves it out has each component serve its own id as the version, on no named backend. */
   componentServes?(component: string): { readonly backend?: string; readonly osVersion: string };
   installComponent(
@@ -674,6 +678,8 @@ export interface DriverComponent extends InstalledComponent {
 
 export interface ComponentInstallResult extends InstalledComponent {
   readonly outcome: "installed" | "already-installed";
+  /** why: ADR 0148 §5: the disk an install that ended has kept, less than it needed while it ran. A driver that cannot measure all of it leaves it out, and the whole need stays counted. */
+  readonly keptBytes?: number;
 }
 
 export interface ComponentRemoval {

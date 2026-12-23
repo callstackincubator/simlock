@@ -19,8 +19,11 @@ interface Disk {
   readonly running: Set<RunningInstall>;
 }
 
-/** why: ends the reservation once; `kept` says the component is on the disk now, so its space is not free again. */
-export type ReleaseInstallSpace = (outcome: { readonly kept: boolean }) => void;
+/** why: ends the reservation once: `nothing` when no component was put on the disk, else the bytes it keeps there, or `unknown` when the driver could not measure them. */
+export type ReleaseInstallSpace = (kept: number | "nothing" | "unknown") => void;
+
+// why: a measured size adds up file lengths; the folders and part-filled blocks around them take a little more.
+const UNMEASURED_BYTES = 1024 ** 2;
 
 /**
  * why: ADR 0148 §5 and §6: the disk space the running installs still need, per disk and not per folder,
@@ -56,9 +59,10 @@ export class InstallSpace {
     const install = { bytes: footprint.bytes, name: `${platform} ${component}` };
     disk.running.add(install);
     this.#disks.set(id, disk);
-    return ({ kept }) => {
+    return (kept) => {
       if (!disk.running.delete(install)) return;
-      if (kept) disk.freeBytes -= install.bytes;
+      if (kept === "unknown") disk.freeBytes -= install.bytes;
+      else if (kept !== "nothing") disk.freeBytes -= kept + UNMEASURED_BYTES;
       if (disk.running.size === 0) this.#disks.delete(id);
     };
   }

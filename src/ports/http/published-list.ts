@@ -128,6 +128,7 @@ export class FakePublishedListReader implements PublishedListReader {
     if (list === undefined) throw new Error(`no answer scripted for ${url}`);
     if (list === "silent") return aborted(request.signal);
     if (list.etag !== undefined && list.etag === etag) return { unchanged: true };
+    if (list.body.length > request.maxBytes) throw new Error("The answer is too long");
     return {
       body: Buffer.from(list.body),
       unchanged: false,

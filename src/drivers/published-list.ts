@@ -68,7 +68,29 @@ export async function bytesOrEstimate(options: {
   readonly read: (signal: AbortSignal) => Promise<number | undefined>;
   readonly signal: AbortSignal;
 }): Promise<ComponentBytes> {
-  const { clock, component, estimateBytes, logger, read, signal } = options;
+  const { component, estimateBytes, logger } = options;
+  try {
+    const bytes = await withinReadTime(options);
+    if (bytes !== undefined) return { bytes, estimated: false };
+    logger?.info("The published list has no such component; its size is an estimate", {
+      component,
+    });
+  } catch (error: unknown) {
+    logger?.warn("The size of a component could not be read; it is an estimate", {
+      component,
+      reason: errorMessage(error),
+    });
+  }
+  return { bytes: estimateBytes, estimated: true };
+}
+
+/** why: rejects 10 seconds after it was asked, or as `signal` ends it, whatever `read` itself waits for. */
+export async function withinReadTime<Answer>(options: {
+  readonly clock: Clock;
+  readonly read: (signal: AbortSignal) => Promise<Answer>;
+  readonly signal: AbortSignal;
+}): Promise<Answer> {
+  const { clock, read, signal } = options;
   const bounded = new AbortController();
   let end = (_reason: Error): void => undefined;
   const ended = new Promise<never>((_resolve, reject) => {
@@ -84,21 +106,11 @@ export async function bytesOrEstimate(options: {
     end(new Error(`no answer after ${String(LIST_READ_TIMEOUT_MS)}ms`));
   });
   try {
-    const bytes = await Promise.race([ended, read(bounded.signal)]);
-    if (bytes !== undefined) return { bytes, estimated: false };
-    logger?.info("The published list has no such component; its size is an estimate", {
-      component,
-    });
-  } catch (error: unknown) {
-    logger?.warn("The size of a component could not be read; it is an estimate", {
-      component,
-      reason: errorMessage(error),
-    });
+    return await Promise.race([ended, read(bounded.signal)]);
   } finally {
     clock.cancel(timer);
     signal.removeEventListener("abort", onAbort);
   }
-  return { bytes: estimateBytes, estimated: true };
 }
 
 /** why: a size in a list is a claim: outside what any simulator runtime or system image could be, it is not one. */

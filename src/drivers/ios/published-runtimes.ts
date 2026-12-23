@@ -7,8 +7,10 @@ import {
   type ComponentBytes,
   isPlausibleSize,
   PublishedList,
+  withinReadTime,
 } from "../published-list.js";
-import { compareVersions, LATEST_COMPONENT } from "./runtime-versions.js";
+import { errorMessage } from "../../shared/error-message/index.js";
+import { compareVersions, isReleaseOf, LATEST_COMPONENT } from "./runtime-versions.js";
 import { isRecord } from "./simctl-parse.js";
 
 /** why: not documented by Apple; Xcode's own `DVTFoundation` names the same address (ADR 0148). */
@@ -63,6 +65,40 @@ export class PublishedRuntimes {
     });
   }
 
+  /**
+   * why: the release `latest` or a bare major means, so one that is installed is found before its size
+   * is asked for. The SDK names `latest` with no list read. Nothing local says which release of a
+   * major is the newest, so that one is the newest listed. `undefined` when it cannot be read.
+   */
+  async releaseOf(component: string, signal: AbortSignal): Promise<string | undefined> {
+    const { clock, logger } = this.options;
+    try {
+      return await withinReadTime({
+        clock,
+        read: (bounded) =>
+          component === LATEST_COMPONENT
+            ? this.#sdkVersion(bounded)
+            : this.#newestListed(component, bounded),
+        signal,
+      });
+    } catch (error: unknown) {
+      logger?.warn("Which release a component means could not be read", {
+        component: `ios ${component}`,
+        reason: errorMessage(error),
+      });
+      return undefined;
+    }
+  }
+
+  async #newestListed(major: string, signal: AbortSignal): Promise<string | undefined> {
+    const runtimes = (await this.#list?.rows(signal)) ?? [];
+    return runtimes
+      .map(({ version }) => version)
+      .filter((version) => isReleaseOf(version, major))
+      .toSorted(compareVersions)
+      .at(-1);
+  }
+
   async #listedBytes(component: string, signal: AbortSignal): Promise<number | undefined> {
     if (this.#list === undefined) return undefined;
     if (component !== LATEST_COMPONENT) {
@@ -74,7 +110,10 @@ export class PublishedRuntimes {
     ]);
     // why: `xcodebuild` fetches what its own SDK runs, which can be older than the newest in the list.
     return runtimes
-      .filter(({ version }) => compareVersions(version, sdkVersion) <= 0)
+      .filter(
+        ({ version }) =>
+          compareVersions(version, sdkVersion) <= 0 || isReleaseOf(version, sdkVersion),
+      )
       .toSorted((left, right) => compareVersions(right.version, left.version))[0]?.bytes;
   }
 
@@ -96,7 +135,7 @@ export class PublishedRuntimes {
 function bytesOf(runtimes: readonly PublishedRuntime[], component: string): number | undefined {
   const sizes = runtimes
     .filter(({ version }) =>
-      component.includes(".") ? version === component : version.split(".")[0] === component,
+      component.includes(".") ? version === component : isReleaseOf(version, component),
     )
     .map(({ bytes }) => bytes);
   return sizes.length === 0 ? undefined : Math.max(...sizes);

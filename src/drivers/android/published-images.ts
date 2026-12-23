@@ -106,7 +106,7 @@ function publishedImages(xml: string): readonly PublishedImage[] {
 function publishedImage(row: string): PublishedImage | undefined {
   const named = PACKAGE.exec(only(row, /^path="([^"]*)"/g) ?? "");
   const licence = only(row, /<uses-license ref="([^"]*)"/g);
-  const archive = only(row, /<complete>([^]*?)<\/complete>/g);
+  const archive = onlyBetween(row, "<complete>", "</complete>");
   if (named === null || archive === undefined || !LICENCE.test(licence ?? "")) return undefined;
   const [, level, abi] = named;
   const download = publishedArchive(archive);
@@ -124,7 +124,15 @@ function publishedArchive(
   return { archiveBytes, archiveUrl: `${FOLDER_URL}${file}` };
 }
 
-/** why: a row that says a thing twice is not one Simlock can judge. */
+/** why: not an expression: one that spans lines looks for the end tag again from every start tag, which takes minutes on a hostile list and holds up the whole daemon. */
+function onlyBetween(text: string, open: string, close: string): string | undefined {
+  const start = text.indexOf(open);
+  if (start === -1 || text.includes(open, start + open.length)) return undefined;
+  const end = text.indexOf(close, start);
+  return end === -1 ? undefined : text.slice(start + open.length, end);
+}
+
+/** why: a row that says a thing twice is not one Simlock can judge. Every pattern given here stops at a `"` or a `<`, so none reads the text more than once. */
 function only(text: string, pattern: RegExp): string | undefined {
   const [first, ...more] = text.matchAll(pattern);
   return more.length === 0 ? first?.[1] : undefined;

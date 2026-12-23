@@ -71,6 +71,17 @@ describe("PublishedRuntimes", () => {
     }
   });
 
+  it("sizes latest by a patch of the installed SDK's version when Apple lists one", async () => {
+    const list = appleList([
+      { fileSize: 9 * gibibyte, version: "26.4.1" },
+      { fileSize: 7 * gibibyte, version: "26.3.1" },
+      { fileSize: 6 * gibibyte, version: "26.5" },
+    ]);
+    const { published } = runtimes([sdk("26.4\n"), converted(list)]);
+
+    expect((await published.installBytes("latest", never)).bytes).toBe(9 * gibibyte);
+  });
+
   it("leaves out a row whose version, size, name, platform or download is not as expected, and keeps the good row beside it", async () => {
     const good = { version: "18.5" };
     for (const [name, bad] of Object.entries({

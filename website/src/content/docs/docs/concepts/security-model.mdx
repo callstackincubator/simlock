@@ -39,7 +39,7 @@ A worker that joins a gateway gives that gateway admin over itself: the gateway 
 
 ## What a worker asks Apple and Google
 
-To know how much disk a runtime or image needs, a worker reads the lists Apple and Google publish. It does so only when an install is about to start: from `simlock component install`, from a lease that may download, or from a gateway. It never does at startup, on a timer, with `downloads.policy` set to `never`, or for something already installed.
+To know how much disk a runtime or image needs, a worker reads the lists Apple and Google publish. It does so only when an install is about to start: from `simlock component install`, from a lease that may download, or from a gateway. It never does at startup, on a timer, with `downloads.policy` set to `never`, or for something already installed. The one exception is an iOS version with no minor number, such as `26`: if a 26 release is installed, the worker reads the list to learn whether it is the newest.
 
 | Installing | The worker contacts | It asks for |
 | --- | --- | --- |

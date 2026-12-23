@@ -15,7 +15,7 @@ Every iOS simulator needs an iOS runtime on the machine, and every Android emula
 ## Before you start
 
 - Installing and removing need the admin role, such as your own terminal on the worker. An agent session gets `FORBIDDEN`. Anyone can list.
-- Free disk: what the runtime or image needs, plus the 10 GiB Simlock keeps free. That is about 18 to 20 GiB to install one. See [How much disk an install needs](#how-much-disk-an-install-needs).
+- Free disk: what the runtime or image needs, plus the 10 GiB Simlock keeps free. That is about 14 to 21 GiB to install one. See [How much disk an install needs](#how-much-disk-an-install-needs).
 - iOS 16.0 is the oldest runtime Simlock can install. Install older ones from Xcode.
 - On a gateway, install on its workers instead: see [Maintain workers](/simlock/docs/gateway/maintain-workers).
 
@@ -67,7 +67,7 @@ Platform: ios
 
 </Steps>
 
-**Check:** `outcome` is `installed`, or `already-installed` if it was there already, so running the command twice is safe. `simlock catalog` lists the new runtime, and agents can lease it at once.
+**Check:** `outcome` is `installed`, or `already-installed` if it was there already, so running the command twice is safe, even on a full disk. `simlock catalog` lists the new runtime, and agents can lease it at once.
 
 - **Time.** An install gets `downloads.timeoutMs` (20 minutes by default), including time spent waiting its turn.
 - **One download per platform at a time.** A second install prints `{"stage":"waiting"}` and waits. A lease or install that needs a component already downloading waits for that download. A gateway that installs a runtime for a lease asks the worker the same way, so its install shares the queue.
@@ -82,6 +82,7 @@ Simlock reads the size from Apple or Google before it downloads anything. An iOS
 - **Room stays free.** An install starts only if `diskPressure.freeBytesThreshold` (10 GiB by default) is still free afterwards. On a small disk, lower it: `simlock config set diskPressure.freeBytesThreshold 5368709120` keeps 5 GiB. It applies at once.
 - **Installs on one disk count each other**, iOS and Android too. One that does not fit beside a running install is refused at once and does not wait. The message names the running install.
 - **Without the size**, for example with no network or for a version that is not in the list, Simlock counts 10 GiB for iOS and 11 GiB for Android, and a refusal says it is an estimate.
+- **On iOS, `latest` and a version with no minor number**, such as `26`, count as installed when the release they mean is there: for `latest`, the one your Xcode runs; for `26`, the newest 26 release Apple lists. If the list cannot be read, any installed 26 release counts.
 - **A Redroid image is not checked**, because it is stored by the container engine.
 
 What a worker sends to Apple and Google is in the [security model](/simlock/docs/concepts/security-model#what-a-worker-asks-apple-and-google).

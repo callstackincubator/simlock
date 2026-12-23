@@ -19,7 +19,7 @@ import {
 } from "../driver-api/index.js";
 import { ComponentBusyError, ComponentInstallTimeoutError } from "./errors/index.js";
 import type { DriverCatalog } from "./driver-catalog.js";
-import { InstallSpace } from "./install-space.js";
+import { InstallSpace, type ReleaseInstallSpace } from "./install-space.js";
 import type { Registry } from "./registry.js";
 import type { SerializedDecision } from "./domain/index.js";
 import { stableError } from "../shared/stable-error/index.js";
@@ -558,7 +558,9 @@ export class ComponentInstaller {
       await this.#checkStillNeeded(install);
       if (install.calls.length === 0) return;
       const driver = this.options.drivers.get(install.platform);
-      const found = await driver.findComponent(install.component);
+      const found = await driver.findComponent(install.component, {
+        signal: this.#closing.signal,
+      });
       if (found !== undefined) {
         this.#settleAll(install, {
           outcome: { outcome: "already-installed", version: found.version },
@@ -573,13 +575,12 @@ export class ComponentInstaller {
         footprint === undefined
           ? undefined
           : await this.#space.reserve(install.platform, install.component, footprint);
-      let kept = false;
       try {
         // why: reading the size can take seconds, and every call may have run out or been closed meanwhile.
         if (install.calls.length === 0) return;
-        kept = (await this.#runDriver(install, driver)) === "installed";
+        await this.#runDriver(install, driver, release);
       } finally {
-        release?.({ kept });
+        release?.("nothing");
       }
     } catch (error: unknown) {
       this.#settleAll(install, { error });
@@ -607,7 +608,11 @@ export class ComponentInstaller {
     }
   }
 
-  async #runDriver(install: Install, driver: Driver): Promise<ComponentInstallResult["outcome"]> {
+  async #runDriver(
+    install: Install,
+    driver: Driver,
+    release: ReleaseInstallSpace | undefined,
+  ): Promise<void> {
     const abort = new AbortController();
     install.abort = abort;
     install.state = "running";
@@ -629,6 +634,8 @@ export class ComponentInstaller {
         signal: abort.signal,
       });
       if (result.outcome === "installed") {
+        // why: before the record is written: a record that fails leaves the component on the disk.
+        release?.(result.keptBytes ?? "unknown");
         // why: Committed before `component.installed` is emitted (events rule 3).
         const record = {
           installedAt: this.options.clock.now(),
@@ -668,7 +675,6 @@ export class ComponentInstaller {
     );
     if (result.outcome === "installed") this.#reportComplete(install);
     this.#settleAll(install, { outcome: { outcome: result.outcome, version: result.version } });
-    return result.outcome;
   }
 
   /**

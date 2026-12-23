@@ -75,6 +75,51 @@ describe("PublishedImages", () => {
     }
   });
 
+  it("answers the estimate for an archive whose list of files has another length than its end says, or is longer than 5 MiB", async () => {
+    const wrongLength = archiveEnd(ARCHIVE_BYTES, [8 * gibibyte]);
+    wrongLength.writeUInt32LE(5, wrongLength.length - 10);
+    expect(await withArchive(wrongLength)).toEqual(ESTIMATE);
+
+    const longNames = { names: 60_000 };
+    const files = (count: number) => Array.from({ length: count }, () => 100_000_000);
+    const under = await withArchive(archiveEnd(ARCHIVE_BYTES, files(87), longNames));
+    expect(under.estimated).toBe(false);
+    expect(await withArchive(archiveEnd(ARCHIVE_BYTES, files(88), longNames))).toEqual(ESTIMATE);
+  });
+
+  it("answers the estimate for a list over 5 MiB, and reads one just under it", async () => {
+    for (const [length, estimated] of [
+      [5 * 1024 ** 2, false],
+      [5 * 1024 ** 2 + 1, true],
+    ] as const) {
+      const { published, reader } = images();
+      publishImage(reader, { archiveBytes: gibibyte, files: [2 * gibibyte] });
+      const list = reader.lists.get(ANDROID_IMAGE_LIST_URL);
+      if (list === undefined || list === "silent") throw new Error("no list was published");
+      reader.lists.set(ANDROID_IMAGE_LIST_URL, { body: list.body.padEnd(length) });
+
+      expect((await published.installBytes("33", never)).estimated).toBe(estimated);
+    }
+  });
+
+  it("reads a list that repeats the start of any part of a row a hundred thousand times once, not once for each", async () => {
+    for (const start of [
+      "<complete>",
+      "<complete><url>",
+      "<complete><size>1",
+      '<uses-license ref="',
+      'path="',
+      "<remotePackage ",
+    ]) {
+      const { published, reader } = images();
+      const row = `<remotePackage path="system-images;android-33;google_apis;arm64-v8a">`;
+      reader.lists.set(ANDROID_IMAGE_LIST_URL, {
+        body: googleList([row + start.repeat(100_000)]),
+      });
+      expect(await published.installBytes("33", never), start).toEqual(ESTIMATE);
+    }
+  });
+
   it("leaves out a row whose level, size, licence or file is not as expected, and asks no other host for it", async () => {
     for (const [name, bad] of Object.entries({
       "a level with a command in it": { level: "33;rm -rf ~" },

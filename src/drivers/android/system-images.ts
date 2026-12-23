@@ -168,7 +168,17 @@ export class SystemImages {
     }
     const installed = await this.#installedComponent(image);
     const wasThere = before.some((receipt) => sameReceipt(receipt, installed.receipt));
-    return { ...installed, outcome: wasThere ? "already-installed" : "installed" };
+    if (wasThere) return { ...installed, outcome: "already-installed" };
+    const keptBytes = await this.#sizeOf(image);
+    return {
+      ...installed,
+      outcome: "installed",
+      ...(keptBytes === undefined ? {} : { keptBytes }),
+    };
+  }
+
+  #sizeOf(image: SystemImage): Promise<number | undefined> {
+    return this.#filesystem.directorySize(image.path).catch(() => undefined);
   }
 
   async listComponents(): Promise<readonly DriverComponent[]> {
@@ -209,7 +219,7 @@ export class SystemImages {
     ]);
     return Promise.all(
       images.map(async (image): Promise<DriverComponent & { readonly image: SystemImage }> => {
-        const sizeBytes = await this.#filesystem.directorySize(image.path).catch(() => undefined);
+        const sizeBytes = await this.#sizeOf(image);
         const directories = [image.path, relativeImageDirectory(image)];
         return {
           ...(await this.#installedComponent(image)),

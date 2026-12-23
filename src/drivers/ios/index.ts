@@ -483,8 +483,13 @@ export class IosSimctlDriver implements Driver {
     };
   }
 
-  async findComponent(component: string): Promise<InstalledComponent | undefined> {
-    const found = await this.#components.findComponent(component);
+  async findComponent(
+    component: string,
+    options: { readonly signal: AbortSignal } = { signal: new AbortController().signal },
+  ): Promise<InstalledComponent | undefined> {
+    const found = await this.#components.findComponent(component, (named) =>
+      this.#publishedRuntimes.releaseOf(named, options.signal),
+    );
     // why: a runtime found installed that no Simlock install put there (Xcode did) is one a kept catalog may not list yet.
     if (found !== undefined) this.#catalog.forgetCatalog();
     return found;
