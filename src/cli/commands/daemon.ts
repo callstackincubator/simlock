@@ -20,6 +20,7 @@ import type {
   ServiceManager,
 } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
+import type { RestartRecord } from "../../updater/index.js";
 
 const RESTART_LOST_MESSAGES = {
   timeout: "The daemon did not answer in 30 s. It may still restart.",
@@ -243,11 +244,12 @@ function runningLines(status: StatusGetOutput): string {
   return `${["Daemon running", ...consoleLines(status.daemon)].join("\n")}\n`;
 }
 
-/** why: a restart that already runs leaves a time with no daemon, or with one that refuses because it stops; `refusal` is the latter's. */
-async function askForRestart(context: CommandContext): Promise<{
-  readonly asked?: SimlockAdminClient | undefined;
-  readonly refusal?: unknown;
-}> {
+/** why: a restart that already runs leaves a time with no daemon, or with one that refuses because it stops; the command then waits for that restart, with no connection to it. `undefined` when no daemon runs and none is to come. */
+async function askForRestart(
+  context: CommandContext,
+  before: RestartRecord | undefined,
+): Promise<{ readonly asked?: SimlockAdminClient } | undefined> {
+  let refusal: unknown;
   try {
     const asked = await callRunningDaemon(
       context,
@@ -258,15 +260,22 @@ async function askForRestart(context: CommandContext): Promise<{
       },
       { keepOpen: true },
     );
-    return { asked };
-  } catch (refusal: unknown) {
-    const { isSimlockError } = await import("../../contract/errors/index.js");
-    const leaving =
-      isSimlockError(refusal) &&
-      (refusal.code === "DAEMON_STOPPING" || refusal.code === "DAEMON_CONNECTION_LOST");
-    if (!leaving) throw refusal;
-    return { refusal };
+    if (asked !== undefined) return { asked };
+  } catch (error: unknown) {
+    if (!(await isLeaving(error))) throw error;
+    refusal = error;
   }
+  if (before?.live === true || (await readRestartRecord(context))?.live === true) return {};
+  if (refusal !== undefined) throw refusal;
+  return undefined;
+}
+
+async function isLeaving(error: unknown): Promise<boolean> {
+  const { isSimlockError } = await import("../../contract/errors/index.js");
+  return (
+    isSimlockError(error) &&
+    (error.code === "DAEMON_STOPPING" || error.code === "DAEMON_CONNECTION_LOST")
+  );
 }
 
 /** why: Ctrl-C ends the command before the daemon is known to run, so it fails: what a script runs next must not take the daemon for back. */
@@ -283,17 +292,15 @@ async function restartDaemon(
     if (!json) write(`${line}\n`);
   };
   const before = await readRestartRecord(context);
-  const { asked, refusal } = await askForRestart(context);
-  if (asked === undefined) {
-    const running = before?.live === true || (await readRestartRecord(context))?.live === true;
-    if (!running) {
-      if (refusal !== undefined) throw refusal;
-      if (json) writeResult(write, { status: "not-running" });
-      say(notRunning(environment));
-      return 0;
-    }
-    onRestart?.();
-  } else say("Daemon restarting");
+  const begun = await askForRestart(context, before);
+  if (begun === undefined) {
+    if (json) writeResult(write, { status: "not-running" });
+    say(notRunning(environment));
+    return 0;
+  }
+  const { asked } = begun;
+  if (asked === undefined) onRestart?.();
+  else say("Daemon restarting");
   const restarted = await awaitRestart(context, asked, before, say);
   if (restarted.interrupted) {
     if (json) writeResult(write, { status: "restarting" });

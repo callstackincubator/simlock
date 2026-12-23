@@ -109,15 +109,16 @@ class RestartWait {
   async #seeNew(record: RestartRecord | undefined): Promise<Restarted | undefined> {
     const daemon = this.#old === "gone" ? await lookAtNew(this.context) : undefined;
     if (daemon?.state === "running") return { interrupted: false, status: daemon.status };
-    // why: a helper that crashed leaves its record.
-    if (record !== undefined && (daemon === undefined || daemon.state === "gone")) {
-      throw this.#lost("The restart ended and no new daemon runs.");
-    }
-    // why: only a good restart removes its record, so a daemon ran and has gone since. Exit 1 all the same: what a script runs next needs a daemon.
-    if (this.#recorded && daemon?.state === "gone") {
+    if (daemon === undefined || daemon.state === "gone") this.#failIfEnded(record);
+    return undefined;
+  }
+
+  /** why: a helper that crashed leaves its record and only a good restart removes it, so without one a daemon ran and has gone since. Exit 1 all the same: what a script runs next needs a daemon. */
+  #failIfEnded(record: RestartRecord | undefined): void {
+    if (record !== undefined) throw this.#lost("The restart ended and no new daemon runs.");
+    if (this.#recorded && this.#old === "gone") {
       throw this.#lost("The daemon restarted and has stopped since.");
     }
-    return undefined;
   }
 
   /** why: the record of an earlier restart says nothing about this one. A restart asked of a daemon that already restarts shares its helper, so a record seen before the request counts once the old daemon stops; one that ends while that daemon still answers was the helper that had started it. */

@@ -10,7 +10,7 @@ Does: the process a daemon starts to install a Simlock version with npm and rest
 - Once the old pid is gone, what answers is a daemon another command started: a restart then starts none; an update keeps only a running one of the new version.
 - `socketHeld` is the one check that a daemon is behind a socket.
 - The databases are copied only after the stop, into an `update-backup` emptied first, and restored only when nothing holds the socket. A daemon that never stops leaves the copy there, and the rollback fails.
-- No broken pipe or refused `stop` ends an update. In restart mode a `stop` that cannot be asked ends the restart: a daemon that is gone was stopped meanwhile, and none is started.
+- No broken pipe or refused `stop` ends an update. A restart whose `stop` fails starts no daemon.
 - `updater.json` in the root folder names the one updater that installs, for both roles. It and `restart.json` count only while the pid is an updater.
 - The probe's `state` is `daemon.update` with `query`, a call every protocol version accepts.
 - Past its limit a probe call is no answer, `listening` is still listening, a `daemon start` is failed.
@@ -22,4 +22,4 @@ Does: the process a daemon starts to install a Simlock version with npm and rest
 ## Known gaps
 
 - **A new daemon that ignores `daemon.stop` is not killed.** Only `--pid` gets SIGKILL, and only when its command line proves it; else the restart fails, or the update rolls back.
-- **A `daemon stop` right after a restart by a daemon of a release without `restart.json` may be followed by its start.** With the file there is no gap: a helper that comes after the stop finds no `admin.token`, and `daemon stop` reads the file again once the daemon is gone.
+- **A `daemon stop` right after a restart of a release without `restart.json` may be followed by its start.**

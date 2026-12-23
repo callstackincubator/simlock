@@ -229,6 +229,22 @@ class AutoLaunchAdminConnector {
     );
   }
 
+  /** why: a daemon whose start failed may close the connection before it answers anything, and its log holds the reason. */
+  private async lostWhileStarting(
+    options: { readonly untilStarted?: boolean } | undefined,
+  ): Promise<Error> {
+    if (options?.untilStarted === true && this.launched !== undefined) {
+      return this.failedStart(this.launched);
+    }
+    const { SimlockError } = await import("../contract/errors/index.js");
+    return new SimlockError(
+      "DAEMON_STARTUP_FAILED",
+      "transport",
+      "The daemon closed its connection while starting, before answering the startup status probe",
+      {},
+    );
+  }
+
   private async finishConnection(
     connecting: Promise<SimlockAdminClient>,
     options?: { readonly untilStarted?: boolean },
@@ -267,16 +283,7 @@ class AutoLaunchAdminConnector {
         isSimlockError(error) &&
         error.code === "DAEMON_CONNECTION_LOST"
       ) {
-        // why: a daemon whose start failed may close the connection before it answers anything, and its log holds the reason.
-        if (options?.untilStarted === true && this.launched !== undefined) {
-          throw await this.failedStart(this.launched);
-        }
-        throw new SimlockError(
-          "DAEMON_STARTUP_FAILED",
-          "transport",
-          "The daemon closed its connection while starting, before answering the startup status probe",
-          {},
-        );
+        throw await this.lostWhileStarting(options);
       }
       throw error;
     } finally {
