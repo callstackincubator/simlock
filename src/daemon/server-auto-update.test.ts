@@ -239,6 +239,39 @@ describe("a worker with update.auto on", () => {
     expect(joined.launcher.launches).toEqual([]);
   });
 
+  it("leaves S1 as the last of two overlapping update.pause and update.resume made it, whichever write the disk finishes first", async () => {
+    const worker = await rigFor({});
+    const slow = deferred<void>();
+    const reached = deferred<void>();
+    const overtaken = deferred<void>();
+    const fs = worker.updateFilesystem;
+    const original = fs.writeFileAtomic.bind(fs);
+    let writes = 0;
+    // why: the first write to S1 (the pause's) is the slow one, as a disk may finish two writes in either order.
+    fs.writeFileAtomic = async (path, contents, options) => {
+      if (!path.endsWith("auto-update.json")) return original(path, contents, options);
+      writes += 1;
+      if (writes === 1) {
+        reached.resolve();
+        await slow.promise;
+        return original(path, contents, options);
+      }
+      await original(path, contents, options);
+      overtaken.resolve();
+    };
+
+    const pause = worker.client.request("update.pause", {});
+    await reached.promise;
+    const resume = worker.client.request("update.resume", {});
+    // why: the resume's own write finishes first only when nothing orders the two; a serialized writer holds it back, so the wait is bounded.
+    await Promise.race([overtaken.promise, new Promise((resolve) => setTimeout(resolve, 200))]);
+    slow.resolve();
+    await Promise.all([pause, resume]);
+
+    expect(await worker.stored(), "the file says what the status says").toEqual({});
+    expect(await worker.autoUpdate()).toMatchObject({ paused: false });
+  });
+
   it("update.pause makes a lone worker's tick start nothing and drops a stored now, update.now starts outside the window, update.resume drops a failed release, a halt and a pause so the next tick tries it, and a joined worker's updates are its gateway's", async () => {
     const paused = await rig({ auto: "latest" });
     const pausedAnswer = await paused.client.request("update.pause", {});

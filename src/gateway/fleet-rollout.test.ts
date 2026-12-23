@@ -490,6 +490,44 @@ describe("the fleet rollout's in-flight workers after a pause", () => {
   );
 });
 
+// why: two operator calls can overlap, and each reads S1 before it writes; the state they leave is the one the calls made in their order, in the file and in what the rollout reports.
+describe("the fleet rollout's overlapping pause, resume and now", () => {
+  const halted = {
+    to: GATEWAY_VERSION,
+    workerId: "wrk_c",
+    reason: "worker-failed" as const,
+    message: "x",
+    at: 0,
+  };
+
+  it.each([
+    { calls: ["pause", "now"], paused: true, now: true },
+    { calls: ["now", "pause"], paused: true, now: false },
+    { calls: ["resume", "pause"], paused: true, now: false },
+    { calls: ["pause", "resume"], paused: false, now: false },
+    { calls: ["now", "resume"], paused: false, now: true },
+    { calls: ["resume", "now"], paused: false, now: true },
+  ] as const)("$calls leaves paused $paused and now $now", async ({ calls, paused, now }) => {
+    const fleet = buildFleet();
+    const file = memoryFile({ halted });
+    const rollout = rolloutOver(fleet, 1, file);
+
+    await Promise.all(calls.map((call) => rollout[call]()));
+
+    expect({
+      paused: file.record.paused === true,
+      now: file.record.now !== undefined,
+      reported: rollout.status().paused,
+      halted: file.record.halted !== undefined,
+    }).toEqual({
+      paused,
+      now,
+      reported: paused,
+      halted: !(calls as readonly string[]).includes("resume"),
+    });
+  });
+});
+
 describe("the fleet rollout's rest", () => {
   it("holds maxUnavailable workers at a time, the ones with the fewest leases first", async () => {
     const fleet = buildFleet();

@@ -170,6 +170,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return ended;
   };
   let record: FleetRolloutRecord | undefined;
+  // why: pause, resume and now each read S1, change it and write it; one at a time they leave what the calls made in their order, while two overlapping would each write from a read the other has since outdated.
+  let edits: Promise<unknown> = Promise.resolve();
+  const serially = (edit: () => Promise<void>): Promise<void> => {
+    const run = edits.then(edit);
+    edits = run.catch(() => undefined);
+    return run;
+  };
   const held = new Map<string, number>();
   const skipped = new Map<string, SkipReason>();
   // why: the worker's own status never says it was skipped, so the gateway shows the skip on its view, for the console's version line.
@@ -806,13 +813,15 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     };
   };
   return {
-    async now() {
-      record = { ...(await file.read()), now: { at: clock.now() } };
-      await file.write(record);
-    },
-    async resume() {
-      record = await clearHalt(file);
-    },
+    now: () =>
+      serially(async () => {
+        record = { ...(await file.read()), now: { at: clock.now() } };
+        await file.write(record);
+      }),
+    resume: () =>
+      serially(async () => {
+        record = await clearHalt(file);
+      }),
     report,
     stop() {
       stopped = true;
@@ -831,12 +840,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       })),
       skipped: [...skipped].map(([workerId, reason]) => ({ workerId, reason })),
     }),
-    async pause() {
-      const { now: _now, ...kept } = await file.read();
-      record = { ...kept, paused: true };
-      await file.write(record);
-      releaseAll();
-    },
+    pause: () =>
+      serially(async () => {
+        const { now: _now, ...kept } = await file.read();
+        record = { ...kept, paused: true };
+        await file.write(record);
+        releaseAll();
+      }),
     async tick() {
       if (stopped) return;
       endRefusal();

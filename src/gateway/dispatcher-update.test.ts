@@ -295,3 +295,30 @@ describe("inbox.get on a gateway whose rollout is halted", () => {
     expect(after.items).toEqual([]);
   });
 });
+
+describe("a worker id of the accepted 128 characters", () => {
+  const LONG_ID = "w".repeat(128);
+
+  it("is listed whole by update.status, and by a halt in update.status and inbox.get", async () => {
+    const listed = rolloutHarness();
+    addWorker(listed.fleet, LONG_ID, "0.11.0");
+    await listed.tick();
+
+    const status = await listed.fleet.dispatcher.dispatch("update.status", {}, session());
+
+    expect(status.rollout?.workers.map((worker) => worker.workerId)).toEqual([LONG_ID]);
+
+    const halt = { ...HALTED, workerId: LONG_ID };
+    const halted = rolloutHarness({ file: memoryFile({ halted: halt }) });
+    addWorker(halted.fleet, LONG_ID, "0.11.0");
+    await halted.tick();
+
+    const seen = await halted.fleet.dispatcher.dispatch("update.status", {}, session());
+    const inbox = await halted.fleet.dispatcher.dispatch("inbox.get", {}, session());
+
+    expect(seen.autoUpdate.halted?.workerId).toBe(LONG_ID);
+    expect(inbox.items).toMatchObject([
+      { condition: "update halted", halt: { workerId: LONG_ID } },
+    ]);
+  });
+});

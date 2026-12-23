@@ -134,6 +134,7 @@ class Coordinator implements UpdateCoordinator {
   #calls: Promise<unknown> = Promise.resolve();
   #restarting = false;
   #auto: AutoUpdateRecord = {};
+  #writes: Promise<void> = Promise.resolve();
   #autoLoaded = false;
   #committing: Promise<void> = Promise.resolve();
   readonly #autoFile: AutoUpdateFile;
@@ -458,9 +459,16 @@ class Coordinator implements UpdateCoordinator {
     if (problem !== undefined) throw problem;
   }
 
+  // why: memory takes each record at once, in call order, so the file must end on the last one: two writes in flight finish in either order on a disk, and the one that lands last wins there.
   async #storeAuto(record: AutoUpdateRecord): Promise<void> {
     this.#auto = record;
-    await this.#autoFile.write(record);
+    await this.#persist(record);
+  }
+
+  #persist(record: AutoUpdateRecord): Promise<void> {
+    const written = this.#writes.then(() => this.#autoFile.write(record));
+    this.#writes = written.catch(() => undefined);
+    return written;
   }
 
   async #dropPending(): Promise<void> {
@@ -503,7 +511,7 @@ class Coordinator implements UpdateCoordinator {
     const kept = stale ? omitFailed(record) : record;
     this.#auto = kept;
     if (pending === undefined) {
-      if (stale) await this.#autoFile.write(kept);
+      if (stale) await this.#persist(kept);
       return;
     }
     const { from, to } = pending;
@@ -513,7 +521,7 @@ class Coordinator implements UpdateCoordinator {
     } else if (from === this.options.version) {
       this.#auto = { ...kept, failed: { from, to, stage: failure?.stage ?? "installing", at } };
     }
-    await this.#autoFile.write(this.#auto);
+    await this.#persist(this.#auto);
   }
 
   // why: the failure is set while the daemon converges but announced only once the daemon serves, because a subscriber's `events.subscribe` is parked until then and would miss it.

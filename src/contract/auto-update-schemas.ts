@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { WORKER_ID_MAX } from "./device-schemas.js";
+
 const AUTO_UPDATE_VERSION_MAX = 64;
 const autoUpdateVersionSchema = z.string().max(AUTO_UPDATE_VERSION_MAX);
 const AUTO_UPDATE_MESSAGE_MAX = 2000;
@@ -41,7 +43,7 @@ export const autoUpdateStatusSchema = z.object({
   halted: z
     .object({
       to: autoUpdateVersionSchema,
-      workerId: z.string().max(AUTO_UPDATE_VERSION_MAX).nullable(),
+      workerId: z.string().max(WORKER_ID_MAX).nullable(),
       reason: z.enum(["worker-failed", "worker-unhealthy", "gateway-failed"]),
       message: z.string().max(AUTO_UPDATE_MESSAGE_MAX),
       at: autoUpdateTimestampSchema,
@@ -56,7 +58,7 @@ const ROLLOUT_LABEL_MAX = 128;
 
 // why: I9: `ahead` is a worker on a release newer than the gateway's, which the rollout leaves alone.
 const rolloutWorkerSchema = z.object({
-  workerId: z.string().min(1).max(AUTO_UPDATE_VERSION_MAX),
+  workerId: z.string().min(1).max(WORKER_ID_MAX),
   label: z.string().max(ROLLOUT_LABEL_MAX).optional(),
   version: autoUpdateVersionSchema,
   state: z.enum(["done", "held", "sent", "next", "skipped", "drained", "ahead"]),
