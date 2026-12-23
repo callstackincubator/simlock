@@ -18,8 +18,8 @@
   restart, and its rejected alternative of keeping the index across one.
 - **Leaves as they are:** ADR 0014, 0016, 0021, 0032, 0035, 0036, 0126 and 0135, and the
   proposed 0122 (PR #2384).
-- **Builds on:** [0021][21] §1 (a dispatch carries the gateway's request id), and the proposed
-  0142 (PR #2815), which proves who is speaking. Without 0142 the join token names the worker.
+- **Builds on:** [0021][21] §1 (a dispatch carries the gateway's request id), and
+  [0142][142], which proves who is speaking. Without 0142 the join token names the worker.
 
 ## Context
 
@@ -133,7 +133,7 @@ file instead of running beside records it does not know.
 ## Order of work
 
 First the records, with 7 and 8. Then the mark, the event list and the catch-up; the added fields
-and the command share one protocol change with ADR 0142, which updates the gateway first.
+and the command share one protocol change with [ADR 0142][142], which updates the gateway first.
 
 ## Consequences
 
@@ -162,3 +162,4 @@ ends. **Not proven:** the flow end to end.
 [74]: 0074-an-admission-command-ranks-or-refuses-a-gateway-request-and-an-ended-chosen-lease-id-is-remembered.md
 [98]: 0098-a-lease-owner-hands-one-lease-to-an-agent-with-a-credential-that-dies-with-it.md
 [109]: 0109-a-gateway-catches-up-a-workers-missed-events-when-its-uplink-opens.md
+[142]: 0142-a-worker-and-its-gateway-prove-who-they-are-with-keys-on-every-connect.md
