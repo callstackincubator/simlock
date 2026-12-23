@@ -18,6 +18,7 @@ import type {
   LaunchedDaemon,
 } from "../ports/service/index.js";
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
+import type { StdinLine } from "../ports/host/index.js";
 import type { HttpStreamClient } from "../ports/http/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
@@ -482,6 +483,7 @@ export function buildCliEnvironment(
             user: service.user,
             checkConfig,
             home: service.home,
+            nodeVersion: service.nodeVersion,
             windowSettings: async () => {
               const { loadConfig } = await import("../core/config/index.js");
               const config = await loadConfig({
@@ -566,6 +568,7 @@ export function buildCliEnvironment(
       ((command) =>
         import("./passthrough.js").then(({ spawnPassthrough }) => spawnPassthrough(command))),
     readStdin: ports.readStdin ?? readPipedStdin,
+    stdinLine: ports.stdinLine ?? lazyStdinLine(),
     webSocket: ports.webSocket ?? {
       connect: async (url, options) => {
         const { NodeWebSocketClientConnector } = await import("../ports/websocket/index.js");
@@ -634,6 +637,14 @@ export function buildCliEnvironment(
     stdoutBytes: bytesSinkOf(process.stdout, ports.stdout),
     stderrBytes: bytesSinkOf(process.stderr, ports.stderr),
     confirm: ports.confirm ?? confirmTerminal,
+  };
+}
+
+function lazyStdinLine(): StdinLine {
+  const load = async () => new (await import("../ports/host/index.js")).NodeStdinLine();
+  return {
+    isTerminal: async () => (await load()).isTerminal(),
+    read: async (maxBytes) => (await load()).read(maxBytes),
   };
 }
 

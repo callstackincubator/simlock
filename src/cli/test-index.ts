@@ -14,6 +14,7 @@ import { CleanupReaper } from "../core/index.js";
 import { type Config } from "../core/config/index.js";
 import { CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { FakeStdinLine } from "../ports/host/index.js";
 import { FakeDaemonLauncher } from "../ports/service/index.js";
 import { FakeParentWatch } from "../ports/supervision/index.js";
 import { isEndpointAbsent, MemoryIpcTransport } from "../ports/link/index.js";
@@ -410,6 +411,7 @@ export function outputCapture(
           stdoutBytes,
           stderrBytes,
           confirm: async () => true,
+          stdinLine: new FakeStdinLine(""),
           webSocket: new FakeWebSocketClientConnector(),
           httpJson: new FakeHttpJsonClient(),
           httpStream: new FakeHttpStreamClient(),

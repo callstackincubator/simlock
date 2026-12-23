@@ -74,7 +74,8 @@ function fleetPort(ctx: Context): FleetPort {
           };
     },
     // why: looked up at each call, so a test that replaces the relay's method sits between the link and the worker.
-    relay: (workerId, request, tenant, leaseId) => ctx.relay(workerId, request, tenant, leaseId),
+    relay: (workerId, request, tenant, leaseId, expects) =>
+      ctx.relay(workerId, request, tenant, leaseId, expects),
     startedAt: ctx.startedAt,
   };
 }

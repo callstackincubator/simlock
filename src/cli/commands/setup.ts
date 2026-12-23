@@ -75,7 +75,7 @@ function renderReport(report: SetupReport | MachineSetupReport): string {
 
 async function checkMachine(context: CommandContext): Promise<Machine> {
   const { environment, token } = context;
-  // why: the gateway never answers doctor.run, and setup must not launch one or connect to it.
+  // why: the summary is about the platforms a machine serves, which a gateway has none of, and setup must not launch one or connect to it.
   if (context.daemonFlag === "gateway" || environment.daemonHome.role === "gateway") {
     return { summary: "not checked: setup does not check a gateway", findings: [] };
   }

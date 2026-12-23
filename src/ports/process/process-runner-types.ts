@@ -135,6 +135,8 @@ export interface StreamingProcessHandle {
    * early is not a failure and never rejects it.
    */
   inputFailed?: Promise<never>;
+  /** why: true from the child's own exit on, while `wait()` may still wait for the last output to be delivered or for a pipe a grandchild holds open. */
+  readonly exited: boolean;
   kill(signal?: NodeJS.Signals): void;
   wait(): Promise<StreamingProcessResult>;
 }

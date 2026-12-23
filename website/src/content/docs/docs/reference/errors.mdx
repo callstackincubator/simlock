@@ -23,7 +23,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | 10 | `QUEUE_TIMEOUT`, `EXEC_TIMEOUT`, `DOWNLOAD_TIMEOUT` | Timed out. |
 | 11 | `NO_CAPACITY`, `DEVICE_BUSY`, `COMPONENT_BUSY`, `DOWNLOAD_FAILED` | Busy; retry later. |
 | 12 | `NO_DRIVER`, `CAPABILITY_MISSING`, `RUNTIME_MISSING`, `UNKNOWN_MODEL`, `MODE_UNAVAILABLE`, `ROTATION_UNSUPPORTED`, `INSUFFICIENT_DISK_SPACE`, `LICENSE_NOT_ACCEPTED`, `DOWNLOADS_DISABLED`, `COMPONENT_NOT_OWNED`, `COMPONENT_IN_USE`, `UNKNOWN_BASELINE`, `BASELINE_STALE`, `BASELINE_IN_USE`, `DEVICE_NOT_ENROLLABLE`, `UNKNOWN_DEVICE`, `HISTORY_NOT_KEPT`, `UNKNOWN_WORKER`, `UNKNOWN_ALERT_DESTINATION` | Resource, runtime, or driver unavailable. |
-| 13 | `REQUESTER_ALREADY_LEASED`, `LEASE_ID_TAKEN`, `LEASE_ENDED` | Lease or requester conflict. |
+| 13 | `REQUESTER_ALREADY_LEASED`, `LEASE_ID_TAKEN`, `LEASE_ENDED`, `EXEC_LEASE_ENDED` | Lease or requester conflict. |
 | 14 | `TUNNEL_LEASE_ENDED` | Held lease ended by the daemon (expired, idle, killed, or device lost). |
 | 15 | — | `component install` on a gateway failed on at least one worker. |
 | 16 | `ADMISSION_DENIED`, `ADMISSION_FAILED`, `LOCAL_LEASES_DENIED` | Refused by admission policy or `gateway.localLeases: "deny"`. |
@@ -103,6 +103,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `PASSTHROUGH_REFUSED` | 2 | 422 | Destructive verb, disallowed flag, missing device operand, or non-lease device target. | Do what the message says: drop the refused verb or flag, or name your lease's UDID. |
 | `UNKNOWN_PASSTHROUGH_TOOL` | 2 | 422 | Unsupported device tool. | Use `simctl` or `adb`. |
 | `EXEC_TIMEOUT` | 10 | 504 | Remote command exceeded `exec.timeoutMs`. | Split the command or raise `exec.timeoutMs`. |
+| `EXEC_LEASE_ENDED` | 13 | 409 | The lease ended while its remote command ran, so the command was stopped. | Take a new lease and renew it while the command runs. |
 | `ROTATION_UNSUPPORTED` | 12 | 422 | Lease is not an iPhone or iPad simulator. | Rotate a supported iOS simulator. |
 | `INPUT_UNAVAILABLE` | 1 | 503 | Simulator input helper could not start. | Retry; check `simlock daemon logs` if it repeats. |
 

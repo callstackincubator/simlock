@@ -60,6 +60,8 @@ interface ActiveRelay {
   failure: unknown;
   // why: set once the target has answered; what the target has not read of the request body is dropped from then on.
   abandoned: boolean;
+  // why: resolves when the call ends, after which nothing of the answer is left to lose.
+  readonly over: Promise<void>;
   reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   readonly writer: WritableStreamDefaultWriter<Uint8Array>;
 }
@@ -140,11 +142,16 @@ export class RelayConnection {
       return this.#answerFailure(error);
     }
     const controller = new AbortController();
+    let end!: () => void;
+    const over = new Promise<void>((resolve) => {
+      end = resolve;
+    });
     const active: ActiveRelay = {
       abandoned: false,
       channel,
       controller,
       failure: undefined,
+      over,
       reader: undefined,
       request: undefined,
       writer: channel.writable.getWriter(),
@@ -157,6 +164,7 @@ export class RelayConnection {
       return await this.#run(input, call, active, push);
     } finally {
       this.#active.delete(input.relayId);
+      end();
       // why: the Request carries the relay's own abort signal, whose listener closes over `active`; keeping the Request makes a cycle through fetch's finalizer registry that is never collected.
       active.request = undefined;
     }
@@ -224,6 +232,8 @@ export class RelayConnection {
             // why: a target that stopped reading its body (a lease file upload cut by the lease's end) is no channel failure, and the read it left in flight ends with the cancel.
             if (cancelled) return;
             if (active.abandoned) {
+              // why: a target that is a `fetch` still sends this body while its answer is read, and a body that errors fails the whole fetch, so the error waits for the answer's end.
+              await active.over;
               controller.error(new Error("The relay answered before its request body ended"));
             } else if (step.done) controller.close();
             else controller.enqueue(step.value);

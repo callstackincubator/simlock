@@ -1,4 +1,4 @@
-export { setGatewayPort, withDaemon, withSharedDaemon } from "./env.js";
+export { pidsHoldingSocket, setGatewayPort, withDaemon, withSharedDaemon } from "./env.js";
 export {
   assertPinnedAgentDevice,
   assertRunnerPrebuilt,
@@ -25,7 +25,7 @@ export { withinBudget } from "./budget.js";
 export { openInputSocket } from "./input-socket.js";
 export { events } from "./events.js";
 export type { RecordedEvent } from "./events.js";
-export { waitForDeviceState, waitForLeaseCount } from "./status.js";
+export { runningAfterRestart, waitForDeviceState, waitForLeaseCount } from "./status.js";
 export { SCREEN_TAGS, readScreenFrames } from "./screen-frames.js";
 export { REPO_ROOT } from "./repo-root.js";
 export type { CliResult } from "./cli.js";
