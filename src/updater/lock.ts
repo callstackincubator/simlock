@@ -97,13 +97,17 @@ async function removeStale(
   else await filesystem.rename(aside, path);
 }
 
-async function create(filesystem: Filesystem, path: string, own: LiveUpdater): Promise<boolean> {
+async function claim(
+  filesystem: Filesystem,
+  path: string,
+  own: LiveUpdater,
+  stale: string | undefined,
+): Promise<void> {
+  if (stale !== undefined) await removeStale(filesystem, path, `${path}.${String(own.pid)}`, stale);
   try {
     await filesystem.writeFileExclusive(path, JSON.stringify(own), { mode: 0o600 });
-    return true;
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
 }
 
@@ -130,12 +134,7 @@ export async function takeUpdaterLock(
       if (live !== undefined) return live;
       throw new Error(`${path} could not be taken`);
     }
-    if (live === undefined) {
-      if (contents !== undefined) {
-        await removeStale(filesystem, path, `${path}.${String(own.pid)}`, contents);
-      }
-      await create(filesystem, path, own);
-    }
+    if (live === undefined) await claim(filesystem, path, own, contents);
     await pause(clock);
   }
 }
