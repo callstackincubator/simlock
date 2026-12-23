@@ -1,21 +1,28 @@
 import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
+import { SimctlHost } from "../drivers/ios/testing.js";
 import { FakeClock, SystemClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import type { ProcessHandle, ProcessRunner } from "../ports/process/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import {
   fakeSimslim,
+  FakeSimslim,
+  isSimslim,
   SIMSLIM_PROGRAM,
   type SimslimRigOptions,
   SIMSLIM_VERSION,
 } from "../simslim/testing.js";
 import { advanceUntil } from "../test-support/advance-until.js";
-import { start } from "./test-main.js";
+import { hostFakes } from "../test-support/host-fakes.js";
+import { connectRetrying, start } from "./test-main.js";
 import { stopTestDaemons, temporaryDirectories } from "./test-server.js";
 
 const admin: DispatchSession = {
@@ -147,7 +154,8 @@ describe("a worker whose simslim cannot run", () => {
         message: `iPhone 16 / 26.5 / slim cannot be met: this worker cannot serve slim iOS simulators, because simslim could not run (${why})`,
         platform: "ios",
         reason: "mode-unavailable",
-        remedy: "allow or reinstall simslim, then restart the daemon",
+        remedy:
+          "do what the simslim-unavailable warning says, or remove the target from warmPool.targets",
         target: "iPhone 16 / 26.5 / slim",
       });
       expect(JSON.stringify(findings)).not.toContain("ios.modes");
@@ -292,4 +300,246 @@ describe("a gateway with a worker whose simslim cannot run", () => {
       expect(madeDevices(working)).toBeGreaterThan(0);
     },
   );
+});
+
+/** why: the package's program, which this filesystem does not hold. */
+class PackagedFilesystem extends MemoryFilesystem {
+  override async exists(path: string): Promise<boolean> {
+    return isSimslim(path) || (await super.exists(path));
+  }
+}
+
+/** why: a Mac with simctl and the shipped simslim, over the daemon's own wiring: its iOS driver, its simslim and what the two are handed. */
+class Mac implements ProcessRunner {
+  readonly filesystem = new PackagedFilesystem();
+  readonly simulators = new SimctlHost(
+    this.filesystem,
+    join(homedir(), "Library", "Developer", "CoreSimulator", "Devices"),
+  );
+  readonly simslim = new FakeSimslim(this.filesystem);
+  /** why: awaited before a simulator is made, for a test that acts in the middle of a lease. */
+  beforeCreate: (() => Promise<void>) | undefined;
+
+  constructor() {
+    this.simslim.stateOf = (udid) => this.simulators.stateOf(udid);
+  }
+
+  run(...[command, args, options]: Parameters<ProcessRunner["run"]>) {
+    return this.spawn(command, args, options).wait();
+  }
+
+  spawn(...[command, args, options]: Parameters<ProcessRunner["spawn"]>): ProcessHandle {
+    if (isSimslim(command)) return this.simslim.spawn(command, args, options);
+    const hold = args.includes("create") ? this.beforeCreate : undefined;
+    if (hold === undefined) return this.simulators.spawn(command, args);
+    const made = hold().then(() => this.simulators.run(command, args));
+    return { ...this.simulators.spawn("xcrun", ["simctl", "list"]), wait: () => made };
+  }
+
+  spawnStreaming(command: string, args: readonly string[]): never {
+    return this.simulators.spawnStreaming(command, args);
+  }
+}
+
+async function worker(
+  mac: Mac,
+  configOverrides: NonNullable<Parameters<typeof start>[0]>["configOverrides"] = {},
+  over: Parameters<typeof start>[0] = {},
+) {
+  return start({
+    ...hostFakes(),
+    clock: new SystemClock(),
+    configOverrides,
+    deviceDataTables: undefined,
+    drivers: undefined,
+    filesystem: mac.filesystem,
+    hostPlatform: "darwin",
+    processRunner: mac,
+    ...over,
+  });
+}
+
+describe("a Mac worker over its own iOS driver", () => {
+  it("slims a lease's simulator with the worker's ios.slim, in the driver's own device set", async () => {
+    const mac = new Mac();
+    const { daemon, directory } = await worker(mac, {
+      ios: { slim: { except: ["store"], exclude: ["com.example.off"], keep: ["com.apple.apsd"] } },
+    });
+
+    const granted = await daemon.dispatch("lease.request", { ...phone, mode: "slim" }, admin);
+
+    const udid = granted.device.address!;
+    const lists = ["--except", "store", "--keep", "com.apple.apsd"];
+    const set = ["--set", join(directory, "devices", "ios")];
+    expect(granted.device.mode).toBe("slim");
+    expect(mac.simslim.simulatorCalls).toEqual([
+      [...set, "on", udid, "--no-boot", ...lists],
+      [...set, "verify", udid, "--json", ...lists],
+    ]);
+    expect((await mac.simslim.services(udid)).get("com.example.off")).toBe(true);
+  });
+
+  // why: a home folder with a comma puts simslim's `--set` out of reach, and Xcode's own set needs none.
+  const homeWithComma = async (): Promise<string> => {
+    const directory = await mkdtemp(join(tmpdir(), "simlock,comma-"));
+    temporaryDirectories.push(directory);
+    return directory;
+  };
+
+  it("refuses slim leases and names the setting to change when its device root has a comma", async () => {
+    const mac = new Mac();
+    const dataDirectory = await homeWithComma();
+    const { daemon } = await worker(mac, {}, { dataDirectory });
+
+    await expect(
+      daemon.dispatch("lease.request", { ...phone, mode: "slim" }, admin),
+    ).rejects.toMatchObject({ code: "MODE_UNAVAILABLE" });
+
+    const { findings } = await daemon.dispatch("doctor.run", {}, admin);
+    expect(findings).toContainEqual({
+      code: "simslim-unavailable",
+      kind: "driver-advisory",
+      message:
+        `iOS leases cannot be slim: simslim could not run (it cannot take the device root ${JSON.stringify(join(dataDirectory, "devices", "ios"))}, which has a comma or ends in a space). ` +
+        "Set drivers.ios.deviceRoot to a path without one, then restart the daemon.",
+      platform: "ios",
+    });
+  });
+
+  it("slims in Xcode's own device set, naming no set to simslim, whatever Simlock's own folder is called", async () => {
+    const mac = new Mac();
+    const { daemon } = await worker(
+      mac,
+      { drivers: { ios: { deviceSet: "default" } } },
+      { dataDirectory: await homeWithComma() },
+    );
+
+    const granted = await daemon.dispatch("lease.request", { ...phone, mode: "slim" }, admin);
+
+    expect(granted.device.mode).toBe("slim");
+    expect(mac.simslim.simulatorCalls).toEqual([
+      ["on", granted.device.address, "--no-boot"],
+      ["verify", granted.device.address, "--json"],
+    ]);
+  });
+
+  it.each([{ needs: undefined }, { needs: ["push"] }])(
+    "turns the services off for a lease that is granted while the daemon stops, when it needs $needs",
+    async ({ needs }) => {
+      const mac = new Mac();
+      let goOn!: () => void;
+      const released = new Promise<void>((resolve) => (goOn = resolve));
+      const making = new Promise<void>((resolve) => {
+        mac.beforeCreate = () => {
+          resolve();
+          return released;
+        };
+      });
+      const { daemon } = await worker(mac);
+      const asked = daemon.dispatch(
+        "lease.request",
+        { ...phone, mode: "slim", ...(needs === undefined ? {} : { needs }) },
+        admin,
+      );
+      await making;
+
+      const stopped = daemon.stop("test");
+      // why: the stop has to pass every step before the one that waits for this lease.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      goOn();
+      const granted = await asked;
+      await stopped;
+
+      expect(granted.device.mode).toBe("slim");
+      const services = await mac.simslim.services(granted.device.address!);
+      expect([...services.values()].filter(Boolean).length).toBeGreaterThan(100);
+      expect(mac.simslim.simulatorCalls.map((args) => args[2])).toEqual(["on", "verify"]);
+    },
+  );
+});
+
+describe("a worker that stops before its simslim has answered", () => {
+  it("stops at once, without waiting for simslim's limit, and leaves no simslim running", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "simlock-simslim-stop-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(1_000);
+    const filesystem = new MemoryFilesystem();
+    const socketPath = resolveDaemonSocketPath(directory);
+    const { program, simslim } = fakeSimslim({ clock, faults: { version: "hangs" } });
+    const started = start({ clock, dataDirectory: directory, filesystem, simslim, socketPath });
+
+    const client = await connectRetrying(socketPath);
+    const credential = await vi.waitFor(async () =>
+      (await filesystem.readFile(join(directory, "admin.token"))).trim(),
+    );
+    await client.request("hello", {
+      clientVersion: "test",
+      credential,
+      protocolVersion: DAEMON_PROTOCOL_VERSION,
+    });
+    expect(program.running).toBe(1);
+    expect((await client.request("daemon.stop", {})).ok).toBe(true);
+    client.socket.end();
+    // why: the clock never moves, so only the stop can end the start.
+    await started;
+
+    expect(program.running).toBe(0);
+  });
+
+  it("leaves no simslim running when the start fails", async () => {
+    class ReadOnlyDisk extends MemoryFilesystem {
+      override async writeFileAtomic(
+        ...written: Parameters<MemoryFilesystem["writeFileAtomic"]>
+      ): Promise<void> {
+        if (written[0].endsWith("admin.token")) throw new Error("disk is read-only");
+        return super.writeFileAtomic(...written);
+      }
+    }
+    const clock = new FakeClock(1_000);
+    const { program, simslim } = fakeSimslim({ clock, faults: { version: "hangs" } });
+
+    await expect(start({ clock, filesystem: new ReadOnlyDisk(), simslim })).rejects.toThrow(
+      "disk is read-only",
+    );
+
+    expect(program.running).toBe(0);
+  });
+});
+
+describe("the warm pool of a worker whose simslim cannot run", () => {
+  it("forgets the slim kind it learned while simslim ran, and boots nothing for it", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "simlock-simslim-pool-"));
+    temporaryDirectories.push(directory);
+    const clock = new SystemClock();
+    const filesystem = new MemoryFilesystem();
+    const driver = iosDriver(clock);
+    const run = async (missing: boolean) =>
+      (
+        await start({
+          clock,
+          configOverrides: { warmPool: { enabled: true } },
+          dataDirectory: directory,
+          drivers: [driver],
+          filesystem,
+          simslim: fakeSimslim({ clock, missing }).simslim,
+        })
+      ).daemon;
+    const learned = async (daemon: Awaited<ReturnType<typeof run>>) =>
+      (await daemon.dispatch("status.get", {}, admin)).warmPool?.targets;
+
+    const before = await run(false);
+    const { lease } = await before.dispatch("lease.request", { ...phone, mode: "slim" }, admin);
+    await before.dispatch("lease.release", { leaseId: lease.id }, admin);
+    await vi.waitFor(async () =>
+      expect(await learned(before)).toMatchObject([{ mode: "slim", origin: "learned" }]),
+    );
+    await before.stop("test");
+    const boots = () => driver.calls.filter(({ operation }) => operation === "makeReady").length;
+    const booted = boots();
+
+    const after = await run(true);
+
+    await vi.waitFor(async () => expect(await learned(after)).toEqual([]));
+    expect(boots()).toBe(booted);
+  });
 });

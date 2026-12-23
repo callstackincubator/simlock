@@ -92,13 +92,17 @@ export class SlimBoot {
     },
   ): Promise<SlimWrite | undefined> {
     if (plan.kind !== "apply") return undefined;
-    return plan.slimming.write({
-      deviceSet: this.#options.deviceSet,
-      except: lease.except ?? [],
-      needs: lease.needs ?? [],
-      settingsFile: join(this.#overridesFolder(udid), OVERRIDES_FILE_NAME),
-      udid,
-    });
+    try {
+      return await plan.slimming.write({
+        deviceSet: this.#options.deviceSet,
+        except: lease.except ?? [],
+        needs: lease.needs ?? [],
+        settingsFile: join(this.#overridesFolder(udid), OVERRIDES_FILE_NAME),
+        udid,
+      });
+    } catch (error: unknown) {
+      throw new DriverCrashError(`the simulator cannot be slimmed: ${errorMessage(error)}`);
+    }
   }
 
   async settle(

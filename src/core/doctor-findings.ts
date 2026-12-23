@@ -350,7 +350,8 @@ export function unreachableTarget(
           message: `${named} cannot be met: this worker cannot serve slim iOS simulators, because ${slimUnavailable}`,
           platform,
           reason: short,
-          remedy: "allow or reinstall simslim, then restart the daemon",
+          remedy:
+            "do what the simslim-unavailable warning says, or remove the target from warmPool.targets",
           target: named,
         },
       ];

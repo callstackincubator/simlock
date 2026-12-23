@@ -1,19 +1,18 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { FakeClock } from "../../../../ports/clock/index.js";
-import { type Filesystem, MemoryFilesystem } from "../../../../ports/filesystem/index.js";
-import type {
-  ProcessHandle,
-  ProcessResult,
-  ProcessRunner,
-} from "../../../../ports/process/index.js";
-import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
-import type { IosDriverOptions } from "../../index.js";
-import { memorySourceDatabase } from "../../test-sources.js";
-import { deviceRoot, instanceId } from "../../test-slim.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
+import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import type { IosDriverOptions } from "./index.js";
+import { memorySourceDatabase } from "./test-sources.js";
+import { deviceRoot, instanceId } from "./test-slim.js";
 
-const catalog = readFileSync(new URL("./fixtures/simctl-list.json", import.meta.url), "utf8");
+const catalog = readFileSync(
+  new URL("./backends/simctl/fixtures/simctl-list.json", import.meta.url),
+  "utf8",
+);
 
 const RUNTIME_ID = "com.apple.CoreSimulator.SimRuntime.iOS-26-5";
 
@@ -25,23 +24,34 @@ interface Simulator {
 }
 
 /** why: a Mac that keeps its simulators, as `simctl` does: what is created, booted, cloned or deleted is what the next listing says, so a test can walk a device's whole life with no script of calls. */
-class SimctlHost implements ProcessRunner {
+export class SimctlHost implements ProcessRunner {
   readonly calls: string[][] = [];
   readonly #filesystem: Filesystem;
   readonly #simulators = new Map<string, Simulator>();
   #made = 0;
 
-  constructor(filesystem: Filesystem) {
+  readonly #xcodeSet: string;
+
+  /** why: `xcodeSet` is the folder of a simulator made without `--set`; as given, the one of a driver told of no `coreSimulatorRoot`. */
+  constructor(filesystem: Filesystem, xcodeSet = "Devices") {
     this.#filesystem = filesystem;
+    this.#xcodeSet = xcodeSet;
+  }
+
+  stateOf(udid: string): "Booted" | "Shutdown" | undefined {
+    const simulator = this.#simulators.get(udid);
+    return simulator === undefined ? undefined : simulator.booted ? "Booted" : "Shutdown";
   }
 
   async run(command: string, args: readonly string[]): Promise<ProcessResult> {
     this.calls.push([command, ...args]);
+    // why: DeviceHub's preferences under Xcode's own set, whose clipboard sync reads back as off.
+    if (command === "defaults" || command === "/usr/libexec/PlistBuddy") return done("false\n");
     if (command !== "xcrun" || args[0] !== "simctl") {
       throw new Error(`the host has no answer for: ${command} ${args.join(" ")}`);
     }
     const scoped = args[1] === "--set";
-    return this.#simctl(scoped ? args[2]! : "", scoped ? args.slice(3) : args.slice(1));
+    return this.#simctl(scoped ? args[2]! : this.#xcodeSet, scoped ? args.slice(3) : args.slice(1));
   }
 
   spawn(command: string, args: readonly string[]): ProcessHandle {

@@ -9,7 +9,9 @@ import { errorMessage } from "../shared/error-message/index.js";
 
 export type ProgramOutcome =
   | { readonly kind: "finished"; readonly result: ProcessResult }
-  /** why: it could not be started, or was ended before it answered; `why` completes "simslim ...". */
+  /** why: no process ran, so nothing was changed; `why` completes "simslim ...", as below. */
+  | { readonly kind: "not-run"; readonly why: string }
+  /** why: it ran and was ended before it answered, so it may have done its work or not. */
   | { readonly kind: "no-end"; readonly why: string };
 
 interface SimslimProgramOptions {
@@ -43,7 +45,7 @@ export class SimslimProgram {
 
   /** why: the caller is answered at the deadline itself: the kill is a SIGKILL of the whole process group, and a child slow to be reaped must not stretch the budget. */
   async call(name: string, args: readonly string[], timeoutMs: number): Promise<ProgramOutcome> {
-    if (this.#stopped) return { kind: "no-end", why: "was stopped with the daemon" };
+    if (this.#stopped) return { kind: "not-run", why: "was stopped with the daemon" };
     const ending = new AbortController();
     this.#calls.add(ending);
     let child: ProcessHandle;
@@ -55,7 +57,7 @@ export class SimslimProgram {
       });
     } catch (error: unknown) {
       this.#calls.delete(ending);
-      return { kind: "no-end", why: startFailure(error) };
+      return { kind: "not-run", why: startFailure(error) };
     }
     let deadline: ReturnType<Clock["setTimer"]> | undefined;
     const late = new Promise<ProgramOutcome>((resolve) => {

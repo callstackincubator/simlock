@@ -23,9 +23,8 @@ export interface IosSlimming {
   readonly advisories: () => readonly (SimslimWarning & { readonly platform: "ios" })[];
   /** why: never rejects; once settled, `modes` no longer changes. */
   readonly ready: Promise<void>;
-  /** why: ends a start that has not answered, so a stop during the startup does not wait for its limit; once started, a boot under way keeps its simslim. */
-  readonly beginStop: () => void;
-  readonly stop: () => void;
+  /** why: ends a start that has not answered, so a stop during the startup does not wait for its limit; once started it does nothing, since a boot under way keeps its simslim. */
+  readonly endStart: () => void;
 }
 
 /** why: simslim beside `ios.modes`: the one place that says which iOS modes the worker serves, for leasing, the warm pool, doctor and the catalog alike (ADR 0133 §4). */
@@ -42,7 +41,7 @@ export function iosSlimming(
     answered = true;
   });
   return {
-    beginStop: () => {
+    endStart: () => {
       if (!answered) slimming?.stop();
     },
     advisories: () =>
@@ -59,7 +58,6 @@ export function iosSlimming(
     },
     ready,
     slimming,
-    stop: () => slimming?.stop(),
   };
 }
 

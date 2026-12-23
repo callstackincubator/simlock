@@ -1,7 +1,7 @@
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import type { ProcessResult, ProcessRunner } from "../ports/process/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import {
   readCategories,
@@ -12,7 +12,7 @@ import {
   type VerifyAnswer,
 } from "./answers.js";
 import { type SimslimSettings, type SimslimWarning, SlimLists } from "./lists.js";
-import { failureText, SimslimProgram } from "./program.js";
+import { failureText, type ProgramOutcome, SimslimProgram } from "./program.js";
 import { setUnmanagedServices } from "./settings-file.js";
 
 const START_TIMEOUT_MS = 10_000;
@@ -23,6 +23,8 @@ const CHECK_TIMEOUT_MS = 120_000;
 
 export interface SimslimOptions {
   readonly clock: Clock;
+  /** why: the folder every `SlimRequest` will name, checked once at the start; `undefined` for Xcode's own set. */
+  readonly deviceSet: string | undefined;
   readonly environment: NodeJS.ProcessEnv;
   readonly filesystem: Filesystem;
   readonly logger: Logger;
@@ -69,8 +71,9 @@ export interface Simslim {
   /** why: the categories this worker turns off, in simslim's order. */
   readonly slimCategories: readonly string[];
   turnsOff(needs: readonly string[]): boolean;
-  /** why: for a simulator that is shut down. A write that fails is told by `check`, since the simulator may come up as asked all the same. */
+  /** why: for a simulator that is shut down. A write that fails is told by `check`, since the simulator may come up as asked all the same; one that never ran rejects, since nothing turned a service off. */
   write(request: SlimRequest): Promise<WrittenSlim>;
+  /** why: ends the calls under way and refuses later ones, so only for a simslim nothing will slim with any more. */
   stop(): void;
 }
 
@@ -145,8 +148,14 @@ class RunningSimslim implements Simslim {
   }
 
   async #start(): Promise<void> {
-    const { filesystem, logger, program, settings } = this.#options;
+    const { deviceSet, filesystem, logger, program, settings } = this.#options;
     try {
+      if (deviceSet !== undefined && !canBeNamed(deviceSet)) {
+        throw new Unavailable(
+          `it cannot take the device root ${JSON.stringify(deviceSet)}, which has a comma or ends in a space`,
+          "Set drivers.ios.deviceRoot to a path without one, then restart the daemon.",
+        );
+      }
       if (!(await filesystem.exists(program))) throw new Unavailable(`${program} is missing`);
       const [version, categories, features] = await Promise.all([
         this.#ask("version", ["version"], readVersion),
@@ -168,7 +177,7 @@ class RunningSimslim implements Simslim {
           code: "simslim-unavailable",
           message:
             `iOS leases cannot be slim: simslim could not run (${this.#unavailable}). ` +
-            "Allow or reinstall it, then restart the daemon.",
+            (error instanceof Unavailable ? error.fix : REINSTALL),
         },
       ];
     }
@@ -183,7 +192,7 @@ class RunningSimslim implements Simslim {
     let why = "";
     for (let tried = 0; tried < START_TRIES; tried += 1) {
       const outcome = await this.#program.call(name, args, START_TIMEOUT_MS);
-      if (outcome.kind === "no-end") {
+      if (outcome.kind !== "finished") {
         why = `it ${outcome.why}`;
         continue;
       }
@@ -215,6 +224,7 @@ class RunningSimslim implements Simslim {
       [...setOf(request), "on", request.udid, "--no-boot", ...lists],
       WRITE_TIMEOUT_MS,
     );
+    if (outcome.kind === "not-run") throw new Error(`simslim could not run (it ${outcome.why})`);
     const why = failureOf(outcome);
     return why === undefined ? undefined : `simslim could not write its settings: ${why}`;
   }
@@ -228,7 +238,7 @@ class RunningSimslim implements Simslim {
       [...setOf(request), "verify", request.udid, "--json", ...lists],
       CHECK_TIMEOUT_MS,
     );
-    if (outcome.kind === "no-end") return { kind: "none", why: `it ${outcome.why}` };
+    if (outcome.kind !== "finished") return { kind: "none", why: `it ${outcome.why}` };
     const { code, stdout } = outcome.result;
     return (
       readVerify(code, stdout) ?? {
@@ -239,19 +249,29 @@ class RunningSimslim implements Simslim {
   }
 }
 
-class Unavailable extends Error {}
+const REINSTALL = "Allow or reinstall it, then restart the daemon.";
+
+class Unavailable extends Error {
+  constructor(
+    message: string,
+    readonly fix = REINSTALL,
+  ) {
+    super(message);
+  }
+}
+
+/** why: simslim splits `--set` at commas and trims each part, so it would look for the simulators in another folder and find none. */
+function canBeNamed(deviceSet: string): boolean {
+  return !deviceSet.includes(",") && deviceSet.trim() === deviceSet;
+}
 
 /** why: `--set` is simslim's global flag, so it stands before the command. */
 function setOf({ deviceSet }: SlimRequest): readonly string[] {
   return deviceSet === undefined ? [] : ["--set", deviceSet];
 }
 
-function failureOf(
-  outcome:
-    | { readonly kind: "finished"; readonly result: ProcessResult }
-    | { readonly kind: "no-end"; readonly why: string },
-): string | undefined {
-  if (outcome.kind === "no-end") return `it ${outcome.why}`;
+function failureOf(outcome: ProgramOutcome): string | undefined {
+  if (outcome.kind !== "finished") return `it ${outcome.why}`;
   return outcome.result.code === 0 ? undefined : failureText(outcome.result);
 }
 

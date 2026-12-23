@@ -47,6 +47,7 @@ import {
   IOS_DOWNLOAD_FLOOR_VERSION,
   iosDriverConfig,
   type IosServices,
+  iosSlimDeviceSet,
   iosSlimSettings,
 } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
@@ -274,6 +275,7 @@ export async function composeWorker(
             { arch: hostSystem.arch, platform: options.hostPlatform ?? process.platform },
             {
               clock,
+              deviceSet: iosSlimDeviceSet(config.drivers.ios ?? {}, dataDirectory),
               environment: process.env,
               filesystem,
               logger: logger.child("simslim"),
@@ -711,7 +713,6 @@ export async function composeWorker(
     closeConnectionsForToken: (tokenId) => tokenConnections.closeForToken(tokenId),
     // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop.
     beginStop: () => {
-      slim.beginStop();
       core.closeWarmPool();
       core.seedSettler.beginStop();
     },
@@ -850,8 +851,8 @@ export async function composeWorker(
       await components.close();
       // why: a running settle boots a device through the driver, so it ends first, as a running install does.
       await core.seedSettler.stop();
-      // why: ends a check that hangs, which the wait below would sit out.
-      slim.stop();
+      // why: ends only the start-up calls of a daemon stopped, or failed, before simslim answered. The calls of a boot are not ended: the leases settled below outlive the daemon, so their simulators must be what they are recorded as, and each call has its own limit.
+      slim.endStart();
       // why: a lease request still booting a device would otherwise fail against a disposed driver and leave its adb server and device behind (#1200).
       await leasing.settleAcquisitions();
       await moduleHost.beforeDriversDispose();

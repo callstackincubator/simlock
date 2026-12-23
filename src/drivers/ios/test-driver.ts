@@ -6,7 +6,9 @@ import type {
 } from "../../driver-api/index.js";
 import type { DeviceTcp } from "../../driver-api/io/tcp/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
-import { startFakeSimslim } from "../../simslim/testing.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { type FakeSimslim, startFakeSimslim } from "../../simslim/testing.js";
 import { createPlatformDriver, type PlatformDriverShared } from "../platform/index.js";
 import { simctlConfigOf } from "./backends/simctl/definition.js";
 import { SimctlBackend, simctlModule, simctlModuleOver } from "./backends/simctl/index.js";
@@ -104,6 +106,18 @@ async function withSlimming(options: IosDriverOptions): Promise<IosDriverOptions
   const settings = simctlConfigOf(options.config).slim;
   if (settings === undefined || options.slimming !== undefined) return options;
   const { clock, filesystem } = options;
-  const { simslim } = await startFakeSimslim({ clock, filesystem, settings });
+  const { program, simslim } = await startFakeSimslim({ clock, filesystem, settings });
+  program.stateOf = scriptedStateOf(options.processRunner);
   return { ...options, slimming: simslim };
+}
+
+/** why: the state a scripted `simctl` left a simulator in, so the fake simslim refuses one in the wrong state as the real one does; a simulator no call booted is shut down. */
+export function scriptedStateOf(runner: ProcessRunner): FakeSimslim["stateOf"] {
+  if (!(runner instanceof ScriptedProcessRunner)) return undefined;
+  return (udid) => {
+    const last = runner.calls.findLast(
+      ({ args }) => args.includes(udid) && (args.includes("boot") || args.includes("shutdown")),
+    );
+    return last?.args.includes("boot") === true ? "Booted" : "Shutdown";
+  };
 }

@@ -47,15 +47,36 @@ export function exceptAllBut(...slimmed: readonly string[]): readonly string[] {
 
 const printed = (stdout: string): ProcessResult => ({ code: 0, stderr: "", stdout });
 
+const failed = (why: string): ProcessResult => ({
+  code: 1,
+  stderr: `simslim: ${why}\n`,
+  stdout: "",
+});
+
+/** why: as the real runner answers for a child past `maxStdoutBytes`. */
+const OVER_THE_LIMIT: ProcessResult = {
+  code: null,
+  endedBy: "output-limit",
+  signal: "SIGKILL",
+  stderr: "",
+  stdout: "",
+};
+
+/** why: `SIMSLIM_PROGRAM`, or the one a daemon under test names in its own package. */
+export function isSimslim(command: string): boolean {
+  return /[\\/]vendor[\\/]simslim[\\/]simslim-darwin-(arm64|amd64)$/.test(command);
+}
+
 type Command = "version" | "profiles" | "doctor" | "on" | "verify";
 
-/** why: how one command misbehaves: a result is what it ends with, which for `on` comes after its write; `no-op` exits 0 and changes nothing, `not-executable` never starts. */
-export type Fault = ProcessResult | "hangs" | "no-op" | "not-executable";
+/** why: how one command misbehaves: a result is what it ends with, which for `on` comes after its write; `no-op` exits 0 and changes nothing, `not-executable` never starts, `endless` prints until its reader ends it. */
+export type Fault = ProcessResult | "endless" | "hangs" | "no-op" | "not-executable";
 
 /**
  * why: the shipped program as far as Simlock runs it: its lists are recorded from it, `on` writes the
  * simulator's settings file as its `disabled_store.go` does, and `verify` compares that file with
- * the lists it is given and prints as its `cmdVerify` does. A test breaks one command with `faults`,
+ * the lists it is given and prints as its `cmdVerify` does. Each refuses a simulator in the wrong
+ * state in the words of `EnableSlimNoBoot` and `VerifyProfile`. A test breaks one command with `faults`,
  * or changes the settings file itself, as an iOS that ignores an entry would.
  */
 export class FakeSimslim implements ProcessRunner {
@@ -64,7 +85,16 @@ export class FakeSimslim implements ProcessRunner {
   /** why: called with a simulator's id after `on`, for a test that notes the order or changes the file before the check. */
   onWritten: ((udid: string) => void | Promise<void>) | undefined;
 
+  /** why: what `simctl list` would tell the program of a simulator; without it, or for a simulator it does not know, both commands go on, since a test of simslim alone has no simulator. */
+  stateOf: ((udid: string) => "Booted" | "Shutdown" | undefined) | undefined;
+  readonly #hung = new Set<ProcessHandle>();
+
   constructor(private readonly filesystem: Filesystem) {}
+
+  /** why: the processes nobody has ended yet. */
+  get running(): number {
+    return this.#hung.size;
+  }
 
   static settingsFile(udid: string): string {
     return `/private/var/tmp/com.apple.CoreSimulator.SimDevice.${udid}/disabled.plist`;
@@ -105,18 +135,23 @@ export class FakeSimslim implements ProcessRunner {
     args: readonly string[],
     options: Parameters<ProcessRunner["spawn"]>[2] = {},
   ): ProcessHandle {
-    if (command !== SIMSLIM_PROGRAM) throw new Error(`not simslim: ${command}`);
+    if (!isSimslim(command)) throw new Error(`not simslim: ${command}`);
     this.calls.push({ args: [...args], env: options.env ?? {} });
     const own = args[0] === "--set" ? args.slice(2) : args;
     const name = own[0] as Command;
     const fault = this.faults[name];
     if (fault === "not-executable") throw new ProcessSpawnError(command, args);
-    const scripted = new ScriptedProcessRunner([
-      { hangs: fault === "hangs", match: { args: [...args], command } },
-    ]);
+    const hangs =
+      fault === "hangs" || (fault === "endless" && options.maxStdoutBytes === undefined);
+    const scripted = new ScriptedProcessRunner([{ hangs, match: { args: [...args], command } }]);
     const handle = scripted.spawn(command, args, options);
-    if (fault === "hangs") return handle;
-    const answer = this.#answer(name, own, fault);
+    if (hangs) {
+      this.#hung.add(handle);
+      void handle.wait().then(() => this.#hung.delete(handle));
+      return handle;
+    }
+    const answer =
+      fault === "endless" ? Promise.resolve(OVER_THE_LIMIT) : this.#answer(name, own, fault);
     return {
       kill: (signal) => handle.kill(signal),
       pid: handle.pid,
@@ -134,7 +169,7 @@ export class FakeSimslim implements ProcessRunner {
   async #answer(
     name: Command,
     args: readonly string[],
-    fault: ProcessResult | "no-op" | undefined,
+    fault: Exclude<Fault, "endless" | "hangs" | "not-executable"> | undefined,
   ): Promise<ProcessResult> {
     if (typeof fault === "object" && name !== "on") return fault;
     switch (name) {
@@ -146,6 +181,12 @@ export class FakeSimslim implements ProcessRunner {
         return printed(RECORDED.doctorList);
       case "on": {
         const udid = args[1]!;
+        const state = this.stateOf?.(udid) ?? "Shutdown";
+        if (state !== "Shutdown") {
+          return failed(
+            `simulator must be shut down to be slimmed without a boot (it is ${state})`,
+          );
+        }
         if (fault !== "no-op") {
           const off = desiredOff(args);
           const entries = [...managed].map((label) => [label, off.has(label)] as const);
@@ -158,8 +199,12 @@ export class FakeSimslim implements ProcessRunner {
               "Done. The simulator is still shut down; its next boot comes up slim. `simslim verify` confirms it once booted.\n",
             );
       }
-      case "verify":
-        return this.#verify(args[1]!, desiredOff(args));
+      case "verify": {
+        const state = this.stateOf?.(args[1]!) ?? "Booted";
+        return state === "Booted"
+          ? this.#verify(args[1]!, desiredOff(args))
+          : failed(`simulator must be booted to read its state (it is ${state})`);
+      }
     }
   }
 
@@ -206,6 +251,7 @@ export interface SimslimRig {
 
 export interface SimslimRigOptions {
   readonly clock?: Clock;
+  readonly deviceSet?: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly faults?: Partial<Record<Command, Fault>>;
   readonly filesystem?: Filesystem;
@@ -228,6 +274,7 @@ export function fakeSimslim(options: SimslimRigOptions = {}): SimslimRig {
   Object.assign(program.faults, options.faults);
   const simslim = startSimslim({
     clock: options.clock ?? new FakeClock(),
+    deviceSet: options.deviceSet,
     environment: options.environment ?? {},
     filesystem: options.missing === true ? filesystem : withProgram(filesystem),
     logger: new NoopLogger(),

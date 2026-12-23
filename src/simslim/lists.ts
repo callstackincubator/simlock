@@ -31,6 +31,8 @@ export class SlimLists {
   readonly #exclude: readonly string[];
   readonly #features: ReadonlyMap<string, readonly string[]>;
   readonly #keep: readonly string[];
+  /** why: no feature of `--needs` has a service simslim does not manage, so a need never meets one of these. */
+  readonly #ownExclude: readonly string[];
   readonly #unknownExcept: readonly string[];
   readonly managed: ReadonlySet<string>;
 
@@ -49,6 +51,7 @@ export class SlimLists {
     this.managed = new Set(
       categories.flatMap((category) => [...category.labels, ...category.alwaysOn]),
     );
+    this.#ownExclude = this.#exclude.filter((name) => !this.managed.has(name));
   }
 
   slimCategories(except: readonly string[]): readonly string[] {
@@ -66,7 +69,6 @@ export class SlimLists {
     const needed = this.#labelsOf(needs);
     const left = [...new Set([...this.#except, ...except])];
     const keep = [...new Set([...this.#keep, ...needed])].sort();
-    const exclude = this.#ownExclude(needed);
     return {
       args: [
         ...(left.length === 0 ? [] : ["--except", left.join(",")]),
@@ -78,7 +80,7 @@ export class SlimLists {
           .filter((category) => except.includes(category.name))
           .flatMap((category) => [...category.labels, ...category.alwaysOn]),
       ]),
-      exclude,
+      exclude: this.#ownExclude,
       nothingOffDetail:
         this.slimCategories([]).length === 0
           ? "ios.slim.except leaves every slim category on"
@@ -116,10 +118,6 @@ export class SlimLists {
     ];
   }
 
-  #ownExclude(needed: readonly string[]): readonly string[] {
-    return this.#exclude.filter((name) => !this.managed.has(name) && !needed.includes(name));
-  }
-
   /** why: every service off after the boot. */
   #off(except: readonly string[], needed: readonly string[]): ReadonlySet<string> {
     const slimmed = this.slimCategories(except);
@@ -132,7 +130,7 @@ export class SlimLists {
     ]);
     return new Set([
       ...this.categories.flatMap((category) => category.labels).filter((label) => !on.has(label)),
-      ...this.#ownExclude(needed),
+      ...this.#ownExclude,
     ]);
   }
 

@@ -3,6 +3,8 @@ export {
   exceptAllBut,
   fakeSimslim,
   FakeSimslim,
+  isSimslim,
+  RECORDED,
   SIMSLIM_PROGRAM,
   SLIM_CATEGORY_NAMES,
   slimServicesOf,

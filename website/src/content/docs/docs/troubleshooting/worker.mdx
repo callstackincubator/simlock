@@ -254,9 +254,9 @@ This does not cover physical phones: they use the machine's normal adb, not Siml
 
 **Symptom.** `simlock doctor` prints `Warning [ios] simslim-unavailable`, and slim iOS leases are refused with `MODE_UNAVAILABLE`. Full leases work.
 
-**Cause.** Simlock slims simulators with simslim, a program in its package, and tries it once when the daemon starts. The message says what went wrong: the file is missing, may not be executed, did not answer in time or is another version. A Mac's security software can block it.
+**Cause.** Simlock slims simulators with simslim, a program in its package, and tries it once when the daemon starts. The message says what went wrong: the file is missing, may not be executed, did not answer in time or is another version. A Mac's security software can block it. A comma in the path of Simlock's device folder also stops slimming.
 
-**Fix.** Allow the program, or install Simlock again. Then run `simlock daemon restart`. To serve only full simulators, set `ios.modes` to `["full"]`.
+**Fix.** Allow the program, or install Simlock again. For a comma in the path, set `drivers.ios.deviceRoot` to a path without one. Then run `simlock daemon restart`. To serve only full simulators, set `ios.modes` to `["full"]`.
 
 **Check:** `simlock doctor` no longer prints the warning, and `simlock lease --platform ios --mode slim` is granted.
 

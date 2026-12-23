@@ -28,7 +28,7 @@ import {
   type IosServices,
   xcodeDeviceSetPath,
 } from "./services.js";
-import type { IosSection } from "./definition.js";
+import { defaultIosDeviceRoot, type IosSection } from "./definition.js";
 import { iosToolVersions } from "./tool-versions.js";
 
 export {
@@ -56,6 +56,16 @@ export type { IosDriverOptions, IosServices } from "./services.js";
 /** why: the worker starts simslim with them, before this driver exists (ADR 0133 §1). */
 export function iosSlimSettings(section: IosSection): Partial<SimctlDriverConfig["slim"]> {
   return simctlConfigOf(section).slim ?? {};
+}
+
+/** why: the folder the driver will name to simslim, asked for before the driver exists as above; `undefined` under Xcode's own set. */
+export function iosSlimDeviceSet(
+  settings: Readonly<Record<string, unknown>>,
+  simlockHome: string,
+): string | undefined {
+  if (settings["deviceSet"] === "default") return undefined;
+  const root = settings["deviceRoot"];
+  return typeof root === "string" ? root : defaultIosDeviceRoot(simlockHome);
 }
 
 const IOS_DEFAULT_MODELS: Readonly<Partial<Record<DeviceClass, readonly string[]>>> = {

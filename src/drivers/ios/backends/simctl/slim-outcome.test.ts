@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { KeptCategoriesError } from "../../../../driver-api/index.js";
+import { DriverCrashError, KeptCategoriesError } from "../../../../driver-api/index.js";
 import { FakeClock } from "../../../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
 import {
   type Fault,
+  RECORDED,
   SIMSLIM_VERSION,
   SLIM_CATEGORY_NAMES,
   slimServicesOf,
@@ -12,6 +14,7 @@ import {
 } from "../../../../simslim/testing.js";
 import { advanceUntil } from "../../../../test-support/advance-until.js";
 import type { SlimmedFact, SlimSkippedFact } from "../../index.js";
+import { iosDriverOver, scriptedStateOf } from "../../test-driver.js";
 import {
   createSlimDriver,
   deviceRoot,
@@ -22,6 +25,7 @@ import {
   slimBootCalls,
 } from "../../test-slim.js";
 import type { SimctlDriverConfig } from "./definition.js";
+import { SimctlHost, simctlHostOptions } from "../../test-simctl-host.js";
 
 const slim18_5 = { ...driverData, runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-18-5" };
 const { udid } = slim18_5;
@@ -57,8 +61,18 @@ async function boot(options: Boot) {
     const services = options.cameUpAs;
     program.onWritten = (id) => program.setServices(id, services);
   }
-  const calls = slimBootCalls(udid);
+  const order: string[] = [];
+  const calls = slimBootCalls(udid).map((step) => ({
+    ...step,
+    onSpawn: () => void order.push(step.match.args[3]!),
+  }));
   const runner = new ScriptedProcessRunner(options.purpose === "recover" ? calls.slice(1) : calls);
+  program.stateOf = scriptedStateOf(runner);
+  const spawn = program.spawn.bind(program);
+  program.spawn = (command, args, spawnOptions) => {
+    order.push(`simslim ${args[2] ?? ""}`);
+    return spawn(command, args, spawnOptions);
+  };
   const onSlimmed = vi.fn<(fact: SlimmedFact) => void>();
   const onSlimSkipped = vi.fn<(fact: SlimSkippedFact) => void>();
   const driver = await createSlimDriver(
@@ -87,6 +101,7 @@ async function boot(options: Boot) {
   return {
     boots: runner.calls.filter(({ args }) => args.includes("boot")).length,
     events: onSlimmed.mock.calls.map(([fact]) => fact),
+    order,
     logged: onSlimSkipped.mock.calls.map(([fact]) => fact),
     outcome: await ready,
     services: await program.services(udid),
@@ -95,14 +110,10 @@ async function boot(options: Boot) {
 }
 
 const failed: Fault = { code: 1, stderr: "simslim: writing the settings: disk full\n", stdout: "" };
-const noAnswer: Fault = {
-  code: 1,
-  stderr: "simslim: launchctl did not answer: exit status 1\n",
-  stdout: "",
-};
+const noAnswer: Fault = { code: 1, stderr: RECORDED.verifyError, stdout: "" };
 const writeFailure =
   "simslim could not write its settings: exit 1: writing the settings: disk full";
-const checkFailure = "simslim could not check it: exit 1: launchctl did not answer: exit status 1";
+const checkFailure = "simslim could not check it: exit 1: no simulator with udid NOPE";
 const oneOff = (label: string) => `1 services did not come up as simslim set them; first: ${label}`;
 
 // why: the outcome table of #2703, one case per row and per kind of lease. `worked` is an `on` that exited 0.
@@ -281,6 +292,55 @@ describe("a slim boot over simslim", () => {
       [...set, "on", udid, "--no-boot", "--except", "store"],
       [...set, "verify", udid, "--json", "--except", "store"],
     ]);
+    expect(run.order).toEqual([
+      "rename",
+      "simslim on",
+      "boot",
+      "bootstatus",
+      "listapps",
+      "simslim verify",
+    ]);
+  });
+
+  it("names no device set under Xcode's own, which simslim reads unasked", async () => {
+    const filesystem = new MemoryFilesystem();
+    const processRunner = new SimctlHost(filesystem);
+    const { program, simslim } = await startFakeSimslim({ filesystem });
+    program.stateOf = (id) => processRunner.stateOf(id);
+    const driver = await iosDriverOver({
+      ...(await simctlHostOptions()),
+      driverConfig: { deviceSet: "default" },
+      filesystem,
+      processRunner,
+      slimming: simslim,
+    });
+    const made = await processRunner.run("xcrun", ["simctl", "create", "one", "type", "runtime"]);
+    const id = made.stdout.trim();
+
+    const ready = await driver.makeReady(
+      { address: id, deviceId: id, driverData: { ...slim18_5, udid: id } },
+      { mode: "slim", purpose: "prepare" },
+    );
+
+    expect(ready.mode).toBe("slim");
+    expect(program.simulatorCalls).toEqual([
+      ["on", id, "--no-boot"],
+      ["verify", id, "--json"],
+    ]);
+  });
+
+  it("fails before the boot when simslim never ran for it, whatever the lease asks", async () => {
+    for (const asks of [{}, { needs: ["push"] }]) {
+      const run = await boot({ ...asks, on: "not-executable" });
+
+      expect(run.outcome).toEqual(
+        new DriverCrashError(
+          "the simulator cannot be slimmed: simslim could not run (it may not be executed)",
+        ),
+      );
+      expect(run.boots).toBe(0);
+      expect(run.events).toEqual([]);
+    }
   });
 
   it("runs no simslim for a recovery boot under a lease", async () => {

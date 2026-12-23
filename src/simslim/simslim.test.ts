@@ -28,6 +28,23 @@ const shipped = fileURLToPath(
   new URL("../../vendor/simslim/simslim-darwin-arm64", import.meta.url),
 );
 
+/** why: the memory filesystem keeps no mode, so the ones asked for are noted. */
+class RecordingFilesystem extends MemoryFilesystem {
+  readonly modes: Record<string, number | undefined> = {};
+
+  override async mkdirp(...[path, options]: Parameters<MemoryFilesystem["mkdirp"]>) {
+    this.modes[path] = options?.mode;
+    await super.mkdirp(path, options);
+  }
+
+  override async writeFileAtomic(
+    ...[path, contents, options]: Parameters<MemoryFilesystem["writeFileAtomic"]>
+  ) {
+    this.modes[path] = options?.mode;
+    await super.writeFileAtomic(path, contents, options);
+  }
+}
+
 describe("simslim", () => {
   // why: every other test here and in the iOS driver rests on these recordings, so a vendored program that answers otherwise must fail one of them.
   it.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !existsSync(shipped))(
@@ -120,6 +137,7 @@ describe("simslim", () => {
     const filesystem = new MemoryFilesystem();
     const simslim = startSimslim({
       clock: new FakeClock(),
+      deviceSet: undefined,
       environment: {},
       filesystem,
       logger: new JsonLinesLogger({ clock: new FakeClock(), level: "warn", module: "t", sink }),
@@ -144,6 +162,7 @@ describe("simslim", () => {
       program.faults.version = "hangs";
       const simslim = startSimslim({
         clock,
+        deviceSet: undefined,
         environment: {},
         filesystem,
         logger: new JsonLinesLogger({
@@ -169,6 +188,60 @@ describe("simslim", () => {
     stopped.stop();
     await stopped.ready;
     expect(stopped.unavailable).toBe("it was stopped with the daemon");
+  });
+
+  it("is unavailable for a device root simslim would read as another folder, names the setting, and starts nothing", async () => {
+    for (const deviceSet of ["/Volumes/a,b/ios", "/Volumes/ios "]) {
+      const { program, simslim } = await startFakeSimslim({ deviceSet });
+
+      const why = `it cannot take the device root "${deviceSet}", which has a comma or ends in a space`;
+      expect(simslim.unavailable).toBe(why);
+      expect(simslim.warnings).toEqual([
+        {
+          code: "simslim-unavailable",
+          message: `iOS leases cannot be slim: simslim could not run (${why}). Set drivers.ios.deviceRoot to a path without one, then restart the daemon.`,
+        },
+      ]);
+      expect(program.calls).toEqual([]);
+    }
+    const spaced = await startFakeSimslim({ deviceSet: "/Volumes/my disk/ios" });
+    expect(spaced.simslim.unavailable).toBeUndefined();
+  });
+
+  it("rejects a write whose program never ran, blocked or stopped, since nothing turned a service off", async () => {
+    const blocked = await startFakeSimslim({ faults: { on: "not-executable" } });
+    await expect(blocked.simslim.write(lease)).rejects.toThrow(
+      "simslim could not run (it may not be executed)",
+    );
+
+    const stopped = await startFakeSimslim();
+    stopped.simslim.stop();
+    await expect(stopped.simslim.write(lease)).rejects.toThrow(
+      "simslim could not run (it was stopped with the daemon)",
+    );
+    expect(stopped.program.simulatorCalls).toEqual([]);
+  });
+
+  it("stops reading a program that prints without end, at its start and in a check", async () => {
+    const start = await startFakeSimslim({ faults: { version: "endless" } });
+    expect(start.simslim.unavailable).toBe("it answered without end");
+
+    const { simslim } = await startFakeSimslim({ faults: { verify: "endless" } });
+    expect(await (await simslim.write(lease)).check()).toEqual({
+      detail: "simslim could not check it: it answered without end",
+      kind: "slim",
+    });
+  });
+
+  it("measures a slim from the start of the write to the end of the check", async () => {
+    const clock = new FakeClock(5_000);
+    const { program, simslim } = await startFakeSimslim({ clock });
+    program.onWritten = () => clock.advance(1_500);
+
+    const written = await simslim.write(lease);
+    clock.advance(20_000);
+
+    expect(await written.check()).toEqual({ durationMs: 21_500, kind: "slimmed" });
   });
 
   it("gives on and verify the same lists: the worker's and the lease's categories left on, the worker's services kept and those of the lease's needs, and leaves out a category it does not know", async () => {
@@ -231,9 +304,11 @@ describe("simslim", () => {
     };
     const written = await settled(simslim.write(lease));
     expect(clock.now()).toBe(60_000);
+    expect(program.running, "the write's process is ended at its limit").toBe(0);
     const verdict = await settled(written.check());
 
     expect(clock.now()).toBe(180_000);
+    expect(program.running, "the check's process is ended at its limit").toBe(0);
     expect(verdict).toEqual({
       detail:
         "simslim could not write its settings: it did not answer `on` within 60 s; simslim could not check it: it did not answer `verify` within 120 s",
@@ -261,6 +336,22 @@ describe("simslim", () => {
       "com.example.off": true,
     });
     expect(services.get("com.apple.chronod")).toBe(true);
+  });
+
+  it("makes the settings file readable by all, in a folder only the user opens, as CoreSimulator does", async () => {
+    const filesystem = new RecordingFilesystem();
+    const { program, simslim } = await startFakeSimslim({
+      filesystem,
+      settings: { exclude: ["com.example.off"] },
+    });
+    program.faults.on = "no-op";
+
+    await simslim.write(lease);
+
+    expect(filesystem.modes).toEqual({
+      [settingsFile.replace(/\/[^/]+$/, "")]: 0o700,
+      [settingsFile]: 0o644,
+    });
   });
 
   it("still runs simslim when the exclude names could not be written, and does not call the simulator proven", async () => {

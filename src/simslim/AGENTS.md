@@ -13,4 +13,4 @@ Flows: [simulator backend](../drivers/ios/backends/simctl/AGENTS.md).
 
 ## Known gaps
 
-- **A comma in the device root** splits simslim's `--set`, so slimming fails.
+- **A comma in the device root** splits its `--set`: it is `unavailable`.
