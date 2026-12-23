@@ -68,8 +68,10 @@ describe("a baseline save that waits for another save", () => {
     const leaseIds = harness.engine.core.registry.snapshot.leases.map((held) => held.id);
     finishFirst();
     await savingFirst;
+    const renewedAfterFirst = await settledOrPending(harness.engine.renew(second.lease.id));
     await savingSecond;
 
+    expect(renewedAfterFirst).toBeInstanceOf(UnknownLeaseError);
     expect(renewed).toBeInstanceOf(UnknownLeaseError);
     expect(released).toBeInstanceOf(UnknownLeaseError);
     expect(leaseIds).not.toContain(second.lease.id);
