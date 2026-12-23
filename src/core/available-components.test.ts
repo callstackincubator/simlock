@@ -103,6 +103,33 @@ describe("what can be installed now", () => {
     ]);
   });
 
+  it("answers for the other platform when one driver's list is longer or stranger than the answer may hold", async () => {
+    for (const [name, components] of [
+      ["too many", Array.from({ length: 101 }, (_, index) => known(`27.${index}`, 1))],
+      ["a long version", [known("2".repeat(65), 1)]],
+      ["no whole size", [known("27.0", 1.5 / gibibyte)]],
+    ] as const) {
+      const harness = await createHarness({
+        drivers: (clock) => [
+          offering({ components })(clock),
+          new FakeDriver({
+            clock,
+            offer: { components: [known("36", 1)], notices: Array(9).fill("a notice") },
+            platform: "android",
+          }),
+        ],
+      });
+
+      const answer = await harness.installer.available({});
+
+      expect(answer, name).toMatchObject([
+        { platform: "ios", unavailable: { code: "failed" }, versions: [] },
+        { platform: "android", versions: [{ version: "36" }] },
+      ]);
+      expect(answer[1]?.notices).toHaveLength(8);
+    }
+  });
+
   it("cuts a notice and a reason with a tool's long error in it to 2000 characters, the most the answer may hold", async () => {
     const long = "x".repeat(5_000);
     for (const offer of [
@@ -113,6 +140,32 @@ describe("what can be installed now", () => {
       const [answer] = await harness.installer.available({});
       expect(answer?.unavailable?.reason ?? answer?.notices[0]).toHaveLength(2_000);
     }
+  });
+
+  it("gives the room and the size an install by name is counted as when a list cannot be read, so a caller can still say if one fits", async () => {
+    const offer = offering({
+      byName: { bytes: 11 * gibibyte, path: FOLDER },
+      unavailable: { code: "list-unreadable", reason: "no answer" },
+    });
+    const harness = await createHarness({
+      drivers: (clock) => [offer(clock)],
+      keepFreeBytes: 10 * gibibyte,
+    });
+    harness.filesystem.setDisk(FOLDER, "disk-1", 30 * gibibyte);
+
+    expect(await harness.installer.available({})).toEqual([
+      {
+        disk: { freeBytes: 30 * gibibyte, id: "disk-1", keepFreeBytes: 10 * gibibyte },
+        notices: [],
+        platform: "ios",
+        unavailable: {
+          code: "list-unreadable",
+          installBytes: 11 * gibibyte,
+          reason: "no answer",
+        },
+        versions: [],
+      },
+    ]);
   });
 
   it("asks no driver when the caller refuses for all of them", async () => {
@@ -126,14 +179,19 @@ describe("what can be installed now", () => {
   });
 
   it.each<
-    [string, Partial<ComponentInstallerOptions>, "ios" | "android" | undefined, string | undefined]
+    [
+      string,
+      Partial<ComponentInstallerOptions>,
+      "ios" | "android" | undefined,
+      { readonly code: string; readonly reason: string } | undefined,
+    ]
   >([
     ["is left out when this machine never has it", {}, undefined, undefined],
     [
       "says so when it is asked for by name",
       {},
       "android",
-      "This machine cannot run android devices.",
+      { code: "tools-missing", reason: "This machine cannot run android devices." },
     ],
     [
       "names the missing tool and how to install it",
@@ -152,7 +210,10 @@ describe("what can be installed now", () => {
         ],
       },
       undefined,
-      expect.stringMatching(/^No Android SDK found\. Install it\. .*restart the daemon/),
+      {
+        code: "tools-missing",
+        reason: expect.stringMatching(/^No Android SDK found\. Install it\. .*restart the daemon/),
+      },
     ],
     [
       "says why its driver was refused at start",
@@ -168,7 +229,19 @@ describe("what can be installed now", () => {
         ],
       },
       undefined,
-      expect.stringMatching(/^Port 5038 is taken\. .*restart the daemon/),
+      {
+        code: "failed",
+        reason: expect.stringMatching(/^Port 5038 is taken\. .*restart the daemon/),
+      },
+    ],
+    [
+      "says it when its tools came after the start",
+      { prerequisiteChecks: [{ check: async () => [], platform: "android" }] },
+      undefined,
+      {
+        code: "failed",
+        reason: expect.stringMatching(/^Its tools are all here, .*restart the daemon/),
+      },
     ],
     [
       "points at doctor when its tools cannot be checked",
@@ -178,20 +251,24 @@ describe("what can be installed now", () => {
         ],
       },
       undefined,
-      "The android tools could not be checked. Run `simlock doctor` to see what is missing.",
+      {
+        code: "tools-missing",
+        reason:
+          "The android tools could not be checked. Run `simlock doctor` to see what is missing.",
+      },
     ],
-  ])("a platform with no driver %s", async (_name, installer, platform, reason) => {
+  ])("a platform with no driver %s", async (_name, installer, platform, unavailable) => {
     const harness = await createHarness({ installer });
 
     const answer = await harness.installer.available(platform === undefined ? {} : { platform });
 
     expect(answer.find((entry) => entry.platform === "android")).toEqual(
-      reason === undefined
+      unavailable === undefined
         ? undefined
         : {
             notices: [],
             platform: "android",
-            unavailable: { code: "tools-missing", reason },
+            unavailable,
             versions: [],
           },
     );

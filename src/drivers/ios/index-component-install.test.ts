@@ -579,7 +579,7 @@ describe("IosSimctlDriver", () => {
           { bytes: 7 * gibibyte, estimated: false, installed: true, version: "18.4" },
         ],
         notices: [
-          "iOS versions older than 18.4 come from Apple's developer site: download the simulator runtime from https://developer.apple.com/download/all/ and add it with `xcrun simctl runtime add <file>`.",
+          "iOS versions older than 18.4 are on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on, download the disk image and add it with `xcrun simctl runtime add <file>`; some need an older Xcode or macOS.",
         ],
         path: IOS_RUNTIME_ASSET_ROOT,
       });

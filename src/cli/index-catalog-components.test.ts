@@ -937,6 +937,38 @@ Install one by its version: simlock component install ios 27.0
     expect(JSON.parse(output.stdout)).toEqual(answer);
   });
 
+  it("keeps --local in its example", async () => {
+    const { output } = await run(["--local"], async () => answer);
+
+    expect(output.stdout).toContain(": simlock --local component install ios 27.0\n");
+  });
+
+  it("says what an install by name is counted as, beside the free space, when a platform's list cannot be read", async () => {
+    const { output } = await run([], async () => ({
+      platforms: [
+        {
+          disk: { freeBytes: 30 * gibibyte, id: "disk-1", keepFreeBytes: 10 * gibibyte },
+          notices: [],
+          platform: "android",
+          unavailable: {
+            code: "list-unreadable",
+            installBytes: 11 * gibibyte,
+            reason: "No answer.",
+          },
+          versions: [],
+        },
+      ],
+    }));
+
+    expect(output.stdout).toBe(`Android
+  Nothing to install: No answer.
+  An install by name is counted as about 11.0 GiB.
+  Free disk space: 30.0 GiB. An install must leave 10.0 GiB free.
+`);
+  });
+
+  const RESTART =
+    "When nobody uses it, run simlock daemon stop, then simlock daemon start, and run this command again";
   const mismatch = (daemon: number) =>
     new SimlockError("PROTOCOL_VERSION_UNSUPPORTED", "protocol", "no overlap", {
       client: { max: 134, min: 134 },
@@ -948,17 +980,28 @@ Install one by its version: simlock component install ios 27.0
     [
       "an older worker",
       mismatch(133),
-      "The worker is an older release of Simlock and does not know component list --available. To update it when nobody uses it, run simlock daemon stop, then simlock daemon start",
+      `The worker that runs is an older release of Simlock. ${RESTART}`,
     ],
     [
       "a worker that does not know the request",
       new SimlockError("UNKNOWN_REQUEST", "protocol", "Unknown request type", {}),
-      "The worker is an older release of Simlock and does not know component list --available. To update it when nobody uses it, run simlock daemon stop, then simlock daemon start",
+      `The worker that runs is an older release of Simlock. ${RESTART}`,
     ],
     [
       "a newer worker",
       mismatch(135),
-      "The worker is a newer release than this copy of Simlock. Update this copy with npm i -g simlock",
+      "The worker that runs is a newer release than this copy of Simlock. Update this copy with npm i -g simlock, and run this command again",
+    ],
+    [
+      "a worker that does not say its release",
+      // why: a worker of another release sends what it likes, so its answer may lack the details.
+      new SimlockError(
+        "PROTOCOL_VERSION_UNSUPPORTED",
+        "protocol",
+        "no overlap",
+        undefined as never,
+      ),
+      `The worker that runs is another release of Simlock, and does not say which. Update this copy with npm i -g simlock first. ${RESTART}`,
     ],
   ] as const)("says which side to update for %s", async (_name, error, message) => {
     const { code, output } = await run([], () => Promise.reject(error));

@@ -11,15 +11,17 @@ import {
   withinReadTime,
 } from "../published-list.js";
 import { errorMessage } from "../../shared/error-message/index.js";
-import { unpackedBytes } from "./archive-size.js";
+import { type ReadRange, unpackedBytes } from "./archive-size.js";
 
 // why: `google_apis` is the tag an install of an API level fetches (`SystemImages.installComponent`).
 const FOLDER_URL = "https://dl.google.com/android/repository/sys-img/google_apis/";
 export const ANDROID_IMAGE_LIST_URL = `${FOLDER_URL}sys-img2-3.xml`;
 
 // why: the largest need measured on 2026-12-23 (Android 37.2: 10.4 GiB, the image and its archive), rounded up.
-const ANDROID_IMAGE_ESTIMATE_BYTES = 11 * 1024 ** 3;
+export const ANDROID_IMAGE_ESTIMATE_BYTES = 11 * 1024 ** 3;
 
+// why: ADR 0148 lets a list be read without consent to downloads because that is under 1 MB. Apple's and Google's lists were 0.86 MB together on 2026-12-23, so the ends of all archives share what is left; those for one CPU took 0.08 MB.
+const ARCHIVE_ENDS_MAX_BYTES = 128 * 1024;
 // why: about 20 levels are offered, each with an archive to read; eight at a time answer in a second or two.
 const ARCHIVES_AT_ONCE = 8;
 const API_LEVEL = /^\d+(?:\.\d+)?$/;
@@ -83,25 +85,36 @@ export class PublishedImages {
     const list = this.#list;
     if (list === undefined) throw new Error("this worker reads no published list");
     const rows = await withinReadTime({ clock, read: (bounded) => list.rows(bounded), signal });
-    const released = rows.filter(({ level, stable }) => stable && API_LEVEL.test(level));
-    return [...new Set(released.map(({ level }) => level))]
-      .toSorted((left, right) => ORDER.compare(right, left))
-      .map((level) => this.#imageOf(released, level))
-      .filter((image) => image !== undefined)
+    return [...this.#byLevel(rows).values()]
+      .filter(({ level, stable }) => stable && API_LEVEL.test(level))
+      .toSorted((left, right) => ORDER.compare(right.level, left.level))
       .slice(0, MAX_OFFERED);
   }
 
-  /** why: what an install of each image needs, in their order. All reads together end after 10 seconds, and an image not read by then has the estimate. */
+  /** why: the one image of each level that is listed and sized: a released one, which is what an install fetches, before any other, and of two the larger. */
+  #byLevel(rows: readonly PublishedImage[]): ReadonlyMap<string, PublishedImage> {
+    // why: one pass, because a list of 5 MiB can hold thousands of levels, and a search of the rows for each would hold up the whole daemon.
+    const byLevel = new Map<string, PublishedImage>();
+    for (const image of rows) {
+      if (image.abi !== this.options.hostAbi) continue;
+      const other = byLevel.get(image.level);
+      if (other === undefined || isBetter(image, other)) byLevel.set(image.level, image);
+    }
+    return byLevel;
+  }
+
+  /** why: what an install of each image needs, in their order. All reads together end after 10 seconds, and take at most 128 KiB; an image not read by then has the estimate. */
   async installSizes(
     images: readonly PublishedImage[],
     signal: AbortSignal,
   ): Promise<readonly ComponentBytes[]> {
     const { clock, logger } = this.options;
     const waiting = [...images];
+    const left = { bytes: ARCHIVE_ENDS_MAX_BYTES };
     const readNext = async (bounded: AbortSignal): Promise<void> => {
       for (let image = waiting.shift(); image !== undefined; image = waiting.shift()) {
         if (bounded.aborted) return;
-        await this.#neededBytes(image, bounded).catch((error: unknown) => {
+        await this.#neededBytes(image, bounded, left).catch((error: unknown) => {
           logger?.warn("The size of a component could not be read; it is an estimate", {
             component: `android ${image?.level ?? ""}`,
             reason: errorMessage(error),
@@ -127,35 +140,38 @@ export class PublishedImages {
     });
   }
 
-  /** why: a level listed twice for one CPU counts as the larger. */
-  #imageOf(rows: readonly PublishedImage[], level: string): PublishedImage | undefined {
-    return rows
-      .filter((candidate) => candidate.level === level && candidate.abi === this.options.hostAbi)
-      .toSorted((left, right) => right.archiveBytes - left.archiveBytes)[0];
-  }
-
   async #listedBytes(level: string, signal: AbortSignal): Promise<number | undefined> {
     if (this.#list === undefined) return undefined;
-    const image = this.#imageOf(await this.#list.rows(signal), level);
+    const image = this.#byLevel(await this.#list.rows(signal)).get(level);
     return image === undefined ? undefined : this.#neededBytes(image, signal);
   }
 
-  async #neededBytes(image: PublishedImage, signal: AbortSignal): Promise<number> {
+  /** why: `left` is what one listing may still read of the archives, shared by all of them. */
+  async #neededBytes(
+    image: PublishedImage,
+    signal: AbortSignal,
+    left?: { bytes: number },
+  ): Promise<number> {
     const { reader } = this.options;
     const known = this.#needs.get(image);
     if (known !== undefined) return known;
     if (reader === undefined) throw new Error("this worker reads no published list");
     const { archiveBytes, archiveUrl } = image;
-    const imageBytes = await unpackedBytes(archiveBytes, (start, end) =>
-      reader.readRange({
+    const readRange: ReadRange = async (start, end) => {
+      if (left !== undefined) {
+        if (end - start > left.bytes) throw new Error("The archives' ends are too long together");
+        left.bytes -= end - start;
+      }
+      return reader.readRange({
         end,
         signal,
         start,
         timeoutMs: LIST_READ_TIMEOUT_MS,
         totalBytes: archiveBytes,
         url: archiveUrl,
-      }),
-    );
+      });
+    };
+    const imageBytes = await unpackedBytes(archiveBytes, readRange);
     if (!isPlausibleSize(imageBytes, 0) || imageBytes < archiveBytes) {
       throw new Error("The archive says it unpacks to less than its own size, or to too much");
     }
@@ -163,6 +179,10 @@ export class PublishedImages {
     this.#needs.set(image, archiveBytes + imageBytes);
     return archiveBytes + imageBytes;
   }
+}
+
+function isBetter(image: PublishedImage, other: PublishedImage): boolean {
+  return image.stable === other.stable ? image.archiveBytes > other.archiveBytes : image.stable;
 }
 
 /** why: ADR 0148 §4: every row is a claim, and one that is not exactly as expected is left out. Each field is matched in full, so the text of the list reaches no command and no other host. */

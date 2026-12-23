@@ -499,6 +499,19 @@ describe("SystemImages", () => {
       expect(runner.calls).toEqual([]);
     });
 
+    it("finds no component for a level whose only image is for another CPU, and does not count it as installed", async () => {
+      const filesystem = await androidFilesystem({
+        images: [
+          ["35", "google_apis", "x86_64"],
+          ["36", "google_apis", "arm64-v8a"],
+        ],
+      });
+      const part = createPart(filesystem, new ScriptedProcessRunner([]));
+
+      await expect(part.findComponent("35")).resolves.toBeUndefined();
+      await expect(part.installedAmong(["35", "36"])).resolves.toEqual(new Set(["36"]));
+    });
+
     it("finds no component for a level whose only images are automated test device images, and the other image beside them", async () => {
       const levels = async (tags: string[]) => {
         const filesystem = await androidFilesystem({

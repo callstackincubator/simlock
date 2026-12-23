@@ -1,12 +1,17 @@
 import type { ComponentAvailableOutput } from "../admin/index.js";
 import { escapeControl } from "./escape.js";
+import { followUp } from "./follow-up.js";
+import type { CommandContext } from "./tree.js";
 
 type OnPlatform = ComponentAvailableOutput["platforms"][number];
 
 const PLATFORM_NAMES = { android: "Android", ios: "iOS" } as const;
 
 /** why: versions, notices and reasons can hold a vendor's or a tool's own words, so each line is escaped before a terminal shows it. */
-export function availableComponentsText({ platforms }: ComponentAvailableOutput): string {
+export function availableComponentsText(
+  context: CommandContext,
+  { platforms }: ComponentAvailableOutput,
+): string {
   if (platforms.length === 0)
     return "This machine can run no iOS simulators or Android emulators.\n";
   const blocks = platforms.map((entry) =>
@@ -17,7 +22,7 @@ export function availableComponentsText({ platforms }: ComponentAvailableOutput)
   const [example] = platforms.flatMap(({ platform, versions }) =>
     versions
       .filter(({ fits, installed }) => fits && !installed)
-      .map(({ version }) => `simlock component install ${platform} ${version}`),
+      .map(({ version }) => followUp(context, `component install ${platform} ${version}`)),
   );
   return [
     ...blocks,
@@ -37,6 +42,11 @@ function platformLines({ disk, notices, unavailable, versions }: OnPlatform): st
   const sizeWidth = Math.max(0, ...rows.map(({ size }) => size.length));
   return [
     ...(unavailable === undefined ? [] : [`Nothing to install: ${unavailable.reason}`]),
+    ...(unavailable?.installBytes === undefined
+      ? []
+      : [
+          `An install by name is counted as about ${gibibytes(unavailable.installBytes, Math.ceil)}.`,
+        ]),
     ...rows.map(({ size, state, version }) =>
       `${version.padEnd(versionWidth)}  ${size.padStart(sizeWidth)}  ${state}`.trimEnd(),
     ),

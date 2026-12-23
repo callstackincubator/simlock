@@ -77,5 +77,6 @@ function withoutList(
 }
 
 function byHand(which: string): string {
-  return `${which} come from Apple's developer site: download the simulator runtime from https://developer.apple.com/download/all/ and add it with \`xcrun simctl runtime add <file>\`.`;
+  // why: Apple has iOS 16.0 and later as disk images, which `simctl` adds; an older one is an installer package for older Macs.
+  return `${which} are on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on, download the disk image and add it with \`xcrun simctl runtime add <file>\`; some need an older Xcode or macOS.`;
 }

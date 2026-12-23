@@ -309,7 +309,7 @@ export interface OfferedComponent {
   readonly installed: boolean;
 }
 
-/** why: `list-unreadable` alone leaves an install by name possible; the others stop every install of the platform. */
+/** why: a list shows and the vendor's tool decides (ADR 0148 §3), so an install by name can still work with `list-unreadable` and `nothing-listed`, and with `failed` unless the platform did not start; the other three stop every install of the platform. */
 export type NoComponentsCode =
   | "downloads-disabled"
   | "failed"
@@ -330,7 +330,11 @@ export type ComponentOffer =
       readonly components: readonly OfferedComponent[];
       readonly notices: readonly string[];
     }
-  | { readonly unavailable: NoComponents };
+  | {
+      readonly unavailable: NoComponents;
+      /** why: when the list could not be read: what an install by name is counted with, an estimate, and the disk it would land on. */
+      readonly byName?: { readonly path: string; readonly bytes: number };
+    };
 
 export interface Driver {
   /** why: ADR 0119 §1: a driver whose background settle skips the quiet rule and starts after the seed's first lease; core names no platform for it. */

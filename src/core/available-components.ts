@@ -1,4 +1,5 @@
 import type {
+  ComponentOffer,
   Driver,
   DriverRejection,
   NoComponents,
@@ -16,6 +17,9 @@ import type { InstallSpace } from "./install-space.js";
 const PLATFORMS: readonly Platform[] = ["ios", "android"];
 /** why: the contract's own bound; a tool's error message inside a sentence can be of any length. */
 const TEXT_MAX_LENGTH = 2_000;
+const NOTICES_MAX = 8;
+const COMPONENTS_MAX = 100;
+const VERSION_MAX_LENGTH = 64;
 
 export interface AvailableComponent {
   readonly version: string;
@@ -37,7 +41,10 @@ export interface AvailableOnPlatform {
     readonly keepFreeBytes: number;
   };
   /** why: set exactly when `versions` is empty. */
-  readonly unavailable?: NoComponents;
+  readonly unavailable?: NoComponents & {
+    /** why: the estimate an install by name is counted with, where one can still work; `disk` is then set too. */
+    readonly installBytes?: number;
+  };
 }
 
 export interface AvailableComponentsOptions {
@@ -65,10 +72,7 @@ export class AvailableComponents {
         if (refusal !== undefined) return nothing(platform, refusal);
         const [driver] = this.options.drivers.select(platform);
         if (driver === undefined) {
-          return nothing(platform, {
-            code: "tools-missing",
-            reason: await this.#whyNoDriver(platform),
-          });
+          return nothing(platform, await this.#whyNoDriver(platform));
         }
         try {
           return await this.#offered(driver, signal);
@@ -85,11 +89,20 @@ export class AvailableComponents {
 
   async #offered(driver: Driver, signal: AbortSignal): Promise<AvailableOnPlatform> {
     const offer = await driver.availableComponents({ signal });
-    if ("unavailable" in offer) return nothing(driver.platform, offer.unavailable);
+    requireSendable(offer);
+    if ("unavailable" in offer) {
+      const answer = nothing(driver.platform, offer.unavailable);
+      if (offer.byName === undefined || answer.unavailable === undefined) return answer;
+      const { fits: _fits, ...disk } = await this.options.space.room(offer.byName.path);
+      const unavailable = { ...answer.unavailable, installBytes: offer.byName.bytes };
+      return { ...answer, disk, unavailable };
+    }
     const { fits, ...disk } = await this.options.space.room(offer.path);
     return {
       disk,
-      notices: offer.notices.map((notice) => notice.slice(0, TEXT_MAX_LENGTH)),
+      notices: offer.notices
+        .slice(0, NOTICES_MAX)
+        .map((notice) => notice.slice(0, TEXT_MAX_LENGTH)),
       platform: driver.platform,
       versions: offer.components.map(({ bytes, ...component }: OfferedComponent) => ({
         ...component,
@@ -109,30 +122,51 @@ export class AvailableComponents {
   }
 
   /** why: in the words `doctor` has for the same machine, which name the fix. */
-  async #whyNoDriver(platform: Platform): Promise<string> {
+  async #whyNoDriver(platform: Platform): Promise<NoComponents> {
     const { driverRejections = [], logger, prerequisiteChecks = [] } = this.options;
     const rejected = driverRejections.filter((rejection) => rejection.platform === platform);
     if (rejected.length > 0) {
-      return driverUnavailableFindings(rejected)
-        .flatMap((finding) => (finding.kind === "driver-unavailable" ? [finding.detail] : []))
-        .join(" ");
+      const details = driverUnavailableFindings(rejected).flatMap((finding) =>
+        finding.kind === "driver-unavailable" ? [finding.detail] : [],
+      );
+      return { code: "failed", reason: details.join(" ") };
     }
     const checks = prerequisiteChecks.filter((check) => check.platform === platform);
-    if (checks.length === 0) return `This machine cannot run ${platform} devices.`;
+    if (checks.length === 0) {
+      return { code: "tools-missing", reason: `This machine cannot run ${platform} devices.` };
+    }
     try {
       const missing = (await Promise.all(checks.map((check) => check.check()))).flat();
-      const all =
-        missing.length === 0
-          ? ["Its tools are all here, but the worker started without it."]
-          : missing.map(({ message, remedy }) => `${message} ${remedy}`);
-      return [...all, DRIVER_RETRY_REMEDY].join(" ");
+      if (missing.length === 0) {
+        const started = "Its tools are all here, but the worker started without it.";
+        return { code: "failed", reason: `${started} ${DRIVER_RETRY_REMEDY}` };
+      }
+      const all = missing.map(({ message, remedy }) => `${message} ${remedy}`);
+      return { code: "tools-missing", reason: [...all, DRIVER_RETRY_REMEDY].join(" ") };
     } catch (error: unknown) {
       logger.warn("Could not check platform prerequisites", {
         platform,
         reason: errorMessage(error),
       });
-      return `The ${platform} tools could not be checked. Run \`simlock doctor\` to see what is missing.`;
+      return {
+        code: "tools-missing",
+        reason: `The ${platform} tools could not be checked. Run \`simlock doctor\` to see what is missing.`,
+      };
     }
+  }
+}
+
+/** why: the whole answer is checked at once before it is sent, so an offer past the contract's bounds would take the other platform's answer with it. */
+function requireSendable(offer: ComponentOffer): void {
+  const components = "unavailable" in offer ? [] : offer.components;
+  const sizes =
+    "unavailable" in offer ? [offer.byName?.bytes ?? 0] : components.map(({ bytes }) => bytes);
+  if (
+    components.length > COMPONENTS_MAX ||
+    components.some(({ version }) => version.length > VERSION_MAX_LENGTH) ||
+    !sizes.every((bytes) => Number.isSafeInteger(bytes) && bytes >= 0)
+  ) {
+    throw new Error("The driver's list of versions is longer than it may be, or not whole");
   }
 }
 

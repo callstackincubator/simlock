@@ -126,7 +126,7 @@ export interface FakeDriverOptions {
         readonly components: readonly Omit<OfferedComponent, "installed">[];
         readonly notices?: readonly string[];
       }
-    | { readonly unavailable: NoComponents };
+    | Extract<ComponentOffer, { readonly unavailable: NoComponents }>;
   readonly installProgress?: readonly number[];
   readonly keptBytes?: number;
   readonly componentSizes?: Readonly<Record<string, number>>;

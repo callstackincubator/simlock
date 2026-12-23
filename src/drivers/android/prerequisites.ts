@@ -167,8 +167,10 @@ async function outdatedEmulator(
 export async function missingJdk(
   processRunner: ProcessRunner,
   sdkmanager: string,
+  signal?: AbortSignal,
 ): Promise<MissingPrerequisite | undefined> {
   const result = await processRunner.run(sdkmanager, ["--version"], {
+    ...(signal === undefined ? {} : { signal }),
     timeoutMs: SDKMANAGER_TIMEOUT_MS,
   });
   if (result.code === null) {

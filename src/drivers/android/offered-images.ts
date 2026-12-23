@@ -1,8 +1,12 @@
 import type { ComponentOffer, NoComponents } from "../../driver-api/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import { errorMessage } from "../../shared/error-message/index.js";
+import { errorMessage, withStop } from "../../shared/error-message/index.js";
 import { missingJdk } from "./prerequisites.js";
-import type { PublishedImage, PublishedImages } from "./published-images.js";
+import {
+  ANDROID_IMAGE_ESTIMATE_BYTES,
+  type PublishedImage,
+  type PublishedImages,
+} from "./published-images.js";
 import type { AndroidSdkPaths } from "./sdk-paths.js";
 import type { SystemImages } from "./system-images.js";
 
@@ -34,6 +38,7 @@ export async function offeredImages(options: OfferedImagesOptions): Promise<Comp
     releases = await published.releases(signal);
   } catch (error: unknown) {
     return {
+      byName: { bytes: ANDROID_IMAGE_ESTIMATE_BYTES, path: sdk.root },
       unavailable: {
         code: "list-unreadable",
         reason: `Google's list of system images could not be read (${errorMessage(error)}). \`simlock component install android <API level>\` still installs a level by its number.`,
@@ -74,6 +79,7 @@ export async function offeredImages(options: OfferedImagesOptions): Promise<Comp
 async function missingTools({
   processRunner,
   sdk,
+  signal,
 }: OfferedImagesOptions): Promise<NoComponents | undefined> {
   if (sdk.partial === true) {
     return {
@@ -83,8 +89,9 @@ async function missingTools({
     };
   }
   // why: a check that could not finish says nothing about the JDK, and the install itself will.
-  const jdk = await missingJdk(processRunner, sdk.sdkmanager).catch(() => undefined);
+  const jdk = await missingJdk(processRunner, sdk.sdkmanager, signal).catch(() => undefined);
+  signal.throwIfAborted();
   return jdk === undefined
     ? undefined
-    : { code: "tools-missing", reason: `${jdk.message}. ${jdk.remedy}` };
+    : { code: "tools-missing", reason: `${withStop(jdk.message)} ${jdk.remedy}` };
 }

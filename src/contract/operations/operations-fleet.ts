@@ -146,8 +146,10 @@ export const componentList = defineOperation({
  * `installBytes` is what an install needs at its most, `estimated` when its real size is not known,
  * and `fits` whether it would leave `disk.keepFreeBytes` free. `disk.freeBytes` is less what the
  * running installs still need; two platforms with one `disk.id` share that space. `unavailable`
- * stands in place of `versions` and its `code` `list-unreadable` alone leaves an install by name
- * possible. Every text can hold a vendor's or a tool's own words: a reader escapes it.
+ * stands in place of `versions`. An install by name can still work with its `code`s
+ * `list-unreadable` and `nothing-listed`, and with `failed` unless its reason says that the platform
+ * did not start; `unavailable.installBytes`, when there, is the
+ * estimate it is counted with on `disk`. The other codes stop every install. Every text can hold a vendor's or a tool's own words: a reader escapes it.
  */
 export const componentAvailable = defineOperation({
   name: "component.available",
@@ -189,6 +191,7 @@ export const componentAvailable = defineOperation({
                 "tools-missing",
               ]),
               reason: z.string().max(2_000),
+              installBytes: z.number().int().nonnegative().optional(),
             })
             .optional(),
         }),

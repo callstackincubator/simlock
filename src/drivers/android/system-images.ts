@@ -140,13 +140,18 @@ export class SystemImages {
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
-    const image = this.#matchingImage(await this.installedImages(), component, undefined);
+    const image = this.#matchingImage(await this.#hostImages(), component, undefined);
     return image === undefined ? undefined : this.#installedComponent(image);
+  }
+
+  /** why: an install fetches an image for this CPU, so one for another does not stand in for it. */
+  async #hostImages(): Promise<readonly SystemImage[]> {
+    return this.builtForHost(await this.installedImages());
   }
 
   /** why: which of these levels an install would find there already, by the same match `findComponent` makes, with the SDK folder read once. */
   async installedAmong(levels: readonly string[]): Promise<ReadonlySet<string>> {
-    const images = await this.installedImages();
+    const images = await this.#hostImages();
     return new Set(
       levels.filter((level) => this.#matchingImage(images, level, undefined) !== undefined),
     );

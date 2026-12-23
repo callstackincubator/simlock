@@ -115,6 +115,20 @@ describe("CLI: commands in remote mode", () => {
     expect(output.stderr).toContain("Update Simlock on that machine with npm i -g simlock");
   });
 
+  it("keeps --url in the install that component list --available gives as an example, so it reaches the worker asked", async () => {
+    const row = { estimated: false, fits: true, installBytes: 1, installed: false };
+    const { output } = await remote(["component", "list", "--available", "--url", URL], {
+      answers: {
+        "component.available": () => ({
+          platforms: [{ notices: [], platform: "ios", versions: [{ ...row, version: "27.0" }] }],
+        }),
+      },
+      role: "admin",
+    });
+
+    expect(output.stdout).toContain(`: simlock --url ${URL} component install ios 27.0\n`);
+  });
+
   it("runs each daemon command on the farm with the token's role, refuses the commands that act on this machine, replays events from the farm, runs simctl and adb as device.exec on the lease of this requester, and notices a lease whose requester is the process", async () => {
     const daemonCommands: [string[], string, string][] = [
       [["status", "--json"], "status.get", "cliVersion"],

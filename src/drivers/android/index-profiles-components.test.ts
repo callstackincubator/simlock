@@ -548,12 +548,29 @@ describe("AndroidDriver", () => {
       });
     });
 
-    it("offers nothing and says why: no license accepted, a JDK missing, or Google's list unreadable", async () => {
+    it("ends the check of the JDK with the question, and then reads no list", async () => {
+      const publishedLists = new FakePublishedListReader();
+      const runner = new EmulatorExitingRunner([{ match: canRun.match, hangs: true }]);
+      const driver = await createDriver(await licensed("android-sdk-license"), runner, {
+        publishedLists,
+      });
+      const asker = new AbortController();
+      const offer = driver.availableComponents({ signal: asker.signal });
+      asker.abort(new Error("the worker stops"));
+
+      await expect(offer).rejects.toThrow("the worker stops");
+      expect(publishedLists.requests).toEqual([]);
+    });
+
+    it("offers nothing and says why: no license accepted, a JDK or the emulator missing, or Google's list unreadable, with the size an install by name is counted as only for that one", async () => {
       const noJdk = {
         match: { args: ["--version"], command: binaries.sdkmanager },
         result: { code: 1, stderr: "Unable to locate a Java Runtime.\n", stdout: "" },
       };
+      const noEmulator = await licensed("android-sdk-license");
+      await noEmulator.rm(binaries.emulator);
       for (const [code, reason, filesystem, version] of [
+        ["tools-missing", /lacks its emulator or its command-line tools/, noEmulator, canRun],
         ["license-not-accepted", /sdkmanager --licenses/, await licensed(), canRun],
         ["license-not-accepted", /sdkmanager --licenses/, await androidFilesystem(), canRun],
         ["tools-missing", /Install a JDK/, await licensed("android-sdk-license"), noJdk],
@@ -570,6 +587,7 @@ describe("AndroidDriver", () => {
         });
 
         expect(await offerOf(driver)).toEqual({
+          ...(code === "list-unreadable" ? { byName: { bytes: 11 * gibibyte, path: sdk } } : {}),
           unavailable: { code, reason: expect.stringMatching(reason) },
         });
         expect(publishedLists.requests).toHaveLength(code === "list-unreadable" ? 1 : 0);

@@ -158,6 +158,18 @@ describe("PublishedRuntimes", () => {
     }
   });
 
+  it("lists the 100 newest of more versions", async () => {
+    const versions = Array.from({ length: 101 }, (_, index) => `18.${index}`);
+    const list = appleList(versions.map((version) => ({ version })));
+    const { published } = runtimes([sdk("27.0\n"), converted(list)]);
+
+    const answer = await published.runnable(never);
+
+    expect("runtimes" in answer && answer.runtimes.map(({ version }) => version)).toEqual(
+      versions.slice(1).toReversed(),
+    );
+  });
+
   it("puts no text of the list in a command", async () => {
     const hostile = "18.5; rm -rf ~";
     const { published, runner } = runtimes([

@@ -2,7 +2,6 @@ import { connectDaemonClient } from "../connect.js";
 import { commandArgs, subcommandOrUsage, UsageError, withHelpHint, writeResult } from "../args.js";
 import { availableComponentsText } from "../available-components.js";
 import { escapeControl } from "../escape.js";
-import { followUp } from "../follow-up.js";
 import type { CommandContext } from "../tree.js";
 
 const WORKER_INSTALL_INCOMPLETE_EXIT_CODE = 15;
@@ -76,7 +75,9 @@ async function runComponentList(argv: readonly string[], context: CommandContext
         throw await asOtherReleaseOfWorker(context, error);
       });
       environment.stdout.write(
-        input.json ? `${escapeControl(JSON.stringify(answer))}\n` : availableComponentsText(answer),
+        input.json
+          ? `${escapeControl(JSON.stringify(answer))}\n`
+          : availableComponentsText(context, answer),
       );
       return 0;
     }
@@ -120,25 +121,19 @@ function parseComponentListArgs(argv: readonly string[]):
 
 /** why: a worker of another release refuses the question for good, so the command says which side to update, under the refusal's own code. */
 async function asOtherReleaseOfWorker(context: CommandContext, error: unknown): Promise<unknown> {
-  const { isSimlockError, SimlockError } = await import("../../contract/errors/index.js");
+  const [{ isSimlockError, SimlockError }, { asOtherRelease, restartByHand }] = await Promise.all([
+    import("../../contract/errors/index.js"),
+    import("../other-release.js"),
+  ]);
   if (!isSimlockError(error)) return error;
-  if (error.code !== "UNKNOWN_REQUEST" && error.code !== "PROTOCOL_VERSION_UNSUPPORTED") {
-    return error;
-  }
-  // why: the details come from the other release as they are, and may lack a range.
-  const { client, daemon } = (error.details ?? {}) as {
-    readonly client?: { readonly max: number };
-    readonly daemon?: { readonly min: number };
-  };
-  const newer = client !== undefined && daemon !== undefined && daemon.min > client.max;
-  const update =
-    context.environment.remote !== undefined
-      ? "Update Simlock on that machine with npm i -g simlock, then restart its worker"
-      : `To update it when nobody uses it, run ${followUp(context, "daemon stop")}, then ${followUp(context, "daemon start")}`;
-  const message = newer
-    ? "The worker is a newer release than this copy of Simlock. Update this copy with npm i -g simlock"
-    : `The worker is an older release of Simlock and does not know component list --available. ${update}`;
-  return new SimlockError(error.code, error.kind, message, error.details);
+  const again = "and run this command again";
+  const message =
+    error.code === "UNKNOWN_REQUEST"
+      ? `The worker that runs is an older release of Simlock. ${await restartByHand(context, again)}`
+      : (await asOtherRelease(context, error, again))?.message;
+  return message === undefined
+    ? error
+    : new SimlockError(error.code, error.kind, message, error.details);
 }
 
 async function runComponentRemove(
