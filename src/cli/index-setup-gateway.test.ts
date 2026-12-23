@@ -675,6 +675,58 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
     expect(gateway.tokens.map(({ id }) => id)).toEqual(["tok_1"]);
   });
 
+  it("says that it cannot tell whose address the worker had when no token of the worker is left here, keeps local leases closed and names the command that opens them", async () => {
+    for (const [url, refuses] of [
+      [PROXIED, true],
+      ["ws://localhost:4700", true],
+      [PROXIED, false],
+    ] as const) {
+      for (const stopped of [true, false]) {
+        const { gateway, mac } = await joinedAt(url);
+        gateway.tokens.length = 0;
+        const unused = gateway.addToken({ role: "worker", label: "mini", secret: "slk_mini" });
+        if (!refuses) mac.gateways.delete(url);
+        if (stopped) await stopWorker(mac);
+        const visit = await rerun(mac);
+        expect(visit.code, visit.stdout).toBe(0);
+        expect(reasonOf(visit, "join")).toBe(
+          [
+            `Connected to this machine's gateway at ${OWN}.`,
+            `This worker was joined at ${url}, and joins this machine's gateway at ${OWN} now. Setup cannot tell whether that was this gateway or another one, because this gateway has no record of that join.`,
+            "gateway.headers is dropped, because it can hold a secret for the proxy at the old address.",
+            'gateway.localLeases stays "deny", so agents on this machine still lease through the gateway. To change that, run simlock --local config set gateway.localLeases allow, then simlock --local daemon restart.',
+            `No worker has used ${unused.id} of this gateway yet. If one was made for this worker, take it back with simlock --gateway token revoke <id>.`,
+          ].join(" "),
+        );
+        expect(await mac.config()).toEqual({
+          gateway: { url: OWN, token: gateway.made.at(-1)?.secret, localLeases: "deny" },
+        });
+        const waits = visit.stderr.includes(`Waiting for the worker to connect to ${url}`);
+        expect(waits).toBe(!refuses);
+        expect(visit.stdout).not.toContain("Waiting for the worker");
+      }
+    }
+  });
+
+  it("keeps its settings at a changed port also when its token was revoked, since that address was this gateway's", async () => {
+    const { mac, gateway } = await joinedAt(OWN);
+    gateway.tokens.length = 0;
+    await mac.put(GATEWAY_CONFIG, JSON.stringify({ http: { port: 4800 } }));
+    const visit = await rerun(mac);
+    expect(visit.code, visit.stdout).toBe(0);
+    expect(reasonOf(visit, "join")).toContain("Your other gateway settings stay");
+    expect(await mac.config()).toMatchObject({ gateway: { url: "ws://127.0.0.1:4800", ...KEYS } });
+  });
+
+  it("says that its earlier token here is gone when it does not get away from another gateway", async () => {
+    const { gateway, mac } = await joinedAt(OWN);
+    await mac.put(CONFIG, JSON.stringify({ gateway: { url: ELSEWHERE, token: "slk_other" } }));
+    gateway.takes = false;
+    const visit = await rerun(mac);
+    expect(visit.code).toBe(1);
+    expect(visit.stderr).toContain("The token this worker had on this machine's gateway before");
+  });
+
   it("is not restarted onto other settings while it holds a lease, and nothing changes", async () => {
     const { gateway, mac } = await joinedAt(OWN);
     const other = { gateway: { url: ELSEWHERE, token: "slk_other" } };
@@ -972,7 +1024,10 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
       [AGENTS, "enter"],
     );
     expect(code, terminal.screen).toBe(0);
-    expect(wordsOf(terminal.screen)).toMatch(/The service was not changed.*no room/);
+    expect(wordsOf(terminal.screen)).toContain(
+      "The service was not changed The gateway did not start without its login service: no room. The service is back, and the gateway runs with it again. Choose another way",
+    );
+    expect(wordsOf(terminal.screen)).not.toContain("did not start again");
     expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(true);
     expect(await gateway.running()).toBe(true);
   });

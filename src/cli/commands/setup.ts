@@ -635,7 +635,11 @@ async function ownJoinStep(own: OwnJoin, running: RunningGateway): Promise<StepR
   return joinThrough(worker, present, {
     connected: () => `Connected to this machine's gateway at ${shownAddress(at)}.`,
     work: async (change, say) => {
-      const { answer, outcome } = await joinOwnGateway(own, change, running.url, plan, { say });
+      const { answer, outcome } = await joinOwnGateway(own, change, running.url, plan, {
+        say,
+        onSlow: (url) =>
+          noticeTo(worker.environment)(`Waiting for the worker to connect to ${url}, up to 60 s`),
+      });
       at = answer.url;
       return outcome;
     },

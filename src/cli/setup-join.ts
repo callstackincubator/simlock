@@ -44,8 +44,8 @@ export interface JoinAnswer {
   readonly url: string;
   readonly token: string;
   readonly label?: string | undefined;
-  /** why: the gateway the worker is joined to already, at another address, so what is set for it stays. */
-  readonly sameGateway?: true;
+  /** why: whether the join in the settings file was of this gateway too, at another address. Absent for another gateway, and `unknown` when nothing tells. */
+  readonly oldGateway?: "same" | "unknown";
 }
 
 /** why: what `config.json` itself holds, since a daemon's answer masks the token and the headers. */
@@ -72,7 +72,9 @@ function outdatedKeys(
   answer: JoinAnswer,
 ): readonly ("headers" | "localLeases")[] {
   if (keepsAddress(present, answer)) return [];
-  if (answer.sameGateway !== true) return ["headers", "localLeases"];
+  if (answer.oldGateway === undefined) return ["headers", "localLeases"];
+  // why: to open a machine that is kept for the fleet unasked is the worse mistake, so `localLeases` gets the doubt.
+  if (answer.oldGateway === "unknown") return ["headers"];
   return isOnThisMachine(present.url) && isOnThisMachine(answer.url) ? [] : ["headers"];
 }
 
@@ -194,23 +196,45 @@ function oldSettings({ gateway, http }: PresentJoin): ConfigChange {
   };
 }
 
+const HEADERS_GO =
+  "gateway.headers is dropped, because it can hold a secret for the proxy at the old address.";
+
+function unknownNotes(
+  { url = "" }: PresentJoin,
+  answer: JoinAnswer,
+  dropsHeaders: boolean,
+  localLeases: unknown,
+): readonly string[] {
+  return [
+    `This worker was joined at ${shownAddress(url)}, and joins this machine's gateway at ${answer.url} now. Setup cannot tell whether that was this gateway or another one, because this gateway has no record of that join.`,
+    ...(dropsHeaders ? [HEADERS_GO] : []),
+    ...(localLeases === "deny"
+      ? [
+          'gateway.localLeases stays "deny", so agents on this machine still lease through the gateway. To change that, run simlock --local config set gateway.localLeases allow, then simlock --local daemon restart.',
+        ]
+      : []),
+  ];
+}
+
 /** why: what a join takes away without being asked to, said before it does. */
 export function joinNotes(present: PresentJoin, answer: JoinAnswer): readonly string[] {
   if (isJoinedAs(present, answer)) return [];
   const old = isPlain(present.gateway?.value) ? present.gateway.value : {};
   const dropped = outdatedKeys(present, answer).filter((key) => old[key] !== undefined);
-  const same = answer.sameGateway === true;
-  const moved = same && !keepsAddress(present, answer);
+  const { oldGateway } = answer;
+  const moved = oldGateway === "same" && !keepsAddress(present, answer);
+  const unknown = oldGateway === "unknown" && !keepsAddress(present, answer);
   return [
+    ...(unknown ? unknownNotes(present, answer, dropped.length > 0, old.localLeases) : []),
     ...(moved
       ? [
-          `This machine's gateway is joined at ${answer.url} now, and no longer at ${shownAddress(present.url ?? "")}. ${dropped.length === 0 ? "" : "gateway.headers is dropped, because it can hold a secret for the proxy at the old address. "}Your other gateway settings stay.`,
+          `This machine's gateway is joined at ${answer.url} now, and no longer at ${shownAddress(present.url ?? "")}. ${dropped.length === 0 ? "" : `${HEADERS_GO} `}Your other gateway settings stay.`,
         ]
       : []),
     ...(present.url === undefined && present.http !== false
       ? ["A joined worker serves no HTTP and no console of its own: use the gateway's."]
       : []),
-    ...(same || dropped.length === 0
+    ...(oldGateway !== undefined || dropped.length === 0
       ? []
       : [
           `This is another gateway, so ${dropped.map((key) => `gateway.${key}`).join(" and ")} of the old one ${dropped.length === 1 ? "is" : "are"} dropped.`,

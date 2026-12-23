@@ -3,7 +3,7 @@
 import type { SimlockAdminClient } from "../admin/index.js";
 import { ServiceFailedError } from "../ports/service/index.js";
 import { withStop } from "../shared/error-message/index.js";
-import { askDaemon } from "./daemon-service.js";
+import { askDaemon, noticeTo } from "./daemon-service.js";
 import { followUp } from "./follow-up.js";
 import { InterruptedError } from "./interrupted.js";
 import {
@@ -35,6 +35,7 @@ import type { CommandContext } from "./tree.js";
 const LOOK_LIMIT_MS = 5_000;
 const LIST_LIMIT_MS = 5_000;
 const LIST_EVERY_MS = 200;
+const SLOW_MS = 3_000;
 /** why: tells the operator what the token is for, in the list of tokens. */
 const TOKEN_LABEL = "this machine";
 
@@ -117,7 +118,11 @@ async function knowsToken(
 export interface OwnPlan {
   /** why: tokens the gateway ties to this worker, and while one lives it refuses the worker a second. */
   readonly held: readonly string[];
-  /** why: the join the settings file has, a candidate until this gateway says that it has the worker. Absent when the file has none that can lead here. */
+  /** why: worker tokens no worker has used yet, one of which may be this worker's. */
+  readonly unused: readonly string[];
+  /** why: what a new token would replace, when no join of the settings file can be tried. */
+  readonly oldGateway?: "same";
+  /** why: the join the settings file has, a candidate until this gateway says that it has the worker. Absent when the file has none that can be tried. */
   readonly stay?: JoinAnswer;
   /** why: the token the worker has, at the gateway's own address. */
   readonly move?: JoinAnswer;
@@ -131,7 +136,7 @@ async function movedAnswer(
   url: string,
 ): Promise<JoinAnswer | undefined> {
   if (token === undefined || !(await knowsToken(gateway, url, token))) return undefined;
-  return { url: uplinkOf(url), token, label, sameGateway: true };
+  return { url: uplinkOf(url), token, label, oldGateway: "same" };
 }
 
 /** why: asked when both run, because a gateway that was stopped cannot say which tokens are its worker's. */
@@ -147,25 +152,31 @@ export async function planOwnJoin(
   if (seen?.self === undefined) throw new Error("The worker does not run");
   const { pending, self } = seen;
   const { tokens } = await askGateway(gateway, (client) => client.listTokens());
-  const held = tokens
-    .filter(({ role, workerId }) => role === "worker" && workerId === self.id)
-    .map(({ id }) => id);
+  const tiedTo = (worker: string | undefined): readonly string[] =>
+    tokens
+      .filter(({ role, workerId }) => role === "worker" && workerId === worker)
+      .map(({ id }) => id);
+  const held = tiedTo(self.id);
+  const unused = tiedTo(undefined);
   const { token, url: address } = present;
-  // why: a worker that ever was in this gateway has a token here that is tied to it.
-  if (token === undefined || address === undefined || held.length === 0) {
-    return { held, restarts: true };
-  }
+  if (token === undefined || address === undefined) return { held, unused, restarts: true };
   if (left !== undefined && reaches(address, left)) {
     const move = await movedAnswer(own, url);
-    return { held, restarts: true, ...(move === undefined ? {} : { move }) };
+    return { held, unused, oldGateway: "same", restarts: true, ...(move && { move }) };
   }
   const stay: JoinAnswer = { url: address, token, label };
-  return { held, stay, restarts: pending || !isJoinedAs(present, stay) };
+  // why: with no token here the join cannot stay, so a worker in use is asked about first.
+  const restarts = held.length === 0 || pending || !isJoinedAs(present, stay);
+  return { held, unused, stay, restarts };
 }
 
 function ownNotes({ present }: OwnJoin, answer: JoinAnswer): readonly string[] {
   const notes = joinNotes(present, answer);
-  if (present.url === undefined || answer.sameGateway || keepsAddress(present, answer)) {
+  if (
+    present.url === undefined ||
+    answer.oldGateway !== undefined ||
+    keepsAddress(present, answer)
+  ) {
     return notes;
   }
   return [
@@ -176,8 +187,14 @@ function ownNotes({ present }: OwnJoin, answer: JoinAnswer): readonly string[] {
 
 /** why: what a person is told before the first join is tried. */
 export function firstNotes(own: OwnJoin, plan: OwnPlan, url: string): readonly string[] {
-  const { label } = own;
-  return ownNotes(own, plan.stay ?? plan.move ?? { url: uplinkOf(url), token: "", label });
+  const { oldGateway, move, stay } = plan;
+  const fresh = {
+    url: uplinkOf(url),
+    token: "",
+    label: own.label,
+    ...(oldGateway && { oldGateway }),
+  };
+  return ownNotes(own, stay ?? move ?? fresh);
 }
 
 interface Attempt {
@@ -186,6 +203,8 @@ interface Attempt {
   readonly stopped?: AbortSignal;
   /** why: told what a join takes away, before it is tried. */
   readonly say: (notes: readonly string[]) => void;
+  /** why: told the address when a join takes a while, for a run with nothing else on the screen. */
+  readonly onSlow?: (url: string) => void;
 }
 
 export interface OwnOutcome {
@@ -203,7 +222,12 @@ async function listsWorker({ gateway, worker }: OwnJoin, stop: AbortSignal): Pro
       id: (await client.listWorkers()).workers[0]?.id,
       state: (await client.getStatus()).gateway?.state,
     }));
-    const { workers } = await askGateway(gateway, (client) => client.listWorkers());
+    const { tokens, workers } = await askGateway(gateway, async (client) => ({
+      ...(await client.listWorkers()),
+      ...(await client.listTokens()),
+    }));
+    // why: the gateway ties a token to the worker before it takes the connection, so with none there is nothing to wait for.
+    if (!tokens.some(({ workerId }) => workerId === own?.id)) return false;
     if (workers.some(({ connection, id }) => id === own?.id && connection === "connected")) {
       return true;
     }
@@ -222,15 +246,21 @@ async function tryJoin(
   own: OwnJoin,
   change: JoinChange,
   answer: JoinAnswer,
-  { say, ...attempt }: Attempt,
+  { onSlow, say, ...attempt }: Attempt,
 ): Promise<OwnOutcome> {
   say(ownNotes(own, answer));
-  const outcome = await change.join(answer, {
-    ...attempt,
-    readBusy: () => readBusy(own.worker),
-    isIn: (stop) => listsWorker(own, stop),
-  });
-  return { outcome, answer };
+  const { clock } = own.gateway.environment;
+  const slow = clock.setTimer(SLOW_MS, () => onSlow?.(shownAddress(answer.url)));
+  try {
+    const outcome = await change.join(answer, {
+      ...attempt,
+      readBusy: () => readBusy(own.worker),
+      isIn: (stop) => listsWorker(own, stop),
+    });
+    return { outcome, answer };
+  } finally {
+    clock.cancel(slow);
+  }
 }
 
 /** why: before anything is written or revoked: a revoked token ends the connection that uses it. */
@@ -244,7 +274,7 @@ async function joinWithNewToken(
   own: OwnJoin,
   change: JoinChange,
   url: string,
-  held: readonly string[],
+  { held, oldGateway, unused }: Pick<OwnPlan, "held" | "unused"> & Pick<JoinAnswer, "oldGateway">,
   attempt: Attempt,
 ): Promise<OwnOutcome> {
   const { gateway, label, present } = own;
@@ -253,21 +283,38 @@ async function joinWithNewToken(
     label: label ?? present.label ?? TOKEN_LABEL,
   });
   let joined = false;
+  let revoked = false;
   try {
     if (attempt.stopped?.aborted === true) throw new InterruptedError();
     // why: while one of these lives the gateway refuses the worker a second, so they cannot wait for the join to end. The settings that a failed join puts back hold none of them.
-    for (const id of held) await askGateway(gateway, (client) => client.revokeToken({ id }));
-    const done = await tryJoin(
-      own,
-      change,
-      { url: uplinkOf(url), token: made.secret, label },
-      attempt,
-    );
+    for (const id of held) {
+      await askGateway(gateway, (client) => client.revokeToken({ id }));
+      revoked = true;
+    }
+    const answer: JoinAnswer = {
+      url: uplinkOf(url),
+      token: made.secret,
+      label,
+      ...(oldGateway && { oldGateway }),
+    };
+    if (oldGateway === "unknown" && unused.length > 0) {
+      attempt.say([...ownNotes(own, answer), unusedNote(gateway, unused)]);
+    }
+    const done = await tryJoin(own, change, answer, attempt);
     joined = done.outcome.joined;
     return done;
   } finally {
     if (!joined) await revokeMade(gateway, made.token.id);
+    if (!joined && revoked) {
+      noticeTo(gateway.environment)(
+        "The token this worker had on this machine's gateway before was revoked for the join that failed. Setup makes a new one when you run it again.",
+      );
+    }
   }
+}
+
+function unusedNote(gateway: CommandContext, unused: readonly string[]): string {
+  return `No worker has used ${unused.join(" or ")} of this gateway yet. If one was made for this worker, take it back with ${followUp(gateway, "token revoke <id>")}.`;
 }
 
 /** why: the settings file may hold the one token this worker can use here, so setup does not revoke it. */
@@ -284,18 +331,30 @@ export async function joinOwnGateway(
   own: OwnJoin,
   change: JoinChange,
   url: string,
-  { held, move: known, stay }: OwnPlan,
+  plan: OwnPlan,
   attempt: Attempt,
 ): Promise<OwnOutcome> {
-  let move = known;
+  const { held, stay } = plan;
+  let { move } = plan;
+  let oldGateway: JoinAnswer["oldGateway"] = plan.oldGateway;
   if (stay !== undefined) {
     const first = await tryJoin(own, change, stay, attempt);
     if (first.outcome.joined || first.outcome.met === undefined) return first;
     // why: a token that another gateway takes is that gateway's, and is shown to no other.
-    if (first.outcome.met !== "another-gateway") move = await movedAnswer(own, url);
+    if (first.outcome.met !== "another-gateway") {
+      oldGateway = "unknown";
+      if (held.length > 0) move = await movedAnswer(own, url);
+    }
     if (move !== undefined && keepsAddress(own.present, move)) return withWayOut(own, held, first);
   }
   await refuseBusy(own, attempt);
-  if (move === undefined) return joinWithNewToken(own, change, url, held, attempt);
+  if (move === undefined)
+    return joinWithNewToken(
+      own,
+      change,
+      url,
+      { held, unused: plan.unused, ...(oldGateway && { oldGateway }) },
+      attempt,
+    );
   return withWayOut(own, held, await tryJoin(own, change, move, attempt));
 }

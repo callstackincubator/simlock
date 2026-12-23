@@ -327,18 +327,40 @@ export async function changeGatewayStart(
   const { manager } = gatewayAccess(gateway);
   const running = await lookAtGateway(gateway);
   if (running !== undefined) await refuseTakenPort(gateway, running);
+  let without: unknown;
+  // why: no agent starts a gateway, so one that ran keeps running without its service, or keeps the service.
+  const after = async (): Promise<void> => {
+    await startDaemon(gateway).catch((error: unknown) => {
+      without = new ServiceFailedError(
+        `The gateway did not start without its login service: ${withoutFinalStop(errorMessage(error))}`,
+        { cause: error },
+      );
+      throw without;
+    });
+  };
   try {
     await manager.prepare(definition, start === "never" ? "uninstall" : "install");
     if (start === "login") await installService(gateway, { manager, definition, onStopped });
     else {
       const check = (): Promise<void> => refuseWhileUpdating(gateway);
-      // why: no agent starts a gateway, so one that ran keeps running without its service, or keeps the service.
-      const after = running === undefined ? undefined : () => startAgain(gateway, running);
-      await uninstallService(gateway, { manager, definition, check, onStopped, after });
+      await uninstallService(gateway, {
+        manager,
+        definition,
+        check,
+        onStopped,
+        ...(running === undefined ? {} : { after }),
+      });
     }
   } catch (error: unknown) {
     const other = await asOtherRelease(gateway, error);
     if (other !== undefined) throw other;
+    // why: this very error comes back only when the service is there again and its gateway answers; anything less has words of its own.
+    if (without !== undefined && error === without) {
+      throw new ServiceFailedError(
+        `${errorMessage(error)}. The service is back, and the gateway runs with it again`,
+        { cause: error },
+      );
+    }
     if (error instanceof ServiceFailedError || error instanceof InterruptedError) throw error;
     throw new ServiceFailedError(errorMessage(error), { cause: error });
   }
