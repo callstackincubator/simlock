@@ -4,9 +4,9 @@
 - **Date:** 2026-12-23
 - **Issue:** [#2820](https://github.com/callstackincubator/simlock/issues/2820). Shapes, limits, messages and cases are there, not here.
 - **Narrows:** [ADR 0010](0010-components-have-one-owner-in-the-core.md) §2
-  (the driver states the disk an install needs as a fixed estimate), §3 (an
-  install that does not fit beside the running ones is refused) and its rejected
-  alternative "Reserve disk by the real size".
+  (the driver states the disk an install needs as a fixed estimate) and its
+  rejected alternative "Reserve disk by the real size". §3 stands: an install
+  that does not fit beside the running ones is refused.
 - **Relates to:** ADR 0130 (Accepted — not yet implemented, PR #2695). It says
   iOS is unchanged because "Xcode has no such list". Apple publishes one. What
   0130 decides about Android refusals and installs stands.
@@ -73,9 +73,8 @@ What the vendors publish, tried read-only on macOS 26.6.1 with Xcode 27.2:
    `diskPressure.freeBytesThreshold` free afterwards, the point below which
    Simlock already deletes idle devices early.
 6. **Space is reserved per disk.** Installs on one disk count each other,
-   whatever their platform or folder. One that does not fit only because of
-   another waits for it, within its own `downloads.timeoutMs`, and is checked
-   again.
+   whatever their platform or folder, and what one has already written is not
+   counted twice. A Redroid image keeps no footprint, as ADR 0102 says.
 
 ```mermaid
 flowchart LR
@@ -105,6 +104,8 @@ flowchart LR
 
 ## Alternatives
 
+- **Let an install wait for the one it does not fit beside.** A finished install
+  keeps its space, so the wait nearly always ends in the same refusal, later.
 - **Larger fixed numbers.** Android images run from 2.6 to 8.2 GiB, so one
   number refuses small images or lets large ones through. Kept as the fallback.
 - **A table in each release.** Out of date at the next vendor release, and it
