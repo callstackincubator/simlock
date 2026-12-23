@@ -16,11 +16,11 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
 1. In a home of its own (`SIMLOCK_HOME=~/.simlock-rc-old`, short for its socket's sake, its `http.port` 4722 and `drivers.android.adbServerPort` 5049):
    stop `$WORKER`'s daemon, then with `$OLD` start, enrol each attached phone
    (`device add ...`), and hold one iOS and one Android lease
-   (`--detach --ttl 30m`). Save `status --json`. `$OLD daemon stop`, then `$SL daemon start` on that home and
+   (`--detach --ttl 30m`, each with an `--agent-id` of its own: one requester holds one lease). Save `status --json`. `$OLD daemon stop`, then `$SL daemon start` on that home and
    `$SL status --json`. Release both, `$SL lease --platform ios --requires simctl --detach`, release.
    Remove the phones, then `$SL nuke --delete-devices --yes` and `$SL daemon stop` on that home,
    and remove it. Start `$WORKER`'s daemon again and enrol the phones there (a phone belongs to one home at a time).
-2. `$SL lease --platform ios --requires simctl --detach` and `$SL lease --platform android --requires avd --detach`;
+2. `$SL lease --platform ios --requires simctl --agent-id rc-ios --detach` and `$SL lease --platform android --requires avd --agent-id rc-android --detach`;
    `$SL status --json`; `$SL catalog --json`. Release both.
 3. `$SL lease --platform ios --image-tag google_apis --detach`; `$SL lease --platform ios --physical --requires devicectl --detach`;
    `$SL lease --platform android --physical --requires adb --detach`.

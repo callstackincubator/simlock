@@ -121,7 +121,8 @@ core (rules 1 to 3).
 A backend is one `BackendModule` (`driver-api/backend.ts`) that the
 platform's one driver (`src/drivers/platform/`, ADR 0131) loads. The
 platform driver names no backend: a new one touches its own folder,
-its registration lines and its row in the architecture map, and no other code.
+its registration lines, its row in the architecture map and any new shared
+service (below), and no other code.
 
 - Its folder is `src/drivers/<platform>/backends/<id>/`, entered through its `index.ts`,
   which exports the module, with an `AGENTS.md` and the `CLAUDE.md` beside it
@@ -147,12 +148,15 @@ its registration lines and its row in the architecture map, and no other code.
   the backends there do. `src/daemon/platform-backends.test.ts` shows, with
   a test backend it injects, that a module is enough to lease a device; it
   does not read the registration lines, so lease from the new backend once
-  too. A new backend that needs other code edited (but for the id
-  list below) has found a leak in the contract.
+  too. A new backend that needs other code edited has found a leak in the
+  contract, except for the id list below and a new shared service: its line
+  in `services.ts` and where the platform's `index.ts` makes it.
 - Four checks fail and name the file: `src/backend-names.repo.test.ts` (the
   id is written outside the backends' folders, the registration lines and
-  the schema files; add the new id to its list. It matches a comparison with
-  or an assignment to a `backend`, not every form: `["avd"].includes(backend)` passes) and the dependency rules
+  the schema files; add the new id to one of its two lists. An id in
+  `NAMED_ANYWHERE`, as `redroid`, is found in any quoted form; use it unless
+  the word means something else too. The other list finds only a comparison with
+  or an assignment to a `backend`: `["avd"].includes(backend)` passes) and the dependency rules
   `backends-not-each-other`, `backend-by-its-index` and
   `definition-is-light`.
 
