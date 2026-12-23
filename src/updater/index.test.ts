@@ -1151,7 +1151,7 @@ describe("runUpdater in restart mode", () => {
     readonly running?: { health: string; version: string } | undefined;
     readonly start?: { code: number; stderr: string };
     readonly hangs?: boolean;
-    readonly stopFails?: "still running" | "already stopped";
+    readonly stopFails?: "still running" | "already stopped" | "stopping" | "replaced";
     /** why: the restart after this one may begin before this one has ended. */
     readonly nextRestart?: number;
   }) => {
@@ -1171,6 +1171,11 @@ describe("runUpdater in restart mode", () => {
     probe.onStop = async () => {
       recordAtStop = await readRecord();
       if (spec.stopFails === "already stopped") probe.drain?.();
+      if (spec.stopFails === "stopping") clock.setTimer(5_000, () => probe.drain?.());
+      if (spec.stopFails === "replaced") {
+        supervisor.markDead(PID);
+        probe.newDaemon = { health: "running", version: "0.9.9" };
+      }
       if (spec.stopFails !== undefined) throw new Error("no admin.token");
     };
     probe.drain = () => {
@@ -1297,11 +1302,18 @@ describe("runUpdater in restart mode", () => {
     }
   });
 
-  it("a restart whose daemon another command stopped first starts none and says so", async () => {
-    expect(await restart({ role: "worker", stopFails: "already stopped" })).toMatchObject({
-      exit: 1,
+  it("a restart whose daemon another command stopped first starts none and says so, also while that daemon still stops, and succeeds when another daemon runs by then", async () => {
+    for (const stopFails of ["already stopped", "stopping"] as const) {
+      expect(await restart({ role: "worker", stopFails }), stopFails).toMatchObject({
+        exit: 1,
+        starts: [],
+        record: { pid: HOME.ownPid, live: false, failed: "the daemon was stopped meanwhile" },
+      });
+    }
+    expect(await restart({ role: "worker", stopFails: "replaced" })).toMatchObject({
+      exit: 0,
       starts: [],
-      record: { pid: HOME.ownPid, live: false, failed: "the daemon was stopped meanwhile" },
+      record: undefined,
     });
   });
 

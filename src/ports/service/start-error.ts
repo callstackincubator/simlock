@@ -3,12 +3,20 @@ import type { DaemonExit } from "./daemon-launcher.js";
 import type { DaemonRole } from "./paths.js";
 
 export function startErrorFrom(exit: DaemonExit, output: string, role: DaemonRole): string {
+  return (
+    loggedStartError(output) ??
+    `The daemon exited with code ${String(exit.code ?? exit.signal)} while starting; see \`${daemonCommand(role, "logs")}\``
+  );
+}
+
+/** why: a start through a service manager reports no exit, so its log alone may hold the reason. */
+export function loggedStartError(output: string): string | undefined {
   const lines = output.split("\n");
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const message = fatalMessage(lines[index] ?? "");
     if (message !== undefined) return `The daemon could not start: ${message}`;
   }
-  return `The daemon exited with code ${String(exit.code ?? exit.signal)} while starting; see \`${daemonCommand(role, "logs")}\``;
+  return undefined;
 }
 
 function fatalMessage(line: string): string | undefined {

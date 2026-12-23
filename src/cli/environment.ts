@@ -189,23 +189,22 @@ class AutoLaunchAdminConnector {
       throw await this.failedStart(launched);
   }
 
-  /** why: a daemon launched through a service manager has no child to exit, so the wait for its exit is short and the log is read either way. */
-  private async failedStart(launched: LaunchedDaemon): Promise<Error> {
+  /** why: a daemon launched through a service manager has no child to exit, so the wait for its exit is short and the log is read either way; with neither, `unexplained` says what was seen. */
+  private async failedStart(launched: LaunchedDaemon, unexplained?: string): Promise<Error> {
     const { SimlockError } = await import("../contract/errors/index.js");
     const exit = await Promise.race([
       launched.exited,
-      new Promise<DaemonExit>((resolve) =>
-        this.clock.setTimer(EXIT_GRACE_MS, () => resolve({ code: null, signal: null })),
+      new Promise<undefined>((resolve) =>
+        this.clock.setTimer(EXIT_GRACE_MS, () => resolve(undefined)),
       ),
     ]);
     const output = await launched.readOutput().catch(() => "");
-    const { startErrorFrom } = await import("../ports/service/index.js");
-    return new SimlockError(
-      "DAEMON_STARTUP_FAILED",
-      "transport",
-      startErrorFrom(exit, output, this.role),
-      {},
-    );
+    const { loggedStartError, startErrorFrom } = await import("../ports/service/index.js");
+    const message =
+      exit === undefined && unexplained !== undefined
+        ? (loggedStartError(output) ?? unexplained)
+        : startErrorFrom(exit ?? { code: null, signal: null }, output, this.role);
+    return new SimlockError("DAEMON_STARTUP_FAILED", "transport", message, {});
   }
 
   private async connectAfterExit(
@@ -233,16 +232,13 @@ class AutoLaunchAdminConnector {
   private async lostWhileStarting(
     options: { readonly untilStarted?: boolean } | undefined,
   ): Promise<Error> {
+    const message =
+      "The daemon closed its connection while starting, before answering the startup status probe";
     if (options?.untilStarted === true && this.launched !== undefined) {
-      return this.failedStart(this.launched);
+      return this.failedStart(this.launched, message);
     }
     const { SimlockError } = await import("../contract/errors/index.js");
-    return new SimlockError(
-      "DAEMON_STARTUP_FAILED",
-      "transport",
-      "The daemon closed its connection while starting, before answering the startup status probe",
-      {},
-    );
+    return new SimlockError("DAEMON_STARTUP_FAILED", "transport", message, {});
   }
 
   private async finishConnection(

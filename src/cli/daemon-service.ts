@@ -5,7 +5,7 @@ const STOP_LIMIT_MS = 300_000;
 const STOP_POLL_MS = 100;
 const UPDATE_ANSWER_LIMIT_MS = 1_000;
 const RESTART_POLL_MS = 100;
-/** why: a daemon frees its socket in the moment after it has closed its connections, so one still held this long after is another daemon's. */
+/** why: a daemon mostly frees its socket in the moment after it has closed its connections, so only one held longer is worth asking who holds it. */
 const FREED_LIMIT_MS = 1_000;
 /** why: one stop, and one for each daemon that a restart or another command started beside it; more than a few means something keeps starting them. */
 const STOP_ROUNDS = 5;
@@ -68,7 +68,7 @@ async function stopOnce(
     await client.stopDaemon();
     if (asked !== undefined) onUpdate?.(await answeredSoon(environment, asked));
     // why: a stopping daemon keeps its connections to its end, so this one says when that daemon, and not another, is gone.
-    return await waitForDaemonGone(environment, () => endedAt);
+    return await waitForDaemonGone(environment, token, () => endedAt);
   } finally {
     await client.close();
   }
@@ -164,14 +164,28 @@ export async function answeredSoon<T>(
  * to start may take the socket the moment it is free, and was never asked to stop: `replaced`. */
 async function waitForDaemonGone(
   environment: CliEnvironment,
+  token: string | undefined,
   endedAt: () => number | undefined,
 ): Promise<"gone" | "replaced"> {
   const deadline = environment.clock.now() + STOP_LIMIT_MS;
   while (await environment.daemonEndpointPresent()) {
     const now = environment.clock.now();
-    if (now - (endedAt() ?? now) >= FREED_LIMIT_MS) return "replaced";
+    const freedLate = now - (endedAt() ?? now) >= FREED_LIMIT_MS;
+    if (freedLate && !(await isClosing(environment, token))) return "replaced";
     if (now >= deadline) return notStopped("The running daemon did not stop within 300 s.");
     await environment.sleep(STOP_POLL_MS);
   }
   return "gone";
+}
+
+/** why: a daemon closes its connections one after another and waits for each silent peer, and until it has freed its socket it drops a new connection at once; any other answer, a refusal too, is the next stop's to deal with. */
+async function isClosing(environment: CliEnvironment, token: string | undefined): Promise<boolean> {
+  const { isSimlockError } = await import("../contract/errors/index.js");
+  const closing = await askDaemon(
+    environment,
+    token,
+    async () => false,
+    (error) => isSimlockError(error) && error.code === "DAEMON_CONNECTION_LOST",
+  );
+  return closing ?? true;
 }

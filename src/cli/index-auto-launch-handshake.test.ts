@@ -85,7 +85,8 @@ describe("CLI: auto-launch's handshake cut short by the launched daemon (#684)",
       expect(JSON.parse(output.stderr.trim().split("\n").at(-1)!)).toMatchObject({
         error: {
           code: "DAEMON_STARTUP_FAILED",
-          message: expect.stringContaining("daemon"),
+          message:
+            "The daemon closed its connection while starting, before answering the startup status probe",
         },
       });
     },
