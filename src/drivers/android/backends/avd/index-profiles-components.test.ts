@@ -21,6 +21,8 @@ import {
   provisionedHarness,
   createDriver,
 } from "../../testing.js";
+import { FakePublishedListReader } from "../../../../ports/http/index.js";
+import { gibibyte, publishImage } from "./test-published-images.js";
 import { sdk, home, buildDriver, libraryHarness } from "../../test-index.js";
 
 const fitHarness = (
@@ -456,11 +458,18 @@ describe("the avd backend", () => {
       ]);
     });
 
-    it("states 2 GiB on the SDK root as the footprint of one install", async () => {
-      const filesystem = await androidFilesystem();
-      const driver = await createDriver(filesystem, new EmulatorExitingRunner([]));
+    it("states the archive and the unpacked image of the host's ABI, on the SDK root, as the footprint of one install", async () => {
+      const publishedLists = new FakePublishedListReader();
+      publishImage(publishedLists, { abi: "x86_64", archiveBytes: 3 * gibibyte, files: [1] });
+      publishImage(publishedLists, { archiveBytes: gibibyte, files: [2 * gibibyte, gibibyte] });
+      const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]), {
+        publishedLists,
+      });
+      expect(publishedLists.requests).toEqual([]);
 
-      expect(driver.componentFootprint("34")).toEqual({ bytes: 2 * 1024 ** 3, path: sdk });
+      await expect(
+        driver.componentFootprint("33", { signal: new AbortController().signal }),
+      ).resolves.toEqual({ bytes: 4 * gibibyte, estimated: false, path: sdk });
     });
   });
 });

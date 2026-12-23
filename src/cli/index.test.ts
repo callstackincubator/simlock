@@ -522,7 +522,9 @@ describe("CLI: exit codes", () => {
     const help = await setupRun(["setup", "--help"]);
     expect(help.code).toBe(0);
     expect(help.stdout).toBe(
-      "Usage: simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]\n",
+      "Usage: simlock setup\n" +
+        "       simlock setup --as worker [--start-at-login | --start-at-boot] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]\n" +
+        "       simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]\n",
     );
     const listing = outputCapture();
     await runCli(["--help"], listing.environmentWith());

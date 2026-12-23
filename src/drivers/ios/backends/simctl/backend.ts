@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import { AppDatabaseWatch } from "./app-database.js";
 import {
+  type ComponentFootprint,
   type ComponentInstallProgress,
   type ComponentInstallResult,
   type ComponentReceipt,
@@ -59,7 +60,8 @@ import { simctlPassthrough } from "./passthrough-rules.js";
 import { parseManagedDevices } from "./simctl-parse.js";
 
 import { type IosDriverData, iosDriverData, requireIosPlatform } from "./simulator-data.js";
-import { IOS_RUNTIME_MIN_FREE_BYTES } from "./runtime-images.js";
+import { PublishedRuntimes } from "./published-runtimes.js";
+import { IOS_RUNTIME_ASSET_ROOT } from "./runtime-images.js";
 import { errorMessage } from "../../../../shared/error-message/index.js";
 
 const DEFAULT_FULL_BOOT_TIMEOUT_MS = 300_000;
@@ -87,7 +89,7 @@ function createTimeoutOf(options: IosServices): number {
 export class SimctlBackend {
   readonly #clock: Clock;
   readonly #logger: Logger | undefined;
-  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #publishedRuntimes: PublishedRuntimes;
   readonly #processRunner: ProcessRunner;
   readonly #simctl: Simctl;
   readonly #boot: SimulatorBoot;
@@ -119,10 +121,12 @@ export class SimctlBackend {
     this.#clock = options.clock;
     this.#cleanupOnly = cleanupOnly;
     this.#logger = options.logger;
-    this.#componentFootprint = {
-      bytes: IOS_RUNTIME_MIN_FREE_BYTES,
-      path: options.coreSimulatorRoot ?? ".",
-    };
+    this.#publishedRuntimes = new PublishedRuntimes({
+      clock: options.clock,
+      logger: options.logger,
+      processRunner: options.processRunner,
+      reader: options.publishedLists,
+    });
     this.#bootLine = new BootLine({
       clock: options.clock,
       limit: config.simulator?.maxConcurrentBoots ?? 1,
@@ -316,12 +320,23 @@ export class SimctlBackend {
     return this.#catalog.resolveSpec(request);
   }
 
-  componentFootprint(): { readonly path: string; readonly bytes: number } {
-    return this.#componentFootprint;
+  async componentFootprint(
+    component: string,
+    options: { readonly signal: AbortSignal },
+  ): Promise<ComponentFootprint> {
+    return {
+      ...(await this.#publishedRuntimes.installBytes(component, options.signal)),
+      path: IOS_RUNTIME_ASSET_ROOT,
+    };
   }
 
-  async findComponent(component: string): Promise<InstalledComponent | undefined> {
-    const found = await this.#components.findComponent(component);
+  async findComponent(
+    component: string,
+    options: { readonly signal: AbortSignal } = { signal: new AbortController().signal },
+  ): Promise<InstalledComponent | undefined> {
+    const found = await this.#components.findComponent(component, (named) =>
+      this.#publishedRuntimes.releaseOf(named, options.signal),
+    );
     // why: a runtime found installed that no Simlock install put there (Xcode did) is one a kept catalog may not list yet.
     if (found !== undefined) this.#catalog.forgetCatalog();
     return found;
