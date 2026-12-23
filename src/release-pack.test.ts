@@ -348,7 +348,13 @@ describe("the Release workflow's plan, tag, publish and release steps (.github/w
     for (const job of ["Tag", "Publish to npm", "GitHub release"]) {
       expect(jobCondition(job)).toBe("${{ !inputs.dry_run }}");
     }
+    // why: step() searches the whole workflow, so the hold must be found inside the Plan job's own text.
+    const planJob = workflow.slice(
+      workflow.indexOf("\n  plan:\n"),
+      workflow.indexOf("\n  build:\n"),
+    );
     const hold = step("No release without the update check");
+    expect(planJob).toContain(hold);
     expect(hold).toContain("        if: ${{ !inputs.dry_run }}\n");
     expect(hold).toContain("        run: node scripts/release.mjs hold");
     expect(script("Release commit and tag")).toContain(
