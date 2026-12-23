@@ -149,6 +149,8 @@ export class UplinkError extends Error {
     readonly code: UplinkErrorCode,
     message: string,
     readonly cause?: unknown,
+    /** why: the HTTP status that answered the dial in place of an upgrade; absent when none did. */
+    readonly httpStatus?: number,
   ) {
     super(message, { cause });
     this.name = "UplinkError";

@@ -225,6 +225,18 @@ Show daemon mode, versions, console URL, capacity, devices, leases, and queue de
 simlock status [--json]
 ```
 
+On a worker with a gateway, the `Gateway:` line says whether it is joined, also while the daemon starts. `--json` has it as `gateway`, with `state`, `since` (when the state began, in milliseconds since 1970) and `reason`:
+
+| State | Meaning |
+| --- | --- |
+| `connected` | The gateway and the worker agreed on a protocol version, and the worker answered the gateway's first call. |
+| `connecting` | The worker has not finished joining: it dials, or the gateway has not completed the handshake. |
+| `refused` | The gateway, or a proxy in front of it, answered HTTP 401 or 403. |
+| `unreachable` | The dial failed in any other way. |
+| `incompatible` | The gateway and the worker share no protocol version. |
+
+The last three carry a `reason`, free text for a person to read. Only an admin session gets it. The state never changes the exit code. A worker with no gateway, and a gateway, have no such line and no `gateway` field. `simlock daemon status` prints the same.
+
 ## simlock list
 
 List daemon records (defaults to `--devices`; pass one flag at a time).
