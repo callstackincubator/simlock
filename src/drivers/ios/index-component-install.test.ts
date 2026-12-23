@@ -130,13 +130,13 @@ describe("IosSimctlDriver", () => {
       expect(xcodebuildCall?.options).toEqual({ lineEnd: "carriage-return-too" });
     });
 
-    it("reports what an install kept: the download macOS keeps and an image of its own beside it, and nothing when either cannot be seen", async () => {
+    it("reports what an install kept: the download macOS keeps, once for a runtime that also shows an image inside it, and nothing when no download is seen", async () => {
+      const cryptex =
+        "/Library/Developer/CoreSimulator/Cryptex/Images/bundle/SimRuntimeBundle-N/Restore/r.dmg";
       const mounted = `${IOS_RUNTIME_ASSET_ROOT}/new.asset/AssetData/r.dmg`;
       for (const [name, image, download, keptBytes] of [
         ["mounted from the download", { path: mounted, sizeBytes: 40 }, "22G86", 50],
-        ["an image of its own", { path: "/Images/r.dmg", sizeBytes: 40 }, "22G86", 90],
-        ["no size", { path: "/Images/r.dmg" }, "22G86", undefined],
-        ["no path", { sizeBytes: 40 }, "22G86", undefined],
+        ["an image inside the download", { path: cryptex, sizeBytes: 40 }, "22G86", 50],
         ["another build's download", { path: mounted, sizeBytes: 40 }, "22G87", undefined],
       ] as const) {
         const filesystem = new MemoryFilesystem();

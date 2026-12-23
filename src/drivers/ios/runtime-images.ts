@@ -52,7 +52,6 @@ export interface RuntimeImage {
   readonly version?: string;
   readonly sizeBytes?: number;
   readonly state?: string;
-  readonly path?: string;
 }
 
 export function isBeingDeleted(image: RuntimeImage): boolean {
@@ -77,7 +76,6 @@ export function parseRuntimeImages(value: unknown): readonly RuntimeImage[] {
             ...optionalString("platformIdentifier", entry.platformIdentifier),
             ...optionalString("version", entry.version),
             ...optionalString("state", entry.state),
-            ...optionalString("path", entry.path),
             ...(isByteCount(entry.sizeBytes) ? { sizeBytes: entry.sizeBytes } : {}),
           },
         ]

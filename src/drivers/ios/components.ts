@@ -155,21 +155,15 @@ export class RuntimeComponents {
   }
 
   /**
-   * why: measured on 2026-12-23: an iOS 18 runtime is on the disk twice, as the download macOS keeps and
-   * as an image of its own elsewhere; a newer one is mounted from the download. `undefined` when
-   * either part cannot be seen.
+   * why: measured on 2026-12-23: the download macOS keeps is all a runtime takes. iOS 18 also shows an
+   * image under `CoreSimulator/Cryptex`, but that is the inside of the mounted download, not a copy.
+   * `undefined` when the download cannot be seen.
    */
   async #keptBytes(runtime: Runtime, images: readonly RuntimeImage[]): Promise<number | undefined> {
     const image = imageOf(runtime, images);
-    if (image?.path === undefined) return undefined;
+    if (image === undefined) return undefined;
     const downloads = await this.#downloadsOf(image, runtime.version);
-    if (downloads.length === 0) return undefined;
-    const downloadBytes = await this.#assetsSize(downloads);
-    const isDownload = image.path.startsWith(`${IOS_RUNTIME_ASSET_ROOT}/`);
-    const imageBytes = isDownload ? 0 : image.sizeBytes;
-    return downloadBytes === undefined || imageBytes === undefined
-      ? undefined
-      : downloadBytes + imageBytes;
+    return downloads.length === 0 ? undefined : this.#assetsSize(downloads);
   }
 
   async listComponents(): Promise<readonly DriverComponent[]> {
