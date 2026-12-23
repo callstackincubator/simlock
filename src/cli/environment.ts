@@ -25,7 +25,7 @@ import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
 import { readPipedStdin } from "./stdio.js";
-import type { CliEnvironment, CliEnvironmentPorts, Output } from "./types.js";
+import type { CliEnvironment, CliEnvironmentPorts, CliServiceAccess, Output } from "./types.js";
 import { ConfigError } from "../shared/validation/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
@@ -403,19 +403,30 @@ function hostToolPorts(
   };
 }
 
-function updaterLookup(
+function updaterLookups(
   { daemonHome, filesystem, processRunner }: CliEnvironmentPorts,
   simlockHome: string,
-): () => Promise<{ readonly to: string } | undefined> {
-  return async () => {
-    if (processRunner === undefined) return undefined;
-    const [{ liveUpdater }, { NodeProcessSupervisor }] = await Promise.all([
+): Pick<CliServiceAccess, "restart" | "updater"> {
+  if (processRunner === undefined) return {};
+  const load = async () => {
+    const [updater, { NodeProcessSupervisor }] = await Promise.all([
       import("../updater/index.js"),
       import("../ports/supervision/index.js"),
     ]);
     const supervisor = new NodeProcessSupervisor({ platform: process.platform, processRunner });
-    const updater = await liveUpdater({ filesystem, supervisor, simlockHome });
-    return updater?.role === daemonHome.role ? updater : undefined;
+    return { updater, supervisor };
+  };
+  return {
+    restart: async () => {
+      const { updater, supervisor } = await load();
+      const { dataDirectory } = daemonHome;
+      return updater.readRestart({ dataDirectory, filesystem, supervisor });
+    },
+    updater: async () => {
+      const { updater, supervisor } = await load();
+      const live = await updater.liveUpdater({ filesystem, supervisor, simlockHome });
+      return live?.role === daemonHome.role ? live : undefined;
+    },
   };
 }
 
@@ -520,7 +531,7 @@ export function buildCliEnvironment(
                 ...(showsWindows(config.android, "emulator") ? ["android.emulator.headless"] : []),
               ];
             },
-            updater: updaterLookup(ports, service.root),
+            ...updaterLookups(ports, service.root),
             definition: async () => {
               const { serviceDefinition } = await import("../ports/service/index.js");
               return serviceDefinition({

@@ -9,8 +9,10 @@ import type { ProcessSupervisor } from "../ports/supervision/index.js";
 
 import { errorMessage } from "../shared/error-message/index.js";
 import { releaseUpdaterLock, takeUpdaterLock, type LiveUpdater } from "./lock.js";
+import { recordRestart } from "./restart-record.js";
 
 export { liveUpdater, type LiveUpdater } from "./lock.js";
+export { readRestart, type RestartRecord } from "./restart-record.js";
 export { createDaemonProbe, socketHeld } from "./probe.js";
 
 interface DaemonState {
@@ -230,15 +232,33 @@ async function writeResult(
 
 async function runRestart(given: RestartRun): Promise<number> {
   const options = { ...given, probe: boundProbe(given.clock, given.probe) };
+  const record = (outcome: Parameters<typeof recordRestart>[2]): Promise<void> =>
+    recordRestart(options, options.ownPid, outcome);
+  // why: before the stop, so whoever sees the old daemon gone finds the record of what brings the next one.
+  await record("running");
+  let reason: string | undefined;
+  try {
+    reason = await stopAndStart(options);
+  } catch (error: unknown) {
+    await record({ failed: errorMessage(error) });
+    throw error;
+  }
+  if (reason === undefined) {
+    await record("done");
+    return 0;
+  }
+  options.stderr.write(`restart failed: ${reason}\n`);
+  await record({ failed: reason });
+  return 1;
+}
+
+async function stopAndStart(options: RestartRun): Promise<string | undefined> {
   // why: any other daemon already runs the installed version and the config on disk; a failed one is going away.
   const settled = await stopOldDaemon(options, ({ health }) =>
     health === "failed" ? "wait" : "keep",
   );
-  if (settled === "keep") return 0;
-  const reason = settled === "free" ? await startDaemon(options, undefined) : settled.held;
-  if (reason === undefined) return 0;
-  options.stderr.write(`restart failed: ${reason}\n`);
-  return 1;
+  if (settled === "keep") return undefined;
+  return settled === "free" ? startDaemon(options, undefined) : settled.held;
 }
 
 async function replaceDaemon(
@@ -397,8 +417,22 @@ async function startDaemon(
     ),
   );
   if (started === undefined) return "daemon start: did not exit within 2 minutes";
-  if (started.code !== 0) return `daemon start: ${started.stderr.trim()}`;
+  if (started.code !== 0) return `daemon start: ${startError(started.stderr)}`;
   return awaitRunning(options, version);
+}
+
+/** why: the CLI ends a failure with one JSON line; its message alone is what a person reads. */
+function startError(stderr: string): string {
+  const text = stderr.trim();
+  try {
+    const line = JSON.parse(text.split("\n").at(-1) ?? "") as {
+      readonly error?: { readonly message?: unknown };
+    } | null;
+    const message = line?.error?.message;
+    return typeof message === "string" ? message : text;
+  } catch {
+    return text;
+  }
 }
 
 async function awaitRunning(

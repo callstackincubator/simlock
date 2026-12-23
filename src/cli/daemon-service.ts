@@ -4,6 +4,9 @@ import type { CliEnvironment } from "./types.js";
 const STOP_LIMIT_MS = 300_000;
 const STOP_POLL_MS = 100;
 const UPDATE_ANSWER_LIMIT_MS = 1_000;
+const RESTART_POLL_MS = 100;
+/** why: past the restart helper's own limits, so this ends only a wait for one that is stuck. */
+const RESTART_END_LIMIT_MS = 15 * 60_000;
 
 type Client = Awaited<ReturnType<typeof connectDaemonClient>>;
 export type RunningUpdate = Awaited<ReturnType<Client["updateDaemon"]>>["update"];
@@ -15,8 +18,15 @@ export type RunningUpdate = Awaited<ReturnType<Client["updateDaemon"]>>["update"
 export async function stopRunningDaemon(
   environment: CliEnvironment,
   token: string | undefined,
-  onUpdate?: (update: RunningUpdate) => void,
+  {
+    onUpdate,
+    onRestart,
+  }: {
+    readonly onUpdate?: ((update: RunningUpdate) => void) | undefined;
+    readonly onRestart?: (() => void) | undefined;
+  } = {},
 ): Promise<boolean> {
+  await waitForRestartEnd(environment, onRestart);
   let client;
   try {
     client = await connectDaemonClient(environment, token, { launch: false });
@@ -36,11 +46,36 @@ export async function stopRunningDaemon(
   return true;
 }
 
+/** why: a restart's helper starts a daemon after the stop it asked for, so a stop beside it would be undone. */
+async function waitForRestartEnd(
+  { clock, service, sleep }: CliEnvironment,
+  onRestart: (() => void) | undefined,
+): Promise<void> {
+  const deadline = clock.now() + RESTART_END_LIMIT_MS;
+  let told = false;
+  while ((await service?.restart?.())?.live === true && clock.now() < deadline) {
+    if (!told) onRestart?.();
+    told = true;
+    await sleep(RESTART_POLL_MS);
+  }
+}
+
 /** why: what a running daemon says of its update; one that is absent, refuses or does not answer in time says nothing. */
-export async function readRunningUpdate(
+export function readRunningUpdate(
   environment: CliEnvironment,
   token: string | undefined,
 ): Promise<RunningUpdate> {
+  return askDaemon(environment, token, readUpdate, () => null);
+}
+
+/** why: a look at the daemon on a connection of its own, which never launches one; `null` when it does not answer in time. */
+export async function askDaemon<T>(
+  environment: CliEnvironment,
+  token: string | undefined,
+  ask: (client: Client) => Promise<T>,
+  onError: (error: unknown) => T | Promise<T>,
+  limitMs = UPDATE_ANSWER_LIMIT_MS,
+): Promise<T | null> {
   const aborted = new AbortController();
   // why: the command's own connection says what it falls back to; this one only looks.
   const quiet = { ...environment, stderr: { write: () => undefined } };
@@ -56,15 +91,15 @@ export async function readRunningUpdate(
         return null;
       }
       client = connected;
-      return await readUpdate(connected);
-    } catch {
-      return null;
+      return await ask(connected);
+    } catch (error: unknown) {
+      return onError(error);
     }
   })();
-  const update = await answeredSoon(environment, asked);
+  const answer = await answeredSoon(environment, asked, limitMs);
   aborted.abort();
   void client?.close().catch(() => undefined);
-  return update;
+  return answer;
 }
 
 async function readUpdate(client: Client): Promise<RunningUpdate> {
@@ -75,13 +110,14 @@ async function readUpdate(client: Client): Promise<RunningUpdate> {
   }
 }
 
-async function answeredSoon(
+export async function answeredSoon<T>(
   { clock }: CliEnvironment,
-  asked: Promise<RunningUpdate>,
-): Promise<RunningUpdate> {
+  asked: Promise<T>,
+  limitMs = UPDATE_ANSWER_LIMIT_MS,
+): Promise<T | null> {
   let timer: ReturnType<typeof clock.setTimer> | undefined;
   const late = new Promise<null>((resolve) => {
-    timer = clock.setTimer(UPDATE_ANSWER_LIMIT_MS, () => resolve(null));
+    timer = clock.setTimer(limitMs, () => resolve(null));
   });
   try {
     return await Promise.race([asked, late]);

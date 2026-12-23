@@ -19,6 +19,7 @@ import {
   checkInstall,
   createDaemonProbe,
   parseUpdaterArgs,
+  readRestart,
   runUpdater,
   type DaemonProbe,
 } from "./index.js";
@@ -28,6 +29,7 @@ const PACKAGE_ROOT = "/global/node_modules/simlock";
 const CLI = join(PACKAGE_ROOT, "dist", "cli", "main.js");
 const PID = 4242;
 const DAEMON_LINE = `/usr/bin/node ${join(PACKAGE_ROOT, "dist", "daemon", "main.js")}`;
+const UPDATER_LINE = `/usr/bin/node ${join(PACKAGE_ROOT, "dist", "updater", "main.js")} --restart`;
 /** why: the folder both roles share, where the updater keeps its lock, and its own pid. */
 const HOME = { simlockHome: "/home/.simlock", ownPid: 777 };
 const EPOCH = 1_700_000_000_000;
@@ -1149,6 +1151,7 @@ describe("runUpdater in restart mode", () => {
     readonly running?: { health: string; version: string } | undefined;
     readonly start?: { code: number; stderr: string };
     readonly hangs?: boolean;
+    readonly stopFails?: boolean;
   }) => {
     const clock = new FakeClock(EPOCH);
     const filesystem = new MemoryFilesystem();
@@ -1159,6 +1162,14 @@ describe("runUpdater in restart mode", () => {
     const npm = new StopRecordingNpm();
     const probe = new FakeProbe(spec.oldDaemonStaysUp);
     const supervisor = new OldDaemonSupervisor(probe);
+    supervisor.answerCommandLine(HOME.ownPid, UPDATER_LINE);
+    supervisor.markAlive(HOME.ownPid);
+    const readRecord = () => readRestart({ dataDirectory, filesystem, supervisor });
+    let recordAtStop: unknown;
+    probe.onStop = async () => {
+      recordAtStop = await readRecord();
+      if (spec.stopFails === true) throw new Error("no admin.token");
+    };
     probe.drain = () => {
       probe.oldDaemonListening = false;
       supervisor.markDead(PID);
@@ -1195,11 +1206,13 @@ describe("runUpdater in restart mode", () => {
         dataDirectory,
         stdout: { write: (chunk) => lines.push(chunk), on: () => undefined },
         stderr: { write: (chunk) => errors.push(chunk) },
-      }),
+      }).catch(() => 1),
       clock,
     );
     return {
       exit,
+      recordAtStop,
+      record: await readRecord(),
       stdout: lines,
       stderr: errors,
       installs: npm.calls.filter((call) => call.method === "install").length,
@@ -1225,6 +1238,8 @@ describe("runUpdater in restart mode", () => {
       stops: 1,
       backup: false,
       resultFile: false,
+      recordAtStop: { pid: HOME.ownPid, live: true },
+      record: undefined,
     };
     expect([worker, gateway, stuck]).toEqual([
       {
@@ -1247,6 +1262,54 @@ describe("runUpdater in restart mode", () => {
       },
     ]);
     expect(stuck.waitedMs).toBeGreaterThanOrEqual(600_000);
+  });
+
+  it("a restart that fails leaves its reason for the command that waits, a failed start as the message of its error alone", async () => {
+    const notice = '{"notice":"admin credential unavailable"}';
+    const error = '{"error":{"code":"DAEMON_STARTUP_FAILED","message":"port 4701 is taken"}}';
+    const start = { code: 1, stderr: `${notice}\n${error}\n` };
+    for (const [spec, failed] of [
+      [{ start }, "daemon start: port 4701 is taken"],
+      [{ stopFails: true }, "no admin.token"],
+    ] as const) {
+      expect(await restart({ role: "worker", ...spec })).toMatchObject({
+        exit: 1,
+        record: { pid: HOME.ownPid, live: false, failed },
+      });
+    }
+  });
+
+  it("a helper that crashed is not a live restart, and one that ends while it is looked at is read as it ended", async () => {
+    const dataDirectory = "/home/.simlock";
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp(dataDirectory);
+    const path = join(dataDirectory, "restart.json");
+    const supervisor = new FakeProcessSupervisor([7]);
+    supervisor.answerCommandLine(7, UPDATER_LINE);
+    const read = () => readRestart({ dataDirectory, filesystem, supervisor });
+    await filesystem.writeFileAtomic(path, '{"pid":7}');
+    expect(await read()).toEqual({ pid: 7, live: true });
+
+    supervisor.answerCommandLine(7, "/usr/bin/vim");
+    expect(await read()).toEqual({ pid: 7, live: false });
+
+    const ending = {
+      isAlive: () => false,
+      commandLine: async () => undefined,
+    };
+    const readFile = filesystem.readFile.bind(filesystem);
+    let reads = 0;
+    filesystem.readFile = async (file: string) => {
+      const contents = await readFile(file);
+      reads += 1;
+      if (reads === 1) await filesystem.writeFileAtomic(path, '{"pid":7,"failed":"taken"}');
+      return contents;
+    };
+    expect(await readRestart({ dataDirectory, filesystem, supervisor: ending })).toEqual({
+      pid: 7,
+      live: false,
+      failed: "taken",
+    });
   });
 
   it("a start that fails ends with one stderr line and exit 1, and reinstalls nothing", async () => {

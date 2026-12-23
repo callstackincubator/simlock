@@ -22,6 +22,7 @@ import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch } from "../ports/supervision/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
+import type { RestartRecord } from "../updater/index.js";
 
 export interface Signals {
   on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
@@ -72,6 +73,8 @@ export interface CliServiceAccess {
   readonly windowSettings: () => Promise<readonly string[]>;
   /** why: the update this role's updater runs right now, also with no daemon; `uninstall` waits for its end. Absent where no process can be looked up. */
   readonly updater?: () => Promise<{ readonly to: string } | undefined>;
+  /** why: what the helper of this role's last restart left: a stop waits for a live one, and `restart` for its end. Absent where no process can be looked up. */
+  readonly restart?: () => Promise<RestartRecord | undefined>;
   /** why: #2788: the Node this command runs; absent, `process.versions.node`. */
   readonly nodeVersion?: string | undefined;
 }

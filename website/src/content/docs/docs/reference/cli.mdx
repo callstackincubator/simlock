@@ -276,6 +276,7 @@ simlock daemon uninstall [--json]
 ```
 
 - `stop` and `restart` keep active leases running.
+- `restart` returns once the new daemon runs, and prints `{"status":"running"}` with `--json`. Stopped with Ctrl-C it exits 1 (`{"status":"restarting"}`) and the restart goes on. With no daemon running it prints `{"status":"not-running"}` and exits 0.
 - `install` registers a login service (`launchd`, `systemd`, or Task Scheduler); `uninstall` removes it and stops the daemon, and is refused with `DAEMON_UPDATING` while an update installs.
 - `install --at-boot` (macOS, worker only) registers a service that starts at boot, before anyone logs in, and runs as your user. It asks for your `sudo` password when it has something to change; moving the service to another Node does not. `--at-login` (macOS) switches back. With neither, `install` keeps the kind that is installed.
 - On macOS `install` records the Node it ran with, and the service starts that one until you run `install` again. `status` names its version: `Service: installed (launchd, <name>, Node <version>)`, and `nodeVersion` in `--json`.
