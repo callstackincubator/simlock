@@ -14,11 +14,11 @@ import {
   LaunchdServiceManager,
   productionServiceManager,
   SystemdServiceManager,
-  TaskSchedulerServiceManager,
   serviceDefinition,
   type ServiceDefinition,
 } from "./service-manager.js";
 import { ServiceFailedError } from "./service-restore.js";
+import { TaskSchedulerServiceManager } from "./task-scheduler-service.js";
 import { parsePlist, type PlistValue } from "./test-launchd.js";
 
 /** why: after a bootout the adapter asks launchd until the job is gone. */

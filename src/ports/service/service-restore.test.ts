@@ -66,42 +66,40 @@ describe.skipIf(process.platform === "win32")("a change of a macOS service that 
   const after = definitionOf("launchd", "new");
 
   it("brings back the service that was there, with its kind of start, its Node, its copy of the launcher and every value, and runs it", async () => {
-    for (const [from, was] of [
-      ["login", LOGIN],
-      ["boot", BOOT],
-    ] as const) {
-      for (const [to, options] of [
-        ["login", LOGIN],
-        ["boot", BOOT],
-      ] as const) {
-        for (const launchers of [["old", "new"], ["old"], ["new"], []]) {
-          const label = `${from} to ${to}, launcher in ${launchers.join(" and ") || "neither"}`;
-          const { filesystem, launchd, manager } = await mac(launchers);
-          await manager.install(before, was);
-          const files = await filesOf(filesystem);
+    const { name } = before;
+    const login = { label: "login", options: LOGIN, job: `gui/501/${name}`, state: {} };
+    const boot = {
+      label: "boot",
+      options: BOOT,
+      job: `system/${name}.u501`,
+      state: { atBoot: true },
+    };
+    const launchers = [["old", "new"], ["old"], ["new"], []];
+    const cases = [login, boot].flatMap((from) =>
+      [login, boot].flatMap((to) => launchers.map((copies) => ({ from, to, copies }))),
+    );
+    // why: a LaunchDaemon on the launcher keeps its plist, so nothing is loaded and nothing can fail.
+    const loads = cases.filter(
+      ({ copies, from, to }) => from !== boot || to !== boot || copies.length < 2,
+    );
+    for (const { copies, from, to } of loads) {
+      const label = `${from.label} to ${to.label}, launcher in ${copies.join(" and ")}`;
+      const { filesystem, launchd, manager } = await mac(copies);
+      await manager.install(before, from.options);
+      const files = await filesOf(filesystem);
 
-          let loads = 0;
-          launchd.onLoad = () => {
-            loads += 1;
-            launchd.refusesLoads = loads === 1;
-          };
-          const install = manager.install(after, options);
-          // why: a LaunchDaemon on the launcher keeps its plist, so nothing is loaded and nothing can fail.
-          if (from === "boot" && to === "boot" && launchers.length === 2) {
-            await install;
-            continue;
-          }
-          await expect(install, label).rejects.toThrow("bootstrap");
-          await expect(install, label).rejects.not.toBeInstanceOf(ServiceLostError);
-          expect(await filesOf(filesystem), label).toEqual(files);
-          expect(await manager.state(before), label).toMatchObject(
-            from === "boot" ? { atBoot: true } : {},
-          );
-          const job = from === "boot" ? `system/${before.name}.u501` : `gui/501/${before.name}`;
-          expect(launchd.isRunning(job), label).toBe(true);
-          expect(launchd.startedNodes.at(-1), label).toBe("/opt/old/node");
-        }
-      }
+      let tries = 0;
+      launchd.onLoad = () => {
+        tries += 1;
+        launchd.refusesLoads = tries === 1;
+      };
+      const install = manager.install(after, to.options);
+      await expect(install, label).rejects.toThrow("bootstrap");
+      await expect(install, label).rejects.not.toBeInstanceOf(ServiceLostError);
+      expect(await filesOf(filesystem), label).toEqual(files);
+      expect(await manager.state(before), label).toMatchObject(from.state);
+      expect(launchd.isRunning(from.job), label).toBe(true);
+      expect(launchd.startedNodes.at(-1), label).toBe("/opt/old/node");
     }
   });
 

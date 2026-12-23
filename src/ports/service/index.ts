@@ -36,14 +36,9 @@ export {
   type ServiceManagerName,
   type ServiceState,
   type SudoApproval,
-  TaskSchedulerServiceManager,
 } from "./service-manager.js";
-export {
-  restoring,
-  type ServiceBackup,
-  ServiceFailedError,
-  ServiceLostError,
-} from "./service-restore.js";
+export { TaskSchedulerServiceManager } from "./task-scheduler-service.js";
+export { restoring, ServiceFailedError, ServiceLostError } from "./service-restore.js";
 export { FakeNpmCli, NodeNpmCli, type NpmCli, type NpmOutcome } from "./npm-cli.js";
 export {
   FakeUpdaterLauncher,

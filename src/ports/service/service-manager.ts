@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, posix } from "node:path";
 
 import type { Clock } from "../clock/index.js";
@@ -16,8 +16,10 @@ import {
 } from "./launcher-files.js";
 import { DATA_DIRECTORY_MODE, type DaemonRole, resolveDaemonSocketPath } from "./paths.js";
 import type { ProcessResult, ProcessRunner } from "../process/index.js";
+import { ensureLog, failure, SERVICE_CALL_TIMEOUT_MS, xmlText } from "./service-calls.js";
 import { restoring, type ServiceBackup, ServiceFailedError } from "./service-restore.js";
-import { savedInPlist, savedInTask, savedInUnit, type SavedDaemon } from "./saved-daemon.js";
+import { savedInPlist, savedInUnit, type SavedDaemon } from "./saved-daemon.js";
+import { TaskSchedulerServiceManager } from "./task-scheduler-service.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 export type ServiceManagerName = "launchd" | "systemd" | "task-scheduler";
 
@@ -305,7 +307,6 @@ export interface LaunchdServiceManagerOptions {
   readonly clock: Clock;
 }
 
-const LAUNCHCTL_TIMEOUT_MS = 10_000;
 const STOP_LIMIT_SECONDS = 300;
 // why: longer than the launcher's own limit and the 10 s it gives a Node it killed; launchd would otherwise kill the launcher first and leave a hung Node.
 const LAUNCHER_STOP_LIMIT_SECONDS = STOP_LIMIT_SECONDS + 30;
@@ -321,10 +322,6 @@ const ROOT_PROGRAMS = {
   tee: "/usr/bin/tee",
   true: "/usr/bin/true",
 } as const;
-
-function xmlText(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
 
 interface PlistAccount extends AtBootAccount {
   readonly group: string;
@@ -444,26 +441,6 @@ const BOOTOUT_IN_PROGRESS = 36;
 const NODE_VERSION_PATTERN = /^v(\d+\.\d+\.\d+)\s*$/;
 const NODE_VERSION_TIMEOUT_MS = 5_000;
 
-function failure(command: string, args: readonly string[], result: ProcessResult): never {
-  const commandLine = [command, ...args].join(" ");
-  const reason = result.stderr.split("\n")[0] ?? "";
-  throw new ServiceFailedError(`${commandLine} failed: ${reason}`);
-}
-
-function isExistsError(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST";
-}
-
-async function ensureLog(filesystem: Filesystem, logPath: string): Promise<void> {
-  // why: the log lives in the data directory, which a first install on a fresh machine creates.
-  await filesystem.mkdirp(dirname(logPath), { mode: DATA_DIRECTORY_MODE });
-  try {
-    await filesystem.writeFileExclusive(logPath, "", { mode: 0o600 });
-  } catch (error: unknown) {
-    if (!isExistsError(error)) throw error;
-  }
-}
-
 const SUDO_PROMPT_TIMEOUT_MS = 120_000;
 const SYSTEM_DOMAIN = "system";
 
@@ -485,7 +462,7 @@ export class LaunchdServiceManager implements ServiceManager {
       readonly input?: string;
     } = {},
   ): Promise<ProcessResult> {
-    const timeoutMs = options.timeoutMs ?? LAUNCHCTL_TIMEOUT_MS;
+    const timeoutMs = options.timeoutMs ?? SERVICE_CALL_TIMEOUT_MS;
     const result = await this.options.runner.run(command, args, { ...options, timeoutMs });
     if (result.code === null) {
       const seconds = String(timeoutMs / 1000);
@@ -1106,7 +1083,7 @@ export class SystemdServiceManager implements ServiceManager {
     let result: ProcessResult;
     try {
       result = await this.options.runner.run("systemctl", userArgs, {
-        timeoutMs: LAUNCHCTL_TIMEOUT_MS,
+        timeoutMs: SERVICE_CALL_TIMEOUT_MS,
       });
     } catch (error: unknown) {
       const reason = errorMessage(error);
@@ -1226,222 +1203,6 @@ export class SystemdServiceManager implements ServiceManager {
 
   async start(definition: ServiceDefinition): Promise<void> {
     await this.checked(["start", `${definition.name}.service`]);
-  }
-}
-
-export interface TaskSchedulerServiceManagerOptions {
-  readonly runner: ProcessRunner;
-  readonly filesystem: Filesystem;
-  readonly systemRoot?: string;
-}
-
-const WHOAMI_ARGS = ["/user", "/fo", "csv", "/nh"];
-
-function xmlUnescape(value: string): string {
-  return value
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
-}
-
-function taskArguments(xml: string): string {
-  return xmlUnescape(/<Arguments>([\s\S]*?)<\/Arguments>/.exec(xml)?.[1] ?? "");
-}
-
-const TASK_NAMESPACE = "http://schemas.microsoft.com/windows/2004/02/mit/task";
-
-function quoted(value: string): string {
-  return `"${value}"`;
-}
-
-function taskXml(input: {
-  readonly definition: ServiceDefinition;
-  readonly sid: string;
-  readonly installId: string;
-  readonly systemRoot: string;
-}): string {
-  const { definition, sid, installId, systemRoot } = input;
-  const [supervisor = "", ...flags] = definition.args;
-  const environment = Buffer.from(JSON.stringify(definition.environment)).toString("base64url");
-  const args = [
-    "--headless",
-    quoted(definition.command),
-    quoted(supervisor),
-    ...flags,
-    "--task",
-    definition.name,
-    "--install-id",
-    installId,
-    "--environment",
-    environment,
-  ].join(" ");
-  return `<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="${TASK_NAMESPACE}">
-  <RegistrationInfo><Description>simlock ${definition.role} daemon</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${xmlText(sid)}</UserId></LogonTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>${xmlText(sid)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>5</Priority>
-    <Enabled>true</Enabled>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>${xmlText(`${systemRoot}\\System32\\conhost.exe`)}</Command><Arguments>${xmlText(args)}</Arguments></Exec></Actions>
-</Task>
-`;
-}
-
-export class TaskSchedulerServiceManager implements ServiceManager {
-  readonly manager = "task-scheduler";
-
-  constructor(private readonly options: TaskSchedulerServiceManagerOptions) {}
-
-  private async run(command: string, args: readonly string[]): Promise<ProcessResult> {
-    const result = await this.options.runner.run(command, args, {
-      timeoutMs: LAUNCHCTL_TIMEOUT_MS,
-    });
-    if (result.code === null) {
-      throw new ServiceFailedError(`${[command, ...args].join(" ")} did not finish within 10 s`);
-    }
-    return result;
-  }
-
-  private async checked(command: string, args: readonly string[]): Promise<ProcessResult> {
-    const result = await this.run(command, args);
-    if (result.code !== 0) failure(command, args, result);
-    return result;
-  }
-
-  private async hasDesktopSession(): Promise<boolean> {
-    try {
-      // why: plain whoami writes the OEM code page, which garbles a non-ASCII account name and makes the tasklist filter match nothing.
-      const user = await this.checked("cmd.exe", [
-        "/d",
-        "/c",
-        `chcp 65001 >nul && whoami ${WHOAMI_ARGS.join(" ")}`,
-      ]);
-      const account = /^"([^"]*)"/.exec(user.stdout.trim())?.[1];
-      if (account === undefined) return false;
-      const listed = await this.checked("tasklist", [
-        "/fi",
-        `USERNAME eq ${account}`,
-        "/fi",
-        "SESSION ne 0",
-        "/fo",
-        "csv",
-        "/nh",
-      ]);
-      return listed.stdout.split(/\r?\n/).some((line) => line.startsWith('"'));
-    } catch (error: unknown) {
-      if (error instanceof ServiceFailedError) return false;
-      throw error;
-    }
-  }
-
-  /** why: a task whose arguments do not hold the two paths is as broken as one whose paths are gone; its own path stands for them, as systemd's unit path does. */
-  private async missingPaths(xml: string, definition: ServiceDefinition): Promise<string[]> {
-    const saved = /--headless\s+"([^"]*)"\s+"([^"]*)"/.exec(taskArguments(xml));
-    if (saved === null) return [definition.path];
-    const missing: string[] = [];
-    for (const path of saved.slice(1, 3)) {
-      if (!(await this.options.filesystem.exists(path))) missing.push(path);
-    }
-    return missing;
-  }
-
-  /** why: #2788 covers the macOS service only; the other managers name no Node warning. */
-  async nodeVersion(): Promise<string | undefined> {
-    return undefined;
-  }
-
-  private query({ name }: ServiceDefinition): Promise<ProcessResult> {
-    // why: plain schtasks writes the OEM code page, which garbles a non-ASCII path.
-    const command = `chcp 65001 >nul && schtasks /query /tn ${name} /xml`;
-    return this.run("cmd.exe", ["/d", "/c", command]);
-  }
-
-  async saved(definition: ServiceDefinition): Promise<SavedDaemon | undefined> {
-    const queried = await this.query(definition);
-    return queried.code === 0 ? savedInTask(taskArguments(queried.stdout)) : undefined;
-  }
-
-  async startChoices(): Promise<StartChoices> {
-    const refused = "needs you logged in at this machine's screen";
-    return { atLogin: (await this.hasDesktopSession()) ? {} : { refused } };
-  }
-
-  async state(definition: ServiceDefinition): Promise<ServiceState> {
-    const queried = await this.query(definition);
-    if (queried.code !== 0) return { state: "not-installed" };
-    const missing = await this.missingPaths(queried.stdout, definition);
-    if (missing.length > 0) return { state: "broken", path: definition.path, missing };
-    const disabled = /<Settings>[\s\S]*?<Enabled>\s*false\s*<\/Enabled>/i.test(queried.stdout);
-    const loaded = !disabled && (await this.hasDesktopSession());
-    return { state: loaded ? "installed" : "not-loaded", path: definition.path };
-  }
-
-  async isAtBoot(): Promise<boolean> {
-    return false;
-  }
-
-  async prepare(): Promise<void> {
-    // why: nothing here can refuse before the change itself.
-  }
-
-  async install(definition: ServiceDefinition): Promise<InstalledService> {
-    const { filesystem } = this.options;
-    await ensureLog(filesystem, definition.logPath);
-    const user = await this.checked("whoami", WHOAMI_ARGS);
-    const sid = /^"[^"]*","([^"]*)"/.exec(user.stdout.trim())?.[1];
-    if (sid === undefined) throw new ServiceFailedError("whoami /user printed no SID");
-    const xml = taskXml({
-      definition,
-      sid,
-      installId: randomUUID(),
-      systemRoot: this.options.systemRoot ?? process.env.SystemRoot ?? "C:\\Windows",
-    });
-    await this.register(definition, xml);
-    return { name: definition.name, path: definition.path };
-  }
-
-  /** why: `/create /f` replaces the task or leaves the old one, so a registration that fails loses nothing. */
-  private async register({ logPath, name }: ServiceDefinition, xml: string): Promise<void> {
-    const { filesystem } = this.options;
-    const xmlPath = join(dirname(logPath), "service-task.xml");
-    await filesystem.writeFileAtomic(xmlPath, `\uFEFF${xml}`, { encoding: "utf16le" });
-    try {
-      await this.run("schtasks", ["/end", "/tn", name]);
-      await this.checked("schtasks", ["/create", "/tn", name, "/xml", xmlPath, "/f"]);
-    } finally {
-      await filesystem.rm(xmlPath);
-    }
-  }
-
-  async backup(definition: ServiceDefinition): Promise<ServiceBackup> {
-    const before = await this.query(definition);
-    return {
-      kind: before.code === 0 ? "login" : "none",
-      restore: async () => {
-        const now = await this.query(definition);
-        if (before.code !== 0) {
-          if (now.code === 0) await this.uninstall(definition);
-        } else if (now.code !== 0 || now.stdout !== before.stdout) {
-          await this.register(definition, before.stdout.replace(/^\uFEFF/, "").trimStart());
-        }
-      },
-    };
-  }
-
-  async uninstall(definition: ServiceDefinition): Promise<void> {
-    await this.checked("schtasks", ["/delete", "/tn", definition.name, "/f"]);
-  }
-
-  async start(definition: ServiceDefinition): Promise<void> {
-    await this.checked("schtasks", ["/run", "/tn", definition.name]);
   }
 }
 

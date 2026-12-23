@@ -69,27 +69,32 @@ function counted(count: number, one: string): string {
   return `${String(count)} ${one}${count === 1 ? "" : "s"}`;
 }
 
-function busyReason({
-  daemon,
-  devices,
-  installs,
-  leases,
+/** why: `waiting` holds every request with no lease yet, also one whose device is being made or boots, which no depth counts; the depths count what an `agent` session is not shown. */
+function openRequests({
   physicalQueueDepth = 0,
   queueDepth = 0,
-  waiting,
-}: StatusGetOutput): string | undefined {
+  waiting = [],
+}: StatusGetOutput): number {
+  return Math.max(waiting.length, queueDepth + physicalQueueDepth);
+}
+
+/** why: a baseline save ends its lease first, so only the device's state shows it. A stalled cleanup ends with a restart and not before. */
+function cleansUp({ devices = [] }: StatusGetOutput): boolean {
+  return devices.some(({ stalled, state }) => state === "reclaiming" && stalled !== true);
+}
+
+function busyReason(status: StatusGetOutput): string | undefined {
+  const { daemon, installs = [], leases } = status;
   if (daemon.health !== "running" || leases === undefined) return `it is ${daemon.health}`;
   if (leases.length > 0) {
     return `it holds ${counted(leases.length, "lease")}: ${leases.map(({ id }) => id).join(", ")}`;
   }
-  // why: `waiting` holds every request with no lease yet, also one whose device is being made or boots, which no depth counts; the depths count what an `agent` session is not shown.
-  const requests = Math.max(waiting?.length ?? 0, queueDepth + physicalQueueDepth);
+  const requests = openRequests(status);
   if (requests > 0) return `it still works on ${counted(requests, "request")} for a device`;
-  // why: a baseline save ends its lease first, so only the device's state shows it. A stalled cleanup ends with a restart and not before.
-  if (devices?.some(({ stalled, state }) => state === "reclaiming" && stalled !== true) === true) {
+  if (cleansUp(status)) {
     return "it cleans up a device or saves one as a baseline";
   }
-  if (installs !== undefined && installs.length > 0) return "it installs a runtime or an image";
+  if (installs.length > 0) return "it installs a runtime or an image";
   return outlivesDaemon(daemon.update) ? `it updates to ${daemon.update.to}` : undefined;
 }
 
@@ -128,6 +133,19 @@ async function folderChanges(
     if ((await filesystem.stat(to)).kind === "directory") changes.push({ name, from, to });
   }
   return changes;
+}
+
+/** why: only `daemon install` moves a service to another Node (ADR 0138 §2), but one whose Node is gone has nothing to keep. */
+function toWrite(
+  fresh: ServiceDefinition,
+  kept: SavedDaemon | undefined,
+  environment: Readonly<Record<string, string>>,
+): ServiceDefinition {
+  return {
+    ...fresh,
+    ...(kept === undefined ? {} : { command: kept.command, args: kept.args }),
+    environment: { ...environment, SIMLOCK_HOME: fresh.environment.SIMLOCK_HOME ?? "" },
+  };
 }
 
 export async function readPlan(
@@ -171,18 +189,10 @@ export async function readPlan(
     running: worker.running,
     busy: worker.busy,
     changes,
-    definition: {
-      ...fresh,
-      // why: only `daemon install` moves a service to another Node (ADR 0138 §2), but one whose Node is gone has nothing to keep.
-      ...(saved === undefined || state.state === "broken"
-        ? {}
-        : { command: saved.command, args: saved.args }),
-      environment: {
-        ...(saved?.environment ?? fresh.environment),
-        ...written,
-        SIMLOCK_HOME: fresh.environment.SIMLOCK_HOME ?? "",
-      },
-    },
+    definition: toWrite(fresh, state.state === "broken" ? undefined : saved, {
+      ...(saved?.environment ?? fresh.environment),
+      ...written,
+    }),
   };
 }
 
