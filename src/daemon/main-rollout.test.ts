@@ -290,6 +290,27 @@ describe("a gateway's rollout composed by startDaemon", () => {
     },
   );
 
+  it("launches no update for a worker on its install while no worker runs in the gateway's own home (B27)", async () => {
+    const gateway = await startGateway({ otherRoleRunning: false });
+    const workerFilesystem = new MemoryFilesystem();
+    await workerFilesystem.mkdirp("/opt/simlock");
+    await joinWorker(gateway, "0.2.0", {
+      filesystem: workerFilesystem,
+      updater: {
+        launcher: new FakeUpdaterLauncher(),
+        otherRoleRunning: async () => true,
+        packageRoot: "/opt/simlock",
+      },
+    });
+
+    // why: one advance to the first tick, then the clock stands still: a clock advanced on every poll runs the worker's uplink out, and a worker no longer joined is a case of its own.
+    gateway.clock.advance(DAY_MS);
+    await expect
+      .poll(async () => (await autoUpdateOf(gateway.daemon)).lastSkip, POLL)
+      .toMatchObject({ reason: "shared-install" });
+    expect(gateway.launcher.launches).toEqual([]);
+  });
+
   it("carries the rollout's last skip and the last automatic update in autoUpdate, taking no step in the 5 minutes after its start", async () => {
     const gateway = await startGateway({
       files: {

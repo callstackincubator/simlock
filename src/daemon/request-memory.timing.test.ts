@@ -217,7 +217,13 @@ async function startHosts() {
   const listening = (port: number) => ({ http: { enabled: true, host: "127.0.0.1", port } });
 
   const { port, started } = await startOnFreePort((free) =>
-    untilTheEnd(start("gateway", { configOverrides: listening(free), role: "gateway" })),
+    untilTheEnd(
+      start("gateway", {
+        // why: pause and now are refused while `update.auto` is off.
+        configOverrides: { ...listening(free), update: { auto: "latest" } },
+        role: "gateway",
+      }),
+    ),
   );
   const url = `ws://127.0.0.1:${String(port)}`;
   const joiner = async (label: string) => {
@@ -374,6 +380,11 @@ function routeUses(
     await worker.call("POST", "/v1/baselines", { leaseId, name: "checkout" });
     await worker.call("DELETE", "/v1/baselines/checkout");
   };
+  const rollout = async () => {
+    await call("POST", "/v1/update/pause");
+    await call("POST", "/v1/update/now");
+    await call("POST", "/v1/update/resume");
+  };
   const ends = "ends or replaces the daemon it is sent to";
   const replaces = "ends and replaces the worker it names";
   return {
@@ -415,6 +426,7 @@ function routeUses(
     "GET /v1/stream/workers/{workerId}/devices/{deviceId}": () =>
       hangUp(`/v1/stream/workers/${workerId}/devices/${deviceId}`),
     "GET /v1/tokens": get("/v1/tokens"),
+    "GET /v1/update/status": get("/v1/update/status"),
     "GET /v1/workers": get("/v1/workers"),
     "PATCH /v1/settings": () => call("PATCH", "/v1/settings", { "idle.shutdownAfterMs": 60_000 }),
     "POST /v1/baselines": baseline,
@@ -431,6 +443,9 @@ function routeUses(
       call("POST", `${lease}/rotate`, { orientation: "portrait" }),
     "POST /v1/restart": ends,
     "POST /v1/update": ends,
+    "POST /v1/update/now": rollout,
+    "POST /v1/update/pause": rollout,
+    "POST /v1/update/resume": rollout,
     "POST /v1/workers/{id}/drain": drain,
     "POST /v1/workers/{id}/update": replaces,
     "PUT /v1/devices/{id}/tags": phone,

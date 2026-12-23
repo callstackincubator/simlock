@@ -704,7 +704,10 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
             start: (to, startOptions) =>
               update.startAutomatic(
                 to,
-                () => !stopping && update.autoState().paused !== true,
+                () =>
+                  !stopping &&
+                  update.autoState().paused !== true &&
+                  (startOptions?.canStart?.() ?? true),
                 startOptions,
               ),
           },

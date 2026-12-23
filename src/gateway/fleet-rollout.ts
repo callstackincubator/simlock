@@ -63,7 +63,11 @@ export type FleetStep =
 export interface GatewayOwnUpdate {
   ready(): boolean;
   requireInstall(options?: { readonly withWorker?: boolean }): Promise<void>;
-  start(to: string, options?: { readonly withWorker?: boolean }): Promise<unknown>;
+  /** why: `canStart` is the rollout's own open check (window and S1's `now`); the coordinator reads it again after its install check and its pending write, and answers "cancelled" when it is false. */
+  start(
+    to: string,
+    options?: { readonly withWorker?: boolean; readonly canStart?: () => boolean },
+  ): Promise<unknown>;
 }
 
 export interface FleetRolloutOptions {
@@ -373,14 +377,15 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       endRefusal();
       return "waiting";
     }
-    const launch = (
-      joined === undefined
-        ? options.update.start(to)
-        : options.update.start(to, { withWorker: true })
-    ).then(
-      () => undefined,
-      (error: unknown) => skipFor(to, error),
-    );
+    const launch = options.update
+      .start(to, { ...(joined === undefined ? {} : { withWorker: true }), canStart: startsNow })
+      .then(
+        (started) => {
+          // why: a window that closed during the coordinator's checks cancelled the launch, so no updater will stop the joined worker: its hold ends here.
+          if (started === "cancelled") releaseUnsent();
+        },
+        (error: unknown) => skipFor(to, error),
+      );
     launching = launch;
     void launch
       .then(async () => {
@@ -391,6 +396,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       .catch(() => undefined);
     return "started";
   };
+  // why: the coordinator reads this after its awaits, so a pause, a halt or a stop that landed in them cancels the launch as a closed window does.
+  const startsNow = (): boolean => live() && isOpen();
   const releaseUnsent = (): void => {
     for (const id of [...held.keys()].filter((heldId) => !sent.has(heldId))) {
       held.delete(id);
@@ -403,11 +410,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     workers.setHeld(view.id, true);
   };
   // why: the worker on the gateway's install is held until idle (ADR 0125 §10).
-  const joinedIdle = (view: WorkerView, to: string): boolean => {
+  const joinedIdle = (given: WorkerView, to: string): boolean => {
     // why: a worker's refused update must not stand for a busy round.
-    if (skipped.get(view.id) === "busy") return false;
-    if (!held.has(view.id)) hold(view);
-    if (leaseCount(view) === 0) return true;
+    if (skipped.get(given.id) === "busy") return false;
+    if (!held.has(given.id)) hold(given);
+    // why: the view given was read before the install check's await, and a lease may have been granted since; the hold is on, so the view read now is the last one to count. A starting worker has reported no lease snapshot (`workerViewFields`), which is not an empty one.
+    const view = workers.view(given.id);
+    if (view?.connection !== "connected") return false;
+    if (view.health !== "starting" && leaseCount(view) === 0) return true;
     if (clock.now() - (held.get(view.id) ?? 0) >= IDLE_WAIT_MS) {
       const message = `worker ${view.id} shares the gateway's install and was leased for 30 minutes`;
       skipWorker(view.id, "busy", message, to);

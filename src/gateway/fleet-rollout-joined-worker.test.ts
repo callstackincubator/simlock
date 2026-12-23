@@ -11,7 +11,7 @@ import {
   type FleetStep,
 } from "./fleet-rollout.js";
 import type { WorkerRegistry } from "./worker-registry.js";
-import { ScriptedWorkerClient } from "./test-support.js";
+import { leaseFixture, ScriptedWorkerClient } from "./test-support.js";
 import { addWorker, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
 import { NoopLogger } from "../ports/logging/index.js";
 
@@ -69,7 +69,14 @@ async function scenario(
   }
   addWorker(fleet, "wrk_joined", worker.version, worker.leases ?? 0);
   fleet.workers.refresh("wrk_joined", { host: hostOf(INSTALL) });
-  const controls = { step, queued: false, refuse: false, running: false };
+  const controls = {
+    step,
+    queued: false,
+    refuse: false,
+    running: false,
+    onInstall: undefined as (() => void) | undefined,
+    beforeStart: undefined as (() => void | Promise<void>) | undefined,
+  };
   const launches: Array<{ to: string; withWorker: boolean | undefined }> = [];
   const rollout = rolloutOver(fleet, 1, memoryFile(), window, {
     version: gateway,
@@ -82,6 +89,7 @@ async function scenario(
     update: {
       ready: () => !controls.running,
       requireInstall: async (options) => {
+        controls.onInstall?.();
         if (controls.refuse || (sharedInstall && options?.withWorker !== true)) {
           throw new SimlockError(
             "UPDATE_SHARED_INSTALL",
@@ -92,6 +100,9 @@ async function scenario(
         }
       },
       start: async (to, options) => {
+        // why: the coordinator reads `canStart` after its own awaits (the install check, the pending write), which the clock passing the window's end stands for here.
+        await controls.beforeStart?.();
+        if (options?.canStart?.() === false) return "cancelled";
         launches.push({ to, withWorker: options?.withWorker });
         // why: production's `start` resolves once the updater is spawned, and the updater is busy until the daemon stops.
         controls.running = true;
@@ -108,6 +119,126 @@ const heldOf = (fleet: Awaited<ReturnType<typeof scenario>>["fleet"]): boolean =
 
 // why: an ordering the surface cannot force: the install of a worker arrives in a view change after the rollout sent it an update, and the tick loop runs on that change.
 describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
+  it("does not take a starting worker, which has reported no leases, for an idle one", async () => {
+    const starting = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    starting.fleet.workers.refresh("wrk_joined", { health: "starting", host: hostOf(INSTALL) });
+    await starting.rollout.tick();
+    await starting.rollout.tick();
+    expect(starting.launches, "no lease snapshot yet").toEqual([]);
+    starting.fleet.workers.refresh("wrk_joined", {
+      health: "running",
+      host: hostOf(INSTALL),
+      leases: [],
+    });
+    await starting.rollout.tick();
+    expect(starting.launches, "known empty").toEqual([{ to: "0.12.0", withWorker: true }]);
+  });
+
+  it("reads the worker's leases again after the install check, so a lease granted meanwhile keeps the update waiting", async () => {
+    const meanwhile = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    meanwhile.controls.onInstall = () =>
+      meanwhile.fleet.workers.refresh("wrk_joined", {
+        leases: [leaseFixture("granted-meanwhile", "dev-0")],
+      });
+    await meanwhile.rollout.tick();
+    await meanwhile.rollout.tick();
+    expect(meanwhile.launches).toEqual([]);
+  });
+
+  it("cancels a start whose window closed during its install check, and releases the hold; S1's now keeps it open", async () => {
+    const closed = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      undefined,
+      [],
+      true,
+      "00:00-01:00",
+    );
+    closed.fleet.clock.advance(59 * 60_000);
+    closed.controls.beforeStart = () => closed.fleet.clock.advance(2 * 60_000);
+    await closed.rollout.tick();
+    await closed.rollout.tick();
+    expect(closed.launches, "window closed before the launch").toEqual([]);
+    expect(heldOf(closed.fleet), "the hold is released").toBe(false);
+
+    const asked = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      undefined,
+      [],
+      true,
+      "00:00-01:00",
+    );
+    asked.fleet.clock.advance(59 * 60_000);
+    await asked.rollout.now();
+    asked.controls.beforeStart = () => asked.fleet.clock.advance(2 * 60_000);
+    await asked.rollout.tick();
+    await asked.rollout.tick();
+    expect(asked.launches, "now keeps the window open").toEqual([
+      { to: "0.12.0", withWorker: true },
+    ]);
+  });
+
+  it("cancels a start a pause or an expired now overtook during its install check, and holds the worker again for neither", async () => {
+    const paused = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    paused.controls.beforeStart = () => paused.rollout.pause();
+    await paused.rollout.tick();
+    await paused.rollout.tick();
+    expect(paused.launches, "paused during the check").toEqual([]);
+    expect(heldOf(paused.fleet), "the hold is released and not taken again").toBe(false);
+
+    const expired = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      undefined,
+      [],
+      true,
+      "00:00-01:00",
+    );
+    expired.fleet.clock.advance(5 * 60 * 60_000);
+    await expired.rollout.now();
+    expired.controls.beforeStart = () => expired.fleet.clock.advance(25 * 60 * 60_000);
+    await expired.rollout.tick();
+    await expired.rollout.tick();
+    expect(expired.launches, "the day asked for has passed").toEqual([]);
+    expect(heldOf(expired.fleet), "the hold is released").toBe(false);
+  });
+
+  it("refuses a joined worker no worker of this home stands behind, with the skip shared-install and no hold", async () => {
+    const elsewhere = await scenario("0.11.0", { ok: true, to: "0.12.0" });
+    elsewhere.controls.refuse = true;
+    const ticks = await ticksRunBy(elsewhere.fleet, elsewhere.rollout, () =>
+      elsewhere.fleet.workers.refresh("wrk_joined", { version: "0.11.0" }),
+    );
+    expect(ticks).toBeLessThanOrEqual(MAX_TICKS);
+    expect(elsewhere.launches).toEqual([]);
+    expect(heldOf(elsewhere.fleet), "refused before the hold").toBe(false);
+    expect(elsewhere.rollout.status().lastSkip?.reason).toBe("shared-install");
+  });
+
+  it("runs a bounded number of ticks for one view change while the joined worker is starting", async () => {
+    const starting = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    starting.fleet.workers.refresh("wrk_joined", { health: "starting", host: hostOf(INSTALL) });
+    const startingTicks = await ticksRunBy(starting.fleet, starting.rollout, () =>
+      starting.fleet.workers.refresh("wrk_joined", { health: "starting", host: hostOf(INSTALL) }),
+    );
+    expect(startingTicks).toBeLessThanOrEqual(MAX_TICKS);
+    expect(starting.launches).toEqual([]);
+
+    const leased = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      { version: "0.11.0", leases: 1 },
+      [],
+      true,
+    );
+    const leasedTicks = await ticksRunBy(leased.fleet, leased.rollout, () =>
+      leased.fleet.workers.refresh("wrk_joined", { version: "0.11.0" }),
+    );
+    expect(leasedTicks).toBeLessThanOrEqual(MAX_TICKS);
+    expect(leased.launches).toEqual([]);
+  });
+
   it("holds the worker on its install until idle, then launches once for both, never counting that worker", async () => {
     const idle = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
     await idle.rollout.tick();

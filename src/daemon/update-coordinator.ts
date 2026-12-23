@@ -334,6 +334,13 @@ class Coordinator implements UpdateCoordinator {
         `simlock was not installed with npm i -g (found ${install.foundPath}). Update it by hand.`,
       );
     }
+    // why: B27 (pending the maintainer): the updater takes the worker of this daemon's own SIMLOCK_HOME, so a joined worker of the same install that runs elsewhere gives no worker to take, and the update would start one here and leave that worker alone.
+    if (withWorker && !(await otherRoleRunning())) {
+      throw new DispatchError(
+        "UPDATE_SHARED_INSTALL",
+        `no worker daemon runs in ${this.options.simlockHome}, so the worker that shares this install is not the one this update would restart`,
+      );
+    }
     if (!withWorker && (await otherRoleRunning())) {
       const other = role === "worker" ? "gateway" : "worker";
       const flag = role === "worker" ? "--gateway " : "";
