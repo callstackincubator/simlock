@@ -6,7 +6,7 @@ import { errorMessage } from "../shared/error-message/index.js";
 const GIBIBYTE = 1024 ** 3;
 const KEPT_MS = 24 * 60 * 60_000;
 export const LIST_READ_TIMEOUT_MS = 10_000;
-export const LIST_MAX_BYTES = 5 * 1024 * 1024;
+const LIST_MAX_BYTES = 5 * 1024 * 1024;
 
 export interface PublishedListOptions<Rows> {
   readonly clock: Clock;

@@ -16,14 +16,14 @@ export const IOS_RUNTIME_LIST_URL =
   "https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex";
 
 // why: the largest runtime measured on 2026-12-23 (iOS 26.5, 9.9 GiB), rounded up.
-export const IOS_RUNTIME_ESTIMATE_BYTES = 10 * 1024 ** 3;
+const IOS_RUNTIME_ESTIMATE_BYTES = 10 * 1024 ** 3;
 
 const PLUTIL_TIMEOUT_MS = 5_000;
 const PLUTIL_MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
 const SDK_VERSION_TIMEOUT_MS = 10_000;
 const VERSION = /^\d{1,3}(?:\.\d{1,3}){1,2}$/;
 
-export interface PublishedRuntime {
+interface PublishedRuntime {
   readonly version: string;
   readonly bytes: number;
 }
@@ -124,7 +124,7 @@ async function fromPlist(
  * name. `xcodebuild` fetches a `mobileAsset` row only: it refused iOS 17.5, listed for the
  * developer site. A version with two downloads (arm64 and universal) counts as the larger.
  */
-export function publishedRuntimes(list: unknown): readonly PublishedRuntime[] {
+function publishedRuntimes(list: unknown): readonly PublishedRuntime[] {
   if (!isRecord(list) || !Array.isArray(list.downloadables)) {
     throw new Error("Apple's list holds no downloads");
   }

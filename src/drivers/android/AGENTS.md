@@ -51,7 +51,6 @@ Physical phones:
 Profiles and components:
 
 - Profile sources are read in order: the library, the SDK (`avdmanager list device`), the user's devices.xml. The first case-insensitive name match wins and classes the model; a devices.xml name the library shadows is advisory `device-profile-hidden`.
-- A footprint is the archive and the unpacked image together: `sdkmanager` may hold both. The unpacked size is read from the end of the archive (`archive-size.ts`).
 - The sdkmanager catalog is never read. Catalog `legacy` is the SDK device definition's `deprecated` flag, read from the cmdline-tools jar; else none.
 - Existing devices are not re-checked for fit. A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`; download permission never implies consent.
 

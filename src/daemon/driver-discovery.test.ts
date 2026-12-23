@@ -1965,6 +1965,7 @@ async function discoverIos(
     readonly sink?: MemoryLogSink;
   } = {},
 ) {
+  const { publishedLists } = { publishedLists: new FakePublishedListReader(), ...overrides };
   return discoverDrivers({
     database: await databaseOf(overrides),
     clock: overrides.clock ?? new FakeClock(),
@@ -1983,7 +1984,7 @@ async function discoverIos(
     }),
     processRunner: overrides.processRunner ?? new ScriptedProcessRunner([]),
     processSupervisor: new FakeProcessSupervisor(),
-    publishedLists: overrides.publishedLists ?? new FakePublishedListReader(),
+    publishedLists,
     registry: await emptyRegistry(),
     simlockHome: SIMLOCK_HOME,
     tcpProbe: new FakeTcpProbe(),

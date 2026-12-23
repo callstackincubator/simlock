@@ -15,14 +15,14 @@ const FOLDER_URL = "https://dl.google.com/android/repository/sys-img/google_apis
 export const ANDROID_IMAGE_LIST_URL = `${FOLDER_URL}sys-img2-3.xml`;
 
 // why: the largest need measured on 2026-12-23 (Android 37.2: 10.4 GiB, the image and its archive), rounded up.
-export const ANDROID_IMAGE_ESTIMATE_BYTES = 11 * 1024 ** 3;
+const ANDROID_IMAGE_ESTIMATE_BYTES = 11 * 1024 ** 3;
 
 const PACKAGE =
   /^system-images;android-(\d{1,3}(?:\.\d{1,2})?(?:-ext\d{1,3})?);google_apis;(arm64-v8a|armeabi-v7a|x86|x86_64)$/;
 const LICENCE = /^android-sdk(?:-[a-z]{1,20}){0,4}-license$/;
 const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.zip$/;
 
-export interface PublishedImage {
+interface PublishedImage {
   readonly level: string;
   readonly abi: string;
   readonly archiveBytes: number;
@@ -90,7 +90,7 @@ export class PublishedImages {
 }
 
 /** why: ADR 0148 §4: every row is a claim, and one that is not exactly as expected is left out. Each field is matched in full, so the text of the list reaches no command and no other host. */
-export function publishedImages(xml: string): readonly PublishedImage[] {
+function publishedImages(xml: string): readonly PublishedImage[] {
   if (!xml.trimEnd().endsWith("</sys-img:sdk-sys-img>")) {
     throw new Error("Google's list is not a whole list of system images");
   }
@@ -107,15 +107,21 @@ function publishedImage(row: string): PublishedImage | undefined {
   const named = PACKAGE.exec(only(row, /^path="([^"]*)"/g) ?? "");
   const licence = only(row, /<uses-license ref="([^"]*)"/g);
   const archive = only(row, /<complete>([^]*?)<\/complete>/g);
-  if (named === null || licence === undefined || archive === undefined) return undefined;
-  const size = only(archive, /<size>(\d{1,15})<\/size>/g);
-  const file = only(archive, /<url>([^<]*)<\/url>/g);
+  if (named === null || archive === undefined || !LICENCE.test(licence ?? "")) return undefined;
   const [, level, abi] = named;
-  const archiveBytes = Number(size);
-  if (level === undefined || abi === undefined || file === undefined) return undefined;
-  if (!LICENCE.test(licence) || !FILE_NAME.test(file)) return undefined;
+  const download = publishedArchive(archive);
+  if (level === undefined || abi === undefined || download === undefined) return undefined;
+  return { ...download, abi, level };
+}
+
+function publishedArchive(
+  archive: string,
+): Pick<PublishedImage, "archiveBytes" | "archiveUrl"> | undefined {
+  const archiveBytes = Number(only(archive, /<size>(\d{1,15})<\/size>/g));
+  const file = only(archive, /<url>([^<]*)<\/url>/g);
+  if (file === undefined || !FILE_NAME.test(file)) return undefined;
   if (!isPlausibleSize(archiveBytes, 0.05)) return undefined;
-  return { abi, archiveBytes, archiveUrl: `${FOLDER_URL}${file}`, level };
+  return { archiveBytes, archiveUrl: `${FOLDER_URL}${file}` };
 }
 
 /** why: a row that says a thing twice is not one Simlock can judge. */
