@@ -25,15 +25,20 @@ function compareNodes(service: string, command: string): OutdatedNode | undefine
   return isNewerVersion(command, service) ? { service, command } : undefined;
 }
 
+export interface ServiceNode {
+  readonly version: string;
+  readonly outdated: OutdatedNode | undefined;
+}
+
 /** why: a service whose Node cannot be read is no finding; the caller still prints everything else. */
-export async function outdatedNode(
+export async function serviceNode(
   access: CliServiceAccess,
   definition: ServiceDefinition,
-): Promise<OutdatedNode | undefined> {
+): Promise<ServiceNode | undefined> {
   if (access.manager === undefined) return undefined;
-  const service = await access.manager.nodeVersion(definition);
-  if (service === undefined) return undefined;
-  return compareNodes(service, access.nodeVersion ?? process.versions.node);
+  const version = await access.manager.nodeVersion(definition);
+  if (version === undefined) return undefined;
+  return { version, outdated: compareNodes(version, access.nodeVersion ?? process.versions.node) };
 }
 
 export function nodeWarningLine(
