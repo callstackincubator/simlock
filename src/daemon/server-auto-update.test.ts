@@ -503,6 +503,33 @@ describe("a worker with update.auto on", () => {
     });
   });
 
+  it("keeps a pause that lands while the start reads auto-update.json, in memory and on disk", async () => {
+    const reached = deferred<void>();
+    const release = deferred<void>();
+    const harness = await createHarness({
+      start: false,
+      update: {
+        npm: new FakeNpmCli(),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.11.0",
+        autoUpdateFile: JSON.stringify({ announced: "0.10.0" }),
+        autoUpdateReadGate: { reached: () => reached.resolve(), release: release.promise },
+      },
+    });
+    const started = harness.daemon.start();
+    await reached.promise;
+    const file = harness.updateCoordinator?.autoFile();
+    await file?.write({ ...(await file.read()), paused: true });
+
+    release.resolve();
+    await started;
+    expect(harness.updateCoordinator?.autoState()).toEqual({ announced: "0.10.0", paused: true });
+    expect(JSON.parse(await harness.updateFilesystem.readFile("/data/auto-update.json"))).toEqual({
+      announced: "0.10.0",
+      paused: true,
+    });
+  });
+
   it("carries autoUpdate (the policy, who manages it, the last skip), and emits one daemon.update-skipped for each new skip", async () => {
     expect(await autoUpdateOf(undefined)).toEqual(off);
     expect(await autoUpdateOf({ update: { auto: "latest", window: "02:00-05:00" } })).toEqual({

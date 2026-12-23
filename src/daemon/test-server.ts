@@ -224,6 +224,11 @@ export async function createHarness(
       readonly autoUpdateFile?: string | Error;
       readonly logger?: Logger;
       readonly resultFileGate?: Promise<void>;
+      // why: the first read of S1 returns what the file held, then waits, so a test can land a write between that read and what the start does with it.
+      readonly autoUpdateReadGate?: {
+        readonly reached: () => void;
+        readonly release: Promise<void>;
+      };
     };
   } = {},
 ) {
@@ -278,8 +283,13 @@ export async function createHarness(
   const resultFileGate = options.update?.resultFileGate;
   const autoUnreadable =
     options.update?.autoUpdateFile instanceof Error ? options.update.autoUpdateFile : undefined;
+  const autoReadGate = options.update?.autoUpdateReadGate;
+  let autoReadGated = false;
   const updateFilesystem =
-    unreadable === undefined && resultFileGate === undefined && autoUnreadable === undefined
+    unreadable === undefined &&
+    resultFileGate === undefined &&
+    autoUnreadable === undefined &&
+    autoReadGate === undefined
       ? new MemoryFilesystem()
       : new (class extends MemoryFilesystem {
           override async readFile(...args: Parameters<MemoryFilesystem["readFile"]>) {
@@ -290,7 +300,17 @@ export async function createHarness(
             if (args[0].replaceAll("\\", "/") === "/data/auto-update.json" && autoUnreadable) {
               throw autoUnreadable;
             }
-            return super.readFile(...args);
+            const read = await super.readFile(...args);
+            if (
+              args[0].replaceAll("\\", "/") === "/data/auto-update.json" &&
+              autoReadGate !== undefined &&
+              !autoReadGated
+            ) {
+              autoReadGated = true;
+              autoReadGate.reached();
+              await autoReadGate.release;
+            }
+            return read;
           }
         })();
   for (const path of ["/opt", "/opt/simlock", "/src", "/src/simlock", "/data"]) {

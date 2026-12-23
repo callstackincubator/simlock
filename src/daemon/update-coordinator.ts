@@ -136,6 +136,7 @@ class Coordinator implements UpdateCoordinator {
   #auto: AutoUpdateRecord = {};
   #writes: Promise<void> = Promise.resolve();
   #autoLoaded = false;
+  #stores = 0;
   #committing: Promise<void> = Promise.resolve();
   readonly #autoFile: AutoUpdateFile;
 
@@ -469,6 +470,7 @@ class Coordinator implements UpdateCoordinator {
   // why: memory takes each record at once, in call order, so the file must end on the last one: two writes in flight finish in either order on a disk, and the one that lands last wins there.
   async #storeAuto(record: AutoUpdateRecord): Promise<void> {
     this.#auto = record;
+    this.#stores += 1;
     await this.#persist(record);
   }
 
@@ -511,8 +513,16 @@ class Coordinator implements UpdateCoordinator {
     }
   }
 
+  // why: a rollout's write before the load takes `#auto` at once and reaches the disk through `#writes`, so the read waits for the writes already queued, and a write that lands during the read is newer than what the read returned: its record, built from an earlier read of the same file, stands.
+  async #readForLoad(): Promise<AutoUpdateRecord> {
+    await this.#writes;
+    const stores = this.#stores;
+    const read = await this.#autoFile.read();
+    return this.#stores === stores ? read : this.#auto;
+  }
+
   async #reconcileAutoRecord(failure: UpdateFailure | undefined): Promise<void> {
-    const { pending, ...record } = await this.#autoFile.read();
+    const { pending, ...record } = await this.#readForLoad();
     // why: S1: a start on a version other than `failed.from` is a later update by hand or a rollback, so the release that failed gets another try.
     const stale = record.failed !== undefined && record.failed.from !== this.options.version;
     const kept = stale ? omitFailed(record) : record;
