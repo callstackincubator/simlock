@@ -30,7 +30,7 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
    `$SL lease --platform ios --requires simctl --detach`; `$SL doctor`; lease and release an iPhone with `--physical`.
    Restore both keys.
 6. `$SL daemon stop`. With the SDK's `avdmanager` and `ANDROID_AVD_HOME` set to `$WORKER/devices/android`, create an AVD
-   `simlock-orphan-18` from an installed image. `config set android.virtualDevices '["redroid"]'`, `$SL daemon start`,
+   `simlock-orphan-18` from an installed image; if one is there already, stop and report it, and skip step 9's delete. `config set android.virtualDevices '["redroid"]'`, `$SL daemon start`,
    `$SL doctor`, `$SL component list`, `$SL catalog --json`. Lease and release an Android phone with `--physical`.
 7. With the engine up and `redroid-34` installed (`$SL component install android redroid-34`): lease and release
    Android with no `--requires`, then with `--requires avd`. Then `config set android.virtualDevices '["avd","redroid"]'`,

@@ -120,8 +120,8 @@ core (rules 1 to 3).
 
 A backend is one `BackendModule` (`driver-api/backend.ts`) that the
 platform's one driver (`src/drivers/platform/`, ADR 0131) loads. The
-platform driver names no backend: a new one touches its own folder and
-its registration lines, and nothing else.
+platform driver names no backend: a new one touches its own folder,
+its registration lines and its row in the architecture map, and no other code.
 
 - Its folder is `src/drivers/<platform>/backends/<id>/`, entered through its `index.ts`,
   which exports the module, with an `AGENTS.md` and the `CLAUDE.md` beside it
@@ -141,15 +141,18 @@ its registration lines, and nothing else.
   the registry's `backendDefinitions` (`src/driver-registry/index.ts`), a backend with phones alone
   too (`adb` and `devicectl` are there; only one with a virtual part may be listed in `<platform>.virtualDevices` or is reserved as a tag),
   and the config entry in the same registry when it has settings.
+- Link its `AGENTS.md` from `docs/internal/ARCHITECTURE.md`; `src/docs-manuals.repo.test.ts` fails without it.
 - Prove it with a `backend-contract.test.ts` in its folder, which runs
   `backendContract` (`src/driver-api/testing.ts`) for the parts it has, as
   the backends there do. `src/daemon/platform-backends.test.ts` shows, with
-  a test backend, that the folder and the lines above are enough to lease a
-  device: a new backend that needs another file edited (but for the id
+  a test backend it injects, that a module is enough to lease a device; it
+  does not read the registration lines, so lease from the new backend once
+  too. A new backend that needs other code edited (but for the id
   list below) has found a leak in the contract.
 - Four checks fail and name the file: `src/backend-names.repo.test.ts` (the
   id is written outside the backends' folders, the registration lines and
-  the schema files; add the new id to its list) and the dependency rules
+  the schema files; add the new id to its list. It matches a comparison with
+  or an assignment to a `backend`, not every form: `["avd"].includes(backend)` passes) and the dependency rules
   `backends-not-each-other`, `backend-by-its-index` and
   `definition-is-light`.
 
