@@ -45,7 +45,7 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
 ## Must see
 
 - Setup 3: `simctl` and `devicectl`; `avd`, `redroid` and `adb`; nothing else.
-- Step 1: The same devices and leases after the update, now with `backend`: `simctl` on the simulator, `avd` on the
+- Step 1: Before the update the simulator has no `backend`; if the emulator or a phone has one already, its row proves no migration, so mark it BLOCKED. The same devices and leases after the update, now with `backend`: `simctl` on the simulator, `avd` on the
   emulator, `devicectl` and `adb` on the phones. The last lease is granted.
 - Step 2: Both granted, with `simctl` and `avd` as `backend` in the grant and in `status`; the catalog's virtual tags hold the same ids.
 - Step 3: `ios lease requests do not take an image tag on simctl`; `CAPABILITY_MISSING` for `devicectl` and for `adb`
