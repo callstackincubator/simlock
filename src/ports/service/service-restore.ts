@@ -2,7 +2,7 @@
 // change runs inside `restoring`: the service that was there comes back, whatever failed.
 import { errorMessage, withoutFinalStop } from "../../shared/error-message/index.js";
 import { daemonCommand } from "./daemon-command.js";
-import type { SudoApproval, ServiceDefinition, ServiceManager } from "./service-manager.js";
+import type { ChangeOptions, ServiceDefinition, ServiceManager } from "./service-manager.js";
 
 export class ServiceFailedError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -27,14 +27,14 @@ export interface Remains {
 export interface ServiceBackup {
   readonly kind: "none" | "login" | "boot";
   /** why: does nothing for what is still as it was, so a change that was refused at its start touches nothing. */
-  restore(approval?: SudoApproval): Promise<void>;
+  restore(options?: ChangeOptions): Promise<void>;
   /** why: read after a restore that failed, so the message says what is there and not what was meant to be. */
   remains(): Promise<Remains>;
 }
 
 const LEFT: Readonly<Record<ServiceRemains, string>> = {
   gone: "The service that was here is gone: putting it back failed too",
-  "not-loaded": "The service that was here is in place but does not run: starting it failed too",
+  "not-loaded": "The service that was here is in place, but starting it failed too",
   new: "The service that was here is overwritten: putting the old one back failed too",
   both: "The service that was here is back, but taking the new one away failed too",
 };
@@ -67,7 +67,7 @@ export class ServiceLostError extends ServiceFailedError {
 export async function restoring<T>(
   manager: ServiceManager,
   definition: ServiceDefinition,
-  approval: SudoApproval | undefined,
+  options: ChangeOptions | undefined,
   change: () => Promise<T>,
 ): Promise<T> {
   const before = await manager.backup(definition);
@@ -75,7 +75,7 @@ export async function restoring<T>(
     return await change();
   } catch (cause: unknown) {
     try {
-      await before.restore(approval);
+      await before.restore(options);
     } catch (second: unknown) {
       // why: launchd may answer this no better than the restore, and the message must still come.
       const left = await before.remains().catch((): Remains => ({ remains: "not-loaded" }));

@@ -72,14 +72,20 @@ type Environment = Readonly<Record<string, string>>;
 
 interface Job {
   readonly plist: string;
+  launched: boolean;
   socket: string | undefined;
   pid: number | undefined;
   /** why: how many more looks a job that was told to stop still runs for. */
   ending: number | undefined;
   bootedOut: boolean;
+  /** why: the launcher had to kill its Node, so the job ends with 137 and launchd starts it again (`KeepAlive`, `SuccessfulExit` false). */
+  killed: boolean;
   /** why: what the process that runs was given, which a file that was rewritten since does not show. */
   environment: Environment;
 }
+
+/** why: 300 s, at the 100 ms between two looks. */
+const LOOKS_TO_KILL = 3_000;
 
 const answer = (code: number, stdout = "", stderr = ""): ProcessResult => ({
   code,
@@ -116,6 +122,10 @@ export class FakeLaunchd implements ProcessRunner {
   onPasswordPrompt: () => void = () => undefined;
   /** why: runs when launchd starts a job, before its daemon answers, so a test sees what the files held then. */
   onStart: (environment: Environment) => Promise<void> = async () => undefined;
+  /** why: a hung Node that does nothing at SIGTERM. */
+  ignoresTerm: (environment: Environment) => boolean = () => false;
+  /** why: Ctrl-C at the terminal while a call runs. It ends a child that is in the terminal's group and does not ignore it. */
+  ctrlC: (line: string) => boolean = () => false;
   readonly #jobs = new Map<string, Job>();
   #nextPid = 100;
 
@@ -126,13 +136,20 @@ export class FakeLaunchd implements ProcessRunner {
     args: readonly string[],
     options: ProcessRunOptions = {},
   ): Promise<ProcessResult> {
-    this.commands.push([command, ...args].join(" "));
-    if (command === "sudo") {
-      if (args[0] === "-v") return this.#askPassword();
-      if (!this.approved) return answer(1, "", "sudo: a password is required");
-      return this.#program(args[1] ?? "", args.slice(2), options.input ?? "", true);
+    const line = [command, ...args].join(" ");
+    this.commands.push(line);
+    if (this.ctrlC(line) && options.keepsTerminal === true && !options.ignoresTerminalSignals) {
+      return { code: null, signal: "SIGINT", stdout: "", stderr: "" };
     }
-    return this.#program(command, args, options.input ?? "", false);
+    return command === "sudo"
+      ? this.#sudo(args, options.input ?? "")
+      : this.#program(command, args, options.input ?? "", false);
+  }
+
+  async #sudo(args: readonly string[], input: string): Promise<ProcessResult> {
+    if (args[0] === "-v") return this.#askPassword();
+    if (!this.approved) return answer(1, "", "sudo: a password is required");
+    return this.#program(args[1] ?? "", args.slice(2), input, true);
   }
 
   #askPassword(): ProcessResult {
@@ -183,6 +200,15 @@ export class FakeLaunchd implements ProcessRunner {
     if (job.socket !== undefined) await this.filesystem.rm(job.socket);
   }
 
+  /** why: the launcher kills a Node that does not end within 300 s, and one with no launcher goes on. */
+  async #terminate(target: string): Promise<void> {
+    const job = this.#jobs.get(target);
+    if (job === undefined || !this.ignoresTerm(job.environment)) return this.stopJob(target);
+    if (!job.launched || job.ending !== undefined) return;
+    job.killed = true;
+    job.ending = LOOKS_TO_KILL;
+  }
+
   async #program(
     command: string,
     args: readonly string[],
@@ -193,11 +219,11 @@ export class FakeLaunchd implements ProcessRunner {
     const version = this.nodeVersions.get(command);
     if (version !== undefined) return answer(0, `v${version}\n`);
     const anyone: Record<string, () => Promise<ProcessResult>> = {
-      // why: the user may signal a process of their own in either domain, and the launcher then ends with 0, so launchd starts no other.
+      // why: the user may signal a process of their own in either domain. One that ends at that exits with 0, so launchd starts no other.
       kill: async () => {
         const [target] = [...this.#jobs].find(([, { pid }]) => String(pid) === args[1]) ?? [];
         if (target === undefined) return answer(1, "", "kill: no such process");
-        await this.stopJob(target);
+        await this.#terminate(target);
         return answer(0);
       },
       id: async () => answer(0, args[0] === "-Gn" ? `${this.groups}\n` : "staff\n"),
@@ -252,10 +278,12 @@ export class FakeLaunchd implements ProcessRunner {
     }
     const job: Job = {
       plist,
+      launched: false,
       socket: undefined,
       pid: undefined,
       ending: undefined,
       bootedOut: false,
+      killed: false,
       environment: {},
     };
     this.#jobs.set(name, job);
@@ -265,28 +293,32 @@ export class FakeLaunchd implements ProcessRunner {
   async #bootout(target: string, job: Job): Promise<ProcessResult> {
     job.bootedOut = true;
     if (job.pid === undefined) this.#jobs.delete(target);
-    else if (job.ending === undefined) await this.stopJob(target);
+    else if (job.ending === undefined) {
+      await this.stopJob(target);
+      if (this.ignoresTerm(job.environment)) job.ending = LOOKS_TO_KILL;
+    }
     return answer(0);
   }
 
-  #print(target: string): ProcessResult {
+  async #ended(target: string, job: Job): Promise<void> {
+    job.pid = undefined;
+    job.ending = undefined;
+    if (job.bootedOut) this.#jobs.delete(target);
+    else if (job.killed) {
+      job.killed = false;
+      await this.#start(job);
+    }
+  }
+
+  async #print(target: string): Promise<ProcessResult> {
     if (target.split("/").length === 2 && target.startsWith("gui/")) {
       return answer(this.atScreen ? 0 : 113);
     }
     const job = this.#jobs.get(target);
     if (job === undefined) return answer(113);
-    if (job.ending !== undefined) {
-      if (job.ending === 0) {
-        job.pid = undefined;
-        job.ending = undefined;
-        if (job.bootedOut) {
-          this.#jobs.delete(target);
-          return answer(113);
-        }
-      } else {
-        job.ending -= 1;
-      }
-    }
+    if (job.ending === 0) await this.#ended(target, job);
+    else if (job.ending !== undefined) job.ending -= 1;
+    if (!this.#jobs.has(target)) return answer(113);
     const pid = job.pid === undefined ? "" : `\tpid = ${String(job.pid)}\n`;
     return answer(0, `${target} = {\n${pid}\tendpoints = {\n\t\tpid = 1\n\t}\n}\n`);
   }
@@ -308,6 +340,7 @@ export class FakeLaunchd implements ProcessRunner {
       : { node, environment: plist.EnvironmentVariables ?? {} };
     this.startedNodes.push(saved.node);
     job.environment = saved.environment;
+    job.launched = launched;
     await this.onStart(saved.environment);
     job.pid = this.#nextPid;
     this.#nextPid += 1;

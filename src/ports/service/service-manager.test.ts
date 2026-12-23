@@ -932,8 +932,13 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
   const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
   const sudo = (...args: (string | RegExp)[]) => ({ command: "sudo", args: ["-n", ...args] });
 
-  // why: `sudo -v` asks, and `sudo -n true` shows that later steps find the approval.
+  const noApproval = {
+    match: { command: "sudo", args: ["-n", "/usr/bin/true"] },
+    result: reply(1, "", "a password is required"),
+  };
+  // why: `sudo -v` asks when no approval holds, and `sudo -n true` shows that later steps find the new one.
   const approved = [
+    noApproval,
     { match: { command: "sudo", args: ["-v"] }, result: ok() },
     { match: { command: "sudo", args: ["-n", "/usr/bin/true"] }, result: ok() },
   ];
@@ -994,13 +999,17 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
         atBoot: account,
       });
 
-      expect(runner.calls.map((call) => [call.command, ...call.args].join(" "))).toHaveLength(10);
+      expect(runner.calls.map((call) => [call.command, ...call.args].join(" "))).toHaveLength(11);
       const sudoCalls = runner.calls.filter((call) => call.command === "sudo");
-      expect(sudoCalls[0]?.options.timeoutMs, "the password prompt gets time").toBe(120_000);
+      expect(sudoCalls[1]?.options.timeoutMs, "the password prompt gets time").toBe(120_000);
       expect(
         sudoCalls.every((call) => call.options.keepsTerminal === true),
         "sudo asks on the terminal, and finds its approval only from there",
       ).toBe(true);
+      expect(
+        sudoCalls.filter((call) => call.options.ignoresTerminalSignals !== true),
+        "Ctrl-C ends the question and no step",
+      ).toEqual([sudoCalls[1]]);
       expect(await filesystem.exists(definition.path), "the agent's plist is gone").toBe(false);
       const plist = parsePlist(plistWritten(runner)) as { [key: string]: PlistValue };
       expect(plist).toMatchObject({
@@ -1030,16 +1039,15 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       });
 
     const declined = manager([
+      noApproval,
       { match: { command: "sudo", args: ["-v"] }, result: reply(1, "", "Sorry, try again.") },
     ]).prepare(definition, "install", { atBoot: account });
     await expect(declined).rejects.toThrow("sudo -v failed: Sorry, try again.");
 
     const forgets = manager([
+      noApproval,
       { match: { command: "sudo", args: ["-v"] }, result: ok() },
-      {
-        match: { command: "sudo", args: ["-n", "/usr/bin/true"] },
-        result: reply(1, "", "a password is required"),
-      },
+      noApproval,
     ]).prepare(definition, "install", { atBoot: account });
     await expect(forgets, "sudo keeps no approval").rejects.toThrow("does not remember it");
 
@@ -1231,7 +1239,8 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       });
       await (action === "install" ? manager.install(definition) : manager.uninstall(definition));
       const commands = runner.calls.map((call) => [call.command, ...call.args].join(" "));
-      expect(commands.slice(0, 5), action).toEqual([
+      expect(commands.slice(0, 6), action).toEqual([
+        "sudo -n /usr/bin/true",
         "sudo -v",
         "sudo -n /usr/bin/true",
         `sudo -n /bin/launchctl bootout system/${bootName}`,

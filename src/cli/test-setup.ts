@@ -70,6 +70,8 @@ export class TestMac {
   readonly clock = new FakeClock(0);
   /** why: other programs send these to the command. */
   readonly signals = new EventEmitter();
+  /** why: the streams of a real terminal, in place of the ones a visit collects. */
+  output: CliEnvironment["stderr"] | undefined;
   /** why: a worker that answers and is not ready within the limit. */
   startFails: Error | undefined;
   /** why: runs when a command asks the worker to stop. */
@@ -211,6 +213,7 @@ export class TestMac {
     const { manager } = this;
     return {
       clock: this.clock,
+      ...(this.output === undefined ? {} : { stderr: this.output, stdout: this.output }),
       signals: this.signals as unknown as CliEnvironment["signals"],
       hostPlatform: manager.manager === "launchd" ? "darwin" : "linux",
       filesystem: this.filesystem,

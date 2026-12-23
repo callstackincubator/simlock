@@ -41,6 +41,9 @@ afterEach(async () => {
   );
 });
 
+const WAITS = `{"notice":"Waiting for the running daemon to stop, for at most 300 s."}\n`;
+const ASKED = { onWait: expect.any(Function) };
+
 describe("CLI: daemon install (#830)", () => {
   const home = "/Users/me";
   const nodePath = "/opt/node/bin/node";
@@ -509,7 +512,8 @@ describe("CLI: daemon install (#830)", () => {
       ] as const) {
         const ended = await runWithService({ ...slow, ...replacedBy, argv: ["daemon", command] });
         expect(ended, `${command} ${stops}`).toMatchObject({ exitCode: 0, stops });
-        expect(ended.output.stderr, command).toBe("");
+        // why: a change of the service says what it waits for.
+        expect(ended.output.stderr, command).toBe(command === "stop" ? "" : WAITS);
         expect(ended.clock.now(), command).toBeGreaterThanOrEqual(10_000);
       }
     }
@@ -728,7 +732,7 @@ describe("CLI: daemon install (#830)", () => {
     });
     expect(text.exitCode).toBe(0);
     expect(text.serviceManager.installOptions).toEqual([
-      { atBoot: { user: "me", home: "/Users/me" } },
+      { ...ASKED, atBoot: { user: "me", home: "/Users/me" } },
     ]);
     expect(text.output.stdout.split("\n")[0]).toBe(
       "Service installed: com.callstack.simlock.worker.u501 (launchd at boot)",
@@ -766,7 +770,7 @@ describe("CLI: daemon install (#830)", () => {
     expect(kept.exitCode).toBe(0);
     expect(kept.output.stdout).toContain("(launchd at boot)");
     expect(kept.serviceManager.installOptions).toEqual([
-      { atBoot: { user: "me", home: "/Users/me" } },
+      { ...ASKED, atBoot: { user: "me", home: "/Users/me" } },
     ]);
 
     const switched = await runWithService({ argv: ["daemon", "install", "--at-login"], ...again });
@@ -774,7 +778,7 @@ describe("CLI: daemon install (#830)", () => {
     expect(switched.output.stdout).toContain(
       "Service installed: com.callstack.simlock.worker (launchd)",
     );
-    expect(switched.serviceManager.installOptions).toEqual([{}]);
+    expect(switched.serviceManager.installOptions).toEqual([ASKED]);
   });
 
   it("an install or an uninstall the service manager refuses leaves the running daemon alone", async () => {
@@ -882,7 +886,8 @@ describe("CLI: daemon install (#830)", () => {
       socketHeldPolls: Number.POSITIVE_INFINITY,
     });
     expect(stubborn.exitCode).toBe(1);
-    expect(JSON.parse(stubborn.output.stderr)).toEqual({
+    expect(stubborn.output.stderr.startsWith(WAITS)).toBe(true);
+    expect(JSON.parse(stubborn.output.stderr.slice(WAITS.length))).toEqual({
       error: {
         code: "SERVICE_FAILED",
         message: "The running daemon did not stop within 300 s.",

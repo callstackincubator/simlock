@@ -140,6 +140,7 @@ describe.skipIf(process.platform === "win32")(
 
     it("after a Node upgrade daemon install moves a boot service to the new Node without sudo, and nothing root runs names a file the user can write", async () => {
       const host = await mac();
+      host.launchd.approved = false;
       const first = await daemonInstall(host, definitionFor(oldNode), true);
       expect(first).toContain("sudo -v");
       const plist = await host.filesystem.readFile(bootPath);

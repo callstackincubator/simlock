@@ -25,12 +25,14 @@ import type { SystemStats } from "../ports/stats/index.js";
 import type { RestartRecord } from "../updater/index.js";
 
 export interface Signals {
-  on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
-  off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  on(signal: "SIGHUP" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  off(signal: "SIGHUP" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
 }
 
 export interface Output {
   write(value: string): unknown;
+  /** why: a stream says so of a terminal that is gone, and ends the process when nobody listens. */
+  on?(event: "error", listener: () => void): unknown;
 }
 
 /** why: the CLI's own shape for "start the stdio MCP server and run until it closes";

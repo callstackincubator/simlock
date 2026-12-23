@@ -16,7 +16,14 @@ import {
 } from "./launcher-files.js";
 import { DATA_DIRECTORY_MODE, type DaemonRole, resolveDaemonSocketPath } from "./paths.js";
 import type { ProcessResult, ProcessRunner } from "../process/index.js";
-import { ensureLog, failure, SERVICE_CALL_TIMEOUT_MS, xmlText } from "./service-calls.js";
+import {
+  ensureLog,
+  failure,
+  SERVICE_CALL_TIMEOUT_MS,
+  waitForStop,
+  wasInterrupted,
+  xmlText,
+} from "./service-calls.js";
 import { type Remains, type ServiceBackup, ServiceFailedError } from "./service-restore.js";
 import { savedInPlist, type SavedDaemon } from "./saved-daemon.js";
 import { SystemdServiceManager } from "./systemd-service.js";
@@ -69,11 +76,13 @@ export interface InstalledService {
  */
 export type SudoApproval = "held" | ((ask: () => Promise<void>) => Promise<void>);
 
-export interface SudoOptions {
-  readonly approval?: SudoApproval;
+export interface ChangeOptions {
+  readonly approval?: SudoApproval | undefined;
+  /** why: gets one line for a worker whose stop takes longer than a moment, because it may take minutes. */
+  readonly onWait?: ((line: string) => void) | undefined;
 }
 
-export interface ServiceInstallOptions extends SudoOptions {
+export interface ServiceInstallOptions extends ChangeOptions {
   readonly atBoot?: AtBootAccount;
 }
 
@@ -194,7 +203,7 @@ export interface ServiceManager {
     definition: ServiceDefinition,
     options?: ServiceInstallOptions,
   ): Promise<InstalledService>;
-  uninstall(definition: ServiceDefinition, options?: SudoOptions): Promise<void>;
+  uninstall(definition: ServiceDefinition, options?: ChangeOptions): Promise<void>;
   start(definition: ServiceDefinition): Promise<void>;
 }
 
@@ -324,6 +333,25 @@ function undoOf(was: ServiceJob, is: ServiceJob, rewritten: boolean): Undo {
   return rewritten || is.pid === undefined ? "restart" : "nothing";
 }
 
+interface JobUndo {
+  readonly was: ServiceJob;
+  readonly is: ServiceJob;
+  readonly undo: Undo;
+}
+
+function undosOf(before: ServiceSnapshot, now: ServiceSnapshot): readonly JobUndo[] {
+  const rewritten = now.serviceFile !== before.serviceFile;
+  const inUse = jobInUse(before.jobs);
+  // why: a second service that an earlier change left would start a second worker, so one that is gone now stays away.
+  const staysAway = (was: ServiceJob, is: ServiceJob): boolean =>
+    was.plist !== undefined && was !== inUse && is.plist === undefined && !is.loaded;
+  return before.jobs
+    .map((was, index) => ({ was, is: now.jobs[index] ?? was }))
+    .filter(({ is, was }) => !staysAway(was, is))
+    .map(({ is, was }) => ({ is, undo: undoOf(was, is, rewritten), was }))
+    .filter(({ undo }) => undo !== "nothing");
+}
+
 export interface LaunchdServiceManagerOptions {
   readonly runner: ProcessRunner;
   readonly filesystem: Filesystem;
@@ -335,6 +363,8 @@ const STOP_LIMIT_SECONDS = 300;
 // why: longer than the launcher's own limit and the 10 s it gives a Node it killed; launchd would otherwise kill the launcher first and leave a hung Node.
 const LAUNCHER_STOP_LIMIT_SECONDS = STOP_LIMIT_SECONDS + 30;
 const LAUNCHD_POLL_MS = 100;
+// why: launchd leaves 10 s between two starts of a job.
+const LAUNCHD_RESTART_LIMIT_MS = 11_000;
 const ENV_PROGRAM = "/usr/bin/env";
 const LSREGISTER =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
@@ -465,6 +495,8 @@ const BOOTOUT_IN_PROGRESS = 36;
 const NODE_VERSION_PATTERN = /^v(\d+\.\d+\.\d+)\s*$/;
 const NODE_VERSION_TIMEOUT_MS = 5_000;
 
+/** why: a step that something ended did not fail, and each one may run twice. */
+const INTERRUPTED_TRIES = 3;
 const SUDO_PROMPT_TIMEOUT_MS = 120_000;
 const SYSTEM_DOMAIN = "system";
 
@@ -481,11 +513,25 @@ function lostValues(before: ServiceSnapshot, now: ServiceSnapshot): boolean {
   return before.serviceFile !== undefined && now.serviceFile !== before.serviceFile;
 }
 
+/** why: ADR 0134 §3: one service, but a change that could not be undone may leave both. A worker that runs from the agent then counts, because a start of the other job would put a second one beside it. */
+function jobInUse(jobs: readonly ServiceJob[]): ServiceJob | undefined {
+  const there = jobs.filter(({ plist }) => plist !== undefined);
+  const agent = there.find(({ domain }) => domain !== SYSTEM_DOMAIN);
+  if (agent?.pid !== undefined) return agent;
+  return there.find(({ loaded }) => loaded) ?? there[0];
+}
+
 function remainsOf(before: ServiceSnapshot, now: ServiceSnapshot): Remains {
-  const at = before.jobs.findIndex(({ plist }) => plist !== undefined);
-  const [was, is] = [before.jobs[at], now.jobs[at]];
+  const was = jobInUse(before.jobs);
+  const is = now.jobs.find(({ domain }) => domain === was?.domain);
   if (was === undefined || is === undefined) return { remains: "new" };
-  const other = now.jobs.find(({ plist }, index) => index !== at && plist !== undefined);
+  // why: a second service that was here before the change is not what the change left.
+  const other = now.jobs.find(
+    (job, index) =>
+      job !== is &&
+      job.plist !== undefined &&
+      (job.plist !== before.jobs[index]?.plist || job.loaded !== before.jobs[index]?.loaded),
+  );
   const leftover = other === undefined ? undefined : leftoverOf(other);
   if (is.plist === undefined) return { remains: "gone", leftover };
   if (is.plist !== was.plist || lostValues(before, now)) return { remains: "new", leftover };
@@ -508,16 +554,20 @@ export class LaunchdServiceManager implements ServiceManager {
     options: {
       readonly timeoutMs?: number;
       readonly keepsTerminal?: true;
+      readonly ignoresTerminalSignals?: true;
       readonly input?: string;
     } = {},
+    tries = INTERRUPTED_TRIES,
   ): Promise<ProcessResult> {
     const timeoutMs = options.timeoutMs ?? SERVICE_CALL_TIMEOUT_MS;
     const result = await this.options.runner.run(command, args, { ...options, timeoutMs });
     if (result.code === null) {
-      const seconds = String(timeoutMs / 1000);
-      throw new ServiceFailedError(
-        `${[command, ...args].join(" ")} did not finish within ${seconds} s`,
-      );
+      const interrupted = wasInterrupted(result);
+      if (interrupted && tries > 1) return this.run(command, args, options, tries - 1);
+      const why = interrupted
+        ? "was interrupted"
+        : `did not finish within ${String(timeoutMs / 1000)} s`;
+      throw new ServiceFailedError(`${[command, ...args].join(" ")} ${why}`);
     }
     return result;
   }
@@ -526,10 +576,11 @@ export class LaunchdServiceManager implements ServiceManager {
     return this.run("launchctl", args);
   }
 
-  /** why: ADR 0134 §2: `-n`, so no step waits on a password; `authorize` asked, and `sudo` finds that approval only from the same terminal. */
+  /** why: ADR 0134 §2: `-n`, so no step waits on a password; `authorize` asked, and `sudo` finds that approval only from the same terminal. Ctrl-C there ends no step, because the change or its undoing goes on. */
   private sudo(args: readonly string[], input?: string): Promise<ProcessResult> {
     return this.run("sudo", ["-n", ...args], {
       keepsTerminal: true,
+      ignoresTerminalSignals: true,
       ...(input === undefined ? {} : { input }),
     });
   }
@@ -547,13 +598,12 @@ export class LaunchdServiceManager implements ServiceManager {
         "This change needs sudo, which has no approval now and is not asked here. Run sudo -v first, in the same terminal, then run this again",
       );
     }
-    // why: a caller that explains the password and lets go of its terminal does neither for a question that is not asked.
-    if (approval !== undefined && (await this.hasApproval())) return;
+    // why: a caller that explains the password and lets go of its terminal does neither for a question that is not asked, and `sudo -v` is the one step Ctrl-C ends.
+    if (await this.hasApproval()) return;
     const ask = async (): Promise<void> => {
-      const result = await this.run("sudo", ["-v"], {
-        timeoutMs: SUDO_PROMPT_TIMEOUT_MS,
-        keepsTerminal: true,
-      });
+      const prompt = { timeoutMs: SUDO_PROMPT_TIMEOUT_MS, keepsTerminal: true } as const;
+      // why: Ctrl-C at the password is an answer, so it is not asked again.
+      const result = await this.run("sudo", ["-v"], prompt, 1);
       if (result.code !== 0) failure("sudo", ["-v"], result);
     };
     await (approval === undefined ? ask() : approval(ask));
@@ -592,16 +642,13 @@ export class LaunchdServiceManager implements ServiceManager {
     return this.options.filesystem.exists(this.atBoot(definition).path);
   }
 
-  /** why: ADR 0134 §3: one service, but a change that could not be undone may leave both. A worker that runs from the agent then counts, because a start of the other job would put a second one beside it. */
   private async inUse(definition: ServiceDefinition): Promise<ServiceTarget> {
     const agent = { domain: this.domain(), name: definition.name, path: definition.path };
     if (!(await this.isAtBoot(definition))) return agent;
     const boot = { domain: SYSTEM_DOMAIN, ...this.atBoot(definition) };
     if (!(await this.options.filesystem.exists(agent.path))) return boot;
-    const target = `${agent.domain}/${agent.name}`;
-    if ((await this.runningPid(target)) !== undefined) return agent;
-    if (await this.loaded(boot.domain, boot.name)) return boot;
-    return (await this.loaded(agent.domain, agent.name)) ? agent : boot;
+    const jobs = [await this.jobIn(boot), await this.jobIn(agent)];
+    return jobInUse(jobs) ?? boot;
   }
 
   async state(definition: ServiceDefinition): Promise<ServiceState> {
@@ -729,7 +776,7 @@ export class LaunchdServiceManager implements ServiceManager {
     options?: ServiceInstallOptions,
   ): Promise<InstalledService> {
     if (options?.atBoot !== undefined) {
-      await this.installAtBoot(definition, options.atBoot, options.approval);
+      await this.installAtBoot(definition, options.atBoot, options);
       return this.atBoot(definition);
     }
     const { filesystem } = this.options;
@@ -738,8 +785,8 @@ export class LaunchdServiceManager implements ServiceManager {
     await ensureLog(filesystem, definition.logPath);
     await this.writeLauncher(definition);
     // why: ADR 0134 §3: one service per role and home, so the LaunchDaemon goes before the agent comes.
-    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition, options?.approval);
-    await this.unload(this.domain(), definition.name);
+    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition, options);
+    await this.unload(this.domain(), definition.name, options);
     await filesystem.mkdirp(dirname(definition.path));
     await filesystem.writeFileAtomic(definition.path, plistFor(definition, program));
     const bootstrapArgs = ["bootstrap", this.domain(), definition.path];
@@ -783,23 +830,32 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   /** why: launchd refuses to load a job whose last process still runs, and the launcher's folder may go only when no launcher runs, so this ends when launchd no longer knows the job. */
-  private async unload(domain: string, name: string): Promise<void> {
+  private async unload(
+    domain: string,
+    name: string,
+    options: ChangeOptions | undefined,
+  ): Promise<void> {
     const args = ["bootout", `${domain}/${name}`];
     const system = domain === SYSTEM_DOMAIN;
     const asked = system
       ? await this.sudo([ROOT_PROGRAMS.launchctl, ...args])
       : await this.launchctl(args);
-    const { clock } = this.options;
-    const deadline = clock.now() + LAUNCHER_STOP_LIMIT_SECONDS * 1000;
-    while (await this.loaded(domain, name)) {
-      if (asked.code !== 0 && asked.code !== BOOTOUT_IN_PROGRESS) {
+    await this.stopped(name, options, async () => {
+      const loaded = await this.loaded(domain, name);
+      if (loaded && asked.code !== 0 && asked.code !== BOOTOUT_IN_PROGRESS) {
         failure(system ? "sudo -n launchctl" : "launchctl", args, asked);
       }
-      if (clock.now() >= deadline) {
-        throw this.stillRuns(name);
-      }
-      await this.pause();
-    }
+      return loaded;
+    });
+  }
+
+  private stopped(
+    name: string,
+    options: ChangeOptions | undefined,
+    runs: () => Promise<boolean>,
+  ): Promise<void> {
+    const wait = { clock: this.options.clock, limitSeconds: LAUNCHER_STOP_LIMIT_SECONDS, name };
+    return waitForStop({ ...wait, onWait: options?.onWait }, runs);
   }
 
   private pause(): Promise<void> {
@@ -835,21 +891,21 @@ export class LaunchdServiceManager implements ServiceManager {
   private async installAtBoot(
     definition: ServiceDefinition,
     account: AtBootAccount,
-    approval: SudoApproval | undefined,
+    options: ChangeOptions,
   ): Promise<void> {
     const { filesystem } = this.options;
     if (await this.isInstalledAsIs(definition, account)) {
-      await this.removeAgent(definition);
+      await this.removeAgent(definition, options);
       return;
     }
     const boot = this.atBoot(definition);
     const plist = await this.atBootPlist(definition, account);
-    await this.authorize(approval);
+    await this.authorize(options.approval);
     await ensureLog(filesystem, definition.logPath);
     await this.writeLauncher(definition);
     // why: ADR 0134 §3: the agent would start a second daemon at the next login.
-    await this.removeAgent(definition);
-    await this.unload(SYSTEM_DOMAIN, boot.name);
+    await this.removeAgent(definition, options);
+    await this.unload(SYSTEM_DOMAIN, boot.name, options);
     await this.writeAsRoot(boot.path, plist);
     await this.checkedSudo([ROOT_PROGRAMS.launchctl, "bootstrap", SYSTEM_DOMAIN, boot.path]);
     if (!(await this.hasLauncher(definition))) await this.removeLauncher(definition);
@@ -862,25 +918,28 @@ export class LaunchdServiceManager implements ServiceManager {
     await this.checkedSudo([ROOT_PROGRAMS.tee, path], plist);
   }
 
-  private async removeAgent(definition: ServiceDefinition): Promise<void> {
-    await this.unload(this.domain(), definition.name);
+  private async removeAgent(
+    definition: ServiceDefinition,
+    options: ChangeOptions | undefined,
+  ): Promise<void> {
+    await this.unload(this.domain(), definition.name, options);
     const { filesystem } = this.options;
     if (await filesystem.exists(definition.path)) await filesystem.rm(definition.path);
   }
 
   private async removeAtBoot(
     definition: ServiceDefinition,
-    approval: SudoApproval | undefined,
+    options: ChangeOptions | undefined,
   ): Promise<void> {
     const { name, path } = this.atBoot(definition);
-    await this.authorize(approval);
-    await this.unload(SYSTEM_DOMAIN, name);
+    await this.authorize(options?.approval);
+    await this.unload(SYSTEM_DOMAIN, name, options);
     await this.checkedSudo([ROOT_PROGRAMS.rm, "-f", path]);
   }
 
-  async uninstall(definition: ServiceDefinition, options?: SudoOptions): Promise<void> {
-    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition, options?.approval);
-    await this.removeAgent(definition);
+  async uninstall(definition: ServiceDefinition, options?: ChangeOptions): Promise<void> {
+    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition, options);
+    await this.removeAgent(definition, options);
     await this.removeLauncher(definition);
   }
 
@@ -890,7 +949,7 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   /** why: the job is looked for without its file too, because a load that hung may have gone through. */
-  private async jobIn(domain: string, name: string, path: string): Promise<ServiceJob> {
+  private async jobIn({ domain, name, path }: ServiceTarget): Promise<ServiceJob> {
     const printed = await this.launchctl(["print", `${domain}/${name}`]);
     return {
       domain,
@@ -903,13 +962,16 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   private async snapshot(definition: ServiceDefinition): Promise<ServiceSnapshot> {
-    const { name, path } = this.atBoot(definition);
-    const agent = await this.jobIn(this.domain(), definition.name, definition.path);
+    const agent = await this.jobIn({
+      domain: this.domain(),
+      name: definition.name,
+      path: definition.path,
+    });
     return {
       // why: a gateway has no service that starts at boot (ADR 0134 §1).
       jobs:
         definition.role === "worker"
-          ? [await this.jobIn(SYSTEM_DOMAIN, name, path), agent]
+          ? [await this.jobIn({ domain: SYSTEM_DOMAIN, ...this.atBoot(definition) }), agent]
           : [agent],
       serviceFile: await this.read(this.launcherOf(definition).serviceFile),
     };
@@ -917,11 +979,11 @@ export class LaunchdServiceManager implements ServiceManager {
 
   async backup(definition: ServiceDefinition): Promise<ServiceBackup> {
     const before = await this.snapshot(definition);
-    const installed = before.jobs.find(({ plist }) => plist !== undefined);
+    const installed = jobInUse(before.jobs);
     return {
       kind:
         installed === undefined ? "none" : installed.domain === SYSTEM_DOMAIN ? "boot" : "login",
-      restore: (approval) => this.restore(definition, before, approval),
+      restore: (options) => this.restore(definition, before, options),
       remains: async () => remainsOf(before, await this.snapshot(definition)),
     };
   }
@@ -930,10 +992,9 @@ export class LaunchdServiceManager implements ServiceManager {
   private async restore(
     definition: ServiceDefinition,
     before: ServiceSnapshot,
-    approval: SudoApproval | undefined,
+    options: ChangeOptions | undefined,
   ): Promise<void> {
-    const now = await this.snapshot(definition);
-    const rewritten = now.serviceFile !== before.serviceFile;
+    const undos = undosOf(before, await this.snapshot(definition));
     const failures: unknown[] = [];
     const works = async (step: () => Promise<void>): Promise<boolean> => {
       try {
@@ -944,19 +1005,18 @@ export class LaunchdServiceManager implements ServiceManager {
         return false;
       }
     };
-    const ended: { readonly was: ServiceJob; readonly undo: Undo }[] = [];
-    for (const [index, was] of before.jobs.entries()) {
-      const is = now.jobs[index] ?? was;
-      const undo = undoOf(was, is, rewritten);
-      if (undo === "nothing") continue;
-      if (await works(() => this.endJob(is, undo, approval))) ended.push({ was, undo });
+    // why: launchd starts a job again whose hung process the launcher had to kill, so what it then reads must be old already. The write that counts comes below.
+    await this.restoreServiceFile(definition, before).catch(() => undefined);
+    const ended: JobUndo[] = [];
+    for (const job of undos) {
+      if (await works(() => this.endJob(job.is, job.undo, options))) ended.push(job);
     }
     // why: between the end of the new processes and the start of the old ones, which read it.
     const launcher = await works(() => this.restoreLauncher(definition, before));
     for (const { undo, was } of ended) {
-      await works(() =>
-        undo === "restart" ? this.kickstart(was) : this.restoreJob(was, launcher && was.loaded),
-      );
+      if (undo === "replace") {
+        await works(() => this.restoreJob(was, launcher && was.loaded));
+      } else if (launcher) await works(() => this.kickstart(was));
     }
     if (failures.length === 0) return;
     const { jobs } = await this.snapshot(definition);
@@ -967,36 +1027,48 @@ export class LaunchdServiceManager implements ServiceManager {
   private async endJob(
     job: ServiceJob,
     undo: Undo,
-    approval: SudoApproval | undefined,
+    options: ChangeOptions | undefined,
   ): Promise<void> {
-    if (undo === "restart") return this.terminate(job);
+    if (undo === "restart") {
+      await this.terminate(job, options);
+      return;
+    }
     const { domain, loaded, name } = job;
     try {
-      if (domain === SYSTEM_DOMAIN) await this.authorize(approval);
-      if (loaded) await this.unload(domain, name);
+      if (domain === SYSTEM_DOMAIN) await this.authorize(options?.approval);
+      if (loaded) await this.unload(domain, name, options);
     } catch (error: unknown) {
       // why: a worker that only root can unload ends without root all the same, and must not run beside the one that comes back.
-      await this.terminate(job).catch(() => undefined);
+      await this.endForGood(job, options).catch(() => undefined);
       throw error;
     }
   }
 
-  /** why: ADR 0134: the process is the user's own, also in the system domain, and launchd starts one that ended this way no more. The launcher kills a Node that hangs within its stop limit. */
-  private async terminate({ domain, name, pid }: ServiceJob): Promise<void> {
-    if (pid === undefined) return;
-    await this.run("kill", ["-TERM", pid]);
+  /** why: ADR 0134: the process is the user's own, also in the system domain. One that ends at SIGTERM exits with 0, and launchd starts it no more. The launcher kills a Node that hangs at its stop limit and exits with 137, and launchd then starts the job again (`KeepAlive`). Answers whether that is so. */
+  private async terminate(
+    { domain, name, pid }: ServiceJob,
+    options: ChangeOptions | undefined,
+  ): Promise<boolean> {
+    if (pid === undefined) return false;
     const { clock } = this.options;
-    const deadline = clock.now() + LAUNCHER_STOP_LIMIT_SECONDS * 1000;
-    while ((await this.runningPid(`${domain}/${name}`)) === pid) {
-      if (clock.now() >= deadline) throw this.stillRuns(name);
-      await this.pause();
-    }
+    const began = clock.now();
+    await this.run("kill", ["-TERM", pid]);
+    const target = `${domain}/${name}`;
+    await this.stopped(name, options, async () => (await this.runningPid(target)) === pid);
+    return clock.now() - began >= STOP_LIMIT_SECONDS * 1000;
   }
 
-  private stillRuns(name: string): ServiceFailedError {
-    return new ServiceFailedError(
-      `${name} did not stop within ${String(LAUNCHER_STOP_LIMIT_SECONDS)} s`,
-    );
+  /** why: for a job that nobody can unload: the process that launchd starts after a killed one is told to stop too, and that one does. */
+  private async endForGood(job: ServiceJob, options: ChangeOptions | undefined): Promise<void> {
+    if (!(await this.terminate(job, options))) return;
+    const { clock } = this.options;
+    const deadline = clock.now() + LAUNCHD_RESTART_LIMIT_MS;
+    let pid: string | undefined;
+    while (pid === undefined && clock.now() < deadline) {
+      pid = await this.runningPid(`${job.domain}/${job.name}`);
+      if (pid === undefined) await this.pause();
+    }
+    await this.terminate({ ...job, pid }, options);
   }
 
   private async kickstart({ domain, name }: ServiceTarget): Promise<void> {
@@ -1005,7 +1077,10 @@ export class LaunchdServiceManager implements ServiceManager {
     if (started.code !== 0) failure("launchctl", args, started);
   }
 
-  private async restoreJob({ domain, path, plist }: ServiceJob, loads: boolean): Promise<void> {
+  private async restoreJob(
+    { domain, name, path, plist }: ServiceJob,
+    loads: boolean,
+  ): Promise<void> {
     const { filesystem } = this.options;
     const system = domain === SYSTEM_DOMAIN;
     if (plist === undefined) {
@@ -1020,28 +1095,37 @@ export class LaunchdServiceManager implements ServiceManager {
     }
     if (!loads) return;
     const args = ["bootstrap", domain, path];
-    if (system) await this.checkedSudo([ROOT_PROGRAMS.launchctl, ...args]);
-    else {
-      const result = await this.launchctl(args);
-      if (result.code !== 0) failure("launchctl", args, result);
+    const result = system
+      ? await this.sudo([ROOT_PROGRAMS.launchctl, ...args])
+      : await this.launchctl(args);
+    // why: launchd refuses the repeat of an interrupted load that went through.
+    if (result.code !== 0 && !(await this.loaded(domain, name))) {
+      failure(system ? "sudo -n launchctl" : "launchctl", args, result);
     }
+  }
+
+  private async restoreServiceFile(
+    definition: ServiceDefinition,
+    { serviceFile: text }: ServiceSnapshot,
+  ): Promise<void> {
+    const { folder, serviceFile } = this.launcherOf(definition);
+    if (text === undefined || (await this.read(serviceFile)) === text) return;
+    await this.options.filesystem.mkdirp(folder, { mode: DATA_DIRECTORY_MODE });
+    await this.options.filesystem.writeFileAtomic(serviceFile, text, { mode: 0o600 });
   }
 
   private async restoreLauncher(
     definition: ServiceDefinition,
-    { jobs, serviceFile: text }: ServiceSnapshot,
+    before: ServiceSnapshot,
   ): Promise<void> {
     const { filesystem } = this.options;
     const paths = this.launcherOf(definition);
-    const installed = jobs.find(({ plist }) => plist !== undefined);
-    if (text === undefined || installed === undefined) {
+    const installed = before.jobs.find(({ plist }) => plist !== undefined);
+    if (before.serviceFile === undefined || installed === undefined) {
       await this.removeUnusedLauncher(definition);
       return;
     }
-    await filesystem.mkdirp(paths.folder, { mode: DATA_DIRECTORY_MODE });
-    if ((await this.read(paths.serviceFile)) !== text) {
-      await filesystem.writeFileAtomic(paths.serviceFile, text, { mode: 0o600 });
-    }
+    await this.restoreServiceFile(definition, before);
     // why: the change may have brought the app of another copy of Simlock.
     await this.refreshLauncher(definition);
     if (installed.plist?.includes(paths.program) && !(await filesystem.exists(paths.program))) {

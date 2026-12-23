@@ -6,8 +6,9 @@ import type { Clock } from "../clock/index.js";
 import type { Filesystem } from "../filesystem/index.js";
 import type { ProcessResult, ProcessRunner } from "../process/index.js";
 import { savedInUnit, type SavedDaemon } from "./saved-daemon.js";
-import { ensureLog, failure, SERVICE_CALL_TIMEOUT_MS } from "./service-calls.js";
+import { ensureLog, failure, SERVICE_CALL_TIMEOUT_MS, waitForStop } from "./service-calls.js";
 import type {
+  ChangeOptions,
   InstalledService,
   ServiceDefinition,
   ServiceManager,
@@ -19,7 +20,6 @@ import { type ServiceBackup, ServiceFailedError } from "./service-restore.js";
 const STOP_LIMIT_SECONDS = 300;
 // why: longer than the limit after which systemd kills the daemon itself.
 const STOP_WAIT_SECONDS = STOP_LIMIT_SECONDS + 30;
-const STOP_POLL_MS = 100;
 const RUNNING_STATES = ["active", "activating", "deactivating", "reloading"];
 
 export interface SystemdServiceManagerOptions {
@@ -142,7 +142,10 @@ export class SystemdServiceManager implements ServiceManager {
   }
 
   /** why: a call may take 10 s and a stop 300 s, so systemd is only asked to stop, and the wait is here. */
-  private async stopUnit({ name }: ServiceDefinition): Promise<void> {
+  private async stopUnit(
+    { name }: ServiceDefinition,
+    options: ChangeOptions | undefined,
+  ): Promise<void> {
     const { clock } = this.options;
     const runs = async (): Promise<boolean> => {
       const asked = await this.systemctl(["is-active", `${name}.service`]).catch(() => undefined);
@@ -150,15 +153,8 @@ export class SystemdServiceManager implements ServiceManager {
     };
     if (!(await runs())) return;
     await this.checked(["stop", "--no-block", `${name}.service`]);
-    const deadline = clock.now() + STOP_WAIT_SECONDS * 1000;
-    while (await runs()) {
-      if (clock.now() >= deadline) {
-        throw new ServiceFailedError(
-          `${name}.service did not stop within ${String(STOP_WAIT_SECONDS)} s`,
-        );
-      }
-      await new Promise<void>((resolve) => clock.setTimer(STOP_POLL_MS, resolve));
-    }
+    const wait = { clock, limitSeconds: STOP_WAIT_SECONDS, name: `${name}.service` };
+    await waitForStop({ ...wait, onWait: options?.onWait }, runs);
   }
 
   async backup(definition: ServiceDefinition): Promise<ServiceBackup> {
@@ -166,8 +162,8 @@ export class SystemdServiceManager implements ServiceManager {
     if (text === undefined) {
       return {
         kind: "none",
-        restore: async () => {
-          if ((await this.unit(definition)) !== undefined) await this.takeAway(definition);
+        restore: async (options) => {
+          if ((await this.unit(definition)) !== undefined) await this.takeAway(definition, options);
         },
         remains: async () => ({ remains: "new" }),
       };
@@ -175,7 +171,7 @@ export class SystemdServiceManager implements ServiceManager {
     const enabled = await this.enabled(definition);
     return {
       kind: "login",
-      restore: () => this.restore(definition, text, enabled),
+      restore: (options) => this.restore(definition, text, enabled, options),
       remains: async () => {
         const now = await this.unit(definition);
         if (now === undefined) return { remains: "gone" };
@@ -184,8 +180,11 @@ export class SystemdServiceManager implements ServiceManager {
     };
   }
 
-  private async takeAway(definition: ServiceDefinition): Promise<void> {
-    await this.stopUnit(definition);
+  private async takeAway(
+    definition: ServiceDefinition,
+    options: ChangeOptions | undefined,
+  ): Promise<void> {
+    await this.stopUnit(definition, options);
     // why: the start that failed may have left the unit enabled or not, and only its file must go.
     await this.systemctl(["disable", `${definition.name}.service`]).catch(() => undefined);
     await this.options.filesystem.rm(definition.path);
@@ -196,6 +195,7 @@ export class SystemdServiceManager implements ServiceManager {
     definition: ServiceDefinition,
     text: string,
     enabled: boolean,
+    options: ChangeOptions | undefined,
   ): Promise<void> {
     const unit = `${definition.name}.service`;
     const same = (await this.unit(definition)) === text;
@@ -204,7 +204,7 @@ export class SystemdServiceManager implements ServiceManager {
       await this.options.filesystem.writeFileAtomic(definition.path, text);
       await this.checked(["daemon-reload"]);
       // why: `enable --now` does nothing to a unit that runs, so a worker that hangs with the new values would go on.
-      await this.stopUnit(definition);
+      await this.stopUnit(definition, options);
     }
     await this.checked(enabled ? ["enable", "--now", unit] : ["disable", unit]);
   }

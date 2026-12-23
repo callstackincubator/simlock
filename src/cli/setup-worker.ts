@@ -16,6 +16,7 @@ import {
   atBootAccount,
   holdingSignals,
   installService,
+  noticeTo,
   outlivesDaemon,
   refuseWhileUpdating,
   serviceAccess,
@@ -328,7 +329,10 @@ export async function refreshWorker(
   const late = (await readWorker(context)).busy;
   if (late !== undefined) return leftAlone(plan, late);
   await holdingSignals(context.environment, async () => {
-    if (running) await stopRunningDaemon(context.environment, context.token);
+    if (running) {
+      const onWait = noticeTo(context.environment);
+      await stopRunningDaemon(context.environment, context.token, { onWait });
+    }
     await startDaemon(context);
   });
   if (changes.length === 0) return { outcome: running ? "unchanged" : "done", ...restarted };

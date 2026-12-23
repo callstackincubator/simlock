@@ -71,7 +71,7 @@ describe.skipIf(process.platform === "win32")("a change of a macOS service that 
     { filesystem, launchd, manager }: Awaited<ReturnType<typeof mac>>,
     options: ServiceInstallOptions,
   ) =>
-    restoring(manager, after, options.approval, async () => {
+    restoring(manager, after, options, async () => {
       await manager.stage(after, options);
       for (const job of [`gui/501/${after.name}`, `system/${after.name}.u501`]) {
         await launchd.stopJob(job);
@@ -145,7 +145,7 @@ describe.skipIf(process.platform === "win32")("a change of a macOS service that 
     host.launchd.refusesLoads = true;
     const lost = await changed(host, LOGIN).catch((error: unknown) => error);
     expect(lost).toMatchObject({ remains: "not-loaded", name: "ServiceFailedError" });
-    expect(String(lost)).toContain("is in place but does not run: starting it failed too");
+    expect(String(lost)).toContain("is in place, but starting it failed too");
     expect(String(lost)).toMatch(/To install it again: simlock daemon install --at-login$/);
     expect(await host.manager.saved(before)).toMatchObject({
       command: "/opt/old/node",
@@ -188,6 +188,100 @@ describe.skipIf(process.platform === "win32")("a change of a macOS service that 
     await host.manager.start(before);
     expect(host.launchd.commands.at(-1)).toBe(`launchctl kickstart gui/501/${before.name}`);
     expect(host.launchd.startedNodes).toHaveLength(starts);
+  });
+
+  it("starts a hung worker that ignores its signal with the old values, whoever starts it, and says what it waits for", async () => {
+    const host = await mac();
+    await host.manager.install(before, BOOT);
+    host.launchd.answers = async ({ ANDROID_HOME }) => ANDROID_HOME === "/sdk/old";
+    host.launchd.ignoresTerm = ({ ANDROID_HOME }) => ANDROID_HOME === "/sdk/new";
+    const told: string[] = [];
+    const change = changed(host, { ...BOOT, onWait: (line) => told.push(line) });
+    await expect(change).rejects.toThrow("answered nothing");
+    // why: the third start is launchd's own, after the launcher killed its Node and exited with 137.
+    expect(host.launchd.startedNodes).toEqual(["/opt/old/node", "/opt/new/node", "/opt/old/node"]);
+    expect(told).toEqual([`Waiting for ${before.name}.u501 to stop, for at most 330 s.`]);
+  });
+
+  it("leaves a worker alone that started again with the old values, starts one that is gone, and takes a job away whose file is gone", async () => {
+    const job = `gui/501/${before.name}`;
+    const failed = async (
+      { launchd, manager }: Awaited<ReturnType<typeof mac>>,
+      then: () => Promise<unknown>,
+    ) => {
+      const change = restoring(manager, after, LOGIN, async () => {
+        await launchd.stopJob(job);
+        await launchd.run("launchctl", ["print", job]);
+        await then();
+        throw new Error("No space");
+      });
+      await expect(change).rejects.toThrow("No space");
+    };
+    const other = await mac();
+    await other.manager.install(before, LOGIN);
+    await failed(other, () => other.manager.start(before));
+    expect(other.launchd.startedNodes).toHaveLength(2);
+    expect(other.launchd.commands.filter((line) => line.startsWith("kill "))).toEqual([]);
+
+    const none = await mac();
+    await none.manager.install(before, LOGIN);
+    await failed(none, async () => undefined);
+    expect(none.launchd.isRunning(job)).toBe(true);
+
+    const first = await mac();
+    await failed(first, async () => {
+      await first.manager.install(after, LOGIN);
+      await first.filesystem.rm(after.path);
+    });
+    expect(first.launchd.isLoaded(job)).toBe(false);
+  });
+
+  it("does not start the old service with values it could not put back, and says that it is overwritten", async () => {
+    const job = `gui/501/${before.name}`;
+    for (const to of [LOGIN, BOOT, undefined]) {
+      const host = await mac();
+      await host.manager.install(before, LOGIN);
+      const change = restoring(host.manager, after, LOGIN, async () => {
+        await (to === undefined ? host.manager.uninstall(after) : host.manager.install(after, to));
+        const write = host.filesystem.writeFileAtomic.bind(host.filesystem);
+        host.filesystem.writeFileAtomic = async (path, ...rest) => {
+          if (path.endsWith("service.json")) throw new Error("No space");
+          await write(path, ...rest);
+        };
+        throw new Error("The daemon answered nothing");
+      });
+      const lost = await change.catch((error: unknown) => error);
+      expect(lost).toMatchObject({ remains: "new" });
+      expect(String(lost)).toContain("is overwritten: putting the old one back failed too (No sp");
+      expect(host.launchd.isRunning(job)).toBe(false);
+    }
+  });
+
+  it("asks once for a password that Ctrl-C ended, and says that it was interrupted and not that it took too long", async () => {
+    const { launchd, manager } = await mac();
+    launchd.approved = false;
+    launchd.ctrlC = (line) => line === "sudo -v";
+    await expect(manager.prepare(after, "install", BOOT)).rejects.toThrow(
+      "sudo -v was interrupted",
+    );
+    expect(launchd.commands.filter((line) => line === "sudo -v")).toHaveLength(1);
+    launchd.ctrlC = () => false;
+    launchd.sudo = "times-out";
+    await expect(manager.prepare(after, "install", BOOT)).rejects.toThrow(
+      "did not finish within 120 s",
+    );
+  });
+
+  it("gives up on a step that something ends each time, after three tries", async () => {
+    const { launchd, manager } = await mac();
+    await manager.install(before, LOGIN);
+    let tries = 0;
+    launchd.run = async () => {
+      tries += 1;
+      return { code: null, signal: "SIGKILL", stdout: "", stderr: "" };
+    };
+    await expect(manager.uninstall(before)).rejects.toThrow("was interrupted");
+    expect(tries).toBe(3);
   });
 });
 
@@ -328,6 +422,33 @@ describe("a change of a service that fails on the other systems", () => {
     expect(String(stays)).toMatch(/To take it away: simlock daemon uninstall$/);
   });
 
+  it("on Linux keeps a unit disabled that was, and tells a unit that is gone from one that is overwritten", async () => {
+    const disabled = await linux();
+    await disabled.install(disabled.before);
+    Object.assign(disabled.state, { enabled: false, runs: undefined });
+    await expect(disabled.install(disabled.after, hangs)).rejects.toThrow("did not start");
+    expect(disabled.state).toMatchObject({ enabled: false, runs: undefined });
+    expect(await disabled.manager.saved(disabled.before)).toMatchObject({
+      command: "/opt/old/node",
+    });
+
+    for (const [remains, removes] of [
+      ["gone", true],
+      ["new", false],
+    ] as const) {
+      const { after, before, filesystem, install, manager } = await linux();
+      await install(before);
+      const lost = await restoring(manager, after, undefined, async () => {
+        await (removes ? manager.uninstall(after) : manager.install(after));
+        filesystem.writeFileAtomic = async () => {
+          throw new Error("No space");
+        };
+        throw new Error("The worker did not start");
+      }).catch((error: unknown) => error);
+      expect(lost).toMatchObject({ remains });
+    }
+  });
+
   it("registers the Windows task again as it was when the step after its change fails", async () => {
     const [before, after] = [
       definitionOf("task-scheduler", "old"),
@@ -335,12 +456,14 @@ describe("a change of a service that fails on the other systems", () => {
     ];
     const filesystem = new MemoryFilesystem();
     let task: string | undefined;
+    let refused = false;
     const manager = new TaskSchedulerServiceManager({
       filesystem,
       systemRoot: "C:\\Windows",
       runner: runnerOf(async (command, args) => {
         if (command === "whoami") return ok('"pc\\me","S-1-5"');
         if (command === "cmd.exe") return task === undefined ? no() : ok(task);
+        if (args[0] === "/create" && refused) return no();
         if (args[0] === "/create") task = await filesystem.readFile(args[4] ?? "");
         if (args[0] === "/delete") task = undefined;
         return ok();
@@ -360,5 +483,25 @@ describe("a change of a service that fails on the other systems", () => {
       command: "/opt/old/node",
       environment: { PATH: "/old/bin" },
     });
+
+    const kept = task;
+    const lostWhen = async (then: () => void, removes = false): Promise<unknown> => {
+      task = kept;
+      refused = false;
+      return restoring(manager, after, undefined, async () => {
+        await (removes ? manager.uninstall(after) : manager.install(after));
+        then();
+        throw new Error("The worker did not start");
+      }).catch((error: unknown) => error);
+    };
+    expect(await lostWhen(() => (refused = true))).toMatchObject({ remains: "new" });
+    expect(await lostWhen(() => (refused = true), true)).toMatchObject({ remains: "gone" });
+    // why: the task is back, and only the file it was read from cannot be removed.
+    const undeletable = () => {
+      filesystem.rm = async () => {
+        throw new Error("EBUSY");
+      };
+    };
+    expect(await lostWhen(undeletable)).toMatchObject({ remains: "not-loaded" });
   });
 });

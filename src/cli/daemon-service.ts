@@ -17,6 +17,9 @@ const STOP_LIMIT_MS = 300_000;
 const STOP_POLL_MS = 100;
 const UPDATE_ANSWER_LIMIT_MS = 1_000;
 const RESTART_POLL_MS = 100;
+const QUIET_STOP_MS = 2_000;
+/** why: SIGHUP is a connection or a window that closed. */
+const HELD_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
 /** why: a daemon mostly frees its socket in the moment after it has closed its connections, so only one held longer is worth asking who holds it. */
 const FREED_LIMIT_MS = 1_000;
 /** why: one stop, and one for each daemon that a restart or another command started beside it; more than a few means something keeps starting them. */
@@ -111,15 +114,17 @@ export async function stopRunningDaemon(
   {
     onUpdate,
     onRestart,
+    onWait,
   }: {
     readonly onUpdate?: ((update: RunningUpdate) => void) | undefined;
     readonly onRestart?: (() => void) | undefined;
+    readonly onWait?: ((notice: string) => void) | undefined;
   } = {},
 ): Promise<boolean> {
   let stopped = false;
   for (let round = 0; round < STOP_ROUNDS; round += 1) {
     await waitForRestartEnd(environment, onRestart);
-    const outcome = await stopOnce(environment, token, onUpdate);
+    const outcome = await stopOnce(environment, token, onUpdate, onWait);
     stopped ||= outcome !== "absent";
     // why: a restart asked for just before this stop names itself only once its helper runs, and starts a daemon if its own stop was accepted beside this one.
     if (outcome !== "replaced" && !(await restartRuns(environment))) return stopped;
@@ -136,6 +141,7 @@ async function stopOnce(
   environment: CliEnvironment,
   token: string | undefined,
   onUpdate: ((update: RunningUpdate) => void) | undefined,
+  onWait: ((notice: string) => void) | undefined,
 ): Promise<"absent" | "gone" | "replaced"> {
   let client;
   try {
@@ -154,7 +160,7 @@ async function stopOnce(
     await client.stopDaemon();
     if (asked !== undefined) onUpdate?.(await answeredSoon(environment, asked));
     // why: a stopping daemon keeps its connections to its end, so this one says when that daemon, and not another, is gone.
-    return await waitForDaemonGone(environment, token, () => endedAt);
+    return await waitForDaemonGone(environment, token, () => endedAt, onWait);
   } finally {
     await client.close();
   }
@@ -179,22 +185,28 @@ async function restartRuns({ service }: CliEnvironment): Promise<boolean> {
   return (await service?.restart?.())?.live === true;
 }
 
+export function noticeTo({ stderr }: CliEnvironment): (notice: string) => void {
+  return (notice) => stderr.write(`${JSON.stringify({ notice })}\n`);
+}
+
 /** why: a service that is half changed is worse than a late stop, so a signal waits for the change or its undoing to end. A service that could not be put back is the more important answer. */
 export async function holdingSignals<T>(
-  { signals, stderr }: CliEnvironment,
+  environment: CliEnvironment,
   work: () => Promise<T>,
 ): Promise<T> {
+  const { signals, stderr, stdout } = environment;
   let stopped = false;
   const stop = (): void => {
-    if (!stopped) {
-      stderr.write(
-        `${JSON.stringify({ notice: "Stopping when the change under way has ended." })}\n`,
-      );
-    }
+    noticeTo(environment)(
+      stopped
+        ? "Still finishing the change under way; it stops after that."
+        : "Stopping when the change under way has ended.",
+    );
     stopped = true;
   };
-  signals.on("SIGINT", stop);
-  signals.on("SIGTERM", stop);
+  // why: after a SIGHUP the terminal is gone, and no line that cannot be written may end the change. They stay, because the result is written after it.
+  for (const output of [stdout, stderr]) output.on?.("error", () => undefined);
+  for (const signal of HELD_SIGNALS) signals.on(signal, stop);
   try {
     const value = await work();
     if (stopped) throw new InterruptedError();
@@ -206,8 +218,7 @@ export async function holdingSignals<T>(
     }
     throw new InterruptedError({ cause });
   } finally {
-    signals.off("SIGINT", stop);
-    signals.off("SIGTERM", stop);
+    for (const signal of HELD_SIGNALS) signals.off(signal, stop);
   }
 }
 
@@ -228,20 +239,22 @@ interface Changed {
 async function changingService<T>(
   context: CommandContext,
   { check, definition, manager, onRestart, options }: ServiceChange,
-  change: () => Promise<T>,
+  change: (options: ServiceInstallOptions) => Promise<T>,
 ): Promise<T & Changed> {
   const { environment, token } = context;
   const { restoring } = await import("../ports/service/index.js");
   // why: the last check must see the daemon the restart brings, and Ctrl-C may still end this wait at once.
   await waitForRestartEnd(environment, onRestart);
+  const onWait = noticeTo(environment);
+  const told = { ...options, onWait };
   let stopped = false;
   return holdingSignals(environment, async () => {
     try {
-      return await restoring(manager, definition, options?.approval, async () => {
+      return await restoring(manager, definition, told, async () => {
         await check?.();
-        await manager.stage(definition, options);
-        stopped = await stopRunningDaemon(environment, token, { onRestart });
-        return { ...(await change()), stopped };
+        await manager.stage(definition, told);
+        stopped = await stopRunningDaemon(environment, token, { onRestart, onWait });
+        return { ...(await change(told)), stopped };
       });
     } catch (error: unknown) {
       if (stopped) await startAgain(context, error);
@@ -269,8 +282,8 @@ export function installService(
   context: CommandContext,
   change: ServiceChange,
 ): Promise<Changed & { readonly installed: InstalledService; readonly status: StatusGetOutput }> {
-  const { definition, manager, options } = change;
-  return changingService(context, change, async () => {
+  const { definition, manager } = change;
+  return changingService(context, change, async (options) => {
     const installed = await manager.install(definition, options);
     try {
       return { installed, status: await startDaemon(context) };
@@ -285,8 +298,8 @@ export function installService(
 }
 
 export function uninstallService(context: CommandContext, change: ServiceChange): Promise<Changed> {
-  const { definition, manager, options } = change;
-  return changingService(context, change, async () => {
+  const { definition, manager } = change;
+  return changingService(context, change, async (options) => {
     await manager.uninstall(definition, options);
     return {};
   });
@@ -365,10 +378,16 @@ async function waitForDaemonGone(
   environment: CliEnvironment,
   token: string | undefined,
   endedAt: () => number | undefined,
+  onWait: ((notice: string) => void) | undefined,
 ): Promise<"gone" | "replaced"> {
   const deadline = environment.clock.now() + STOP_LIMIT_MS;
+  let told = false;
   while (await environment.daemonEndpointPresent()) {
     const now = environment.clock.now();
+    if (!told && now >= deadline - STOP_LIMIT_MS + QUIET_STOP_MS) {
+      told = true;
+      onWait?.("Waiting for the running daemon to stop, for at most 300 s.");
+    }
     const freedLate = now - (endedAt() ?? now) >= FREED_LIMIT_MS;
     if (freedLate && !(await isClosing(environment, token))) return "replaced";
     if (now >= deadline) return notStopped("The running daemon did not stop within 300 s.");

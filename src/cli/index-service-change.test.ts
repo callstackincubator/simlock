@@ -1,13 +1,23 @@
 // why: a change of a macOS service that fails must end with the old service, or say exactly what is
 // left. Both are looked at after every step that can fail, from what the files, launchd and the
 // worker hold, never from what the command meant to do.
+import { EventEmitter } from "node:events";
+
 import { describe, expect, it } from "vitest";
 
 import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
 import { FakeServiceManager } from "../ports/service/index.js";
 import { BOOT_PLIST, HOME, LOGIN_PLIST, TestMac } from "./test-setup.js";
 
-type Step = "approval" | "values" | "plist" | "load" | "load hangs" | "start" | "remove";
+type Step =
+  | "approval"
+  | "values"
+  | "plist"
+  | "load"
+  | "load hangs"
+  | "start"
+  | "start hangs"
+  | "remove";
 
 /** why: one change of the service, and every step of it that can fail: with the launcher the values are a file of the user's own, without it they are in the plist. */
 interface Way {
@@ -30,7 +40,7 @@ const PLISTS = { login: LOGIN_PLIST, boot: BOOT_PLIST } as const;
 const SERVICE_FILE = `${HOME}/.simlock/service/service.json`;
 const OLD = { PATH: "/usr/bin", ANDROID_HOME: "/sdk/old" };
 const NEW = { PATH: "/usr/bin", ANDROID_HOME: "/sdk/new" };
-const NEW_JOB: readonly Step[] = ["plist", "load", "load hangs", "start"];
+const NEW_JOB: readonly Step[] = ["plist", "load", "load hangs", "start", "start hangs"];
 const WAYS: readonly Way[] = [
   { from: "none", to: "login", launcher: ["values", ...NEW_JOB], plain: NEW_JOB },
   { from: "login", to: "login", launcher: ["values", ...NEW_JOB], plain: NEW_JOB },
@@ -54,7 +64,12 @@ const WAYS: readonly Way[] = [
     plain: ["approval", ...NEW_JOB],
   },
   // why: with the launcher this job stays loaded and its plist stays, so root has nothing to do.
-  { from: "boot", to: "boot", launcher: ["values", "start"], plain: ["approval", ...NEW_JOB] },
+  {
+    from: "boot",
+    to: "boot",
+    launcher: ["values", "start", "start hangs"],
+    plain: ["approval", ...NEW_JOB],
+  },
   { from: "boot", to: "never", launcher: ["approval", "remove"], plain: ["approval", "remove"] },
 ];
 
@@ -102,12 +117,14 @@ const LEFT: Readonly<
       load: "broken file",
       "load hangs": "new file, loaded, runs new",
       start: "new file, loaded, runs new",
+      "start hangs": "new file, loaded, runs new",
     },
     plain: {
       plist: "broken file",
       load: "new file",
       "load hangs": "new file, loaded, runs new",
       start: "new file, loaded, runs new",
+      "start hangs": "new file, loaded, runs new",
     },
   },
   "login to boot": {
@@ -116,17 +133,32 @@ const LEFT: Readonly<
       load: "old file",
       "load hangs": "old file, loaded",
       start: "old file, loaded",
+      "start hangs": "old file, loaded",
     },
     plain: {
       plist: "broken file",
       load: "new file",
       "load hangs": "new file, loaded",
       start: "new file, loaded",
+      // why: only root could end it: with no launcher nothing kills a Node that ignores the signal.
+      "start hangs": "new file, loaded, runs new",
     },
   },
   "boot to login": {
-    launcher: { plist: "none", load: "none", "load hangs": "none", start: "none" },
-    plain: { plist: "none", load: "none", "load hangs": "none", start: "none" },
+    launcher: {
+      plist: "none",
+      load: "none",
+      "load hangs": "none",
+      start: "none",
+      "start hangs": "none",
+    },
+    plain: {
+      plist: "none",
+      load: "none",
+      "load hangs": "none",
+      start: "none",
+      "start hangs": "none",
+    },
   },
   "boot to boot": {
     launcher: {},
@@ -135,13 +167,15 @@ const LEFT: Readonly<
       load: "new file",
       "load hangs": "new file, loaded, runs new",
       start: "new file, loaded, runs new",
+      "start hangs": "new file, loaded, runs new",
     },
   },
   "boot to never": { launcher: { remove: "old file" }, plain: { remove: "old file" } },
 };
 
 const AGAIN = "To install it again: simlock daemon install --at-boot";
-const LEFTOVER = `The new service is still there too, in ${BOOT_PLIST}. It would start a second worker after the next restart. To take it away: `;
+const LEFTOVER = `The new service is still there too, in ${BOOT_PLIST}`;
+const TAKE_AWAY = ". It would start a second worker after the next restart. To take it away: ";
 const SAYS: Readonly<Record<string, readonly string[]>> = {
   "none to boot": [
     "The new service is still here: taking it away failed too",
@@ -157,7 +191,7 @@ const SAYS: Readonly<Record<string, readonly string[]>> = {
     "The service that was here is overwritten: putting the old one back failed too",
     AGAIN,
   ],
-  "boot to never": ["The service that was here is in place but does not run", AGAIN],
+  "boot to never": ["The service that was here is in place, but starting it failed too", AGAIN],
 };
 
 interface End {
@@ -167,6 +201,12 @@ interface End {
   readonly spawned: boolean;
   /** why: words of the message; none means that nothing of the service is said to be lost. */
   readonly says: readonly string[];
+}
+
+function leftoverWords(boot: string): string {
+  const runs = boot.includes("runs") ? ", and its worker still runs" : "";
+  const unload = boot.includes("loaded") ? `sudo launchctl bootout ${JOBS.boot}; ` : "";
+  return `${LEFTOVER}${runs}${TAKE_AWAY}${unload}sudo rm`;
 }
 
 function expected({ from, gone, launcher, step, to }: Case): End {
@@ -180,11 +220,10 @@ function expected({ from, gone, launcher, step, to }: Case): End {
       says: [],
     };
   }
-  const loaded = boot.includes("loaded");
   const says = SAYS[way] ?? [];
-  if (from !== "login") return { login: "none", boot, spawned: !loaded, says };
-  const unload = `${LEFTOVER}${loaded ? `sudo launchctl bootout ${JOBS.boot}; ` : ""}sudo rm`;
-  return { login: BACK, boot, spawned: false, says: [...says, unload] };
+  return from === "login"
+    ? { login: BACK, boot, spawned: false, says: [...says, leftoverWords(boot)] }
+    : { login: "none", boot, spawned: !boot.includes("loaded"), says };
 }
 
 /** why: the call of a system command that does the step. */
@@ -196,12 +235,17 @@ const CALLS: Partial<Record<Step, RegExp>> = {
 };
 
 /** why: each fault happens once, at the first call that does the step, so the undoing meets a machine that works again. */
-function breakAt(mac: TestMac, { gone, step, to }: Case): void {
+function breakAt(
+  mac: TestMac,
+  { gone, step, to }: Pick<Case, "gone" | "step" | "to">,
+  onFault: () => void = () => undefined,
+): void {
   const { filesystem, launchd } = mac;
   let broken = false;
   const fault = (): boolean => {
     if (broken) return false;
     broken = true;
+    onFault();
     if (gone) {
       launchd.approved = false;
       launchd.sudo = "refuses";
@@ -213,7 +257,9 @@ function breakAt(mac: TestMac, { gone, step, to }: Case): void {
   const run = launchd.run.bind(launchd);
   const target = step === "values" ? SERVICE_FILE : step === "plist" ? LOGIN_PLIST : undefined;
   if (step === "approval") mac.onStop = () => void fault();
-  if (step === "start") {
+  if (step === "start hangs")
+    launchd.ignoresTerm = ({ ANDROID_HOME }) => ANDROID_HOME === "/sdk/new";
+  if (step === "start" || step === "start hangs") {
     launchd.answers = async ({ ANDROID_HOME }) => ANDROID_HOME !== "/sdk/new" || !(fault() || true);
   }
   filesystem.writeFileAtomic = async (path, ...rest) => {
@@ -310,6 +356,150 @@ function sudoWorksAgain({ launchd }: TestMac): void {
   launchd.sudo = "accepts";
   launchd.approved = true;
 }
+
+/** why: the calls that change something, which are the ones a fault or a signal can leave half done. */
+const CHANGES = /bootstrap|bootout|kickstart|^kill|\/usr\/bin\/(?:tee|install)|\/bin\/rm/;
+
+async function brokenBy(change: Case): Promise<TestMac> {
+  const mac = await TestMac.create({ launcher: change.launcher, shell: OLD });
+  await mac.run(change.from === "none" ? ["daemon", "start"] : commandOf(change.from));
+  mac.shell = NEW;
+  return mac;
+}
+
+const messageOf = (stderr: string): string =>
+  (JSON.parse(stderr.trim().split("\n").at(-1) ?? "") as { error: { message: string } }).error
+    .message;
+
+/** why: what each sentence of the message claims, held against what is there. */
+async function untrue(mac: TestMac, used: Way["from"], message: string): Promise<string[]> {
+  const is = { login: await serviceOf(mac, "login"), boot: await serviceOf(mac, "boot") };
+  const now = used === "none" ? "" : is[used];
+  const other = used === "none" ? `${is.login}${is.boot}` : is[used === "login" ? "boot" : "login"];
+  const claims: readonly (readonly [boolean, boolean])[] = [
+    [!message.includes("failed too"), used === "none" ? other === "nonenone" : now === BACK],
+    [message.includes("is gone"), !/file/.test(now) || now.startsWith("no file")],
+    [message.includes("is overwritten"), /^(?:new|broken) file/.test(now)],
+    [message.includes("is in place, but starting"), now.startsWith("old file")],
+    [message.includes("was here is back"), now === BACK && other !== "none"],
+    [message.includes("The new service is still here"), other !== "nonenone"],
+    [message.includes("The new service is still there too"), other !== "none"],
+    [used !== "none" && message.includes(`rm ${PLISTS[used]}`), false],
+  ];
+  return claims.flatMap(([said, holds], index) =>
+    said && !holds
+      ? [`claim ${String(index)}: login ${is.login}; boot ${is.boot}; ${message}`]
+      : [],
+  );
+}
+
+describe.skipIf(process.platform === "win32")(
+  "a change of a macOS service that fails twice",
+  () => {
+    const approved = CASES.filter(({ gone }) => !gone);
+
+    it("puts the old service back when Ctrl-C is pressed again at each step, because it reaches no sudo", async () => {
+      for (const change of approved) {
+        const mac = await brokenBy(change);
+        let presses = 0;
+        let began = false;
+        const stop = mac.onStop;
+        mac.onStop = () => {
+          began = true;
+          stop();
+        };
+        mac.launchd.ctrlC = () => {
+          if (began) presses += Number(mac.signals.emit("SIGINT"));
+          return began;
+        };
+        breakAt(mac, change, () => (began = true));
+        const { code, stderr } = await mac.run([...commandOf(change.to)]);
+        const { boot, login } = expected(change);
+        const label = `${labelOf(change)}: ${stderr}`;
+        expect(presses, label).toBeGreaterThan(1);
+        expect(code, label).toBe(130);
+        expect(
+          { boot: await serviceOf(mac, "boot"), login: await serviceOf(mac, "login") },
+          label,
+        ).toEqual({ boot, login });
+        expect(stderr, label).toContain("Still finishing the change under way");
+        expect(stderr, label).not.toContain("failed too");
+      }
+    });
+
+    it("does a step of the undoing again that a signal ended, before or after its work, and tells the truth when a step is refused", async () => {
+      const faults = ["ended before", "ended after", "refused"] as const;
+      let lost = 0;
+      for (const change of approved) {
+        for (const fault of faults) {
+          for (let at = 1; ; at += 1) {
+            const mac = await brokenBy(change);
+            let undoing = false;
+            breakAt(mac, change, () => (undoing = true));
+            const run = mac.launchd.run.bind(mac.launchd);
+            let steps = 0;
+            mac.launchd.run = async (command, args, options) => {
+              if (undoing && CHANGES.test([command, ...args].join(" "))) steps += 1;
+              const hit = undoing && steps === at;
+              if (!hit) return run(command, args, options);
+              steps += 1;
+              if (fault === "refused") return { code: 1, stdout: "", stderr: "Not now" };
+              if (fault === "ended after") await run(command, args, options);
+              return { code: null, signal: "SIGKILL", stdout: "", stderr: "" };
+            };
+            const { stderr } = await mac.run([...commandOf(change.to)]);
+            if (steps < at) break;
+            const label = `${labelOf(change)}, step ${String(at)} ${fault}`;
+            const message = messageOf(stderr);
+            expect(await untrue(mac, change.from, message), label).toEqual([]);
+            if (fault === "refused") lost += Number(message.includes("failed too"));
+            else expect(message, label).not.toContain("failed too");
+          }
+        }
+      }
+      expect(lost).toBeGreaterThan(20);
+    });
+
+    /** why: a worker of one service and a second service beside it, which an earlier change could not take away. */
+    const both = (["login", "boot"] as const).flatMap((used) =>
+      (["login", "boot"] as const).flatMap((to) =>
+        [true, false].flatMap((launcher) =>
+          NEW_JOB
+            // why: with the launcher this change writes and loads no plist.
+            .filter(
+              (step) => !(launcher && used === "boot" && to === used) || step.startsWith("start"),
+            )
+            .flatMap((step) =>
+              [true, false].map((gone) => ({ from: used, gone, launcher, step, to })),
+            ),
+        ),
+      ),
+    );
+
+    it.each(both.map((change) => [labelOf(change), change] as const))(
+      "from both, %s: the one in use is back or named as it is, never as the new one",
+      async (_label, change) => {
+        const { from, launcher, to } = change;
+        const other = from === "login" ? "boot" : "login";
+        const second = (await (await macFrom(other, launcher)).files())[PLISTS[other]] ?? "";
+        const mac = await macFrom(from, launcher);
+        await mac.put(PLISTS[other], second);
+        breakAt(mac, change);
+        const { code, stderr } = await mac.run([...commandOf(to)]);
+        const message = messageOf(stderr);
+        const lost = message.includes("failed too");
+        const asBefore =
+          (await mac.files())[PLISTS[other]] === second && !mac.launchd.isLoaded(JOBS[other]);
+        expect(code).toBe(1);
+        expect(await untrue(mac, from, message)).toEqual([]);
+        // why: with no `sudo` only the service before login can be lost, and nobody asked for a second one back.
+        expect(lost && (!change.gone || (from === "login" && to === "login")), message).toBe(false);
+        expect(asBefore && message.includes("The new service is still there too")).toBe(false);
+        expect(message.includes(`daemon install --at-${from}`)).toBe(lost);
+      },
+    );
+  },
+);
 
 describe.skipIf(process.platform === "win32")("a change of a service that setup makes", () => {
   it("writes nothing for a lease that begins at any moment before the worker is stopped", async () => {
@@ -442,6 +632,7 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
   const listeners = ({ signals }: TestMac) => [
     signals.listenerCount("SIGINT"),
     signals.listenerCount("SIGTERM"),
+    signals.listenerCount("SIGHUP"),
   ];
 
   it("waits for the change, or for its undoing, and then exits 130 and says what failed", async () => {
@@ -449,7 +640,7 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
       [...AS_WORKER, "--start-at-boot"],
       ["daemon", "install", "--at-boot"],
     ];
-    const cases = ["SIGINT", "SIGTERM"].flatMap((signal) =>
+    const cases = ["SIGHUP", "SIGINT", "SIGTERM"].flatMap((signal) =>
       commands.flatMap((argv) => [true, false].map((fails) => ({ argv, fails, signal }))),
     );
     for (const { argv, fails, signal } of cases) {
@@ -462,12 +653,31 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
       expect({ code, stdout }, label).toEqual({ code: 130, stdout: "" });
       expect(stderr, label).toContain("Stopping when the change under way has ended.");
       expect(stderr, label).toMatch(fails ? /Stopped\. .*answered nothing/ : /"Stopped\."/);
-      expect(listeners(mac), label).toEqual([0, 0]);
+      expect(listeners(mac), label).toEqual([0, 0, 0]);
       expect([await serviceOf(mac, "login"), await serviceOf(mac, "boot")], label).toEqual(
         fails ? [BACK, "none"] : ["none", "new file, loaded, runs new"],
       );
       if (fails) expect(await mac.files(), label).toEqual(before);
     }
+  });
+
+  it("puts the service back after a terminal that closed, whose streams fail at each line", async () => {
+    const mac = await macFrom("login");
+    mac.diesWith = "/sdk/new";
+    // why: as Node's own streams, which end the process when an error has no listener.
+    const output = new EventEmitter();
+    let failed = 0;
+    mac.output = {
+      on: (event, listener) => output.on(event, listener),
+      write: () => {
+        failed += 1;
+        output.emit("error", new Error("write EIO"));
+      },
+    };
+    mac.launchd.onLoad = () => void mac.signals.emit("SIGHUP");
+    expect((await mac.run([...commandOf("boot")])).code).toBe(130);
+    expect(failed).toBeGreaterThan(1);
+    expect([await serviceOf(mac, "login"), await serviceOf(mac, "boot")]).toEqual([BACK, "none"]);
   });
 
   it("lets a restart of the worker end, and answers a service that is lost with its error and exit 1", async () => {
