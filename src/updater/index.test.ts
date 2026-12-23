@@ -798,10 +798,11 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     readonly pid: number;
     readonly line?: string;
     readonly endsAfterMs?: number;
+    readonly daemonEndsAfterMs?: number;
   }
 
   const holdLock = async (
-    { pid, line, endsAfterMs }: Held,
+    { pid, line, endsAfterMs, daemonEndsAfterMs }: Held,
     ports: {
       readonly clock: FakeClock;
       readonly filesystem: MemoryFilesystem;
@@ -815,6 +816,9 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       supervisor.answerCommandLine(pid, line);
     }
     if (endsAfterMs !== undefined) clock.setTimer(endsAfterMs, () => supervisor.markDead(pid));
+    if (daemonEndsAfterMs !== undefined) {
+      clock.setTimer(daemonEndsAfterMs, () => supervisor.markDead(PID));
+    }
   };
 
   const breakPipe = (pipe: EventEmitter, how: "throws" | "emits" = "emits"): void => {
@@ -861,6 +865,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     let running: { health: string; version: string } | undefined;
     const probe: DaemonProbe = {
       stop: async () => {
+        supervisor.markDead(PID);
         // why: a stopped daemon took its admin.token with it.
         if (running === undefined) throw new Error("ENOENT: admin.token");
         running = undefined;
@@ -1086,12 +1091,24 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       {
         name: "ends in a moment",
         lock: { pid: 555, line: UPDATER_LINE, endsAfterMs: 3_000 },
+        others: [{ pid: PID, line: DAEMON_LINE }],
         installs: true,
+      },
+      {
+        name: "ends in a moment, having replaced the daemon that asked",
+        lock: { pid: 555, line: UPDATER_LINE, endsAfterMs: 3_000 },
+        others: [{ pid: PID, line: DAEMON_LINE }],
+        daemonEndsAfterMs: 3_000,
+        installs: false,
       },
       { name: "still runs", lock: { pid: 555, line: UPDATER_LINE }, installs: false },
     ];
-    for (const { name, lock, installs } of cases) {
-      const second = await orphan({ role: "gateway", lock });
+    for (const { name, lock, others, daemonEndsAfterMs, installs } of cases) {
+      const second = await orphan({
+        role: "gateway",
+        lock: daemonEndsAfterMs === undefined ? lock : { ...lock, daemonEndsAfterMs },
+        others: others ?? [],
+      });
       expect(second, name).toMatchObject(
         installs
           ? { exit: 0, installs: ["simlock@0.4.0"], lockDuringInstall: [own], lockLeft: false }

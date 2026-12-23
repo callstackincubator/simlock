@@ -109,14 +109,21 @@ async function create(filesystem: Filesystem, path: string, own: LiveUpdater): P
 
 /** why: a daemon started again during an install knows nothing of the updater still running, so the updaters themselves make sure only one installs. The worker and the gateway share one install, so they share the lock. Answers the updater that holds it. */
 export async function takeUpdaterLock(
-  ports: UpdaterLockPorts & { readonly clock: Clock },
+  ports: UpdaterLockPorts & { readonly clock: Clock; readonly pid: number },
   own: LiveUpdater,
 ): Promise<LiveUpdater | undefined> {
   const { clock, filesystem, simlockHome } = ports;
   const path = join(simlockHome, LOCK_FILE);
   const deadline = clock.now() + ENDING_LIMIT_MS;
+  let waitedFor: LiveUpdater | undefined;
   for (;;) {
     const { contents, live } = await readLock(ports);
+    if (live !== undefined && live.pid !== own.pid) waitedFor = live;
+    // why: the other updater replaced the daemon that asked for this update, so what it would update from, and roll back to, is gone.
+    if (waitedFor !== undefined && !ports.supervisor.isAlive(ports.pid)) {
+      await releaseUpdaterLock(ports, own.pid);
+      return waitedFor;
+    }
     // why: taken only when it is still there a poll later: another updater that judged the stale file may have moved this one aside meanwhile.
     if (contents === JSON.stringify(own)) return undefined;
     if (clock.now() >= deadline) {
