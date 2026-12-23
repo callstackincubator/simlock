@@ -91,7 +91,11 @@ import { ExecRuns } from "./exec-runs.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
-import { backendDefinitions, driversWithDefaults } from "../driver-registry/index.js";
+import {
+  backendDefinitions,
+  driversWithDefaults,
+  windowSettings,
+} from "../driver-registry/index.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
@@ -358,6 +362,7 @@ export async function composeWorker(
     optionalModules: () => moduleHost.findings(),
     prerequisiteChecks,
     ...(options.serviceCheck === undefined ? {} : { serviceCheck: options.serviceCheck }),
+    windowSettings: windowSettings(config),
     registry,
     state,
     systemStats,
