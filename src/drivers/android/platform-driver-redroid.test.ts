@@ -348,7 +348,7 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
       serves,
       version: "redroid-34",
     });
-    expect(driver.componentFootprint("redroid-34")).toBeUndefined();
+    await expect(driver.componentFootprint("redroid-34", options())).resolves.toBeUndefined();
     await expect(driver.listComponents()).resolves.toEqual([
       { foreignDevices: 0, receipt, serves, sizeBytes: SIZE, version: "redroid-34" },
     ]);
@@ -505,7 +505,7 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
     expect(unreadable.calls.map((call) => call.args[0])).toEqual(["image"]);
 
     const sdk = driverOver(new ScriptedProcessRunner([]), true, ["33"]);
-    expect(sdk.componentFootprint("33")).toMatchObject({ bytes: 0 });
+    await expect(sdk.componentFootprint("33", options())).resolves.toMatchObject({ bytes: 0 });
     await expect(sdk.removeComponent({ preinstalled: "33" }, options())).resolves.toEqual({});
     await expect(stopped.removeComponent(receipt, options())).rejects.toThrow(
       BackendNotRunningError,

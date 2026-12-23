@@ -18,7 +18,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -146,6 +146,8 @@ export interface Filesystem {
   readdir(path: string): Promise<string[]>;
   exists(path: string): Promise<boolean>;
   diskFree(path: string): Promise<number>;
+  /** why: the disk a path is on, told apart by its device, so two folders on one disk have one `id`; a path that does not exist yet is on the disk of its nearest existing parent. */
+  diskAt(path: string): Promise<{ readonly id: string; readonly freeBytes: number }>;
   diskSpace(path: string): Promise<{ readonly freeBytes: number; readonly totalBytes: number }>;
   directorySize(path: string): Promise<number>;
   /** why: what a symbolic link points at, without following it. */
@@ -495,6 +497,18 @@ export class NodeFilesystem implements Filesystem {
     return (await this.diskSpace(path)).freeBytes;
   }
 
+  async diskAt(path: string): Promise<{ readonly id: string; readonly freeBytes: number }> {
+    for (let at = resolve(path); ; at = dirname(at)) {
+      try {
+        const { dev } = await stat(at);
+        return { freeBytes: await this.diskFree(at), id: String(dev) };
+      } catch (error: unknown) {
+        const missing = isMissingPathError(error) || hasCode(error, "ENOTDIR");
+        if (!missing || dirname(at) === at) throw error;
+      }
+    }
+  }
+
   async diskSpace(path: string): Promise<{ freeBytes: number; totalBytes: number }> {
     const details = await statfs(path);
     return {
@@ -595,6 +609,7 @@ export class MemoryFilesystem implements Filesystem {
   #nextIdentity = 1;
 
   readonly #freeDiskBytes: number;
+  readonly #disks = new Map<string, { readonly id: string; freeBytes: number }>();
   readonly #uid: number;
 
   constructor(freeDiskBytes = Number.MAX_SAFE_INTEGER, uid = process.getuid?.() ?? 0) {
@@ -958,6 +973,20 @@ export class MemoryFilesystem implements Filesystem {
 
   async diskFree(_path: string): Promise<number> {
     return this.#freeDiskBytes;
+  }
+
+  /** why: puts everything under `root` on a disk of its own, or changes what is free there; two roots given one `id` are two folders of one disk. */
+  setDisk(root: string, id: string, freeBytes: number): void {
+    this.#disks.set(memoryPath(root), { freeBytes, id });
+    for (const disk of this.#disks.values()) if (disk.id === id) disk.freeBytes = freeBytes;
+  }
+
+  async diskAt(path: string): Promise<{ readonly id: string; readonly freeBytes: number }> {
+    for (let at = memoryPath(path); ; at = parentPath(at)) {
+      const disk = this.#disks.get(at);
+      if (disk !== undefined) return { ...disk };
+      if (parentPath(at) === at) return { freeBytes: await this.diskFree(path), id: "memory" };
+    }
   }
 
   async diskSpace(
