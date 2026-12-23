@@ -9,8 +9,8 @@
   and which `http.proxyAuth` keys go together), §4 (any caller gets an answer from `identity.get`), §7
   (what the console does with a 403) and its rejected alternative on mapping groups, reversed for
   `operator` and `viewer`; ADR 0110's Consequence that proxy sign-in stays `operator`; ADR 0132
-  §1 and §2 (a migration only renames or removes), as ADR 0141 (PR #2814) does.
-- **Depends on:** ADR 0141 (PR #2814) §7, the pinned default that decision 6 uses.
+  §1 and §2 (a migration only renames or removes), as [ADR 0141][141] does.
+- **Depends on:** [ADR 0141][141] §7, the pinned default that decision 6 uses.
 
 ## Context
 
@@ -55,7 +55,7 @@ in their signed JWT, from their documentation:
    one, end the person's sign-in session at the proxy, so that they sign in at the provider again.
 6. **An existing setup keeps signing in operators; a new one must name `roles`.**
    - The first start on this release decides once. If `state.db` existed before it and the config has
-     `http.proxyAuth` without `roles`, `{"default":"operator"}` becomes a *pinned default* (ADR 0141 §7).
+     `http.proxyAuth` without `roles`, `{"default":"operator"}` becomes a *pinned default* ([ADR 0141][141] §7).
      `doctor` goes on warning. Unlike the pin of ADR 0141, no later release ends it.
    - A new install gets no pin, also when its config was prepared beforehand.
    - Setting `roles` ends the pin. So does a start without `http.proxyAuth`: adding it back needs
@@ -96,6 +96,7 @@ prove one; Cloudflare, Google and Pomerium need an account each.
   could no longer sign in through the proxy.
 
 [33]: 0033-a-sign-in-proxy-is-a-second-way-to-sign-in-and-auth-is-one-module.md
+[141]: 0141-a-command-run-for-a-remote-caller-is-boxed-in-to-its-lease.md
 [cf]: https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/
 [cfs]: https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/
 [iap]: https://docs.cloud.google.com/iap/docs/signed-headers-howto
