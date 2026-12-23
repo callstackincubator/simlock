@@ -16,11 +16,11 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
 1. In a home of its own (`SIMLOCK_HOME=~/.simlock-rc-old`, short for its socket's sake, its `http.port` 4722 and `drivers.android.adbServerPort` 5049):
    stop `$WORKER`'s daemon, then with `$OLD` start, enrol each attached phone
    (`device add ...`), and hold one iOS and one Android lease
-   (`--detach --ttl 30m`). Save `status --json`. `$OLD daemon stop`, then `$SL daemon start` on that home and
+   (`--detach --ttl 30m`, each with an `--agent-id` of its own: one requester holds one lease). Save `status --json`. `$OLD daemon stop`, then `$SL daemon start` on that home and
    `$SL status --json`. Release both, `$SL lease --platform ios --requires simctl --detach`, release.
    Remove the phones, then `$SL nuke --delete-devices --yes` and `$SL daemon stop` on that home,
    and remove it. Start `$WORKER`'s daemon again and enrol the phones there (a phone belongs to one home at a time).
-2. `$SL lease --platform ios --requires simctl --detach` and `$SL lease --platform android --requires avd --detach`;
+2. `$SL lease --platform ios --requires simctl --agent-id rc-ios --detach` and `$SL lease --platform android --requires avd --agent-id rc-android --detach`;
    `$SL status --json`; `$SL catalog --json`. Release both.
 3. `$SL lease --platform ios --image-tag google_apis --detach`; `$SL lease --platform ios --physical --requires devicectl --detach`;
    `$SL lease --platform android --physical --requires adb --detach`.
@@ -30,7 +30,7 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
    `$SL lease --platform ios --requires simctl --detach`; `$SL doctor`; lease and release an iPhone with `--physical`.
    Restore both keys.
 6. `$SL daemon stop`. With the SDK's `avdmanager` and `ANDROID_AVD_HOME` set to `$WORKER/devices/android`, create an AVD
-   `simlock-orphan-18` from an installed image. `config set android.virtualDevices '["redroid"]'`, `$SL daemon start`,
+   `simlock-orphan-18` from an installed image; if one is there already, stop and report it, and skip step 9's delete. `config set android.virtualDevices '["redroid"]'`, `$SL daemon start`,
    `$SL doctor`, `$SL component list`, `$SL catalog --json`. Lease and release an Android phone with `--physical`.
 7. With the engine up and `redroid-34` installed (`$SL component install android redroid-34`): lease and release
    Android with no `--requires`, then with `--requires avd`. Then `config set android.virtualDevices '["avd","redroid"]'`,

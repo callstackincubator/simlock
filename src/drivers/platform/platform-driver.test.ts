@@ -9,6 +9,7 @@ import {
 } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
+import { advanceUntil } from "../../test-support/advance-until.js";
 import { createPlatformDriver } from "./platform-driver.js";
 import { testBackendModule, type TestBackendModule, type TestBackendOptions } from "./testing.js";
 
@@ -427,6 +428,102 @@ describe("the components and the stop of a platform driver", () => {
       expect.arrayContaining([["18.0", "engine"]]),
     );
     expect(listed.every((component) => component.serves.backend !== undefined)).toBe(true);
+  });
+
+  it("keeps the listed default backend running when only the check of its drained twin fails", async () => {
+    // why: both run once an engine that was down at the start comes back, and each is checked every 30 s on its own.
+    let checks = 0;
+    const main = backend("android", {
+      checkFails: () => {
+        checks += 1;
+        return checks === 2 ? new BackendRejectedError("engine-unreachable", "down") : undefined;
+      },
+      default: true,
+      id: "main",
+    });
+    const { clock, driver, rejected } = await build("android", [main], ["main"]);
+
+    await advanceUntil(clock, () => checks >= 2, { stepMs: 30_000, withinMs: 30_000 });
+
+    expect(rejected).toEqual([]);
+    await expect(lease(driver, "android")).resolves.toMatchObject({ backend: "main" });
+  });
+
+  it("offers seeds once a backend that keeps them starts at a later check, as when it had run from the start", async () => {
+    let up = false;
+    const ensured: string[] = [];
+    const seeding = backend("android", {
+      default: true,
+      engineDown: () => (up ? undefined : new BackendRejectedError("sdk-incomplete", "no SDK")),
+      id: "main",
+      seeds: {
+        ensure: async () => {
+          ensured.push("main");
+          return { leases: 0, settled: false, sourceId: "seed-1" };
+        },
+        needsMake: async () => true,
+        settle: async () => ({ settled: true }) as never,
+        settlesEarly: true,
+      },
+    });
+    const { clock, driver } = await build("android", [seeding], ["main"]);
+    expect(driver.ensureSeed).toBeUndefined();
+
+    up = true;
+    await advanceUntil(clock, () => driver.ensureSeed !== undefined, {
+      stepMs: 30_000,
+      withinMs: 60_000,
+    });
+
+    expect(driver.settlesSeedsEarly).toBe(true);
+    expect(driver.settleSeed).toBeDefined();
+    const spec = await driver.resolveSpec({ model: MODEL.android, platform: "android" });
+    await expect(driver.needsSeedMake!(spec)).resolves.toBe(true);
+    await driver.ensureSeed!(spec);
+    expect(ensured).toEqual(["main"]);
+  });
+
+  it("hands a component's lookup and its size question to the owning backend with the caller's signal, so a slow read of a vendor's list can be ended", async () => {
+    const seen: unknown[] = [];
+    const main = backend("ios", { default: true, id: "main" });
+    const spied: TestBackendModule = {
+      ...main,
+      open: (services) => {
+        const opened = main.open(services);
+        const spy = async () => {
+          const started = await opened.start();
+          const components = started.virtual!.components!;
+          return {
+            ...started,
+            virtual: {
+              ...started.virtual!,
+              components: {
+                ...components,
+                find: async (...args: Parameters<typeof components.find>) => {
+                  seen.push(["find", ...args]);
+                  return components.find(...args);
+                },
+                footprint: async (...args: Parameters<typeof components.footprint>) => {
+                  seen.push(["footprint", ...args]);
+                  return components.footprint(...args);
+                },
+              },
+            },
+          };
+        };
+        return { ...opened, start: spy };
+      },
+    };
+    const { driver } = await build("ios", [spied], ["main"]);
+    const options = { signal: new AbortController().signal };
+
+    await driver.findComponent("18.0", options);
+    await driver.componentFootprint("18.0", options);
+
+    expect(seen).toEqual([
+      ["find", "18.0", options],
+      ["footprint", "18.0", options],
+    ]);
   });
 
   it("disposes every backend it started, the default one started drained beside its listed twin too", async () => {

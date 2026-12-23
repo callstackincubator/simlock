@@ -7,6 +7,7 @@ import {
 } from "../device-root/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { PublishedListReader } from "../../ports/http/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
@@ -31,7 +32,11 @@ import { type AndroidSdkPaths, locateSdk, sdkToolVersions } from "./sdk-paths.js
 import type { AndroidDriverDiagnostic, AndroidServices } from "./services.js";
 
 export { AdbServerUnavailableError } from "./adb-server.js";
-export { AndroidLicenseNotAcceptedError, androidSourceDataOwner } from "./backends/avd/index.js";
+export {
+  AndroidLicenseNotAcceptedError,
+  androidSourceDataOwner,
+  PublishedImages,
+} from "./backends/avd/index.js";
 export type { AndroidEmulatorLaunchOptions } from "./backends/avd/definition.js";
 export { androidDriverConfig, type AndroidSection } from "./definition.js";
 export { androidDeviceDataTableOf } from "./device-data.js";
@@ -69,6 +74,8 @@ export interface AndroidDriverOptions {
   // why: the input logs a device whose screen size it cannot read; nothing else in the driver logs through it.
   readonly logger?: Logger | undefined;
   readonly onDiagnostic?: (diagnostic: AndroidDriverDiagnostic) => void;
+  /** why: reads Google's list of system images (ADR 0148); with none given every install reserves the estimate. */
+  readonly publishedLists?: PublishedListReader | undefined;
   readonly processRunner: ProcessRunner;
   readonly processSupervisor: ProcessSupervisor;
   /** why: a settle judges its copy idle from the copy's own process tree (ADR 0090); with none given the driver offers no `settleSeed`. */
@@ -172,6 +179,7 @@ export async function createAndroidServices(
     platform: options.platform ?? process.platform,
     processRunner: options.processRunner,
     processTable: options.processTable,
+    publishedLists: options.publishedLists,
     scrcpyServerPath: options.scrcpyServerPath,
     sdk,
     tcpListener: options.tcpListener,

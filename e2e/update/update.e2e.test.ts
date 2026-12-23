@@ -131,7 +131,7 @@ afterAll(async () => {
 });
 
 describe("simlock update against a local npm registry", () => {
-  it("takes a running 0.0.1-a to 0.0.1-b and prints that it is running, and refuses a version npm does not have while 0.0.1-a keeps running", async () => {
+  it("takes a running 0.0.1-a to 0.0.1-b and prints that it is running, refuses a version npm does not have while 0.0.1-a keeps running, and finishes an update whose daemon was stopped during the install", async () => {
     const env = await withDaemon({ mode: "auto" });
     const run = (args: readonly string[]) =>
       env.cli(args, { entry: installedCli, env: npmEnv, timeout: 180_000 });
@@ -158,5 +158,22 @@ describe("simlock update against a local npm registry", () => {
     await waitFor(async () => (await versionRunning()) === "0.0.1-b", {
       label: "the new daemon runs 0.0.1-b",
     });
+
+    const stoppedDuring = run(["update", "--version", "0.0.1-a"]);
+    await waitFor(
+      async () => {
+        const status = (await run(["status", "--json"])).json as {
+          daemon: { update: { stage: string } | null };
+        };
+        return status.daemon.update?.stage === "installing";
+      },
+      { label: "the update to 0.0.1-a installs" },
+    );
+    const stop = await run(["daemon", "stop"]);
+    expect(stop.stdout).toBe(
+      "Daemon stopping\nAn update to 0.0.1-a is installing and will start the daemon again.\n",
+    );
+    expect((await stoppedDuring).stdout.endsWith("simlock 0.0.1-a is running\n")).toBe(true);
+    expect(await versionRunning()).toBe("0.0.1-a");
   }, 480_000);
 });
