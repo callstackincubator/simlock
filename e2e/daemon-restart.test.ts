@@ -1,6 +1,32 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
-import { type TestEnv, waitFor, withDaemon } from "./helpers/index.js";
+import { startOnFreePort, type TestEnv, waitFor, withDaemon } from "./helpers/index.js";
+
+const execFileAsync = promisify(execFile);
+
+/** why: a daemon and an updater carry their home only in their environment, which `e` makes `ps` print. */
+async function processesOf(env: TestEnv): Promise<string[]> {
+  const { stdout } = await execFileAsync("ps", ["axeww", "-o", "pid=,command="], {
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return stdout.split("\n").flatMap((line) => {
+    const entry = /dist\/(daemon|updater)\/main\.js/.exec(line)?.[1];
+    return entry !== undefined && `${line} `.includes(`SIMLOCK_HOME=${env.home} `) ? [entry] : [];
+  });
+}
+
+async function startedEnv(role: "worker" | "gateway"): Promise<TestEnv> {
+  if (role === "worker") return withDaemon();
+  const { started } = await startOnFreePort((port) =>
+    withDaemon({
+      role: "gateway",
+      configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
+    }),
+  );
+  return started;
+}
 
 async function waitForReadyDevice(env: TestEnv, model: string): Promise<void> {
   await waitFor(
@@ -42,5 +68,31 @@ describe("daemon stop then start", () => {
     });
     const status = await env.cli(["daemon", "status", "--json"]);
     expect(status.json).toMatchObject({ daemon: { health: "running", mode: "worker" } });
+  }, 60_000);
+});
+
+// why: the processes of one home are told apart by their environment, which Windows does not show.
+describe.skipIf(process.platform === "win32")("daemon stop after daemon restart", () => {
+  it("after a restart that other commands raced, one daemon and no updater is left, and a daemon stop then leaves neither, on a worker and on a gateway", async () => {
+    for (const role of ["worker", "gateway"] as const) {
+      const env = await startedEnv(role);
+      expect(await processesOf(env), `${role}: before the restart`).toEqual(["daemon"]);
+
+      const restarted = await env.cli(["daemon", "restart"]);
+      expect(restarted.code, restarted.stderr).toBe(0);
+      // why: each command starts a daemon when it finds none, so one after another they cover the gap.
+      for (let call = 0; call < 4; call += 1) await env.cli(["status"]);
+      await waitFor(async () => (await processesOf(env)).join() === "daemon", {
+        timeout: 10_000,
+        label: `the ${role}'s updater ends and one daemon runs`,
+      });
+
+      const stopped = await env.cli(["daemon", "stop"]);
+      expect(stopped.code, stopped.stderr).toBe(0);
+      await waitFor(async () => (await processesOf(env)).length === 0, {
+        timeout: 10_000,
+        label: `the ${role}'s daemon exits and none comes back`,
+      });
+    }
   }, 60_000);
 });

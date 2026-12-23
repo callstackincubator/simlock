@@ -212,7 +212,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(await put.json()).toEqual({ kind: "file", name: "fixture.bin", size: 5 });
   }, 30_000);
 
-  it("through a gateway, a lease holder's PUT, GET, list and DELETE reach the lease's worker and answer as on a worker", async () => {
+  it("through a gateway, a lease holder's PUT, GET, list and DELETE reach the lease's worker and answer as on a worker, the GET as an attachment under the file's name with no renderable type", async () => {
     const { call, channelsOpened, declare } = await fileRig({
       fileBytes: 32 * MIB,
       leaseBytes: 512 * MIB,
@@ -255,6 +255,12 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(get.status).toBe(200);
     expect(digestOf([new Uint8Array(await get.arrayBuffer())])).toBe(digestOf([bytes]));
     expect(get.headers.get("content-length")).toBe(String(20 * MIB));
+    expect(get.headers.get("content-type")).toBe("application/octet-stream");
+    expect(get.headers.get("content-disposition")).toBe('attachment; filename="fixture.tar"');
+    expect(get.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(get.headers.get("content-security-policy")).toContain("sandbox");
+    expect(ranged.headers.get("content-disposition")).toBe('attachment; filename="fixture.tar"');
+    expect(missing.headers.get("content-disposition")).toBeNull();
     expect(ranged.status).toBe(206);
     expect(ranged.headers.get("content-length")).toBe("10");
     expect(ranged.headers.get("content-range")).toBe(`bytes 10-19/${String(20 * MIB)}`);
@@ -526,6 +532,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(got.status).toBe(200);
     expect(got.headers.get("content-type")).toBe("application/octet-stream");
     expect(got.headers.get("cache-control")).toBe("no-store");
+    expect(got.headers.get("content-disposition")).toBe('attachment; filename="MyApp.app"');
     const received = new MemoryFilesystem();
     await received.mkdirp("/out");
     await new NodeTreeArchive(received).unpack("/out", got.body as ReadableStream<Uint8Array>, {

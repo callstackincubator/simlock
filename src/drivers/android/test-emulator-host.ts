@@ -200,6 +200,13 @@ export class EmulatorHost {
       return this.jobs === undefined ? { code: 1, stderr: "", stdout: "" } : ok(this.jobs);
     }
     if (rest.startsWith("shell echo ")) return ok();
+    // why: what a save does to make Android write its files (#2749): the guest has written them by the time the event log is read.
+    if (
+      rest === "logcat -b events -c" ||
+      /^shell (?:settings (?:put|delete)|pm (?:enable|default-state)) /.test(rest)
+    )
+      return ok();
+    if (rest === "logcat -b events -d -v raw -s commit_sys_config_file") return ok(committedFiles);
     if (rest.startsWith("shell getprop ro.boot.qemu.avd_name; head -c ")) {
       return ok(`${basename(this.#listening.get(port) ?? "", ".avd")}\n`);
     }
@@ -355,6 +362,11 @@ export class RecordingRunner implements ProcessRunner {
     return this.inner.spawnStreaming(...args);
   }
 }
+
+/** why: the names as emulators of API 30, 34 and 36 logged them (#2749), typed here and not read from the driver, so a name the driver misspells is never reported. */
+const committedFiles = ["settings-0-0", "settings-1-0", "settings-2-0", "package-user-0"]
+  .map((file) => `[${file},1]\n`)
+  .join("");
 
 const ADB_ANSWERS = new Map([
   ["shell getprop sys.boot_completed", "1\n"],

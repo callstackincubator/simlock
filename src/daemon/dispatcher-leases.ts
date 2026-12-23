@@ -4,7 +4,7 @@ import { UnknownLeaseError } from "../core/errors/index.js";
 import { RuntimeMissingError, type DeviceRequest, type Platform } from "../driver-api/index.js";
 import { capacityReasonOf } from "../leasing/index.js";
 import { NoCapacityError } from "../leasing/errors/index.js";
-import { DispatchError, principalAsRequester } from "../dispatch/index.js";
+import { CredentialEvents, DispatchError, principalAsRequester } from "../dispatch/index.js";
 import { requireCapabilities, unservedNames, virtualTagsOf } from "./dispatcher-capabilities.js";
 import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
@@ -19,7 +19,11 @@ function withDownloadsDisabledOnRefusal(error: unknown): void {
 export class LeaseHandlers {
   readonly #unadmitted = new UnadmittedRequests();
 
-  constructor(private readonly options: DispatcherOptions) {}
+  readonly #credentialEvents: CredentialEvents;
+
+  constructor(private readonly options: DispatcherOptions) {
+    this.#credentialEvents = new CredentialEvents(options.eventBus, "daemon");
+  }
 
   readonly leaseRequest: Handler<"lease.request"> = async (input, session) => {
     const request: DeviceRequest = requestedDevice(input);
@@ -146,7 +150,7 @@ export class LeaseHandlers {
     }
   }
 
-  readonly leaseHandover: Handler<"lease.handover"> = async (input) => {
+  readonly leaseHandover: Handler<"lease.handover"> = async (input, session) => {
     const lease = this.options.registry.snapshot.leases.find(
       (candidate) => candidate.id === input.leaseId,
     );
@@ -159,6 +163,7 @@ export class LeaseHandlers {
       grantedAt: lease.grantedAt,
       ownerId: lease.ownerId,
     });
+    this.#credentialEvents.handoverCreated(record, session);
     return {
       secret,
       handover: { id: record.id, leaseId: record.leaseId, createdAt: record.createdAt },

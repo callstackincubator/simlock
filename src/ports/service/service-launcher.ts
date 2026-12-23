@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { gonePaths } from "../../shared/error-message/index.js";
 import { daemonCommand } from "./daemon-command.js";
 import {
   type DaemonExit,
@@ -54,10 +55,8 @@ export function launcherFor(options: LauncherForOptions): DaemonLauncher {
         );
       }
       if (state.state === "broken") {
-        const paths = state.missing.join(", ");
-        const verb = state.missing.length === 1 ? "is" : "are";
         options.notify(
-          `Service ${state.name ?? definition.name} is broken (${paths} ${verb} gone); started the daemon without it. Run ${daemonCommand(options.role, "install")} again.`,
+          `Service ${state.name ?? definition.name} is broken (${gonePaths(state.missing)}); started the daemon without it. Run ${daemonCommand(options.role, "install")} again.`,
         );
       }
       if (state.state !== "installed") return spawner.launch();

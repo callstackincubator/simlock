@@ -14,7 +14,7 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 - A running gateway the worker can reach, such as `wss://gateway.example.com`. See [Set up a gateway](/simlock/docs/gateway/setup). The worker needs no open inbound port.
 - A worker where `simlock doctor` passes for the platforms it should serve.
-- Admin rights on the gateway: run the `--gateway` commands on the gateway machine, or pass an operator token with `--token`.
+- Admin rights on the gateway: run the `--gateway` commands on the gateway machine, or pass an operator token with `--token-file`.
 
 <Aside type="caution" title="The gateway gets admin rights on the worker">
 Anyone who controls the gateway, or holds an operator token for it, can lease and release any device on the worker, install and remove runtimes there, and read its configuration. Join a worker only to a gateway you trust as much as the worker itself.

@@ -7,7 +7,8 @@
 // Anywhere else the Swift build is skipped with a note, and the daemon reports iOS streams as
 // unavailable. On the same Mac the simulator jail of src/drivers/ios/backends/simctl/jail/ is built too: its
 // library for the iOS Simulator and its `simlock-jail` program for the Mac, into dist/jail/ beside
-// the profile the program compiles.
+// the profile the program compiles. So is `Simlock.app`, which holds `simlock-daemon`, the program a
+// macOS service runs (src/ports/service/launcher/main.swift), into dist/bin/.
 // Each artifact ships with its upstream's NOTICE.md and LICENSES/ in dist/vendor/<dir>/, because the
 // package publishes dist/ and Apache-2.0 §4(a) asks that whoever gets a binary gets its license too.
 import { spawnSync } from "node:child_process";
@@ -95,17 +96,17 @@ function buildAndCopySwiftProduct([product, what, archs, identifier], packagePat
 }
 
 // why: the linker signs the arm64 slice only. macOS records a permission against the whole file's
-// signature, so with an unsigned slice the person's answer is forgotten by the next run. A program
-// that cannot be signed is taken out again, since it would ask for ever. Signed ad hoc, macOS knows
-// the program by a hash and asks again whenever it changes; SIMLOCK_CODESIGN_IDENTITY names a
-// certificate, and then macOS knows it by that and the identifier. The timestamp keeps the signature
-// good after the certificate expires.
+// signature, so with an unsigned slice the person's answer is forgotten by the next run, and it
+// lists a background program under its signer. A program or app that cannot be signed is taken out
+// again, since it would ask for ever. Signed ad hoc, macOS knows the program by a hash and asks again
+// whenever it changes; SIMLOCK_CODESIGN_IDENTITY names a certificate, and then macOS knows it by that
+// and the identifier. The timestamp keeps the signature good after the certificate expires.
 function signWhole(target, identifier) {
   const certificate = process.env.SIMLOCK_CODESIGN_IDENTITY;
   const signer = certificate ? ["--sign", certificate, "--timestamp"] : ["--sign", "-"];
   const args = ["--force", ...signer, "--identifier", identifier, target];
   if (spawnSync("codesign", args, { stdio: "inherit" }).status === 0) return true;
-  rmSync(target);
+  rmSync(target, { recursive: true });
   console.warn(`build-capture: could not sign ${basename(target)}; it will be unavailable`);
   return false;
 }
@@ -140,11 +141,17 @@ function buildIosCapture() {
 }
 
 const JAIL_SOURCES = join(root, "src/drivers/ios/backends/simctl/jail");
-const JAIL_CPUS = ["arm64", "x86_64"];
+const MAC_CPUS = ["arm64", "x86_64"];
+const JAIL_MODULE = {
+  name: "SimlockJail",
+  sources: JAIL_SOURCES,
+  flags: ["-import-objc-header", join(JAIL_SOURCES, "private.h")],
+};
 // why: iOS 16 is the oldest runtime the iOS driver leases, and macOS 14 the oldest Mac the capture
 // programs run on.
 const JAIL_ARTIFACTS = [
   {
+    module: JAIL_MODULE,
     output: join(dist, "jail/libsimlock-jail.dylib"),
     what: "the simulator jail",
     sdk: "iphonesimulator",
@@ -153,6 +160,7 @@ const JAIL_ARTIFACTS = [
     flags: ["-parse-as-library", "-emit-library"],
   },
   {
+    module: JAIL_MODULE,
     output: join(dist, "jail/simlock-jail"),
     what: "the simulator jail's profile compiler",
     sdk: "macosx",
@@ -164,28 +172,28 @@ const JAIL_ARTIFACTS = [
 
 // why: the functions below stay at cyclomatic 4 or less: Fallow counts this spawned script as 0%
 // covered, so CRAP is cyclomatic squared plus cyclomatic and its limit of 30 allows 4.
-function compileSlice({ output, sdk, target, source, flags }, arch) {
-  const slice = join(root, "node_modules/.cache/simlock-jail", arch, basename(output));
+function compileSlice({ output, module, sdk, target, source, flags }, arch) {
+  const slice = join(root, "node_modules/.cache", module.name, arch, basename(output));
   mkdirSync(dirname(slice), { recursive: true });
-  const args = ["--sdk", sdk, "swiftc", "-O", "-module-name", "SimlockJail"];
-  args.push("-target", `${arch}${target}`, "-import-objc-header", join(JAIL_SOURCES, "private.h"));
-  args.push(...flags, join(JAIL_SOURCES, source), "-o", slice);
+  const args = ["--sdk", sdk, "swiftc", "-O", "-module-name", module.name];
+  args.push("-target", `${arch}${target}`, ...module.flags);
+  args.push(...flags, join(module.sources, source), "-o", slice);
   return spawnSync("xcrun", args, { stdio: "inherit" }).status === 0 ? slice : undefined;
 }
 
 function joinSlices(slices, output) {
   mkdirSync(dirname(output), { recursive: true });
-  if (slices.length !== JAIL_CPUS.length) return false;
+  if (slices.length !== MAC_CPUS.length) return false;
   const lipo = ["lipo", "-create", ...slices, "-output", output];
   return spawnSync("xcrun", lipo, { stdio: "inherit" }).status === 0;
 }
 
 // why: SwiftPM builds for the Mac only, and the jail library is loaded inside simulator processes,
-// so each artifact is compiled by `swiftc` against the SDK it runs on, one slice per CPU, and
+// so each artifact here is compiled by `swiftc` against the SDK it runs on, one slice per CPU, and
 // `lipo` joins the slices. Both CPUs, because an Intel Mac is a worker too and its simulators
 // run x86_64 code.
 function buildUniversalSwift(artifact) {
-  const slices = JAIL_CPUS.map((arch) => compileSlice(artifact, arch)).filter(Boolean);
+  const slices = MAC_CPUS.map((arch) => compileSlice(artifact, arch)).filter(Boolean);
   if (!joinSlices(slices, artifact.output)) {
     console.warn(
       `build-capture: could not build ${basename(artifact.output)} (is Xcode installed and selected?); ${artifact.what} will be unavailable`,
@@ -209,6 +217,36 @@ function buildSimulatorJail() {
   }
 }
 
+const LAUNCHER_SOURCES = join(root, "src/ports/service/launcher");
+const LAUNCHER_APP = join(dist, "bin/Simlock.app");
+const LAUNCHER = {
+  module: { name: "SimlockDaemon", sources: LAUNCHER_SOURCES, flags: [] },
+  output: join(LAUNCHER_APP, "Contents/MacOS/simlock-daemon"),
+  what: "the program a macOS service runs",
+  sdk: "macosx",
+  target: "-apple-macos14.0",
+  source: "main.swift",
+  flags: [],
+};
+
+// why: an app and not a bare program, because Login Items names a service after the app it is linked
+// to and otherwise after the certificate's holder (ADR 0138). An app that lost its program is taken
+// out, so its folder is there only when the launcher is.
+function buildServiceLauncher() {
+  if (process.platform !== "darwin") {
+    console.log("build-capture: not macOS, skipping the service launcher");
+    return;
+  }
+  rmSync(LAUNCHER_APP, { force: true, recursive: true });
+  if (!buildUniversalSwift(LAUNCHER)) {
+    rmSync(LAUNCHER_APP, { force: true, recursive: true });
+    return;
+  }
+  copyFileSync(join(LAUNCHER_SOURCES, "Info.plist"), join(LAUNCHER_APP, "Contents/Info.plist"));
+  signWhole(LAUNCHER_APP, "dev.simlock.daemon");
+}
+
 copyScrcpyServer();
 buildIosCapture();
 buildSimulatorJail();
+buildServiceLauncher();

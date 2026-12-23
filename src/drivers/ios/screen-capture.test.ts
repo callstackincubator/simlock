@@ -208,17 +208,17 @@ describe("iOS screen capture", () => {
       ],
     },
     {
-      facts: { name: "iPhone", namesakes: ["UDID-2"], osVersion: "26.5" },
+      facts: { name: "iPhone", namesakes: 1, osVersion: "26.5" },
       gone: [],
       says: [
-        'UDID-1. USB: another connected iPhone is also named "iPhone" (UDID-2). macOS identifies',
+        'UDID-1. USB: another connected iPhone is also named "iPhone". macOS identifies',
         "Give each iPhone its own name in Settings > General > About > Name, or unplug the others",
       ],
     },
     {
-      facts: { name: "iPhone", namesakes: ["B", "C", "D", "E", "F"], osVersion: "26.5" },
+      facts: { name: "iPhone", namesakes: 5, osVersion: "26.5" },
       gone: [],
-      says: ['other connected iPhones are also named "iPhone" (B, C, D, and 2 more)'],
+      says: ['USB: 5 other connected iPhones are also named "iPhone". macOS identifies'],
     },
     {
       facts: { osVersion: "26.5" },
@@ -250,7 +250,7 @@ describe("iOS screen capture", () => {
   });
 
   describe("a phone whose CoreDevice program ends", () => {
-    async function openedPhone(namesakes?: readonly string[]) {
+    async function openedPhone(namesakes?: number) {
       const made = await setup({
         ...PHONE_COMMANDS,
         phoneFacts: () =>
@@ -279,11 +279,11 @@ describe("iOS screen capture", () => {
     });
 
     it("with exit 69, and another iPhone of the same name, says both and starts nothing more", async () => {
-      const { feed, launcher } = await openedPhone(["UDID-2"]);
+      const { feed, launcher } = await openedPhone(1);
       launcher.last.stderr("this Mac has CoreDevice 641.9");
       launcher.last.exit({ code: 69, signal: null });
       const ended = await readAll(feed.body).catch((error: unknown) => String(error));
-      expect(ended).toContain('also named "iPhone" (UDID-2)');
+      expect(ended).toContain('also named "iPhone". macOS');
       expect(ended).toContain("this Mac has CoreDevice 641.9");
       expect(commands(launcher)).toEqual([DEVICE_COMMAND]);
     });

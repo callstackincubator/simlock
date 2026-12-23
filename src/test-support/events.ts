@@ -21,6 +21,11 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
     platform: "ios",
   },
   "lease.renewed": { leaseId: "lse_test", newDeadline: 0 },
+  "lease.handover-created": {
+    leaseId: "lse_test",
+    handoverId: "hov_test",
+    requesterId: "test",
+  },
   "lease.released": {
     leaseId: "lse_test",
     deviceId: "dev_test",
@@ -221,6 +226,8 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
     ready: 0,
     reason: "test",
   },
+  "token.created": { tokenId: "tok_test", role: "agent", requesterId: "test" },
+  "token.revoked": { tokenId: "tok_test", role: "agent", requesterId: "test" },
   "worker.connected": { workerId: "wrk_test" },
   "worker.rejected": { reason: "unauthenticated" },
   "worker.disconnected": { workerId: "wrk_test", leaseCount: 0 },

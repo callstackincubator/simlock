@@ -97,6 +97,39 @@ describe("the agent-device front, through a gateway: the lease header", { timeou
     expect(tlsTicket.url.startsWith(`${rig.origin.replace("http:", "https:")}/v1/`)).toBe(true);
   });
 
+  it("through the gateway, an upload chunk agent-device holds a part of answers its 308 with the offset to resume from, and an artifact download is an attachment under agent-device's own filename, or a bare one", async () => {
+    const rig = await twoLeasesOnTwoWorkers();
+    const { fake } = holderOf(rig, 2);
+    const chunk = () =>
+      send(rig, "/upload/direct/ticket-1", {
+        body: "bytes",
+        headers: leased(2),
+        method: "PUT",
+      });
+    const artifact = async (disposition?: string) => {
+      fake.serveArtifact({
+        contentLength: "size",
+        size: 4,
+        ...(disposition === undefined ? {} : { disposition }),
+      });
+      const response = await send(rig, "/artifacts/a.png", { headers: leased(2) });
+      await response.arrayBuffer();
+      return response.headers.get("content-disposition");
+    };
+
+    fake.cutNextUpload();
+    const cut = await chunk();
+    const whole = await chunk();
+
+    expect(cut.status).toBe(308);
+    expect(cut.headers.get("x-upload-offset")).toBe("5");
+    expect(cut.headers.get("range")).toBe("bytes=0-4");
+    expect(whole.status).toBe(200);
+    expect(await artifact('attachment; filename="a.png"')).toBe('attachment; filename="a.png"');
+    expect(await artifact('inline; filename="a.png"')).toBe("attachment");
+    expect(await artifact()).toBe("attachment");
+  });
+
   it("a finalize, a `POST /upload`, a `GET artifacts/<id>` and a diagnostics `GET`, each with the header, reach the lease's worker", async () => {
     const rig = await twoLeasesOnTwoWorkers();
     const target = holderOf(rig, 2);

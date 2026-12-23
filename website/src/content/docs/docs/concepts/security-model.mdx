@@ -39,6 +39,8 @@ A worker that joins a gateway gives that gateway admin over itself: the gateway 
 
 ## Deployment checklist
 
+`simlock doctor` on a worker, and `simlock --gateway doctor` on a gateway, warn about several of these. See [Findings about settings and tokens](/simlock/docs/troubleshooting/worker#findings-about-settings-and-tokens).
+
 <Aside type="caution">
 Simlock does no TLS. Without HTTPS, every token, join tokens included, crosses the network in plain text.
 </Aside>
@@ -47,6 +49,7 @@ Simlock does no TLS. Without HTTPS, every token, join tokens included, crosses t
 - **`wss://` in every worker's `gateway.url`.** See [Add a worker](/simlock/docs/gateway/add-a-worker).
 - **One token per agent**, each with a label, so you can see and revoke one without the others. See [Give agents and people access](/simlock/docs/gateway/access).
 - **Expiring tokens for people and CI:** `simlock token create --role agent --label ci-ios-runner-3 --expires-in 7d`. Revoke a token as soon as its holder no longer needs it.
+- **Tokens out of the process list:** pass one with `--token-file`, `--token -` (stdin) or an environment variable, never written out after `--token`.
 - **A viewer token for anyone who only watches.**
 - **Only operators past the sign-in proxy.** Restrict who may pass it in your identity provider or proxy policy. See [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy).
 - **An owner-only data folder.** `config.json` and the daemon's credential live in it. Anyone who can open it can lease devices. On macOS and Linux, Simlock creates it readable by your user only; it does not change a folder that already exists. On Windows the folder keeps the permissions it inherits. When the daemon finds that other users can open it, its log says so at each start with the command that fixes it; run that command. See [Where files live](/simlock/docs/worker/daemon#where-files-live).

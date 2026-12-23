@@ -176,7 +176,7 @@ export class FleetForwarding {
     };
     // why: the timeout only stops awaiting the worker's `exec`, whose output keeps arriving; this flag stops relaying it once the caller was told the command timed out.
     let detached = false;
-    return this.#forwardToWorker(entry.workerId, async (client) => {
+    const answer = this.#forwardToWorker(entry.workerId, async (client) => {
       return this.#withExecTimeout(
         client.exec(
           {
@@ -206,6 +206,13 @@ export class FleetForwarding {
         },
       );
     });
+    try {
+      return await answer;
+    } catch (error) {
+      // why: the worker names the ended lease by its own id; any other exec error is relayed as it is.
+      if (!(error instanceof DispatchError) || error.code !== "EXEC_LEASE_ENDED") throw error;
+      throw this.#namedForCaller(error, entry);
+    }
   }
 
   /**
