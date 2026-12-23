@@ -28,6 +28,7 @@ export {
   COMPONENT_REMOVAL_TIMEOUT_MS,
   ComponentInUseError,
   ComponentNotOwnedError,
+  type ComponentFootprint,
   DiskSpaceGuard,
   DriverCrashError,
   DriverTimeoutError,
