@@ -312,13 +312,17 @@ describe("a change of a service that fails on the other systems", () => {
       stopping: 0,
       stopTakes: 0,
       refusals: 0,
+      /** why: how many of the next answers to a question do not come, as when the user's bus is away. */
+      silent: { "is-active": 0, "is-enabled": 0 },
+      silentInStop: 0,
     };
     const start = async (): Promise<ProcessResult> => {
       state.runs ??= state.loaded;
       return ok();
     };
     const verbs: Record<string, (now: boolean) => ProcessResult | Promise<ProcessResult>> = {
-      "is-enabled": () => (state.enabled ? ok("enabled\n") : no()),
+      "is-enabled": () =>
+        state.enabled ? ok("enabled\n") : { code: 1, stdout: "disabled\n", stderr: "" },
       "is-active": () => {
         if (state.stopping > 0) {
           state.stopping -= 1;
@@ -351,12 +355,18 @@ describe("a change of a service that fails on the other systems", () => {
       start,
       stop: () => {
         state.stopping = state.stopTakes + 1;
+        state.silent["is-active"] = state.silentInStop;
         return ok();
       },
     };
     const runner = runnerOf((_command, args) => {
       const run = verbs[args[1] ?? ""];
       if (run === undefined) throw new Error(`Unexpected: ${args.join(" ")}`);
+      const verb = args[1];
+      if ((verb === "is-active" || verb === "is-enabled") && state.silent[verb] > 0) {
+        state.silent[verb] -= 1;
+        return { code: 1, stdout: "", stderr: "Failed to connect to bus" };
+      }
       return run(args.includes("--now"));
     });
     return { state, runner };
@@ -420,6 +430,40 @@ describe("a change of a service that fails on the other systems", () => {
     expect(stays).toMatchObject({ remains: "new" });
     expect(String(stays)).toContain("did not stop within 330 s");
     expect(String(stays)).toMatch(/To take it away: simlock daemon uninstall$/);
+  });
+
+  it("on Linux changes nothing when systemd does not say whether the unit is enabled, and never takes that for disabled", async () => {
+    const { after, before, filesystem, install, state } = await linux();
+    await install(before);
+    const text = await filesystem.readFile(before.path);
+    const asBefore = { enabled: true, loaded: text, runs: text };
+
+    state.silent["is-enabled"] = 1;
+    await expect(install(after)).rejects.toThrow(/is-enabled \S+ failed: Failed to connect/);
+    expect(await filesystem.readFile(before.path)).toBe(text);
+    expect(state).toMatchObject(asBefore);
+  });
+
+  it("on Linux says that the new worker may still run when systemd does not say whether it does, and waits on when one answer of a stop is missing", async () => {
+    const first = await linux();
+    const stays = await first
+      .install(first.after, () => {
+        first.state.silent["is-active"] = 1;
+        hangs();
+      })
+      .catch((error: unknown) => error);
+    expect(stays).toBeInstanceOf(ServiceLostError);
+    expect(String(stays)).toContain("The new service is still here");
+
+    const { after, before, filesystem, install, state } = await linux();
+    await install(before);
+    const text = await filesystem.readFile(before.path);
+    state.runs = undefined;
+    Object.assign(state, { stopTakes: 5, silentInStop: 1 });
+    const change = install(after, hangs);
+    await expect(change).rejects.toThrow("The worker did not start");
+    await expect(change).rejects.not.toBeInstanceOf(ServiceLostError);
+    expect(state).toMatchObject({ enabled: true, runs: text });
   });
 
   it("on Linux keeps a unit disabled that was, and tells a unit that is gone from one that is overwritten", async () => {

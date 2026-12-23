@@ -750,6 +750,7 @@ describe("SystemdServiceManager (#832)", () => {
         runner: new ScriptedProcessRunner([
           { match: systemctl("daemon-reload"), result: reply(0) },
           { match: systemctl("enable", "--now", unit), result: reply(1, "", "Boom") },
+          { match: systemctl("is-active", unit), result: reply(3, "inactive\n") },
         ]),
         message: `systemctl --user enable --now ${unit} failed: Boom`,
       },

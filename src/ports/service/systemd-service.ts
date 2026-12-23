@@ -60,6 +60,8 @@ function savedUnitPaths(unit: string): readonly string[] {
 
 export class SystemdServiceManager implements ServiceManager {
   readonly manager = "systemd";
+  /** why: a first unit systemd was never told to run has no worker to stop, so its file goes even with no user bus to ask. */
+  #toldToRun = false;
 
   constructor(private readonly options: SystemdServiceManagerOptions) {}
 
@@ -100,7 +102,7 @@ export class SystemdServiceManager implements ServiceManager {
     const missing: string[] = [];
     for (const path of saved) if (!(await filesystem.exists(path))) missing.push(path);
     if (missing.length > 0) return { state: "broken", path: definition.path, missing };
-    const loaded = await this.enabled(definition);
+    const loaded = await this.enabled(definition).catch(() => false);
     return { state: loaded ? "installed" : "not-loaded", path: definition.path };
   }
 
@@ -131,9 +133,16 @@ export class SystemdServiceManager implements ServiceManager {
     // why: a start that comes between reads the unit systemd has loaded, which only `install` changes.
   }
 
+  /** why: systemd prints the state of a unit whatever its exit code, so no word at all is no answer, and never "disabled" or "stopped". */
+  private async asked(query: "is-active" | "is-enabled", name: string): Promise<string> {
+    const args = [query, `${name}.service`];
+    const result = await this.systemctl(args);
+    const answer = result.stdout.trim();
+    return answer === "" ? failure("systemctl", ["--user", ...args], result) : answer;
+  }
+
   private async enabled({ name }: ServiceDefinition): Promise<boolean> {
-    const asked = await this.systemctl(["is-enabled", `${name}.service`]).catch(() => undefined);
-    return asked?.code === 0 && asked.stdout.trim() === "enabled";
+    return (await this.asked("is-enabled", name)) === "enabled";
   }
 
   private async unit({ path }: ServiceDefinition): Promise<string | undefined> {
@@ -147,14 +156,15 @@ export class SystemdServiceManager implements ServiceManager {
     options: ChangeOptions | undefined,
   ): Promise<void> {
     const { clock } = this.options;
-    const runs = async (): Promise<boolean> => {
-      const asked = await this.systemctl(["is-active", `${name}.service`]).catch(() => undefined);
-      return RUNNING_STATES.includes(asked?.stdout.trim() ?? "");
-    };
+    const runs = async (): Promise<boolean> =>
+      RUNNING_STATES.includes(await this.asked("is-active", name));
     if (!(await runs())) return;
     await this.checked(["stop", "--no-block", `${name}.service`]);
     const wait = { clock, limitSeconds: STOP_WAIT_SECONDS, name: `${name}.service` };
-    await waitForStop({ ...wait, onWait: options?.onWait }, runs);
+    await waitForStop({ ...wait, onWait: options?.onWait }, () =>
+      // why: one call that fails says nothing of the stop, which goes on until its limit.
+      runs().catch(() => true),
+    );
   }
 
   async backup(definition: ServiceDefinition): Promise<ServiceBackup> {
@@ -184,7 +194,7 @@ export class SystemdServiceManager implements ServiceManager {
     definition: ServiceDefinition,
     options: ChangeOptions | undefined,
   ): Promise<void> {
-    await this.stopUnit(definition, options);
+    if (this.#toldToRun) await this.stopUnit(definition, options);
     // why: the start that failed may have left the unit enabled or not, and only its file must go.
     await this.systemctl(["disable", `${definition.name}.service`]).catch(() => undefined);
     await this.options.filesystem.rm(definition.path);
@@ -199,7 +209,9 @@ export class SystemdServiceManager implements ServiceManager {
   ): Promise<void> {
     const unit = `${definition.name}.service`;
     const same = (await this.unit(definition)) === text;
-    if (same && enabled === (await this.enabled(definition))) return;
+    // why: with no answer the state is set again, which changes nothing when it was right.
+    const now = await this.enabled(definition).catch(() => undefined);
+    if (same && enabled === now) return;
     if (!same) {
       await this.options.filesystem.writeFileAtomic(definition.path, text);
       await this.checked(["daemon-reload"]);
@@ -215,6 +227,7 @@ export class SystemdServiceManager implements ServiceManager {
     await filesystem.mkdirp(dirname(definition.path));
     await filesystem.writeFileAtomic(definition.path, unitFor(definition));
     await this.checked(["daemon-reload"]);
+    this.#toldToRun = true;
     await this.checked(["enable", "--now", `${definition.name}.service`]);
     return { name: definition.name, path: definition.path };
   }
