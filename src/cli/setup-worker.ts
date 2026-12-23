@@ -22,6 +22,7 @@ import {
   startDaemon,
   stopRunningDaemon,
   uninstallService,
+  waitForRestartEnd,
   type ServiceAccess,
 } from "./daemon-service.js";
 import { asDaemonRefusal } from "./errors.js";
@@ -322,7 +323,8 @@ export async function refreshWorker(
     await changeStart(context, plan, plan.start, options.approval);
     return { outcome: "done", ...restarted };
   }
-  // why: the plan may be as old as a question a person thought about.
+  // why: the plan may be as old as a question a person thought about, and a restart that runs brings another daemon.
+  await waitForRestartEnd(context.environment);
   const late = (await readWorker(context)).busy;
   if (late !== undefined) return leftAlone(plan, late);
   await holdingSignals(context.environment, async () => {

@@ -65,6 +65,8 @@ export class TestMac {
   /** why: a worker that is given this Android folder never answers. */
   diesWith: string | undefined;
   updating: { readonly to: string } | undefined;
+  /** why: whether the helper of a restart still runs, at each look. */
+  restarts: () => boolean = () => false;
   readonly clock = new FakeClock(0);
   /** why: other programs send these to the command. */
   readonly signals = new EventEmitter();
@@ -248,6 +250,7 @@ export class TestMac {
         checkConfig: async () => undefined,
         windowSettings: async () => this.windowSettings,
         updater: async () => this.updating,
+        restart: async () => (this.restarts() ? { pid: 7, live: true } : undefined),
         fromNpx: this.options.fromNpx ?? false,
         definition: async () => this.definition(),
       },

@@ -236,6 +236,30 @@ describe.skipIf(process.platform === "win32")("what simlock setup leaves alone",
     expect(mac.startedWith).toHaveLength(starts);
   });
 
+  it("waits for a restart that runs, and leaves the worker it brings alone when that one got a lease", async () => {
+    for (const [label, argv, android] of [
+      ["a new folder", AS_WORKER, "/sdk/new"],
+      ["another start", [...AS_WORKER, "--start-at-boot"], "/sdk/old"],
+      ["the same service", AS_WORKER, "/sdk/old"],
+    ] as const) {
+      const mac = await macWith("login");
+      mac.shell = { PATH: "/usr/bin", ANDROID_HOME: android };
+      const before = await serviceFiles(mac);
+      let looks = 0;
+      let stops = 0;
+      mac.onStop = () => (stops += 1);
+      mac.restarts = () => {
+        looks += 1;
+        if (looks === 3) mac.leases = [{ id: "lse_late" }];
+        return looks < 3;
+      };
+      const { stderr, stdout } = await mac.run([...argv, "--json"]);
+      expect(`${stdout}${stderr}`, label).toContain("lse_late");
+      expect(stops, label).toBe(0);
+      expect(await serviceFiles(mac), label).toEqual(before);
+    }
+  });
+
   it("keeps the Node and the copy of Simlock a service has when it writes a folder, and takes this command's for a service whose Node is gone", async () => {
     const mac = await macWith("login");
     mac.node = "/opt/other/node";

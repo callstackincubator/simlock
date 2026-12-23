@@ -48,9 +48,20 @@ simlock daemon restart
 
 ```text
 Daemon restarting
+Daemon running
+Console: http://127.0.0.1:4701/
 ```
 
-The daemon hands the restart to the updater, which stops it and starts it again with no install. Leases are kept, as for any restart. The command returns once the daemon has answered, not once it is back: run `simlock daemon status` to see it running again. An admin can also restart it with `POST /v1/restart`, or `restartDaemon()` in the [Node client](/simlock/docs/reference/node-client). With no daemon running, `restart` prints `Daemon not running` (`Gateway not running` for a gateway) and exits 0. It is refused while an update runs (`DAEMON_UPDATING`) and while `config.json` does not load, because the daemon would stop and not come back. A daemon that did not start again within two minutes leaves one line, `restart failed: <reason>`, in `daemon.log`; run `simlock daemon start` to see why.
+The command returns once the new daemon runs, normally after 1 to 3 seconds. Leases are kept, as for any restart.
+
+- **A long restart says what it waits for.** The old daemon first finishes the work it started. Ctrl-C stops waiting and exits 1; the restart goes on.
+- **A restart that fails exits 1** with `DAEMON_STARTUP_FAILED` and the reason. `daemon.log` has it too, as `restart failed: <reason>`.
+- **`restart` is refused** while an update runs (`DAEMON_UPDATING`) and while `config.json` does not load, because the daemon would stop and not come back.
+- **With no daemon running**, `restart` prints `Daemon not running` (`Gateway not running` for a gateway) and exits 0. During another restart it waits for that one.
+- **A `stop` during a restart wins.** A `restart` that finds no daemon at its end exits 1 and says that it was stopped.
+- **`stop` and `uninstall` wait for a restart that is running.** They print `A restart is running; waiting for it to end.`, then stop the daemon.
+
+An admin can also restart it with `POST /v1/restart`, or `restartDaemon()` in the [Node client](/simlock/docs/reference/node-client). Both answer before the daemon is back.
 
 **Check:** `simlock daemon status` prints `Daemon: running (worker)`.
 
@@ -457,7 +468,7 @@ On a gateway, remove the files the message names in `~/.simlock/gateway`, then m
 | --- | --- | --- | --- |
 | `DAEMON_STARTUP_FAILED` | 1 | The daemon did not come up. The message says why. | See [The daemon will not start](/simlock/docs/troubleshooting/worker#the-daemon-will-not-start). |
 | `USAGE` | 2 | `config.json` has a wrong value. The CLI checks it before it starts the daemon, and the message names the key. | Fix the key. See [Change a setting](/simlock/docs/worker/change-a-setting#when-a-value-is-refused). |
-| `SERVICE_FAILED` | 1 | A system command the service needs, such as `launchctl`, `systemctl` or `schtasks`, failed or took longer than 10 seconds. `sudo` got no valid password within 120 seconds. Nobody is logged in at the screen, so a login service cannot start. The old daemon did not stop within 300 seconds. Or, on macOS, the service's process still runs and answers nothing for 20 seconds. The message says which. | Fix what the message names and run the command again. When a change of the service fails, or the daemon does not start with it, the previous service comes back with its saved values. With no previous one, the new service is removed. If `sudo` has no approval any more, that may not work for a service that starts before login: the message then says which file is left and the commands to run. On Windows, a new daemon that answers nothing goes on after the old task is back: end it in Task Manager. |
+| `SERVICE_FAILED` | 1 | A system command the service needs, such as `launchctl`, `systemctl` or `schtasks`, failed or took longer than 10 seconds. `sudo` got no valid password within 120 seconds. Nobody is logged in at the screen, so a login service cannot start. The old daemon did not stop within 300 seconds. Another daemon started each time the running one was stopped. Or, on macOS, the service's process still runs and answers nothing for 20 seconds. The message says which. | Fix what the message names and run the command again. When a change of the service fails, or the daemon does not start with it, the previous service comes back with its saved values. With no previous one, the new service is removed. If `sudo` has no approval any more, that may not work for a service that starts before login: the message then says which file is left and the commands to run. On Windows, a new daemon that answers nothing goes on after the old task is back: end it in Task Manager. |
 | `DAEMON_STOPPING` | 1 | The daemon is shutting down. | Wait a moment and run the command again. |
 
 Flags: [CLI reference](/simlock/docs/reference/cli#simlock-daemon), [`simlock update`](/simlock/docs/reference/cli#simlock-update).

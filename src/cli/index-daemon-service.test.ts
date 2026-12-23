@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -22,6 +23,7 @@ import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { SimlockError } from "../contract/errors/index.js";
 import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
+import type { RestartRecord } from "../updater/index.js";
 import { runCli, type CliEnvironment, type CliEnvironmentPorts } from "./index.js";
 import {
   fakeClient,
@@ -256,12 +258,21 @@ describe("CLI: daemon install (#830)", () => {
     readonly refusal?: string;
     readonly query?: () => Promise<{ readonly update: unknown }>;
     readonly updatingTo?: string;
+    readonly restartEndsAt?: number;
+    /** why: a restart asked for just before the stop names itself only after it, and starts the daemon again. */
+    readonly restartUndoesStop?: boolean;
+    readonly updatingSince?: number;
+    /** why: a daemon that lost the race to start takes the socket once the stopped one is gone. */
+    readonly replacedBy?: "one more" | "ever more";
+    /** why: a stopping daemon that waits for a silent peer has closed the stop's connection, holds its socket and drops every new one. */
+    readonly closesForMs?: number;
     /** why: an update that waited for its leases begins while the user types the sudo password. */
     readonly updatingFromPrepare?: string;
   }): Promise<{
     readonly exitCode: number;
     readonly output: ReturnType<typeof outputCapture>;
     readonly stops: number;
+    readonly stoppedAt: number | undefined;
     readonly prepares: number;
     readonly serviceManager: FakeServiceManager;
     readonly clock: FakeClock;
@@ -278,7 +289,10 @@ describe("CLI: daemon install (#830)", () => {
       },
     });
     let stops = 0;
+    let stoppedAt: number | undefined;
     let polls = 0;
+    const closing = (): boolean =>
+      stops === 1 && clock.now() < (stoppedAt ?? 0) + (options.closesForMs ?? 0);
     const connectExistingAdmin: CliEnvironment["connectExistingAdmin"] = async (
       resolveCredential,
     ) => {
@@ -288,9 +302,27 @@ describe("CLI: daemon install (#830)", () => {
       if (options.refuse === true) {
         throw new SimlockError("FORBIDDEN", "protocol", "The admin token was rejected", {});
       }
+      if (closing()) {
+        throw new SimlockError(
+          "DAEMON_CONNECTION_LOST",
+          "transport",
+          "Daemon connection closed",
+          {},
+        );
+      }
       // why: a stopping daemon refuses new connections while it still holds its socket.
-      if (stops > 0) throw new IpcError("connection-refused", "Connection refused", undefined);
+      const again =
+        options.replacedBy === "ever more" ||
+        ((options.restartUndoesStop === true || options.replacedBy === "one more") && stops === 1);
+      if (stops > 0 && !again) {
+        throw new IpcError("connection-refused", "Connection refused", undefined);
+      }
+      let lost: (() => void) | undefined;
       return fakeClient({
+        onConnectionLost: (listener) => {
+          lost = () => listener(new SimlockError("DAEMON_CONNECTION_LOST", "transport", "", {}));
+          return () => undefined;
+        },
         updateDaemon: (async () => {
           setImmediate(() => clock.advance(1_000));
           if (options.query === undefined) return { update: null };
@@ -298,6 +330,8 @@ describe("CLI: daemon install (#830)", () => {
         }) as never,
         stopDaemon: async () => {
           stops += 1;
+          stoppedAt = clock.now();
+          if (options.replacedBy !== undefined || options.closesForMs !== undefined) lost?.();
           return { stopping: true };
         },
       });
@@ -309,6 +343,9 @@ describe("CLI: daemon install (#830)", () => {
       connectExistingAdmin,
       daemonEndpointPresent: async () => {
         if (stops === 0) return options.running;
+        if (closing()) return true;
+        if (options.replacedBy === "ever more") return true;
+        if (options.replacedBy === "one more" && stops === 1) return true;
         polls += 1;
         return polls <= options.socketHeldPolls;
       },
@@ -323,8 +360,17 @@ describe("CLI: daemon install (#830)", () => {
         checkConfig: async () => {},
         home: "/Users/me",
         windowSettings: async () => options.windowSettings ?? [],
+        restart: async () => {
+          const undoing = options.restartUndoesStop === true && stops === 1;
+          const endsAt = undoing ? (stoppedAt ?? 0) + 2_000 : (options.restartEndsAt ?? 0);
+          return clock.now() < endsAt ? { pid: 7, live: true } : undefined;
+        },
         updater: async () => {
-          const to = options.updatingTo ?? (prepares > 0 ? options.updatingFromPrepare : undefined);
+          const started =
+            options.updatingSince === undefined
+              ? prepares > 0
+              : clock.now() >= options.updatingSince;
+          const to = options.updatingTo ?? (started ? options.updatingFromPrepare : undefined);
           return to === undefined ? undefined : { to };
         },
         definition: async () =>
@@ -341,7 +387,7 @@ describe("CLI: daemon install (#830)", () => {
       },
     });
     const exitCode = await runCli(options.argv, environment);
-    return { exitCode, output, stops, prepares, serviceManager, clock };
+    return { exitCode, output, stops, stoppedAt, prepares, serviceManager, clock };
   }
 
   it('daemon stop with no socket exits 0 and prints Daemon not running; with --json it prints {"status":"not-running"}', async () => {
@@ -400,6 +446,93 @@ describe("CLI: daemon install (#830)", () => {
       });
       expect(result, name).toMatchObject({ exitCode: 0, stops: 1, output: { stdout, stderr: "" } });
     }
+  });
+
+  it("daemon stop and daemon uninstall during a restart say so, wait for it to end and only then stop the daemon, and with --json print as before", async () => {
+    const base = {
+      running: true,
+      socketHeldPolls: 0,
+      state: { state: "installed", path: "/x.plist" } as const,
+      restartEndsAt: 2_000,
+    };
+    const waiting = "A restart is running; waiting for it to end.\n";
+    for (const [command, printed] of [
+      ["stop", "Daemon stopping\n"],
+      ["uninstall", "Daemon stopping\nService removed: "],
+    ] as const) {
+      const text = await runWithService({ ...base, argv: ["daemon", command] });
+      expect(text, command).toMatchObject({ exitCode: 0, stops: 1 });
+      expect(text.stoppedAt, command).toBeGreaterThanOrEqual(2_000);
+      expect(text.output.stdout, command).toContain(`${waiting}${printed}`);
+      const json = await runWithService({ ...base, argv: ["daemon", command, "--json"] });
+      expect(json.output.stdout, command).not.toContain("restart");
+      expect(json.stoppedAt, command).toBeGreaterThanOrEqual(2_000);
+    }
+  });
+
+  it("daemon stop beside a restart that names itself only after the stop waits for it and stops the daemon it started", async () => {
+    expect(
+      await runWithService({
+        argv: ["daemon", "stop"],
+        running: true,
+        socketHeldPolls: 3,
+        restartUndoesStop: true,
+      }),
+    ).toMatchObject({
+      exitCode: 0,
+      stops: 2,
+      output: {
+        stdout: "A restart is running; waiting for it to end.\nDaemon stopping\n",
+      },
+    });
+  });
+
+  it("daemon stop also stops a daemon that takes the socket when the stopped one is gone, and fails when daemons keep coming", async () => {
+    const stop = { argv: ["daemon", "stop"], running: true, socketHeldPolls: 0 };
+    const once = await runWithService({ ...stop, replacedBy: "one more" });
+    expect(once).toMatchObject({ exitCode: 0, stops: 2, output: { stdout: "Daemon stopping\n" } });
+    expect(once.clock.now()).toBeLessThan(10_000);
+    const ever = await runWithService({ ...stop, replacedBy: "ever more" });
+    expect(ever.exitCode).toBe(1);
+    expect(ever.output.stderr).toContain("Another daemon started each time");
+  });
+
+  it("daemon stop and daemon uninstall wait for a daemon that drops new connections while a silent peer holds up its end, and then stop the one that takes the socket", async () => {
+    const slow = {
+      running: true,
+      socketHeldPolls: 0,
+      state: { state: "installed", path: "/x.plist" } as const,
+      closesForMs: 10_000,
+    };
+    for (const command of ["stop", "uninstall"]) {
+      for (const [stops, replacedBy] of [
+        [1, {}],
+        [2, { replacedBy: "one more" }],
+      ] as const) {
+        const ended = await runWithService({ ...slow, ...replacedBy, argv: ["daemon", command] });
+        expect(ended, `${command} ${stops}`).toMatchObject({ exitCode: 0, stops });
+        expect(ended.output.stderr, command).toBe("");
+        expect(ended.clock.now(), command).toBeGreaterThanOrEqual(10_000);
+      }
+    }
+  });
+
+  it("daemon uninstall is refused when an update begins while it waits for a restart to end", async () => {
+    const waiting = {
+      argv: ["daemon", "uninstall"],
+      running: true,
+      socketHeldPolls: 0,
+      state: { state: "installed", path: "/x.plist" } as const,
+      restartEndsAt: 60_000,
+      updatingFromPrepare: "0.7.0",
+    };
+    expect(await runWithService({ ...waiting, updatingSince: Infinity })).toMatchObject({
+      exitCode: 0,
+      stops: 1,
+    });
+    const refused = await runWithService({ ...waiting, updatingSince: 50_000 });
+    expect(refused).toMatchObject({ exitCode: 1, stops: 0, prepares: 1 });
+    expect(refused.output.stderr).toContain('"code":"DAEMON_UPDATING"');
   });
 
   it("daemon uninstall asks the running daemon too: it is refused before the password while an update installs or restarts, and goes on when that daemon says no such thing or nothing", async () => {
@@ -1844,19 +1977,203 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
     };
   };
 
-  it("asks the running daemon to restart and prints Daemon restarting, or {status: restarting} with --json", async () => {
-    const text = await run([]);
-    const json = await run(["--json"]);
-
-    const outcome = ({ asked, exitCode, failed, stdout }: typeof text) => ({
-      asked,
+  /** why: a restart as the command sees it, in ms after the request: when the old daemon ends, when a new one runs, and what the helper's record says. */
+  interface Timeline {
+    readonly oldEnds: number;
+    readonly newRuns: number;
+    readonly record: (now: number) => RestartRecord | undefined;
+    readonly interruptAt?: number;
+    /** why: until it is asked to stop, the old daemon answers as before. */
+    readonly stops?: number;
+    /** why: another command's restart is already past its stop, so there is no daemon to ask. */
+    readonly underWay?: boolean;
+  }
+  const restartOver = async (
+    { oldEnds, newRuns, record, interruptAt = Infinity, stops = 0, underWay = false }: Timeline,
+    argv: readonly string[] = [],
+  ) => {
+    const output = outputCapture();
+    const clock = new FakeClock(0);
+    const signals = new EventEmitter();
+    let asked = underWay;
+    const exitCode = await runCli(
+      ["daemon", "restart", ...argv],
+      output.environmentWith({
+        clock,
+        signals: signals as unknown as CliEnvironment["signals"],
+        sleep: async (milliseconds) => {
+          clock.advance(milliseconds);
+        },
+        connectExistingAdmin: async () => {
+          if (asked && (clock.now() < oldEnds || clock.now() < newRuns)) {
+            throw clock.now() < oldEnds
+              ? new SimlockError("DAEMON_STOPPING", "protocol", "Daemon is stopping", {})
+              : new IpcError("endpoint-not-found", "no daemon", undefined);
+          }
+          return fakeClient({
+            restartDaemon: async () => {
+              asked = true;
+              return { restarting: true };
+            },
+            updateDaemon: (async () => {
+              if (clock.now() < stops) return { update: null };
+              throw clock.now() < oldEnds
+                ? new SimlockError("DAEMON_STOPPING", "protocol", "Daemon is stopping", {})
+                : new SimlockError("DAEMON_CONNECTION_LOST", "transport", "closed", {});
+            }) as never,
+          });
+        },
+        service: {
+          restart: async () => {
+            if (clock.now() >= interruptAt) signals.emit("SIGINT");
+            return record(clock.now());
+          },
+        } as never,
+      }),
+    );
+    // why: a look under way at Ctrl-C ends after the command.
+    await settle();
+    const errorLine = output.stderr.split("\n").find((line) => line.includes('"error"'));
+    return {
       exitCode,
-      failed,
-      stdout,
+      endedAt: clock.now(),
+      stdout: output.stdout,
+      error: errorLine === undefined ? undefined : JSON.parse(errorLine).error,
+    };
+  };
+  const helperUntil = (end: number, after?: RestartRecord) => (now: number) =>
+    now < end ? { pid: 7, live: true } : after;
+
+  it("daemon restart ends once a new daemon runs and the helper has ended, also when another command's daemon came first, an earlier restart is still recorded or still ending, or the helper leaves no record", async () => {
+    const earlier = { pid: 6, live: false, failed: "port taken" };
+    const earlierThen = (ended: RestartRecord | undefined) => (now: number) =>
+      now < 200 ? { pid: 6, live: true } : now < 400 ? ended : helperUntil(1_200)(now);
+    const rows = [
+      { name: "plain", oldEnds: 300, newRuns: 900, record: helperUntil(1_200), endsAt: 1_200 },
+      {
+        name: "another command's daemon",
+        oldEnds: 300,
+        newRuns: 300,
+        record: helperUntil(1_200),
+        endsAt: 1_200,
+      },
+      {
+        name: "an earlier failure",
+        oldEnds: 300,
+        newRuns: 900,
+        record: (now: number) => (now < 200 ? earlier : helperUntil(1_200)(now)),
+        endsAt: 1_200,
+      },
+      ...[undefined, earlier, { pid: 6, live: false }].map((ended) => ({
+        name: `an earlier restart that ends with ${JSON.stringify(ended)}`,
+        stops: 500,
+        oldEnds: 600,
+        newRuns: 900,
+        record: earlierThen(ended),
+        endsAt: 1_200,
+      })),
+      { name: "no record", oldEnds: 300, newRuns: 900, record: () => undefined, endsAt: 900 },
+    ];
+    for (const { name, endsAt, ...timeline } of rows) {
+      expect(await restartOver(timeline), name).toEqual({
+        exitCode: 0,
+        endedAt: endsAt,
+        stdout: "Daemon restarting\nDaemon running\n",
+        error: undefined,
+      });
+      expect(await restartOver(timeline, ["--json"]), name).toMatchObject({
+        exitCode: 0,
+        stdout: '{"status":"running"}\n',
+      });
+    }
+  });
+
+  it("daemon restart fails with the helper's reason, or points to the log when the helper crashed, started nothing or never ran", async () => {
+    const see = "See simlock daemon logs";
+    const failedWith = (failed: string) => ({ pid: 7, live: false, failed });
+    const rows = [
+      {
+        name: "reason",
+        oldEnds: 300,
+        record: helperUntil(1_200, failedWith("daemon start: port 4701 is taken")),
+        message: "The daemon did not restart: daemon start: port 4701 is taken.",
+      },
+      {
+        name: "crashed",
+        oldEnds: 300,
+        record: helperUntil(1_200, { pid: 7, live: false }),
+        message: `The restart ended and no new daemon runs. ${see}`,
+      },
+      {
+        name: "stopped again",
+        oldEnds: 300,
+        record: helperUntil(1_200),
+        message: `The daemon restarted and has stopped since. ${see}`,
+      },
+      {
+        name: "no record and no daemon",
+        oldEnds: 300,
+        record: () => undefined,
+        message: `The daemon did not restart in time. ${see}`,
+      },
+      {
+        name: "a helper that never ends",
+        oldEnds: Infinity,
+        record: helperUntil(Infinity),
+        message: `The daemon did not restart in time. ${see}`,
+      },
+    ];
+    for (const { name, message, ...timeline } of rows) {
+      expect(await restartOver({ ...timeline, newRuns: Infinity }, ["--json"]), name).toMatchObject(
+        {
+          exitCode: 1,
+          stdout: "",
+          error: { code: "DAEMON_STARTUP_FAILED", message },
+        },
+      );
+    }
+  });
+
+  it("daemon restart that finds no daemon, or one that is stopping, during another restart waits for that restart and ends as it does", async () => {
+    const waiting = "A restart is running; waiting for it to end.\n";
+    for (const oldEnds of [0, 300]) {
+      const during = { oldEnds, newRuns: 900, record: helperUntil(1_200), underWay: true };
+      expect(await restartOver(during), `${oldEnds}`).toMatchObject({
+        exitCode: 0,
+        endedAt: 1_200,
+        stdout: `${waiting}Daemon running\n`,
+      });
+      const failed = { pid: 7, live: false, failed: "port taken" };
+      expect(
+        await restartOver({ ...during, newRuns: Infinity, record: helperUntil(1_200, failed) }),
+        `${oldEnds}`,
+      ).toMatchObject({
+        exitCode: 1,
+        error: { message: "The daemon did not restart: port taken." },
+      });
+    }
+  });
+
+  it("daemon restart says what a long restart waits for, and Ctrl-C ends the command with exit 1 and says the restart goes on", async () => {
+    const long = { oldEnds: 60_000, newRuns: 90_000, record: helperUntil(90_000) };
+    const waiting =
+      "Daemon restarting\nWaiting for the old daemon to finish its work and stop. Ctrl-C stops waiting; the restart goes on.\n";
+    expect(await restartOver(long)).toMatchObject({
+      exitCode: 0,
+      stdout: `${waiting}Waiting for the new daemon to start.\nDaemon running\n`,
     });
-    expect({ text: outcome(text), json: outcome(json) }).toEqual({
-      text: { asked: 1, exitCode: 0, failed: false, stdout: "Daemon restarting\n" },
-      json: { asked: 1, exitCode: 0, failed: false, stdout: '{"status":"restarting"}\n' },
+    expect(await restartOver({ ...long, interruptAt: 30_000 })).toMatchObject({
+      exitCode: 1,
+      endedAt: 30_000,
+      stdout: `${waiting}Stopped waiting. The restart goes on; run simlock daemon status to see it.\n`,
+    });
+    expect(await restartOver({ ...long, interruptAt: 5_000 })).toMatchObject({
+      stdout:
+        "Daemon restarting\nStopped waiting. The restart goes on; run simlock daemon status to see it.\n",
+    });
+    expect(await restartOver({ ...long, interruptAt: 30_000 }, ["--json"])).toMatchObject({
+      exitCode: 1,
+      stdout: '{"status":"restarting"}\n',
     });
   });
 

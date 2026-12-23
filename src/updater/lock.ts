@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonRole } from "../ports/service/index.js";
 import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
-import type { ProcessSupervisor } from "../ports/supervision/index.js";
+import { isUpdater, readIfThere, type UpdaterSupervisor } from "./updater-process.js";
 
 export interface LiveUpdater {
   readonly pid: number;
@@ -15,12 +15,11 @@ export interface LiveUpdater {
 
 export interface UpdaterLockPorts {
   readonly filesystem: Filesystem;
-  readonly supervisor: Pick<ProcessSupervisor, "isAlive" | "commandLine">;
+  readonly supervisor: UpdaterSupervisor;
   readonly simlockHome: string;
 }
 
 const LOCK_FILE = "updater.json";
-const UPDATER_ENTRY = /[\\/]updater[\\/]main\.js(?: |$)/;
 const POLL_MS = 500;
 /** why: a daemon runs the new version a moment before its updater has ended, and an update asked for right then must not fail. */
 const ENDING_LIMIT_MS = 10_000;
@@ -45,25 +44,12 @@ interface Lock {
   readonly live: LiveUpdater | undefined;
 }
 
-/** why: the file of a crashed updater stays behind, so it counts only while its pid is an updater; a pid whose command line cannot be read may be one. */
 async function readLock(ports: UpdaterLockPorts): Promise<Lock> {
   const contents = await readIfThere(ports.filesystem, join(ports.simlockHome, LOCK_FILE));
   const holder = contents === undefined ? undefined : parseLock(contents);
-  if (holder === undefined || !ports.supervisor.isAlive(holder.pid)) {
-    return { contents, live: undefined };
-  }
-  const line = await ports.supervisor.commandLine(holder.pid);
-  const live = line === undefined || UPDATER_ENTRY.test(line) ? holder : undefined;
+  const live =
+    holder !== undefined && (await isUpdater(ports.supervisor, holder.pid)) ? holder : undefined;
   return { contents, live };
-}
-
-async function readIfThere(filesystem: Filesystem, path: string): Promise<string | undefined> {
-  try {
-    return await filesystem.readFile(path);
-  } catch (error: unknown) {
-    if (isMissingPathError(error)) return undefined;
-    throw error;
-  }
 }
 
 export async function liveUpdater(ports: UpdaterLockPorts): Promise<LiveUpdater | undefined> {
