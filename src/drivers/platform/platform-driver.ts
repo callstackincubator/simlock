@@ -118,11 +118,11 @@ class PlatformDriver<Services> implements Driver {
   readonly appFiles: Driver["appFiles"];
   readonly nameForLease: Driver["nameForLease"];
   readonly slimTurnsOff: Driver["slimTurnsOff"];
-  readonly settlesSeedsEarly?: boolean;
-  readonly ensureSeed?: NonNullable<Driver["ensureSeed"]>;
-  readonly settleSeed?: NonNullable<Driver["settleSeed"]>;
-  readonly needsSeedMake?: NonNullable<Driver["needsSeedMake"]>;
-  readonly defaultSeedImageTag?: NonNullable<Driver["defaultSeedImageTag"]>;
+  settlesSeedsEarly?: boolean;
+  ensureSeed?: NonNullable<Driver["ensureSeed"]>;
+  settleSeed?: NonNullable<Driver["settleSeed"]>;
+  needsSeedMake?: NonNullable<Driver["needsSeedMake"]>;
+  defaultSeedImageTag?: NonNullable<Driver["defaultSeedImageTag"]>;
 
   constructor(
     options: PlatformDriverOptions<Services>,
@@ -168,6 +168,11 @@ class PlatformDriver<Services> implements Driver {
       this.slimTurnsOff = (needs) =>
         this.#running().some((entry) => entry.backend.virtual?.slimTurnsOff?.(needs) === true);
     }
+    this.offerSeeds();
+  }
+
+  /** why: called again whenever a backend starts, since one that was down at the start may be the first that keeps seeds, and core reads these verbs at each use. */
+  offerSeeds(): void {
     // why: seeds are made and settled by a backend that runs; the one loaded only to clean up (the default, or a recorded id) makes none, though its sources stay listed and destroyed.
     const seeds = this.#running().flatMap((entry) =>
       entry.backend.virtual?.sources?.seeds === undefined
@@ -984,6 +989,7 @@ export async function createPlatformDriver<Services>(
     .map((module) => module.definition)
     .filter((definition) => definition.virtual === undefined)
     .map((definition) => definition.id);
+  let driver: PlatformDriver<Services> | undefined;
   const supervisor = new BackendSupervisor({
     clock: options.clock,
     platform: options.platform,
@@ -991,7 +997,10 @@ export async function createPlatformDriver<Services>(
       ? {}
       : { onDrainedStarted: options.onDrainedStarted }),
     ...(options.onRejected === undefined ? {} : { onRejected: options.onRejected }),
-    ...(options.onStarted === undefined ? {} : { onStarted: options.onStarted }),
+    onStarted: (backend) => {
+      driver?.offerSeeds();
+      options.onStarted?.(backend);
+    },
     starters: [
       ...listed.map((id) => starterOf(id, false)),
       ...alwaysOn.map((id) => starterOf(id, false)),
@@ -999,5 +1008,6 @@ export async function createPlatformDriver<Services>(
     ],
   });
   const rejections = await supervisor.start();
-  return { driver: new PlatformDriver(options, modules, supervisor), rejections };
+  driver = new PlatformDriver(options, modules, supervisor);
+  return { driver, rejections };
 }

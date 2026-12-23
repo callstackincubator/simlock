@@ -439,7 +439,7 @@ export class Seeds {
   /**
    * why: a clean power-off keeps what the operator prepared, where a kill loses it (spike, 2026-11-02), once Android has written what was changed just before the save (`waitForGuestWrites`, #2749).
    * Ownership is proved first, since a device found after a restart may name another emulator's port
-   * (#52); an emulator that stays up past the limit is sent `emu kill`, and the save goes on once it is
+   * (#52), and again after the last wait, which the emulator may not outlive; an emulator that stays up past the limit is sent `emu kill`, and the save goes on once it is
    * gone. One with no process handle that is still running after that is refused (#2358).
    */
   async #powerOffForSave(
@@ -452,7 +452,6 @@ export class Seeds {
     await waitForGuestWrites(this.#adbTools, this.#adb, data.serial, this.#logger, () =>
       this.#ownership.refuseSaveOfAnother(data, deviceId),
     );
-    // why: the last wait may outlive the emulator too, and a power-off by serial would end the one that took its port.
     await this.#ownership.refuseSaveOfAnother(data, deviceId);
     await this.#adbTools.runOrThrow(this.#adb, ["-s", data.serial, "shell", "sync"], {
       timeoutMs: SEED_SHELL_TIMEOUT_MS,
