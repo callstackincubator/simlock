@@ -165,3 +165,5 @@ the status is stale.
 | [0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md) | A macOS service runs a signed Simlock launcher that starts the installed Node | Accepted — not yet implemented; supersedes 0112 once implemented; narrows 0041 §3 and §9 on macOS |
 | [0139](0139-a-command-run-through-device-exec-ends-with-its-lease.md) | A command run through device.exec ends with its lease | Accepted; narrows 0047 §6 |
 | [0140](0140-doctor-on-a-gateway-checks-the-gateway-itself.md) | Doctor on a gateway checks the gateway itself | Accepted; narrows 0005 §34 |
+| [0146](0146-the-http-listener-has-limits-and-an-address-other-machines-reach-is-a-warning-not-a-refusal.md) | The HTTP listener has limits, and an address other machines reach is a warning, not a refusal | Proposed |
+| [0147](0147-an-update-installs-only-a-release-it-has-checked-and-an-older-one-only-when-asked.md) | An update installs only a release it has checked, and an older one only when asked | Proposed |
