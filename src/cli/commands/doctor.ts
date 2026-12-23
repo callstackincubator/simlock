@@ -47,8 +47,9 @@ function writeDoctorFindings(
   writeDriverAdvisoryWarnings(environment, report);
   writeUnavailableDrivers(environment, report);
   writeMissingPrerequisites(environment, report);
-  writeBrokenService(environment, report);
+  // why: before the broken service, whose remedy is refused at boot until these settings are true.
   writeBootServiceNeedsScreen(environment, report);
+  writeBrokenService(environment, report);
   writeUnreachableWarmTargets(environment, report);
   writeAbsentBackendTags(environment, report);
   writeModuleUnavailable(environment, report);

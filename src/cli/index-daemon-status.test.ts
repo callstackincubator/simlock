@@ -766,9 +766,16 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     }
   });
 
-  it("simlock doctor prints a boot-service-needs-screen finding to stderr with its remedy, exits 0 and keeps it in the JSON report", async () => {
+  it("simlock doctor prints a boot-service-needs-screen finding to stderr with its remedy, before a broken service whose remedy needs it done first, exits 0 and keeps it in the JSON report", async () => {
     const output = outputCapture();
     const findings = [
+      {
+        kind: "service-broken" as const,
+        manager: "launchd" as const,
+        name: "com.callstack.simlock.worker.u501",
+        missing: ["/gone/node"],
+        remedy: "Install again.",
+      },
       {
         kind: "boot-service-needs-screen" as const,
         name: "com.callstack.simlock.worker.u501",
@@ -788,8 +795,8 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
       ),
     ).resolves.toBe(0);
 
-    expect(output.stderr.split("\n")).toContain(
-      "Warning [boot-service-needs-screen] No screen. Fix it.",
+    expect(output.stderr).toContain(
+      "Warning [boot-service-needs-screen] No screen. Fix it.\nService broken: com.callstack.simlock.worker.u501 ",
     );
     expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
   });

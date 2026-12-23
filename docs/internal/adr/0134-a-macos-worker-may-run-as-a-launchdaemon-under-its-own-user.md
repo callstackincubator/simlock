@@ -139,7 +139,8 @@ The shapes, messages and tests belong to the feature (#2733).
 - Once the disk is unlocked, a worker comes back after a reboot without
   anyone logging in at the screen, and no setting of the system changes.
 - After a power cut on a Mac with FileVault on, the worker stays down until
-  someone unlocks the disk. The docs say so and name the ways above.
+  someone unlocks the disk. The docs say so and name the ways that were
+  seen to work.
 - Install, a change of kind and uninstall need the user's `sudo` password.
   Starts, stops, restarts and updates do not, so an unattended agent or a
   gateway's update brings the worker back.
