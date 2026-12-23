@@ -133,6 +133,40 @@ describe("WorkerRegistry", () => {
     expect(workers.view("wrk_1")?.autoUpdate).toEqual(outcome === "keeps" ? autoUpdate : undefined);
   });
 
+  it("shows a worker's autoUpdate as last read through a disconnect and a reconnect, and drops it when a starting read, or an incompatible hello, says it is not known", () => {
+    const { workers } = registry();
+    const autoUpdate = {
+      policy: "latest",
+      window: null,
+      minAgeMs: 259_200_000,
+      managedBy: null,
+      lastUpdate: null,
+      lastSkip: null,
+      paused: false,
+      halted: null,
+    } as const;
+    const range = { min: 5, max: 5 };
+    const answer = { lastUpdateFailure: null, latestVersion: "0.4.0", update: null };
+    workers.connected("wrk_1", undefined, "0.3.0");
+    workers.refresh("wrk_1", { health: "running", autoUpdate });
+
+    workers.disconnected("wrk_1");
+    expect(workers.view("wrk_1")?.autoUpdate, "disconnected").toEqual(autoUpdate);
+    workers.connected("wrk_1", undefined, "0.3.0");
+    expect(workers.view("wrk_1")?.autoUpdate, "reconnected, before its first read").toEqual(
+      autoUpdate,
+    );
+
+    workers.refresh("wrk_1", { health: "starting" });
+    expect(workers.view("wrk_1")?.autoUpdate, "a starting read").toBeUndefined();
+
+    workers.refresh("wrk_1", { health: "running", autoUpdate });
+    workers.incompatible("wrk_1", undefined, { gateway: range, worker: range }, "0.1.0");
+    expect(workers.view("wrk_1")?.autoUpdate, "incompatible").toBeUndefined();
+    workers.refreshUpdate("wrk_1", answer);
+    expect(workers.view("wrk_1")?.autoUpdate, "its daemon.update query").toBeUndefined();
+  });
+
   it("drops a refresh for a view that has been removed", async () => {
     const { workers } = registry();
     workers.connected("wrk_1", undefined, "0.3.0");
