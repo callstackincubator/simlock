@@ -127,8 +127,10 @@ The shapes, messages and tests belong to the feature (#2733).
 
   The app was registered with Launch Services first. The holder's name stays
   readable in the signature and in the item's developer field.
-- Not measured: the same for a LaunchDaemon, and what the settings window
-  draws from that list.
+  A LaunchDaemon, measured with the shipped service, is grouped under
+  Simlock too. In `/private/tmp` macOS does not find the app, and groups
+  both kinds under the certificate's holder.
+- Not measured: what the settings window draws from that list.
 
 ## Alternatives considered
 
