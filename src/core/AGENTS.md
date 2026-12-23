@@ -38,7 +38,7 @@ Devices:
 - `shutdown`, `destroy` and `dispose` answer `undefined`, not an error, for a leased, gone or moved device.
 - Unreadable is not gone: startup, doctor, the reconciler and the health monitor skip a platform they could not list and a backend its listing names unreadable.
 - Warm pool and startup never install. Instance id is never regenerated. `sweepWriteLeftovers` logs a pid-less legacy leftover, never deletes it.
-- Doctor's `service-broken` comes from an injected `serviceCheck`, never from drift.
+- Doctor's service findings come from an injected `serviceCheck`, never from drift.
 
 Reclaim and quarantine:
 

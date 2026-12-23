@@ -766,6 +766,34 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     }
   });
 
+  it("simlock doctor prints a boot-service-needs-screen finding to stderr with its remedy, exits 0 and keeps it in the JSON report", async () => {
+    const output = outputCapture();
+    const findings = [
+      {
+        kind: "boot-service-needs-screen" as const,
+        name: "com.callstack.simlock.worker.u501",
+        setting: "ios.simulator.headless",
+        message: "No screen.",
+        remedy: "Fix it.",
+      },
+    ];
+
+    await expect(
+      runCli(
+        ["doctor"],
+        output.environmentWith({
+          connectAdmin: async () =>
+            fakeClient({ runDoctor: () => Promise.resolve({ findings, sources: [] }) }),
+        }),
+      ),
+    ).resolves.toBe(0);
+
+    expect(output.stderr.split("\n")).toContain(
+      "Warning [boot-service-needs-screen] No screen. Fix it.",
+    );
+    expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
+  });
+
   it("simlock doctor prints a driver-advisory finding to stderr as `Warning [<platform>] <code>: <message>`", async () => {
     const output = outputCapture();
     const findings = [

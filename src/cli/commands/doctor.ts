@@ -48,6 +48,7 @@ function writeDoctorFindings(
   writeUnavailableDrivers(environment, report);
   writeMissingPrerequisites(environment, report);
   writeBrokenService(environment, report);
+  writeBootServiceNeedsScreen(environment, report);
   writeUnreachableWarmTargets(environment, report);
   writeAbsentBackendTags(environment, report);
   writeModuleUnavailable(environment, report);
@@ -117,6 +118,18 @@ function writeBrokenService(
     if (finding.kind !== "service-broken") continue;
     environment.stderr.write(
       `Service broken: ${esc(finding.name)} (${esc(finding.manager)}) names missing ${esc(finding.missing.join(", "))}. ${esc(finding.remedy)}\n`,
+    );
+  }
+}
+
+function writeBootServiceNeedsScreen(
+  environment: CommandContext["environment"],
+  report: DoctorReport,
+): void {
+  for (const finding of report.findings) {
+    if (finding.kind !== "boot-service-needs-screen") continue;
+    environment.stderr.write(
+      `Warning [${finding.kind}] ${esc(finding.message)} ${esc(finding.remedy)}\n`,
     );
   }
 }
