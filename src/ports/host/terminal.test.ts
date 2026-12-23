@@ -139,6 +139,22 @@ describe("NodeTerminal", () => {
     }
   });
 
+  it("hands a signal on as Ctrl-C too, once the work the terminal was given away for has ended, so a caller that holds the signal asks nothing more", async () => {
+    for (const signal of ["SIGHUP", "SIGTERM"]) {
+      const asking = openTerminal();
+      asking.owner.emit(signal, signal);
+      expect(asking.keys, signal).toEqual(["ctrl-c"]);
+
+      const { input, keys, owner, session } = openTerminal();
+      await session.suspend(async () => {
+        owner.emit(signal, signal);
+        expect(keys, signal).toEqual([]);
+      });
+      expect(keys, signal).toEqual(["ctrl-c"]);
+      expect(input.raw, signal).toBe(false);
+    }
+  });
+
   it("treats a terminal that went away as Ctrl-C", () => {
     const { input, keys } = openTerminal();
     input.emit("end");

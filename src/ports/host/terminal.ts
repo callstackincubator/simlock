@@ -145,6 +145,8 @@ class NodeTerminalSession implements TerminalSession {
   readonly #onExit = (): void => this.close();
   readonly #onSignal = (signal: NodeJS.Signals): void => {
     this.close();
+    // why: a caller that holds the signal until its change has ended must ask nothing more here.
+    this.#onInterrupt();
     this.host.process.kill(this.host.process.pid, signal);
   };
 
