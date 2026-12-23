@@ -33,8 +33,8 @@ function simctlBackend(driver: IosSimctlDriver): PlatformBackend {
     virtual: {
       agentDeviceEnvironment: () => driver.agentDeviceEnvironment(),
       components: {
-        find: (component) => driver.findComponent(component),
-        footprint: () => driver.componentFootprint(),
+        find: (...args) => driver.findComponent(...args),
+        footprint: (...args) => driver.componentFootprint(...args),
         install: (...args) => driver.installComponent(...args),
         list: () => driver.listComponents(),
         remove: (receipt, options) => driver.removeComponent(receipt, options),
