@@ -9,7 +9,8 @@
 - **Narrows:** [ADR 0066](0066-a-slim-lease-may-keep-named-categories-running.md)
   §2 (who writes and checks the list) and §6 (there is no copied list);
   [ADR 0082](0082-a-worker-may-serve-only-some-ios-device-modes.md) §1 (a
-  worker also stops serving `slim` when simslim cannot run);
+  worker also stops serving `slim` when simslim cannot run) and §4 (a
+  request with no mode goes only to a worker that serves its own default);
   [ADR 0083](0083-a-worker-may-turn-single-slim-services-on-or-off-beside-its-categories.md)
   §1 (the names of the settings), §2 (`exclude` no longer wins over simslim),
   §3 (an `exclude` service is not checked) and §5 (no record is kept);
@@ -72,7 +73,9 @@ flowchart LR
 4. **A worker whose simslim cannot run does not serve `slim`.** It is
    checked once, when the daemon starts. The daemon starts all the same,
    `simlock doctor` says why, and a lease that would be slim is refused
-   `MODE_UNAVAILABLE`. It is never quietly given a full simulator.
+   `MODE_UNAVAILABLE`. It is never quietly given a full simulator. The
+   worker's default mode stays what the operator set, so a gateway sends a
+   request with no mode only to a worker that serves its own default.
 5. **Simlock touches the settings file in two cases only.** Before simslim
    runs, it sets the entries simslim does not manage to what
    `ios.slim.exclude` says. After it deletes a simulator, it removes the
