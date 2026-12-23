@@ -11,7 +11,7 @@ import {
   type FleetStep,
 } from "./fleet-rollout.js";
 import type { WorkerRegistry } from "./worker-registry.js";
-import { ScriptedWorkerClient } from "./test-support.js";
+import { leaseFixture, ScriptedWorkerClient } from "./test-support.js";
 import { addWorker, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
 import { NoopLogger } from "../ports/logging/index.js";
 
@@ -69,7 +69,13 @@ async function scenario(
   }
   addWorker(fleet, "wrk_joined", worker.version, worker.leases ?? 0);
   fleet.workers.refresh("wrk_joined", { host: hostOf(INSTALL) });
-  const controls = { step, queued: false, refuse: false, running: false };
+  const controls = {
+    step,
+    queued: false,
+    refuse: false,
+    running: false,
+    onInstall: undefined as (() => void) | undefined,
+  };
   const launches: Array<{ to: string; withWorker: boolean | undefined }> = [];
   const rollout = rolloutOver(fleet, 1, memoryFile(), window, {
     version: gateway,
@@ -82,6 +88,7 @@ async function scenario(
     update: {
       ready: () => !controls.running,
       requireInstall: async (options) => {
+        controls.onInstall?.();
         if (controls.refuse || (sharedInstall && options?.withWorker !== true)) {
           throw new SimlockError(
             "UPDATE_SHARED_INSTALL",
@@ -108,6 +115,32 @@ const heldOf = (fleet: Awaited<ReturnType<typeof scenario>>["fleet"]): boolean =
 
 // why: an ordering the surface cannot force: the install of a worker arrives in a view change after the rollout sent it an update, and the tick loop runs on that change.
 describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
+  it("does not take a starting worker, which has reported no leases, for an idle one", async () => {
+    const starting = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    starting.fleet.workers.refresh("wrk_joined", { health: "starting", host: hostOf(INSTALL) });
+    await starting.rollout.tick();
+    await starting.rollout.tick();
+    expect(starting.launches, "no lease snapshot yet").toEqual([]);
+    starting.fleet.workers.refresh("wrk_joined", {
+      health: "running",
+      host: hostOf(INSTALL),
+      leases: [],
+    });
+    await starting.rollout.tick();
+    expect(starting.launches, "known empty").toEqual([{ to: "0.12.0", withWorker: true }]);
+  });
+
+  it("reads the worker's leases again after the install check, so a lease granted meanwhile keeps the update waiting", async () => {
+    const meanwhile = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    meanwhile.controls.onInstall = () =>
+      meanwhile.fleet.workers.refresh("wrk_joined", {
+        leases: [leaseFixture("granted-meanwhile", "dev-0")],
+      });
+    await meanwhile.rollout.tick();
+    await meanwhile.rollout.tick();
+    expect(meanwhile.launches).toEqual([]);
+  });
+
   it("holds the worker on its install until idle, then launches once for both, never counting that worker", async () => {
     const idle = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
     await idle.rollout.tick();

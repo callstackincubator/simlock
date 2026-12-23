@@ -380,11 +380,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     workers.setHeld(view.id, true);
   };
   // why: the worker on the gateway's install is held until idle (ADR 0125 §10).
-  const joinedIdle = (view: WorkerView, to: string): boolean => {
+  const joinedIdle = (given: WorkerView, to: string): boolean => {
     // why: a worker's refused update must not stand for a busy round.
-    if (skipped.get(view.id) === "busy") return false;
-    if (!held.has(view.id)) hold(view);
-    if (leaseCount(view) === 0) return true;
+    if (skipped.get(given.id) === "busy") return false;
+    if (!held.has(given.id)) hold(given);
+    // why: the view given was read before the install check's await, and a lease may have been granted since; the hold is on, so the view read now is the last one to count. A starting worker has reported no lease snapshot (`workerViewFields`), which is not an empty one.
+    const view = workers.view(given.id);
+    if (view?.connection !== "connected") return false;
+    if (view.health !== "starting" && leaseCount(view) === 0) return true;
     if (clock.now() - (held.get(view.id) ?? 0) >= IDLE_WAIT_MS) {
       skipped.set(view.id, "busy");
       held.delete(view.id);

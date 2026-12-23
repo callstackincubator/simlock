@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
@@ -9,13 +11,28 @@ import { advanceUntil } from "../test-support/advance-until.js";
 import { type DaemonProbe, runUpdater } from "./index.js";
 
 const PACKAGE_ROOT = "/global/node_modules/simlock";
-const CLI = `${PACKAGE_ROOT}/dist/cli/main.js`;
+// why: the updater joins the package root with the host's `join`, so a Windows host has backslashes.
+const CLI = join(PACKAGE_ROOT, "dist", "cli", "main.js");
 const PID = 4242;
 const EPOCH = 1_700_000_000_000;
 const WORKER_DIRECTORY = "/home/.simlock";
 const GATEWAY_DIRECTORY = "/home/.simlock/gateway";
 
 // why: one log shared by both probes, the installs and the starts, so the order the claim names is read off one list.
+// why: a copy into a path that matches `denied` fails as a read-only folder does (EACCES).
+class DenyingFilesystem extends MemoryFilesystem {
+  constructor(private readonly denied: string | undefined) {
+    super();
+  }
+
+  override async copyFile(from: string, to: string): Promise<void> {
+    if (this.denied !== undefined && to.includes(this.denied)) {
+      throw new Error(`EACCES: permission denied, copyfile '${from}' -> '${to}'`);
+    }
+    await super.copyFile(from, to);
+  }
+}
+
 class RoleProbe implements DaemonProbe {
   listeningNow = true;
   running: { health: string; version: string } | undefined;
@@ -66,10 +83,11 @@ async function run(
     readonly workerStaysUp?: true;
     readonly workerDown?: true;
     readonly gatewayTakenOver?: true;
+    readonly copyDenied?: string;
   } = {},
 ) {
   const clock = new FakeClock(EPOCH);
-  const filesystem = new MemoryFilesystem();
+  const filesystem = new DenyingFilesystem(options.copyDenied);
   const log: string[] = [];
   const supervisor = new FakeProcessSupervisor([PID]);
   const probes = {
@@ -270,5 +288,36 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
       '{"stage":"restarting"}',
       '{"failed":{"stage":"restarting","message":"the worker did not stop within 10 minutes"}}',
     ]);
+  });
+
+  it("starts both roles again on the old version when the worker's databases cannot be copied", async () => {
+    const copyFails = await run(
+      [
+        { role: "worker", running: "0.3.0" },
+        { role: "gateway", running: "0.3.0" },
+      ],
+      { copyDenied: `${WORKER_DIRECTORY}/update-backup` },
+    );
+
+    expect(copyFails.exit).toBe(1);
+    expect(copyFails.installs).toEqual(["simlock@0.4.0", "simlock@0.3.0"]);
+    expect(copyFails.log).toEqual(["stop:worker", "stop:gateway", "start:worker", "start:gateway"]);
+    expect(await copyFails.files("update-result.json")).toMatchObject({
+      worker: expect.stringContaining("were not copied"),
+      gateway: expect.stringContaining("were not copied"),
+    });
+  });
+
+  it("starts the gateway again when restoring the worker's databases fails", async () => {
+    const restoreFails = await run(
+      [
+        { role: "worker", code: 1 },
+        { role: "gateway", running: "0.3.0" },
+      ],
+      { copyDenied: `${WORKER_DIRECTORY}/state.db` },
+    );
+
+    expect(restoreFails.exit).toBe(1);
+    expect(restoreFails.log.at(-1)).toBe("start:gateway");
   });
 });

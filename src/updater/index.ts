@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { isMissingPathError } from "../ports/filesystem/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonRole, NpmCli } from "../ports/service/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
@@ -257,8 +258,20 @@ async function replaceDaemon(
     ...(worker === undefined ? [] : [worker]),
     ...(settled === "free" ? [options] : []),
   ];
-  for (const role of roles) await backupDatabases(role);
-  return { copied: roles, reason: await startAll(roles, options.to) };
+  // why: a role whose copy threw is not in `copied`, so the rollback never restores half a copy over its live files; the failure is the reason, and the rollback starts both roles again.
+  const copied: RunCommon[] = [];
+  for (const role of roles) {
+    try {
+      await backupDatabases(role);
+      copied.push(role);
+    } catch (error: unknown) {
+      return {
+        copied,
+        reason: `the ${role.role} databases were not copied: ${errorMessage(error)}`,
+      };
+    }
+  }
+  return { copied, reason: await startAll(roles, options.to) };
 }
 
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
@@ -290,11 +303,22 @@ async function rollBack(
   reason: string,
 ): Promise<number> {
   const { npm, to } = options;
-  for (const role of roles) {
-    if ((await role.probe.state()) !== undefined) {
-      await role.probe.stop();
-      await waitUntilStopped(role);
+  // why: one role's failing step must not leave the other role down, so each step of a role is isolated and its failure is reported with the rest.
+  const failed: string[] = [];
+  const isolated = async (role: RunCommon, step: () => Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch (error: unknown) {
+      failed.push(`${role.role}: ${errorMessage(error)}`);
     }
+  };
+  for (const role of roles) {
+    await isolated(role, async () => {
+      if ((await role.probe.state()) !== undefined) {
+        await role.probe.stop();
+        await waitUntilStopped(role);
+      }
+    });
   }
   const result = JSON.stringify({
     from: options.from,
@@ -305,14 +329,17 @@ async function rollBack(
     rolledBack: true,
   });
   for (const role of roles) {
-    await role.filesystem.writeFileAtomic(join(role.dataDirectory, RESULT_FILE), result, {
-      mode: 0o600,
-    });
+    await isolated(role, () =>
+      role.filesystem.writeFileAtomic(join(role.dataDirectory, RESULT_FILE), result, {
+        mode: 0o600,
+      }),
+    );
   }
   const reinstalled = await npm.install(`simlock@${options.from}`);
-  const failures: string[] = reinstalled.ok
-    ? await restoreAll(roles, copied, options.from)
-    : [reinstalled.message];
+  const failures: string[] = [
+    ...failed,
+    ...(reinstalled.ok ? await restoreAll(roles, copied, options.from) : [reinstalled.message]),
+  ];
   if (failures.length === 0) {
     await removeBackups(roles);
   } else {
@@ -328,12 +355,17 @@ async function restoreAll(
 ): Promise<string[]> {
   const failures: string[] = [];
   for (const role of roles) {
-    if (await stopAnsweringDaemon(role)) {
-      if (copied.includes(role)) await restoreDatabases(role);
-      const failure = await startDaemon(role, from);
-      if (failure !== undefined) failures.push(failure);
-    } else {
-      failures.push("a daemon still holds the socket, so the database copy was not restored");
+    try {
+      if (await stopAnsweringDaemon(role)) {
+        if (copied.includes(role)) await restoreDatabases(role);
+        const failure = await startDaemon(role, from);
+        if (failure !== undefined) failures.push(failure);
+      } else {
+        failures.push("a daemon still holds the socket, so the database copy was not restored");
+      }
+    } catch (error: unknown) {
+      // why: a role whose restore threw must not keep the other role from being started again.
+      failures.push(`${role.role}: ${errorMessage(error)}`);
     }
   }
   return failures;
