@@ -56,7 +56,12 @@ function checkProgram(shipped, program, names) {
     idsOf(path, ["doctor", "--list", "--json"]),
     names.features,
   );
-  differences("profiles --json", program, idsOf(path, ["profiles", "--json"]), names.categories);
+  const categories = idsOf(path, ["profiles", "--json"]);
+  differences("profiles --json", program, categories, names.categories);
+  const gone = names.migrated.filter((name) => categories?.includes(name) === false);
+  if (gone.length > 0) {
+    fail(`${program} has no category [${gone}], which the ios.slim.categories migration writes`);
+  }
 }
 
 function checkLicences(shipped) {
@@ -71,8 +76,15 @@ function checkLicences(shipped) {
 async function simlockNames() {
   const load = (path) => import(pathToFileURL(join(root, "dist", path)).href);
   const { SLIM_FEATURE_NAMES } = await load("contract/slim-features/slim-features.js");
-  const { SLIM_CATEGORIES } = await load("drivers/ios/slim-labels.js");
-  return { features: [...SLIM_FEATURE_NAMES], categories: SLIM_CATEGORIES.map((c) => c.name) };
+  const { SLIM_CATEGORIES } = await load("drivers/ios/backends/simctl/slim-labels.js");
+  const { simctlDriverConfig } = await load("drivers/ios/backends/simctl/definition.js");
+  // why: an empty old list left every category on, so the migration answers it with every name it holds. A migration is never removed or reordered, so the rename stays the first.
+  const { section } = simctlDriverConfig.migrations[0].migrate({ slim: { categories: [] } });
+  return {
+    features: [...SLIM_FEATURE_NAMES],
+    categories: SLIM_CATEGORIES.map((c) => c.name),
+    migrated: section.slim.except,
+  };
 }
 
 async function main() {
