@@ -616,6 +616,11 @@ function launchOf(
   options: ProcessRunOptions,
 ): ChildLaunch {
   const launch = childLaunch(command, args);
+  if (options.ignoresTerminalSignals === true && process.platform !== "win32") {
+    // why: Node cannot start a child with a signal ignored. `exec` keeps the pid, and a program inherits what the shell ignores.
+    const script = 'trap "" INT HUP; exec "$0" "$@"';
+    return { ...launch, command: "/bin/sh", args: ["-c", script, launch.command, ...launch.args] };
+  }
   return options.outlivesCaller === true ? headlessLaunch(launch) : launch;
 }
 

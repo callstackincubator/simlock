@@ -158,7 +158,7 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
                 verbFailure();
                 return fake.findComponent(component);
               },
-              footprint: (component) => fake.componentFootprint(component),
+              footprint: async (component) => fake.componentFootprint(component),
               install: async (component, install) => {
                 verbFailure();
                 return fake.installComponent(component, install);

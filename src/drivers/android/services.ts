@@ -1,5 +1,6 @@
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { PublishedListReader } from "../../ports/http/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
@@ -56,6 +57,8 @@ export interface AndroidServices {
   readonly processRunner: ProcessRunner;
   /** why: a settle judges its copy idle from the copy's own process tree (ADR 0090); with none given no backend settles. */
   readonly processTable?: ProcessTable | undefined;
+  /** why: reads Google's list of system images (ADR 0148); with none given every install reserves the estimate. */
+  readonly publishedLists?: PublishedListReader | undefined;
   /** why: without it no backend offers a screen stream or input. */
   readonly scrcpyServerPath?: string | undefined;
   readonly sdk: AndroidSdkPaths;

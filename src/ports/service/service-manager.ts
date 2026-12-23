@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, posix } from "node:path";
 
 import type { Clock } from "../clock/index.js";
@@ -16,7 +16,19 @@ import {
 } from "./launcher-files.js";
 import { DATA_DIRECTORY_MODE, type DaemonRole, resolveDaemonSocketPath } from "./paths.js";
 import type { ProcessResult, ProcessRunner } from "../process/index.js";
-import { errorMessage } from "../../shared/error-message/index.js";
+import {
+  ensureLog,
+  failure,
+  SERVICE_CALL_TIMEOUT_MS,
+  waitForStop,
+  wasInterrupted,
+  xmlText,
+} from "./service-calls.js";
+import { type Remains, type ServiceBackup, ServiceFailedError } from "./service-restore.js";
+import { savedInPlist, type SavedDaemon } from "./saved-daemon.js";
+import { SystemdServiceManager } from "./systemd-service.js";
+import { TaskSchedulerServiceManager } from "./task-scheduler-service.js";
+
 export type ServiceManagerName = "launchd" | "systemd" | "task-scheduler";
 
 /** why: ADR 0134 §1 and §5: `atBoot` marks a macOS worker's LaunchDaemon; it goes by a name of its own, which `name` carries. */
@@ -57,8 +69,32 @@ export interface InstalledService {
   readonly path: string;
 }
 
-export interface ServiceInstallOptions {
+/**
+ * why: `sudo` asks on the terminal, and only the caller knows whether someone may answer there.
+ * `"held"` never asks: it takes the approval `sudo -n` finds, or refuses. A function gets the one
+ * step that may ask, so a caller that reads keys can let go of the terminal around it.
+ */
+export type SudoApproval = "held" | ((ask: () => Promise<void>) => Promise<void>);
+
+export interface ChangeOptions {
+  readonly approval?: SudoApproval | undefined;
+  /** why: gets one line for a worker whose stop takes longer than a moment, because it may take minutes. */
+  readonly onWait?: ((line: string) => void) | undefined;
+}
+
+export interface ServiceInstallOptions extends ChangeOptions {
   readonly atBoot?: AtBootAccount;
+}
+
+/** why: `refused` says why this machine cannot give that start now. */
+export interface StartChoice {
+  readonly refused?: string;
+}
+
+/** why: `atBoot` is absent where no such service exists: Linux, Windows and a gateway. */
+export interface StartChoices {
+  readonly atLogin: StartChoice;
+  readonly atBoot?: StartChoice;
 }
 
 export interface ServiceDefinitionInput {
@@ -148,17 +184,26 @@ export interface ServiceManager {
   isAtBoot(definition: ServiceDefinition): Promise<boolean>;
   /** why: #2788, ADR 0138 §9: the Node the installed service runs, read with the worker stopped; `undefined` when the file, the program or its answer cannot be read, so a check that cannot run never fails a status. */
   nodeVersion(definition: ServiceDefinition): Promise<string | undefined>;
-  /** why: ADR 0134 §2 and §7: on macOS a declined `sudo` and a missing login session refuse here, before the caller stops the daemon. What a load itself refuses shows only later. */
+  /** why: what the installed service starts and the variables it gives, so a rewrite keeps what it does not mean to change; `undefined` when none is installed or its file cannot be read. */
+  saved(definition: ServiceDefinition): Promise<SavedDaemon | undefined>;
+  /** why: read before a change, so `restoring` can undo one that failed; it asks for no password and writes nothing. */
+  backup(definition: ServiceDefinition): Promise<ServiceBackup>;
+  /** why: asked before a person chooses, so it asks for no password and changes nothing. */
+  startChoices(definition: ServiceDefinition): Promise<StartChoices>;
+  /** why: ADR 0134 §2 and §7: on macOS a declined `sudo` and a missing login session refuse here, before the caller stops the daemon. It writes nothing. What a load itself refuses shows only later. */
   prepare(
     definition: ServiceDefinition,
     change: "install" | "uninstall",
     options?: ServiceInstallOptions,
   ): Promise<void>;
+  /** why: a boot service on the launcher stays loaded through an install, so a command that starts it as soon as its daemon has stopped must already find the new Node in `service.json`. It runs right before the stop. */
+  stage(definition: ServiceDefinition, options?: ServiceInstallOptions): Promise<void>;
+  /** why: a failure of this one or of `uninstall` leaves the change half done; `restoring` around the whole change is what undoes it. */
   install(
     definition: ServiceDefinition,
     options?: ServiceInstallOptions,
   ): Promise<InstalledService>;
-  uninstall(definition: ServiceDefinition): Promise<void>;
+  uninstall(definition: ServiceDefinition, options?: ChangeOptions): Promise<void>;
   start(definition: ServiceDefinition): Promise<void>;
 }
 
@@ -166,12 +211,15 @@ export interface FakeServiceManagerOptions {
   readonly manager?: ServiceManagerName;
   readonly state?: ServiceState;
   readonly nodeVersion?: string;
+  readonly saved?: SavedDaemon;
+  readonly choices?: StartChoices;
   readonly onPrepare?: (
     change: "install" | "uninstall",
     options?: ServiceInstallOptions,
   ) => Promise<void> | void;
   readonly onInstall?: (definition: ServiceDefinition) => Promise<void> | void;
   readonly onStart?: (definition: ServiceDefinition) => Promise<void> | void;
+  readonly onRestore?: () => Promise<void> | void;
 }
 
 export class FakeServiceManager implements ServiceManager {
@@ -181,9 +229,11 @@ export class FakeServiceManager implements ServiceManager {
   readonly uninstalls: ServiceDefinition[] = [];
   readonly starts: ServiceDefinition[] = [];
   current: ServiceState;
+  #written: SavedDaemon | undefined;
 
   constructor(private readonly options: FakeServiceManagerOptions = {}) {
     this.manager = options.manager ?? "launchd";
+    this.#written = options.saved;
     this.current = options.state ?? { state: "not-installed" };
   }
 
@@ -199,6 +249,29 @@ export class FakeServiceManager implements ServiceManager {
     return this.current.state === "not-installed" ? undefined : this.options.nodeVersion;
   }
 
+  async saved(): Promise<SavedDaemon | undefined> {
+    return this.current.state === "not-installed" ? undefined : this.#written;
+  }
+
+  async backup(): Promise<ServiceBackup> {
+    const [current, written] = [this.current, this.#written];
+    return {
+      kind: current.state === "not-installed" ? "none" : (await this.isAtBoot()) ? "boot" : "login",
+      restore: async () => {
+        await this.options.onRestore?.();
+        this.current = current;
+        this.#written = written;
+      },
+      remains: async () => ({ remains: "not-loaded" }),
+    };
+  }
+
+  async stage(): Promise<void> {}
+
+  async startChoices(): Promise<StartChoices> {
+    return this.options.choices ?? { atLogin: {} };
+  }
+
   async prepare(
     _definition: ServiceDefinition,
     change: "install" | "uninstall",
@@ -212,6 +285,7 @@ export class FakeServiceManager implements ServiceManager {
     options?: ServiceInstallOptions,
   ): Promise<InstalledService> {
     this.installs.push(definition);
+    this.#written = definition;
     this.installOptions.push(options);
     this.current =
       options?.atBoot === undefined
@@ -234,6 +308,50 @@ export class FakeServiceManager implements ServiceManager {
   }
 }
 
+interface ServiceTarget extends InstalledService {
+  readonly domain: string;
+}
+
+interface ServiceJob extends ServiceTarget {
+  readonly plist: string | undefined;
+  readonly loaded: boolean;
+  readonly pid: string | undefined;
+}
+
+/** why: everything a change can touch: both jobs, the one of the system domain first, and what `service.json` holds. */
+interface ServiceSnapshot {
+  readonly jobs: readonly ServiceJob[];
+  readonly serviceFile: string | undefined;
+}
+
+/** why: `replace` puts the plist and the load back, which for the system domain needs root. `restart` ends a process that has the new values, which launchd lets the user do in both domains (ADR 0134). */
+type Undo = "nothing" | "restart" | "replace";
+
+function undoOf(was: ServiceJob, is: ServiceJob, rewritten: boolean): Undo {
+  if (was.plist !== is.plist || was.loaded !== is.loaded) return "replace";
+  if (!was.loaded || was.pid === is.pid) return "nothing";
+  return rewritten || is.pid === undefined ? "restart" : "nothing";
+}
+
+interface JobUndo {
+  readonly was: ServiceJob;
+  readonly is: ServiceJob;
+  readonly undo: Undo;
+}
+
+function undosOf(before: ServiceSnapshot, now: ServiceSnapshot): readonly JobUndo[] {
+  const rewritten = now.serviceFile !== before.serviceFile;
+  const inUse = jobInUse(before.jobs);
+  // why: a second service that an earlier change left would start a second worker, so one that is gone now stays away.
+  const staysAway = (was: ServiceJob, is: ServiceJob): boolean =>
+    was.plist !== undefined && was !== inUse && is.plist === undefined && !is.loaded;
+  return before.jobs
+    .map((was, index) => ({ was, is: now.jobs[index] ?? was }))
+    .filter(({ is, was }) => !staysAway(was, is))
+    .map(({ is, was }) => ({ is, undo: undoOf(was, is, rewritten), was }))
+    .filter(({ undo }) => undo !== "nothing");
+}
+
 export interface LaunchdServiceManagerOptions {
   readonly runner: ProcessRunner;
   readonly filesystem: Filesystem;
@@ -241,11 +359,12 @@ export interface LaunchdServiceManagerOptions {
   readonly clock: Clock;
 }
 
-const LAUNCHCTL_TIMEOUT_MS = 10_000;
 const STOP_LIMIT_SECONDS = 300;
 // why: longer than the launcher's own limit and the 10 s it gives a Node it killed; launchd would otherwise kill the launcher first and leave a hung Node.
 const LAUNCHER_STOP_LIMIT_SECONDS = STOP_LIMIT_SECONDS + 30;
 const LAUNCHD_POLL_MS = 100;
+// why: launchd leaves 10 s between two starts of a job.
+const LAUNCHD_RESTART_LIMIT_MS = 11_000;
 const ENV_PROGRAM = "/usr/bin/env";
 const LSREGISTER =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
@@ -257,10 +376,6 @@ const ROOT_PROGRAMS = {
   tee: "/usr/bin/tee",
   true: "/usr/bin/true",
 } as const;
-
-function xmlText(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
 
 interface PlistAccount extends AtBootAccount {
   readonly group: string;
@@ -380,35 +495,49 @@ const BOOTOUT_IN_PROGRESS = 36;
 const NODE_VERSION_PATTERN = /^v(\d+\.\d+\.\d+)\s*$/;
 const NODE_VERSION_TIMEOUT_MS = 5_000;
 
-export class ServiceFailedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ServiceFailedError";
-  }
-}
-
-function failure(command: string, args: readonly string[], result: ProcessResult): never {
-  const commandLine = [command, ...args].join(" ");
-  const reason = result.stderr.split("\n")[0] ?? "";
-  throw new ServiceFailedError(`${commandLine} failed: ${reason}`);
-}
-
-function isExistsError(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST";
-}
-
-async function ensureLog(filesystem: Filesystem, logPath: string): Promise<void> {
-  // why: the log lives in the data directory, which a first install on a fresh machine creates.
-  await filesystem.mkdirp(dirname(logPath), { mode: DATA_DIRECTORY_MODE });
-  try {
-    await filesystem.writeFileExclusive(logPath, "", { mode: 0o600 });
-  } catch (error: unknown) {
-    if (!isExistsError(error)) throw error;
-  }
-}
-
+/** why: a step that something ended did not fail, and each one may run twice. */
+const INTERRUPTED_TRIES = 3;
 const SUDO_PROMPT_TIMEOUT_MS = 120_000;
 const SYSTEM_DOMAIN = "system";
+
+/** why: the exact commands, because `daemon uninstall` would take the service that came back away too. */
+function leftoverOf({ domain, loaded, name, path, pid }: ServiceJob): string {
+  const root = domain === SYSTEM_DOMAIN ? "sudo " : "";
+  const unload = loaded ? `${root}launchctl bootout ${domain}/${name}; ` : "";
+  const runs = pid === undefined ? "" : ", and its worker still runs";
+  return `The new service is still there too, in ${path}${runs}. It would start a second worker after the next restart. To take it away: ${unload}${root}rm ${path}`;
+}
+
+/** why: a service with no launcher had none in `service.json`, and one that is left there belongs to the other service. */
+function lostValues(before: ServiceSnapshot, now: ServiceSnapshot): boolean {
+  return before.serviceFile !== undefined && now.serviceFile !== before.serviceFile;
+}
+
+/** why: ADR 0134 §3: one service, but a change that could not be undone may leave both. A worker that runs from the agent then counts, because a start of the other job would put a second one beside it. */
+function jobInUse(jobs: readonly ServiceJob[]): ServiceJob | undefined {
+  const there = jobs.filter(({ plist }) => plist !== undefined);
+  const agent = there.find(({ domain }) => domain !== SYSTEM_DOMAIN);
+  if (agent?.pid !== undefined) return agent;
+  return there.find(({ loaded }) => loaded) ?? there[0];
+}
+
+function remainsOf(before: ServiceSnapshot, now: ServiceSnapshot): Remains {
+  const was = jobInUse(before.jobs);
+  const is = now.jobs.find(({ domain }) => domain === was?.domain);
+  if (was === undefined || is === undefined) return { remains: "new" };
+  // why: a second service that was here before the change is not what the change left.
+  const other = now.jobs.find(
+    (job, index) =>
+      job !== is &&
+      job.plist !== undefined &&
+      (job.plist !== before.jobs[index]?.plist || job.loaded !== before.jobs[index]?.loaded),
+  );
+  const leftover = other === undefined ? undefined : leftoverOf(other);
+  if (is.plist === undefined) return { remains: "gone", leftover };
+  if (is.plist !== was.plist || lostValues(before, now)) return { remains: "new", leftover };
+  const both = other !== undefined && is.loaded === was.loaded;
+  return { remains: both ? "both" : "not-loaded", leftover };
+}
 
 export class LaunchdServiceManager implements ServiceManager {
   readonly manager = "launchd";
@@ -425,16 +554,20 @@ export class LaunchdServiceManager implements ServiceManager {
     options: {
       readonly timeoutMs?: number;
       readonly keepsTerminal?: true;
+      readonly ignoresTerminalSignals?: true;
       readonly input?: string;
     } = {},
+    tries = INTERRUPTED_TRIES,
   ): Promise<ProcessResult> {
-    const timeoutMs = options.timeoutMs ?? LAUNCHCTL_TIMEOUT_MS;
+    const timeoutMs = options.timeoutMs ?? SERVICE_CALL_TIMEOUT_MS;
     const result = await this.options.runner.run(command, args, { ...options, timeoutMs });
     if (result.code === null) {
-      const seconds = String(timeoutMs / 1000);
-      throw new ServiceFailedError(
-        `${[command, ...args].join(" ")} did not finish within ${seconds} s`,
-      );
+      const interrupted = wasInterrupted(result);
+      if (interrupted && tries > 1) return this.run(command, args, options, tries - 1);
+      const why = interrupted
+        ? "was interrupted"
+        : `did not finish within ${String(timeoutMs / 1000)} s`;
+      throw new ServiceFailedError(`${[command, ...args].join(" ")} ${why}`);
     }
     return result;
   }
@@ -443,10 +576,11 @@ export class LaunchdServiceManager implements ServiceManager {
     return this.run("launchctl", args);
   }
 
-  /** why: ADR 0134 §2: `-n`, so no step waits on a password; `authorize` asked, and `sudo` finds that approval only from the same terminal. */
+  /** why: ADR 0134 §2: `-n`, so no step waits on a password; `authorize` asked, and `sudo` finds that approval only from the same terminal. Ctrl-C there ends no step, because the change or its undoing goes on. */
   private sudo(args: readonly string[], input?: string): Promise<ProcessResult> {
     return this.run("sudo", ["-n", ...args], {
       keepsTerminal: true,
+      ignoresTerminalSignals: true,
       ...(input === undefined ? {} : { input }),
     });
   }
@@ -457,18 +591,47 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   /** why: ADR 0134 §2: the one step that may ask for the password, on the terminal; it asks nothing while an earlier approval holds. */
-  private async authorize(): Promise<void> {
-    const result = await this.run("sudo", ["-v"], {
-      timeoutMs: SUDO_PROMPT_TIMEOUT_MS,
-      keepsTerminal: true,
-    });
-    if (result.code !== 0) failure("sudo", ["-v"], result);
+  private async authorize(approval: SudoApproval | undefined): Promise<void> {
+    if (approval === "held") {
+      if (await this.hasApproval()) return;
+      throw new ServiceFailedError(
+        "This change needs sudo, which has no approval now and is not asked here. Run sudo -v first, in the same terminal, then run this again",
+      );
+    }
+    // why: a caller that explains the password and lets go of its terminal does neither for a question that is not asked, and `sudo -v` is the one step Ctrl-C ends.
+    if (await this.hasApproval()) return;
+    const ask = async (): Promise<void> => {
+      const prompt = { timeoutMs: SUDO_PROMPT_TIMEOUT_MS, keepsTerminal: true } as const;
+      // why: Ctrl-C at the password is an answer, so it is not asked again.
+      const result = await this.run("sudo", ["-v"], prompt, 1);
+      if (result.code !== 0) failure("sudo", ["-v"], result);
+    };
+    await (approval === undefined ? ask() : approval(ask));
     // why: a Mac whose sudo keeps no approval passes the prompt and then refuses every `-n` step, after the daemon stopped.
-    if ((await this.sudo([ROOT_PROGRAMS.true])).code !== 0) {
+    if (!(await this.hasApproval())) {
       throw new ServiceFailedError(
         "sudo took the password but does not remember it on this Mac (its timestamp_timeout may be 0), and this change needs it for several steps",
       );
     }
+  }
+
+  private async hasApproval(): Promise<boolean> {
+    return (await this.sudo([ROOT_PROGRAMS.true])).code === 0;
+  }
+
+  /** why: macOS lets the group `admin` use sudo. A user outside it may have a rule of their own, which only a sudo that needs no password can show without asking. */
+  private async mayUseSudo(): Promise<boolean> {
+    const groups = await this.run("id", ["-Gn"]);
+    return groups.stdout.trim().split(/\s+/).includes("admin") || (await this.hasApproval());
+  }
+
+  async startChoices({ role }: ServiceDefinition): Promise<StartChoices> {
+    const atLogin = (await this.loaded(this.domain()))
+      ? {}
+      : { refused: "needs you logged in at this Mac's screen" };
+    if (role !== "worker") return { atLogin };
+    const atBoot = (await this.mayUseSudo()) ? {} : { refused: "needs an administrator account" };
+    return { atLogin, atBoot };
   }
 
   private atBoot(definition: ServiceDefinition): { readonly name: string; readonly path: string } {
@@ -479,18 +642,40 @@ export class LaunchdServiceManager implements ServiceManager {
     return this.options.filesystem.exists(this.atBoot(definition).path);
   }
 
+  private async inUse(definition: ServiceDefinition): Promise<ServiceTarget> {
+    const agent = { domain: this.domain(), name: definition.name, path: definition.path };
+    if (!(await this.isAtBoot(definition))) return agent;
+    const boot = { domain: SYSTEM_DOMAIN, ...this.atBoot(definition) };
+    if (!(await this.options.filesystem.exists(agent.path))) return boot;
+    const jobs = [await this.jobIn(boot), await this.jobIn(agent)];
+    return jobInUse(jobs) ?? boot;
+  }
+
   async state(definition: ServiceDefinition): Promise<ServiceState> {
-    if (await this.isAtBoot(definition)) {
-      const boot = this.atBoot(definition);
-      const state = await this.stateOf(definition, boot, SYSTEM_DOMAIN);
-      return { ...state, name: boot.name, atBoot: true };
-    }
-    if (!(await this.options.filesystem.exists(definition.path))) return { state: "not-installed" };
-    return this.stateOf(definition, definition, this.domain());
+    const service = await this.inUse(definition);
+    if (!(await this.options.filesystem.exists(service.path))) return { state: "not-installed" };
+    const state = await this.stateOf(definition, service, service.domain);
+    return service.domain === SYSTEM_DOMAIN
+      ? { ...state, name: service.name, atBoot: true }
+      : state;
   }
 
   private launcherOf(definition: ServiceDefinition): LauncherPaths {
     return launcherPaths(dirname(definition.logPath));
+  }
+
+  async saved(definition: ServiceDefinition): Promise<SavedDaemon | undefined> {
+    const { filesystem } = this.options;
+    const { path } = await this.inUse(definition);
+    if (!(await filesystem.exists(path))) return undefined;
+    const converted = await this.run("plutil", ["-convert", "json", "-o", "-", path]);
+    const plist = converted.code === 0 ? savedInPlist(converted.stdout) : undefined;
+    const { program, serviceFile } = this.launcherOf(definition);
+    if (plist?.command !== program) return plist;
+    const file = await readServiceFile(filesystem, serviceFile);
+    return file === undefined
+      ? undefined
+      : { command: file.node, args: [file.main, ...file.args], environment: file.environment };
   }
 
   /** why: ADR 0138 §2: a service on the launcher names its Node and `main.js` in `service.json`, one on the plist of ADR 0112 in the plist. */
@@ -557,16 +742,25 @@ export class LaunchdServiceManager implements ServiceManager {
     change: "install" | "uninstall",
     options?: ServiceInstallOptions,
   ): Promise<void> {
-    if (change === "install" && options?.atBoot !== undefined) {
-      if (await this.isInstalledAsIs(definition, options.atBoot)) {
-        // why: this service stays loaded, so a command that starts it as soon as its daemon has stopped must already find the new Node in `service.json`.
-        await this.writeLauncher(definition);
+    if (change === "install") {
+      if (options?.atBoot !== undefined) {
+        if (await this.isInstalledAsIs(definition, options.atBoot)) return;
+        await this.authorize(options.approval);
         return;
       }
-      await this.authorize();
-      return;
+      await this.requireLogin(definition);
     }
-    if (change === "install" && !(await this.loaded(this.domain()))) {
+    if (await this.isAtBoot(definition)) await this.authorize(options?.approval);
+  }
+
+  async stage(definition: ServiceDefinition, options?: ServiceInstallOptions): Promise<void> {
+    const account = options?.atBoot;
+    if (account === undefined || !(await this.isInstalledAsIs(definition, account))) return;
+    await this.writeLauncher(definition);
+  }
+
+  private async requireLogin(definition: ServiceDefinition): Promise<void> {
+    if (!(await this.loaded(this.domain()))) {
       const other =
         definition.role === "worker"
           ? ", or install a service that starts at boot: simlock daemon install --at-boot"
@@ -575,7 +769,6 @@ export class LaunchdServiceManager implements ServiceManager {
         `Nobody is logged in at the screen as this user, so the login service cannot start. Log in there${other}.`,
       );
     }
-    if (await this.isAtBoot(definition)) await this.authorize();
   }
 
   async install(
@@ -583,7 +776,7 @@ export class LaunchdServiceManager implements ServiceManager {
     options?: ServiceInstallOptions,
   ): Promise<InstalledService> {
     if (options?.atBoot !== undefined) {
-      await this.installAtBoot(definition, options.atBoot);
+      await this.installAtBoot(definition, options.atBoot, options);
       return this.atBoot(definition);
     }
     const { filesystem } = this.options;
@@ -592,22 +785,15 @@ export class LaunchdServiceManager implements ServiceManager {
     await ensureLog(filesystem, definition.logPath);
     await this.writeLauncher(definition);
     // why: ADR 0134 §3: one service per role and home, so the LaunchDaemon goes before the agent comes.
-    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition);
-    await this.unload(this.domain(), definition.name);
-    if (!(await this.hasLauncher(definition))) await this.removeLauncher(definition);
+    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition, options);
+    await this.unload(this.domain(), definition.name, options);
     await filesystem.mkdirp(dirname(definition.path));
     await filesystem.writeFileAtomic(definition.path, plistFor(definition, program));
     const bootstrapArgs = ["bootstrap", this.domain(), definition.path];
-    let loaded: ProcessResult | undefined;
-    try {
-      loaded = await this.launchctl(bootstrapArgs);
-    } finally {
-      if (loaded?.code !== 0) {
-        await filesystem.rm(definition.path);
-        await this.removeUnusedLauncher(definition, this.domain(), definition.name);
-      }
-    }
+    const loaded = await this.launchctl(bootstrapArgs);
     if (loaded.code !== 0) failure("launchctl", bootstrapArgs, loaded);
+    // why: only now, because a load that failed brings back the service that may need it.
+    if (!(await this.hasLauncher(definition))) await this.removeLauncher(definition);
     return { name: definition.name, path: definition.path };
   }
 
@@ -644,25 +830,32 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   /** why: launchd refuses to load a job whose last process still runs, and the launcher's folder may go only when no launcher runs, so this ends when launchd no longer knows the job. */
-  private async unload(domain: string, name: string): Promise<void> {
+  private async unload(
+    domain: string,
+    name: string,
+    options: ChangeOptions | undefined,
+  ): Promise<void> {
     const args = ["bootout", `${domain}/${name}`];
     const system = domain === SYSTEM_DOMAIN;
     const asked = system
       ? await this.sudo([ROOT_PROGRAMS.launchctl, ...args])
       : await this.launchctl(args);
-    const { clock } = this.options;
-    const deadline = clock.now() + LAUNCHER_STOP_LIMIT_SECONDS * 1000;
-    while (await this.loaded(domain, name)) {
-      if (asked.code !== 0 && asked.code !== BOOTOUT_IN_PROGRESS) {
+    await this.stopped(name, options, async () => {
+      const loaded = await this.loaded(domain, name);
+      if (loaded && asked.code !== 0 && asked.code !== BOOTOUT_IN_PROGRESS) {
         failure(system ? "sudo -n launchctl" : "launchctl", args, asked);
       }
-      if (clock.now() >= deadline) {
-        throw new ServiceFailedError(
-          `${name} did not stop within ${String(LAUNCHER_STOP_LIMIT_SECONDS)} s`,
-        );
-      }
-      await this.pause();
-    }
+      return loaded;
+    });
+  }
+
+  private stopped(
+    name: string,
+    options: ChangeOptions | undefined,
+    runs: () => Promise<boolean>,
+  ): Promise<void> {
+    const wait = { clock: this.options.clock, limitSeconds: LAUNCHER_STOP_LIMIT_SECONDS, name };
+    return waitForStop({ ...wait, onWait: options?.onWait }, runs);
   }
 
   private pause(): Promise<void> {
@@ -698,57 +891,246 @@ export class LaunchdServiceManager implements ServiceManager {
   private async installAtBoot(
     definition: ServiceDefinition,
     account: AtBootAccount,
+    options: ChangeOptions,
   ): Promise<void> {
     const { filesystem } = this.options;
     if (await this.isInstalledAsIs(definition, account)) {
-      await this.removeAgent(definition);
+      await this.removeAgent(definition, options);
       return;
     }
     const boot = this.atBoot(definition);
     const plist = await this.atBootPlist(definition, account);
-    await this.authorize();
+    await this.authorize(options.approval);
     await ensureLog(filesystem, definition.logPath);
     await this.writeLauncher(definition);
     // why: ADR 0134 §3: the agent would start a second daemon at the next login.
-    await this.removeAgent(definition);
-    await this.unload(SYSTEM_DOMAIN, boot.name);
+    await this.removeAgent(definition, options);
+    await this.unload(SYSTEM_DOMAIN, boot.name, options);
+    await this.writeAsRoot(boot.path, plist);
+    await this.checkedSudo([ROOT_PROGRAMS.launchctl, "bootstrap", SYSTEM_DOMAIN, boot.path]);
     if (!(await this.hasLauncher(definition))) await this.removeLauncher(definition);
-    const { install, launchctl, rm, tee } = ROOT_PROGRAMS;
-    const bootstrapArgs = [launchctl, "bootstrap", SYSTEM_DOMAIN, boot.path];
-    let loaded: ProcessResult | undefined;
-    try {
-      // why: the text goes to root through a pipe. A file staged where the user can write could be changed before root copies it, and a plist without `UserName` runs as root.
-      const owner = ["-o", "root", "-g", "wheel", "-m", "644"];
-      await this.checkedSudo([install, ...owner, "/dev/null", boot.path]);
-      await this.checkedSudo([tee, boot.path], plist);
-      loaded = await this.sudo(bootstrapArgs);
-    } finally {
-      // why: a load that failed or hung leaves no file behind, which would start a worker at the next boot.
-      if (loaded?.code !== 0) {
-        await this.sudo([rm, "-f", boot.path]);
-        await this.removeUnusedLauncher(definition, SYSTEM_DOMAIN, boot.name);
-      }
-    }
-    if (loaded.code !== 0) failure("sudo", ["-n", ...bootstrapArgs], loaded);
   }
 
-  private async removeAgent(definition: ServiceDefinition): Promise<void> {
-    await this.unload(this.domain(), definition.name);
+  /** why: the text goes to root through a pipe. A file staged where the user can write could be changed before root copies it, and a plist without `UserName` runs as root. */
+  private async writeAsRoot(path: string, plist: string): Promise<void> {
+    const owner = ["-o", "root", "-g", "wheel", "-m", "644"];
+    await this.checkedSudo([ROOT_PROGRAMS.install, ...owner, "/dev/null", path]);
+    await this.checkedSudo([ROOT_PROGRAMS.tee, path], plist);
+  }
+
+  private async removeAgent(
+    definition: ServiceDefinition,
+    options: ChangeOptions | undefined,
+  ): Promise<void> {
+    await this.unload(this.domain(), definition.name, options);
     const { filesystem } = this.options;
     if (await filesystem.exists(definition.path)) await filesystem.rm(definition.path);
   }
 
-  private async removeAtBoot(definition: ServiceDefinition): Promise<void> {
+  private async removeAtBoot(
+    definition: ServiceDefinition,
+    options: ChangeOptions | undefined,
+  ): Promise<void> {
     const { name, path } = this.atBoot(definition);
-    await this.authorize();
-    await this.unload(SYSTEM_DOMAIN, name);
+    await this.authorize(options?.approval);
+    await this.unload(SYSTEM_DOMAIN, name, options);
     await this.checkedSudo([ROOT_PROGRAMS.rm, "-f", path]);
   }
 
-  async uninstall(definition: ServiceDefinition): Promise<void> {
-    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition);
-    await this.removeAgent(definition);
+  async uninstall(definition: ServiceDefinition, options?: ChangeOptions): Promise<void> {
+    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition, options);
+    await this.removeAgent(definition, options);
     await this.removeLauncher(definition);
+  }
+
+  private async read(path: string): Promise<string | undefined> {
+    const { filesystem } = this.options;
+    return (await filesystem.exists(path)) ? filesystem.readFile(path) : undefined;
+  }
+
+  /** why: the job is looked for without its file too, because a load that hung may have gone through. */
+  private async jobIn({ domain, name, path }: ServiceTarget): Promise<ServiceJob> {
+    const printed = await this.launchctl(["print", `${domain}/${name}`]);
+    return {
+      domain,
+      name,
+      path,
+      plist: await this.read(path),
+      loaded: printed.code === 0,
+      pid: printed.code === 0 ? JOB_PID_PATTERN.exec(printed.stdout)?.[1] : undefined,
+    };
+  }
+
+  private async snapshot(definition: ServiceDefinition): Promise<ServiceSnapshot> {
+    const agent = await this.jobIn({
+      domain: this.domain(),
+      name: definition.name,
+      path: definition.path,
+    });
+    return {
+      // why: a gateway has no service that starts at boot (ADR 0134 §1).
+      jobs:
+        definition.role === "worker"
+          ? [await this.jobIn({ domain: SYSTEM_DOMAIN, ...this.atBoot(definition) }), agent]
+          : [agent],
+      serviceFile: await this.read(this.launcherOf(definition).serviceFile),
+    };
+  }
+
+  async backup(definition: ServiceDefinition): Promise<ServiceBackup> {
+    const before = await this.snapshot(definition);
+    const installed = jobInUse(before.jobs);
+    return {
+      kind:
+        installed === undefined ? "none" : installed.domain === SYSTEM_DOMAIN ? "boot" : "login",
+      restore: (options) => this.restore(definition, before, options),
+      remains: async () => remainsOf(before, await this.snapshot(definition)),
+    };
+  }
+
+  /** why: each job by itself: with no `sudo` left the login service still comes back, and what root alone can undo is reported. */
+  private async restore(
+    definition: ServiceDefinition,
+    before: ServiceSnapshot,
+    options: ChangeOptions | undefined,
+  ): Promise<void> {
+    const undos = undosOf(before, await this.snapshot(definition));
+    const failures: unknown[] = [];
+    const works = async (step: () => Promise<void>): Promise<boolean> => {
+      try {
+        await step();
+        return true;
+      } catch (error: unknown) {
+        failures.push(error);
+        return false;
+      }
+    };
+    // why: launchd starts a job again whose hung process the launcher had to kill, so what it then reads must be old already. The write that counts comes below.
+    await this.restoreServiceFile(definition, before).catch(() => undefined);
+    const ended: JobUndo[] = [];
+    for (const job of undos) {
+      if (await works(() => this.endJob(job.is, job.undo, options))) ended.push(job);
+    }
+    // why: between the end of the new processes and the start of the old ones, which read it.
+    const launcher = await works(() => this.restoreLauncher(definition, before));
+    for (const { undo, was } of ended) {
+      if (undo === "replace") {
+        await works(() => this.restoreJob(was, launcher && was.loaded));
+      } else if (launcher) await works(() => this.kickstart(was));
+    }
+    if (failures.length === 0) return;
+    const { jobs } = await this.snapshot(definition);
+    if (jobs.every(({ plist }) => plist === undefined)) await this.removeUnusedLauncher(definition);
+    throw failures[0];
+  }
+
+  private async endJob(
+    job: ServiceJob,
+    undo: Undo,
+    options: ChangeOptions | undefined,
+  ): Promise<void> {
+    if (undo === "restart") {
+      await this.terminate(job, options);
+      return;
+    }
+    const { domain, loaded, name } = job;
+    try {
+      if (domain === SYSTEM_DOMAIN) await this.authorize(options?.approval);
+      if (loaded) await this.unload(domain, name, options);
+    } catch (error: unknown) {
+      // why: a worker that only root can unload ends without root all the same, and must not run beside the one that comes back.
+      await this.endForGood(job, options).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** why: ADR 0134: the process is the user's own, also in the system domain. One that ends at SIGTERM exits with 0, and launchd starts it no more. The launcher kills a Node that hangs at its stop limit and exits with 137, and launchd then starts the job again (`KeepAlive`). Answers whether that is so. */
+  private async terminate(
+    { domain, name, pid }: ServiceJob,
+    options: ChangeOptions | undefined,
+  ): Promise<boolean> {
+    if (pid === undefined) return false;
+    const { clock } = this.options;
+    const began = clock.now();
+    await this.run("kill", ["-TERM", pid]);
+    const target = `${domain}/${name}`;
+    await this.stopped(name, options, async () => (await this.runningPid(target)) === pid);
+    return clock.now() - began >= STOP_LIMIT_SECONDS * 1000;
+  }
+
+  /** why: for a job that nobody can unload: the process that launchd starts after a killed one is told to stop too, and that one does. */
+  private async endForGood(job: ServiceJob, options: ChangeOptions | undefined): Promise<void> {
+    if (!(await this.terminate(job, options))) return;
+    const { clock } = this.options;
+    const deadline = clock.now() + LAUNCHD_RESTART_LIMIT_MS;
+    let pid: string | undefined;
+    while (pid === undefined && clock.now() < deadline) {
+      pid = await this.runningPid(`${job.domain}/${job.name}`);
+      if (pid === undefined) await this.pause();
+    }
+    await this.terminate({ ...job, pid }, options);
+  }
+
+  private async kickstart({ domain, name }: ServiceTarget): Promise<void> {
+    const args = ["kickstart", `${domain}/${name}`];
+    const started = await this.launchctl(args);
+    if (started.code !== 0) failure("launchctl", args, started);
+  }
+
+  private async restoreJob(
+    { domain, name, path, plist }: ServiceJob,
+    loads: boolean,
+  ): Promise<void> {
+    const { filesystem } = this.options;
+    const system = domain === SYSTEM_DOMAIN;
+    if (plist === undefined) {
+      if (system) await this.checkedSudo([ROOT_PROGRAMS.rm, "-f", path]);
+      else await filesystem.rm(path);
+      return;
+    }
+    if (system) await this.writeAsRoot(path, plist);
+    else {
+      await filesystem.mkdirp(dirname(path));
+      await filesystem.writeFileAtomic(path, plist);
+    }
+    if (!loads) return;
+    const args = ["bootstrap", domain, path];
+    const result = system
+      ? await this.sudo([ROOT_PROGRAMS.launchctl, ...args])
+      : await this.launchctl(args);
+    // why: launchd refuses the repeat of an interrupted load that went through.
+    if (result.code !== 0 && !(await this.loaded(domain, name))) {
+      failure(system ? "sudo -n launchctl" : "launchctl", args, result);
+    }
+  }
+
+  private async restoreServiceFile(
+    definition: ServiceDefinition,
+    { serviceFile: text }: ServiceSnapshot,
+  ): Promise<void> {
+    const { folder, serviceFile } = this.launcherOf(definition);
+    if (text === undefined || (await this.read(serviceFile)) === text) return;
+    await this.options.filesystem.mkdirp(folder, { mode: DATA_DIRECTORY_MODE });
+    await this.options.filesystem.writeFileAtomic(serviceFile, text, { mode: 0o600 });
+  }
+
+  private async restoreLauncher(
+    definition: ServiceDefinition,
+    before: ServiceSnapshot,
+  ): Promise<void> {
+    const { filesystem } = this.options;
+    const paths = this.launcherOf(definition);
+    const installed = before.jobs.find(({ plist }) => plist !== undefined);
+    if (before.serviceFile === undefined || installed === undefined) {
+      await this.removeUnusedLauncher(definition);
+      return;
+    }
+    await this.restoreServiceFile(definition, before);
+    // why: the change may have brought the app of another copy of Simlock.
+    await this.refreshLauncher(definition);
+    if (installed.plist?.includes(paths.program) && !(await filesystem.exists(paths.program))) {
+      throw new ServiceFailedError(`${paths.program} is gone`);
+    }
   }
 
   /** why: only after `unload`: the folder holds the record a launcher that runs has locked, which is what keeps a second one from starting beside it. */
@@ -760,13 +1142,12 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   /** why: a load that failed leaves no service, and `daemon uninstall` then has nothing to remove. A load that hung may still have loaded the job, whose launcher needs the folder. The load's own error is the one to report. */
-  private async removeUnusedLauncher(
-    definition: ServiceDefinition,
-    domain: string,
-    name: string,
-  ): Promise<void> {
+  private async removeUnusedLauncher(definition: ServiceDefinition): Promise<void> {
+    if (!(await this.options.filesystem.exists(this.launcherOf(definition).folder))) return;
     try {
-      if (!(await this.loaded(domain, name))) await this.removeLauncher(definition);
+      if (await this.loaded(this.domain(), definition.name)) return;
+      if (await this.loaded(SYSTEM_DOMAIN, this.atBoot(definition).name)) return;
+      await this.removeLauncher(definition);
     } catch {
       return;
     }
@@ -779,7 +1160,8 @@ export class LaunchdServiceManager implements ServiceManager {
     try {
       const service = await readServiceFile(filesystem, paths.serviceFile);
       if (service === undefined || !(await packageHasLauncher(filesystem, service.main))) return;
-      if (await isPackagedApp(filesystem, service.main, paths)) return;
+      const there = await filesystem.exists(paths.program);
+      if (there && (await isPackagedApp(filesystem, service.main, paths))) return;
       await copyApp(filesystem, service.main, paths);
       await this.register(["-f", paths.app]);
     } catch {
@@ -817,320 +1199,10 @@ export class LaunchdServiceManager implements ServiceManager {
 
   async start(definition: ServiceDefinition): Promise<void> {
     // why: ADR 0134 §4: launchd lets the user a LaunchDaemon runs as start it, so no start asks for root.
-    const target = (await this.isAtBoot(definition))
-      ? `${SYSTEM_DOMAIN}/${this.atBoot(definition).name}`
-      : `${this.domain()}/${definition.name}`;
+    const target = await this.inUse(definition);
     await this.refreshLauncher(definition);
-    await this.waitForEndingJob(definition, target);
-    const args = ["kickstart", target];
-    const started = await this.launchctl(args);
-    if (started.code !== 0) failure("launchctl", args, started);
-  }
-}
-
-export interface SystemdServiceManagerOptions {
-  readonly runner: ProcessRunner;
-  readonly filesystem: Filesystem;
-}
-
-function unitFor(definition: ServiceDefinition): string {
-  const variables = Object.entries(definition.environment)
-    .map(([key, value]) => `Environment="${key}=${value}"`)
-    .join("\n");
-  return `[Unit]
-Description=simlock ${definition.role} daemon
-StartLimitIntervalSec=0
-
-[Service]
-ExecStart=${[definition.command, ...definition.args].join(" ")}
-${variables}
-Restart=on-failure
-RestartSec=10
-KillMode=process
-TimeoutStopSec=${String(STOP_LIMIT_SECONDS)}
-StandardOutput=append:${definition.logPath}
-StandardError=append:${definition.logPath}
-
-[Install]
-WantedBy=default.target
-`;
-}
-
-function savedUnitPaths(unit: string): readonly string[] {
-  const line = unit.split("\n").find((candidate) => candidate.startsWith("ExecStart="));
-  return (line?.slice("ExecStart=".length).trim().split(/\s+/) ?? [])
-    .slice(0, 2)
-    .filter((path) => path !== "");
-}
-
-export class SystemdServiceManager implements ServiceManager {
-  readonly manager = "systemd";
-
-  constructor(private readonly options: SystemdServiceManagerOptions) {}
-
-  private async systemctl(args: readonly string[]): Promise<ProcessResult> {
-    const userArgs = ["--user", ...args];
-    let result: ProcessResult;
-    try {
-      result = await this.options.runner.run("systemctl", userArgs, {
-        timeoutMs: LAUNCHCTL_TIMEOUT_MS,
-      });
-    } catch (error: unknown) {
-      const reason = errorMessage(error);
-      throw new ServiceFailedError(`systemctl ${userArgs.join(" ")} failed: ${reason}`);
-    }
-    if (result.code === null) {
-      throw new ServiceFailedError(`systemctl ${userArgs.join(" ")} did not finish within 10 s`);
-    }
-    return result;
-  }
-
-  private async checked(args: readonly string[]): Promise<void> {
-    const result = await this.systemctl(args);
-    if (result.code !== 0) failure("systemctl", ["--user", ...args], result);
-  }
-
-  /** why: #2788 covers the macOS service only; the other managers name no Node warning. */
-  async nodeVersion(): Promise<string | undefined> {
-    return undefined;
-  }
-
-  async state(definition: ServiceDefinition): Promise<ServiceState> {
-    const { filesystem } = this.options;
-    if (!(await filesystem.exists(definition.path))) return { state: "not-installed" };
-    const saved = savedUnitPaths(await filesystem.readFile(definition.path));
-    if (saved.length === 0) {
-      return { state: "broken", path: definition.path, missing: [definition.path] };
-    }
-    const missing: string[] = [];
-    for (const path of saved) if (!(await filesystem.exists(path))) missing.push(path);
-    if (missing.length > 0) return { state: "broken", path: definition.path, missing };
-    const enabled = await this.systemctl(["is-enabled", `${definition.name}.service`]).catch(
-      () => undefined,
-    );
-    const loaded = enabled?.code === 0 && enabled.stdout.trim() === "enabled";
-    return { state: loaded ? "installed" : "not-loaded", path: definition.path };
-  }
-
-  async isAtBoot(): Promise<boolean> {
-    return false;
-  }
-
-  async prepare(): Promise<void> {
-    // why: nothing here can refuse before the change itself.
-  }
-
-  async install(definition: ServiceDefinition): Promise<InstalledService> {
-    const { filesystem } = this.options;
-    await ensureLog(filesystem, definition.logPath);
-    await filesystem.mkdirp(dirname(definition.path));
-    await filesystem.writeFileAtomic(definition.path, unitFor(definition));
-    try {
-      await this.checked(["daemon-reload"]);
-      await this.checked(["enable", "--now", `${definition.name}.service`]);
-    } catch (error: unknown) {
-      await filesystem.rm(definition.path);
-      throw error;
-    }
-    return { name: definition.name, path: definition.path };
-  }
-
-  async uninstall(definition: ServiceDefinition): Promise<void> {
-    await this.checked(["disable", "--now", `${definition.name}.service`]);
-    const { filesystem } = this.options;
-    const text = await filesystem.readFile(definition.path);
-    await filesystem.rm(definition.path);
-    try {
-      await this.checked(["daemon-reload"]);
-    } catch (error: unknown) {
-      await filesystem.writeFileAtomic(definition.path, text);
-      throw error;
-    }
-  }
-
-  async start(definition: ServiceDefinition): Promise<void> {
-    await this.checked(["start", `${definition.name}.service`]);
-  }
-}
-
-export interface TaskSchedulerServiceManagerOptions {
-  readonly runner: ProcessRunner;
-  readonly filesystem: Filesystem;
-  readonly systemRoot?: string;
-}
-
-const WHOAMI_ARGS = ["/user", "/fo", "csv", "/nh"];
-
-function xmlUnescape(value: string): string {
-  return value
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&amp;", "&");
-}
-
-const TASK_NAMESPACE = "http://schemas.microsoft.com/windows/2004/02/mit/task";
-
-function quoted(value: string): string {
-  return `"${value}"`;
-}
-
-function taskXml(input: {
-  readonly definition: ServiceDefinition;
-  readonly sid: string;
-  readonly installId: string;
-  readonly systemRoot: string;
-}): string {
-  const { definition, sid, installId, systemRoot } = input;
-  const [supervisor = "", ...flags] = definition.args;
-  const environment = Buffer.from(JSON.stringify(definition.environment)).toString("base64url");
-  const args = [
-    "--headless",
-    quoted(definition.command),
-    quoted(supervisor),
-    ...flags,
-    "--task",
-    definition.name,
-    "--install-id",
-    installId,
-    "--environment",
-    environment,
-  ].join(" ");
-  return `<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="${TASK_NAMESPACE}">
-  <RegistrationInfo><Description>simlock ${definition.role} daemon</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${xmlText(sid)}</UserId></LogonTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>${xmlText(sid)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>5</Priority>
-    <Enabled>true</Enabled>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>${xmlText(`${systemRoot}\\System32\\conhost.exe`)}</Command><Arguments>${xmlText(args)}</Arguments></Exec></Actions>
-</Task>
-`;
-}
-
-export class TaskSchedulerServiceManager implements ServiceManager {
-  readonly manager = "task-scheduler";
-
-  constructor(private readonly options: TaskSchedulerServiceManagerOptions) {}
-
-  private async run(command: string, args: readonly string[]): Promise<ProcessResult> {
-    const result = await this.options.runner.run(command, args, {
-      timeoutMs: LAUNCHCTL_TIMEOUT_MS,
-    });
-    if (result.code === null) {
-      throw new ServiceFailedError(`${[command, ...args].join(" ")} did not finish within 10 s`);
-    }
-    return result;
-  }
-
-  private async checked(command: string, args: readonly string[]): Promise<ProcessResult> {
-    const result = await this.run(command, args);
-    if (result.code !== 0) failure(command, args, result);
-    return result;
-  }
-
-  private async hasDesktopSession(): Promise<boolean> {
-    try {
-      // why: plain whoami writes the OEM code page, which garbles a non-ASCII account name and makes the tasklist filter match nothing.
-      const user = await this.checked("cmd.exe", [
-        "/d",
-        "/c",
-        `chcp 65001 >nul && whoami ${WHOAMI_ARGS.join(" ")}`,
-      ]);
-      const account = /^"([^"]*)"/.exec(user.stdout.trim())?.[1];
-      if (account === undefined) return false;
-      const listed = await this.checked("tasklist", [
-        "/fi",
-        `USERNAME eq ${account}`,
-        "/fi",
-        "SESSION ne 0",
-        "/fo",
-        "csv",
-        "/nh",
-      ]);
-      return listed.stdout.split(/\r?\n/).some((line) => line.startsWith('"'));
-    } catch (error: unknown) {
-      if (error instanceof ServiceFailedError) return false;
-      throw error;
-    }
-  }
-
-  /** why: a task whose arguments do not hold the two paths is as broken as one whose paths are gone; its own path stands for them, as systemd's unit path does. */
-  private async missingPaths(xml: string, definition: ServiceDefinition): Promise<string[]> {
-    const args = xmlUnescape(/<Arguments>([\s\S]*?)<\/Arguments>/.exec(xml)?.[1] ?? "");
-    const saved = /--headless\s+"([^"]*)"\s+"([^"]*)"/.exec(args);
-    if (saved === null) return [definition.path];
-    const missing: string[] = [];
-    for (const path of saved.slice(1, 3)) {
-      if (!(await this.options.filesystem.exists(path))) missing.push(path);
-    }
-    return missing;
-  }
-
-  /** why: #2788 covers the macOS service only; the other managers name no Node warning. */
-  async nodeVersion(): Promise<string | undefined> {
-    return undefined;
-  }
-
-  async state(definition: ServiceDefinition): Promise<ServiceState> {
-    // why: plain schtasks writes the OEM code page, which garbles a non-ASCII path.
-    const queried = await this.run("cmd.exe", [
-      "/d",
-      "/c",
-      `chcp 65001 >nul && schtasks /query /tn ${definition.name} /xml`,
-    ]);
-    if (queried.code !== 0) return { state: "not-installed" };
-    const missing = await this.missingPaths(queried.stdout, definition);
-    if (missing.length > 0) return { state: "broken", path: definition.path, missing };
-    const disabled = /<Settings>[\s\S]*?<Enabled>\s*false\s*<\/Enabled>/i.test(queried.stdout);
-    const loaded = !disabled && (await this.hasDesktopSession());
-    return { state: loaded ? "installed" : "not-loaded", path: definition.path };
-  }
-
-  async isAtBoot(): Promise<boolean> {
-    return false;
-  }
-
-  async prepare(): Promise<void> {
-    // why: nothing here can refuse before the change itself.
-  }
-
-  async install(definition: ServiceDefinition): Promise<InstalledService> {
-    const { filesystem } = this.options;
-    await ensureLog(filesystem, definition.logPath);
-    const user = await this.checked("whoami", WHOAMI_ARGS);
-    const sid = /^"[^"]*","([^"]*)"/.exec(user.stdout.trim())?.[1];
-    if (sid === undefined) throw new ServiceFailedError("whoami /user printed no SID");
-    const xmlPath = join(dirname(definition.logPath), "service-task.xml");
-    const xml = taskXml({
-      definition,
-      sid,
-      installId: randomUUID(),
-      systemRoot: this.options.systemRoot ?? process.env.SystemRoot ?? "C:\\Windows",
-    });
-    await filesystem.writeFileAtomic(xmlPath, `\uFEFF${xml}`, { encoding: "utf16le" });
-    try {
-      await this.run("schtasks", ["/end", "/tn", definition.name]);
-      await this.checked("schtasks", ["/create", "/tn", definition.name, "/xml", xmlPath, "/f"]);
-    } finally {
-      await filesystem.rm(xmlPath);
-    }
-    return { name: definition.name, path: definition.path };
-  }
-
-  async uninstall(definition: ServiceDefinition): Promise<void> {
-    await this.checked("schtasks", ["/delete", "/tn", definition.name, "/f"]);
-  }
-
-  async start(definition: ServiceDefinition): Promise<void> {
-    await this.checked("schtasks", ["/run", "/tn", definition.name]);
+    await this.waitForEndingJob(definition, `${target.domain}/${target.name}`);
+    await this.kickstart(target);
   }
 }
 
