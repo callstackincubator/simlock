@@ -71,7 +71,7 @@ export interface Simslim {
   /** why: the categories this worker turns off, in simslim's order. */
   readonly slimCategories: readonly string[];
   turnsOff(needs: readonly string[]): boolean;
-  /** why: for a simulator that is shut down. A write that fails is told by `check`, since the simulator may come up as asked all the same; one that never ran rejects, since nothing turned a service off. */
+  /** why: for a simulator that is shut down. A write that fails is told by `check`, since the simulator may come up as asked all the same. */
   write(request: SlimRequest): Promise<WrittenSlim>;
   /** why: ends the calls under way and refuses later ones, so only for a simslim nothing will slim with any more. */
   stop(): void;
@@ -224,7 +224,6 @@ class RunningSimslim implements Simslim {
       [...setOf(request), "on", request.udid, "--no-boot", ...lists],
       WRITE_TIMEOUT_MS,
     );
-    if (outcome.kind === "not-run") throw new Error(`simslim could not run (it ${outcome.why})`);
     const why = failureOf(outcome);
     return why === undefined ? undefined : `simslim could not write its settings: ${why}`;
   }

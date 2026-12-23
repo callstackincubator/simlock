@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { DriverCrashError, KeptCategoriesError } from "../../../../driver-api/index.js";
+import { KeptCategoriesError } from "../../../../driver-api/index.js";
 import { FakeClock } from "../../../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
@@ -109,10 +109,15 @@ async function boot(options: Boot) {
   };
 }
 
-const failed: Fault = { code: 1, stderr: "simslim: writing the settings: disk full\n", stdout: "" };
+// why: what the shipped program printed for a booted iOS 26.5 simulator.
+const failed: Fault = {
+  code: 1,
+  stderr: "simslim: simulator must be shut down to be slimmed without a boot (it is Booted)\n",
+  stdout: "",
+};
 const noAnswer: Fault = { code: 1, stderr: RECORDED.verifyError, stdout: "" };
 const writeFailure =
-  "simslim could not write its settings: exit 1: writing the settings: disk full";
+  "simslim could not write its settings: exit 1: simulator must be shut down to be slimmed without a boot (it is Booted)";
 const checkFailure = "simslim could not check it: exit 1: no simulator with udid NOPE";
 const oneOff = (label: string) => `1 services did not come up as simslim set them; first: ${label}`;
 
@@ -329,18 +334,17 @@ describe("a slim boot over simslim", () => {
     ]);
   });
 
-  it("fails before the boot when simslim never ran for it, whatever the lease asks", async () => {
-    for (const asks of [{}, { needs: ["push"] }]) {
-      const run = await boot({ ...asks, on: "not-executable" });
+  it("lets the check decide when simslim could not be started to write, as after any failed write: full for a simulator nothing was turned off on", async () => {
+    const run = await boot({ on: "not-executable" });
 
-      expect(run.outcome).toEqual(
-        new DriverCrashError(
-          "the simulator cannot be slimmed: simslim could not run (it may not be executed)",
-        ),
-      );
-      expect(run.boots).toBe(0);
-      expect(run.events).toEqual([]);
-    }
+    expect(run.outcome).toBe("full");
+    expect(run.boots).toBe(1);
+    expect(run.events).toEqual([]);
+    expect(run.logged.map(({ detail }) => detail)).toEqual([
+      expect.stringMatching(
+        /^simslim could not write its settings: it may not be executed; \d+ services did not come up/,
+      ),
+    ]);
   });
 
   it("runs no simslim for a recovery boot under a lease", async () => {

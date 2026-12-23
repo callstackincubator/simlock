@@ -208,18 +208,28 @@ describe("simslim", () => {
     expect(spaced.simslim.unavailable).toBeUndefined();
   });
 
-  it("rejects a write whose program never ran, blocked or stopped, since nothing turned a service off", async () => {
-    const blocked = await startFakeSimslim({ faults: { on: "not-executable" } });
-    await expect(blocked.simslim.write(lease)).rejects.toThrow(
-      "simslim could not run (it may not be executed)",
-    );
+  it("judges a simulator by the check when the write could not be started, and trusts neither when the check cannot be started either", async () => {
+    const written = "simslim could not write its settings: it may not be executed";
+    const checked = "simslim could not check it: it may not be executed";
+    const { program, simslim } = await startFakeSimslim();
+    const verdict = async (needs: readonly string[]) =>
+      (await simslim.write({ ...lease, needs })).check();
+    for (const [needs, matching] of [
+      [[], { detail: written, kind: "slim" }],
+      [["push"], { detail: written, kind: "refused" }],
+    ] as const) {
+      delete program.faults.on;
+      await verdict(needs);
+      program.faults.on = "not-executable";
+      expect(await verdict(needs)).toEqual(matching);
 
-    const stopped = await startFakeSimslim();
-    stopped.simslim.stop();
-    await expect(stopped.simslim.write(lease)).rejects.toThrow(
-      "simslim could not run (it was stopped with the daemon)",
-    );
-    expect(stopped.program.simulatorCalls).toEqual([]);
+      program.faults.verify = "not-executable";
+      expect(await verdict(needs)).toEqual({
+        detail: `${written}; ${checked}`,
+        kind: matching.kind,
+      });
+      delete program.faults.verify;
+    }
   });
 
   it("stops reading a program that prints without end, at its start and in a check", async () => {
