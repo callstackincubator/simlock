@@ -492,7 +492,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     refuseNpxCopy(context);
     await workerAccess(context).checkConfig();
     const { runWizard } = await import("../setup-wizard.js");
-    return runWizard(context, terminal);
+    return runWizard(context, terminal, { opening: true });
   }
   const print = (report: SetupReport | MachineSetupReport): void => {
     environment.stdout.write(flags.json ? `${JSON.stringify(report)}\n` : renderReport(report));

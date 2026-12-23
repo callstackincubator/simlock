@@ -2,6 +2,7 @@
 import { withStop } from "../shared/error-message/index.js";
 import { escapeControl as esc } from "./escape.js";
 import type { Prompts } from "./prompts.js";
+import type { JoinPicture } from "./setup-animation.js";
 import {
   addressProblem,
   joining,
@@ -30,6 +31,8 @@ export interface JoinVisit {
 interface Step {
   readonly context: CommandContext;
   readonly prompts: Prompts;
+  /** why: absent for a plain spinner. */
+  readonly picture: JoinPicture | undefined;
 }
 
 /** why: cmd.exe takes single quotes as part of the word, and a double-quoted one still reads `$` in a shell, so only the plainest words stay bare. */
@@ -115,13 +118,20 @@ async function tryOnce(
   change: JoinChange,
   answer: JoinAnswer,
 ): Promise<JoinOutcome | "not-now"> {
-  const { context, prompts } = step;
+  const { context, picture, prompts } = step;
   const busy = change.changes(answer) ? await readBusy(context) : undefined;
   if (busy !== undefined && !(await mayRestart(step, busy))) return "not-now";
   return prompts.work(
     "Joining the gateway",
     (stopped) => change.join(answer, { busy, readBusy: () => readBusy(context), stopped }),
-    { yields: true, result: ({ joined }) => (joined ? "connected" : "") },
+    {
+      yields: true,
+      result: ({ joined }) => (joined ? "connected" : ""),
+      picture: picture && {
+        during: picture.crossing,
+        after: ({ joined }) => (joined ? picture.closing : undefined),
+      },
+    },
   );
 }
 
@@ -145,8 +155,12 @@ async function untilJoined(step: Step, change: JoinChange, first: JoinAnswer): P
   }
 }
 
-export async function askJoin(context: CommandContext, prompts: Prompts): Promise<JoinVisit> {
-  const step = { context, prompts };
+export async function askJoin(
+  context: CommandContext,
+  prompts: Prompts,
+  picture?: JoinPicture,
+): Promise<JoinVisit> {
+  const step = { context, prompts, picture };
   const present = await readJoin(context);
   const answer = await askAnswer(step, present);
   const notes = joinNotes(present, answer);

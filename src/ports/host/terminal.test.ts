@@ -45,7 +45,7 @@ class TypedInput extends EventEmitter {
   }
 }
 
-function openTerminal() {
+function openTerminal(env: NodeJS.ProcessEnv = {}, backgroundMs = 5) {
   const input = new TypedInput();
   const killed: string[] = [];
   const owner = Object.assign(new EventEmitter(), {
@@ -54,14 +54,19 @@ function openTerminal() {
   });
   const screen = { text: "", write: (text: string) => (screen.text += text) };
   const keys: string[] = [];
+  const others = { count: 0 };
   const session = new NodeTerminal({
-    env: {},
+    env,
     input: () => input as unknown as TerminalInput,
     output: screen,
     process: owner as never,
     quietMs: 5,
-  }).open((key) => keys.push(key));
-  return { input, keys, killed, owner, screen, session };
+    backgroundMs,
+  }).open(
+    (key) => keys.push(key),
+    () => (others.count += 1),
+  );
+  return { others, input, keys, killed, owner, screen, session };
 }
 
 describe("NodeTerminal", () => {
@@ -177,6 +182,63 @@ describe("NodeTerminal", () => {
     expect(asks({ TERM: "xterm" })).toBe(true);
     expect(asks({ TERM: "dumb" })).toBe(false);
     expect(asks({ TERM: "xterm" }, false)).toBe(false);
+  });
+
+  it("tells of a key a menu has no use for, a single Escape included, and of no key it hands on", () => {
+    for (const [chunk, count] of [
+      ["\u001b", 1],
+      ["\u001b[15~", 1],
+      ["\t", 1],
+      ["2", 0],
+      ["\u001b[A", 0],
+    ] as const) {
+      const { input, others } = openTerminal();
+      input.type(chunk);
+      expect(others.count, JSON.stringify(chunk)).toBe(count);
+    }
+  });
+
+  it("reads the background from the terminal's answer in any form and any pieces, and takes the hint of the environment, else dark, when no answer comes", async () => {
+    for (const [chunks, background] of [
+      [["\u001b]11;rgb:ffff/ffff/ffff\u001b\\"], "light"],
+      [["\u001b]11;rgb:1e/1e/2e\u0007"], "dark"],
+      [["\u001b]11;rgba:f/f/e/f\u0007"], "light"],
+      [["\u001b", "]1", "1;rgb:fd", "fd/f6f6/e3e3\u001b", "\\"], "light"],
+    ] as const) {
+      const { input, keys, screen, session } = openTerminal({}, 10_000);
+      const asked = session.background();
+      expect(screen.text).toBe(`${HIDE}\u001b]11;?\u001b\\`);
+      for (const chunk of chunks) input.type(chunk);
+      expect(await asked, JSON.stringify(chunks)).toBe(background);
+      expect(keys).toEqual([]);
+    }
+    for (const [COLORFGBG, background] of [
+      [undefined, "dark"],
+      ["15;0", "dark"],
+      ["0;15", "light"],
+      ["0;default;7", "light"],
+    ] as const) {
+      const { session } = openTerminal({ COLORFGBG });
+      expect(await session.background(), String(COLORFGBG)).toBe(background);
+    }
+  });
+
+  it("never hands on an answer that comes too late, whole, in pieces or cut short, and still hands on the key after it", async () => {
+    for (const chunks of [
+      ["\u001b]11;rgb:ffff/ffff/ffff\u001b\\", "y"],
+      ["\u001b]11;rgb:ff", "ff/ffff/ffff", "\u0007y"],
+      ["2\u001b]11;rgb:ffff/ffff/ffff\u001b", "\\"],
+    ]) {
+      const { input, keys, others, session } = openTerminal();
+      expect(await session.background()).toBe("dark");
+      for (const chunk of chunks) input.type(chunk);
+      expect(keys, JSON.stringify(chunks)).toHaveLength(1);
+      expect(others.count, JSON.stringify(chunks)).toBe(0);
+    }
+    const { input, keys } = openTerminal();
+    input.type("\u001b]11;rgb:ff");
+    input.type("\u0003");
+    expect(keys).toEqual(["ctrl-c"]);
   });
 
   it("draws without colour for NO_COLOR and a dumb terminal", () => {

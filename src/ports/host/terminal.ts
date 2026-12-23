@@ -5,10 +5,14 @@ const STDOUT = 1;
 const DEFAULT_COLUMNS = 80;
 const QUIET_MS = 300;
 const DISCARD_LIMIT_MS = 5_000;
+const BACKGROUND_MS = 120;
+const ASK_BACKGROUND = "\u001b]11;?\u001b\\";
+const ESCAPE = "\u001b";
 const HIDE_CURSOR = "\u001b[?25l";
 const SHOW_CURSOR = "\u001b[?25h";
 const ENDING_SIGNALS = ["SIGTERM", "SIGHUP"] as const;
 
+export type TerminalBackground = "dark" | "light";
 export type TerminalColors = "none" | "256" | "truecolor";
 
 /** why: a key is the character it types, or one of these names. */
@@ -23,14 +27,21 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   "\u001bOA": "up",
   "\u001bOB": "down",
 };
+// eslint-disable-next-line no-control-regex -- why: a terminal answers a question about its colours with control characters.
+const BACKGROUND = /\u001b\]11;rgba?:([\da-f]+)\/([\da-f]+)\/([\da-f]+)/iu;
+const KEYS =
+  // eslint-disable-next-line no-control-regex -- why: a terminal sends its keys as control characters.
+  /\u001b\]11;[\w:/]*(?:\u0007|\u001b\\)?|\u001b\[[0-9;?]*[ -/]*[@-~]|\u001bO[ -~]|[\s\S]/gu;
 // eslint-disable-next-line no-control-regex -- why: a terminal sends its keys as control characters.
-const KEYS = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001bO[ -~]|[\s\S]/gu;
-// eslint-disable-next-line no-control-regex -- why: a terminal sends its keys as control characters.
-const UNFINISHED_KEY = /\u001b(?:\[[0-9;?]*[ -/]*|O)?$/u;
+const UNFINISHED_KEY = /\u001b(?:\[[0-9;?]*[ -/]*|O|\](?:1(?:1(?:;[\w:/]*\u001b?)?)?)?)?$/u;
 
 /** why: a terminal a person answers at: keys arrive one by one and nothing typed is echoed, until `close`. */
 export interface TerminalSession {
   write(text: string): void;
+  /** why: true while what was written waits for a slow terminal, so a picture that moves can leave frames out. */
+  isBehind(): boolean;
+  /** why: asks the terminal, which may not answer: then a hint of the environment decides, else dark. The answer never comes on as keys, however late. */
+  background(): Promise<TerminalBackground>;
   /**
    * why: gives the terminal to another program, such as `sudo`: nothing is read while `work` runs,
    * and what was typed meanwhile and that program left unread is dropped, never handed on as keys.
@@ -45,15 +56,35 @@ export interface Terminal {
   isInteractive(): boolean;
   readonly colors: TerminalColors;
   columns(): number;
-  open(onKey: (key: string) => void): TerminalSession;
+  /** why: 0 when the terminal does not say, which is too few for any picture. */
+  rows(): number;
+  /** why: `onOther` hears of what is no key of a menu, such as Escape or F5. */
+  open(onKey: (key: string) => void, onOther?: () => void): TerminalSession;
 }
+
+/** why: stands for each key a menu has no use for; no key is typed as an empty text. */
+const OTHER = "";
 
 function keysOf(chunk: string): string[] {
   return (chunk.match(KEYS) ?? []).flatMap((key) => {
     const name = KEY_NAMES[key];
     if (name !== undefined) return [name];
-    return key >= " " && !key.startsWith("\u001b") ? [key] : [];
+    if (key.startsWith("\u001b]")) return [];
+    return key >= " " && !key.startsWith("\u001b") ? [key] : [OTHER];
   });
+}
+
+/** why: each part has as many digits as the terminal likes, and all of them set is full light. */
+function backgroundOf(parts: readonly string[]): TerminalBackground {
+  const [red = 0, green = 0, blue = 0] = parts.map(
+    (part) => Number.parseInt(part, 16) / (16 ** part.length - 1),
+  );
+  return 0.299 * red + 0.587 * green + 0.114 * blue > 0.5 ? "light" : "dark";
+}
+
+/** why: some terminals name the colours of the text and the background here, where 7 and 15 are the light ones. */
+function hintedBackground({ COLORFGBG = "" }: NodeJS.ProcessEnv): TerminalBackground {
+  return /;(?:7|15)$/.test(COLORFGBG) ? "light" : "dark";
 }
 
 export type TerminalInput = Pick<
@@ -61,14 +92,20 @@ export type TerminalInput = Pick<
   "off" | "on" | "pause" | "resume" | "setEncoding" | "setRawMode" | "unref" | "ref"
 >;
 
+interface TerminalOutput {
+  readonly writableNeedDrain?: boolean;
+  write(text: string): unknown;
+}
+
 export interface NodeTerminalOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** why: a function, because reading `process.stdin` opens the stream, which only a command that asks may do. */
   readonly input?: () => TerminalInput;
-  readonly output?: { readonly columns?: number; write(text: string): unknown };
+  readonly output?: TerminalOutput & { readonly columns?: number; readonly rows?: number };
   readonly isTty?: () => boolean;
   readonly process?: Pick<NodeJS.Process, "kill" | "off" | "on" | "pid">;
   readonly quietMs?: number;
+  readonly backgroundMs?: number;
 }
 
 export class NodeTerminal implements Terminal {
@@ -92,12 +129,19 @@ export class NodeTerminal implements Terminal {
     return columns === undefined || columns === 0 ? DEFAULT_COLUMNS : columns;
   }
 
-  open(onKey: (key: string) => void): TerminalSession {
-    return new NodeTerminalSession(onKey, {
+  rows(): number {
+    return (this.options.output ?? process.stdout).rows ?? 0;
+  }
+
+  open(onKey: (key: string) => void, onOther: () => void = () => undefined): TerminalSession {
+    const listener = (key: string): void => (key === OTHER ? onOther() : onKey(key));
+    return new NodeTerminalSession(listener, {
       input: this.options.input?.() ?? process.stdin,
       output: this.options.output ?? process.stdout,
       process: this.options.process ?? process,
       quietMs: this.options.quietMs ?? QUIET_MS,
+      backgroundMs: this.options.backgroundMs ?? BACKGROUND_MS,
+      hint: hintedBackground(this.options.env ?? process.env),
     });
   }
 }
@@ -109,14 +153,17 @@ class NodeTerminalSession implements TerminalSession {
   #closed = false;
   #suspended = false;
   #interrupted = false;
+  #answered: ((background: TerminalBackground) => void) | undefined;
 
   constructor(
     private readonly onKey: (key: string) => void,
     private readonly host: {
       readonly input: TerminalInput;
-      readonly output: { write(text: string): unknown };
+      readonly output: TerminalOutput;
       readonly process: Pick<NodeJS.Process, "kill" | "off" | "on" | "pid">;
       readonly quietMs: number;
+      readonly backgroundMs: number;
+      readonly hint: TerminalBackground;
     },
   ) {
     const { input, process: owner } = host;
@@ -135,7 +182,11 @@ class NodeTerminalSession implements TerminalSession {
     const text = `${this.#unfinished}${chunk}`;
     this.#unfinished = UNFINISHED_KEY.exec(text)?.[0] ?? "";
     const whole = text.slice(0, text.length - this.#unfinished.length);
+    const answer = BACKGROUND.exec(whole);
+    if (answer !== null) this.#answered?.(backgroundOf(answer.slice(1)));
     for (const key of keysOf(whole)) this.onKey(key);
+    // why: an Escape by itself may be the start of another key, but someone pressed something.
+    if (text === ESCAPE) this.onKey(OTHER);
   };
   /** why: a terminal that went away answers nothing more, which is a person who left. */
   readonly #onEnd = (): void => this.onKey("ctrl-c");
@@ -154,6 +205,23 @@ class NodeTerminalSession implements TerminalSession {
 
   write(text: string): void {
     this.host.output.write(text);
+  }
+
+  isBehind(): boolean {
+    return this.host.output.writableNeedDrain === true;
+  }
+
+  background(): Promise<TerminalBackground> {
+    return new Promise((resolve) => {
+      const done = (background: TerminalBackground): void => {
+        clearTimeout(limit);
+        this.#answered = undefined;
+        resolve(background);
+      };
+      const limit = setTimeout(() => done(this.host.hint), this.host.backgroundMs);
+      this.#answered = done;
+      this.write(ASK_BACKGROUND);
+    });
   }
 
   #listen(): void {
@@ -243,11 +311,18 @@ export class FakeTerminal implements Terminal {
   readonly #script: ScriptedAnswer[];
   readonly #lines: string[] = [""];
   #row = 0;
+  #column = 0;
+  #size: { readonly columns: number; readonly rows: number };
   #onKey: ((key: string) => void) | undefined;
+  #onOther: (() => void) | undefined;
   #due = false;
   #interrupted = false;
   raw = false;
   cursorShown = true;
+  /** why: a slow connection, which takes nothing more for now. */
+  behind = false;
+  /** why: every byte the terminal got, colours included. */
+  received = "";
   /** why: a question no answer was scripted for ends the visit as Ctrl-C does, and shows here. */
   unexpected: string | undefined;
   /** why: the screen as it was at each question, because an answer or Ctrl-C takes the choices away. */
@@ -258,9 +333,12 @@ export class FakeTerminal implements Terminal {
     private readonly options: {
       readonly interactive?: boolean;
       readonly columns?: number;
+      readonly rows?: number;
       readonly colors?: TerminalColors;
+      readonly background?: TerminalBackground;
     } = {},
   ) {
+    this.#size = { columns: options.columns ?? 100, rows: options.rows ?? 40 };
     this.#script = [...script];
     this.colors = options.colors ?? "none";
   }
@@ -270,7 +348,27 @@ export class FakeTerminal implements Terminal {
   }
 
   columns(): number {
-    return this.options.columns ?? 100;
+    return this.#size.columns;
+  }
+
+  rows(): number {
+    return this.#size.rows;
+  }
+
+  /** why: a window that gets narrower folds each line that no longer fits, and the cursor stays with its line. */
+  resize(columns: number, rows: number): void {
+    const above = this.#lines.slice(0, this.#row);
+    const fold = (line: string): string[] => {
+      const text = line.trimEnd();
+      const parts = [text.slice(0, columns)];
+      for (let at = columns; at < text.length; at += columns)
+        parts.push(text.slice(at, at + columns));
+      return parts;
+    };
+    const folded = above.flatMap(fold);
+    this.#lines.splice(0, Infinity, ...folded, ...this.#lines.slice(this.#row).flatMap(fold));
+    this.#row = folded.length;
+    this.#size = { columns, rows };
   }
 
   /** why: what a person sees, scrolled back to the first line. */
@@ -287,17 +385,25 @@ export class FakeTerminal implements Terminal {
     for (const key of keys) if (this.raw) this.#onKey?.(key);
   }
 
+  /** why: Escape, F5 and what else a menu has no use for. */
+  typeOther(): void {
+    if (this.raw) this.#onOther?.();
+  }
+
   /** why: Ctrl-C, which reaches the command also while another program has the terminal. */
   interrupt(): void {
     if (this.raw) this.#onKey?.("ctrl-c");
     else this.#interrupted = true;
   }
 
-  open(onKey: (key: string) => void): TerminalSession {
+  open(onKey: (key: string) => void, onOther?: () => void): TerminalSession {
     this.#onKey = onKey;
+    this.#onOther = onOther;
     this.#hold(true);
     return {
       write: (text) => this.#write(text),
+      isBehind: () => this.behind,
+      background: async () => this.options.background ?? "dark",
       suspend: async (work) => {
         this.#hold(false);
         try {
@@ -320,11 +426,17 @@ export class FakeTerminal implements Terminal {
   }
 
   #write(text: string): void {
+    this.received += text;
     for (const [, value = "", command, line, words = ""] of text.matchAll(SCREEN_PARTS)) {
       if (command === "A") this.#row = Math.max(0, this.#row - Number(value || 1));
       if (command === "J") this.#lines.splice(this.#row, Infinity, "");
+      if (command === "K") this.#lines[this.#row] = "";
       if (line === "\n") this.#row += 1;
-      this.#lines[this.#row] = (this.#lines[this.#row] ?? "") + words;
+      if (line !== undefined) this.#column = 0;
+      const shown = this.#lines[this.#row] ?? "";
+      const before = shown.slice(0, this.#column).padEnd(words === "" ? 0 : this.#column);
+      this.#lines[this.#row] = `${before}${words}${shown.slice(before.length + words.length)}`;
+      this.#column += words.length;
     }
     this.#expectAnswer();
   }

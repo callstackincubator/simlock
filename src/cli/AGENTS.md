@@ -57,4 +57,5 @@ Output:
 - `ledgerCsv` puts a `'` before a leading `=`, `+`, `-` or `@`.
 - `setup`: a missing platform never changes the exit code; without `--as` a check that cannot run is `not checked`.
 - `setup` joins only through `joining`, which undoes a failure.
+- `setup` draws its pictures only through `Prompts`, which clears them on every way out. A picture never decides the result of the work beside it, and any key ends one that plays by itself.
 - `setup` with a flag older than `--as`, or no terminal, keeps its output: agents read it.

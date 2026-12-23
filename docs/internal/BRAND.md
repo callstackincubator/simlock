@@ -116,7 +116,10 @@ on top of it have solid `bg` fills. Never use photos, gradients, landscapes or
 - **Hollow.** The fleet with the phone at the focus missing: a dark socket
   with a dashed stepped outline that pulses. Only on the 404 page.
 
-The scenes are generated in `website/src/components/site/dither.ts`.
+The scenes are generated in `website/src/components/site/dither.ts`. The Fleet
+that opens `simlock setup`, and the two groups of phones while a worker joins,
+are text cells drawn by `src/cli/setup-animation.ts`, on the terminal's own
+background.
 
 ## Motion
 
