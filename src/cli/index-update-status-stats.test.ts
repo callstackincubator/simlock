@@ -11,6 +11,7 @@ import {
   statusLines,
   usageAnswer,
 } from "./test-index.js";
+import { FakeFarm } from "./test-remote.js";
 
 describe("simlock update and simlock status", () => {
   type UpdateAnswer = Awaited<ReturnType<SimlockAdminClient["updateDaemon"]>>;
@@ -85,6 +86,15 @@ describe("simlock update and simlock status", () => {
     };
     const environment = output.environmentWith({
       clock,
+      ...(argv[0] === "--gateway"
+        ? {
+            daemonHome: {
+              role: "gateway" as const,
+              dataDirectory: "/simlock/gateway",
+              gatewayPresent: true,
+            },
+          }
+        : {}),
       connectAdmin: async () => clientOver(polls, script.first),
       connectExistingAdmin: async () => {
         script.onReconnect?.(() => signals.emit("SIGINT"));
@@ -105,6 +115,38 @@ describe("simlock update and simlock status", () => {
       closed: closedClients.size,
     };
   }
+
+  it("update after --url names the same farm in its --force and status advice, and never the token", async () => {
+    const output = outputCapture();
+    const signals = new EventEmitter();
+    let calls = 0;
+    const farm = new FakeFarm({
+      "daemon.update": () => {
+        calls += 1;
+        if (calls === 1) return started(state("waiting", 2));
+        signals.emit("SIGINT");
+        return answer({ update: state("waiting", 2) });
+      },
+    });
+
+    const code = await runCli(
+      ["--url", "https://farm.example", "--token", "slk_t", "update"],
+      output.environmentWith({
+        signals: signals as unknown as CliEnvironment["signals"],
+        sleep: async () => undefined,
+        webSocket: farm,
+      }),
+    );
+
+    expect({ code, stderr: output.stderr, stdout: output.stdout }).toEqual({
+      code: 0,
+      stderr: "",
+      stdout:
+        "Updating simlock 0.3.0 → 0.4.0\n" +
+        "Waiting for 2 leases to end. Ctrl-C stops following; simlock --url https://farm.example update --force stops waiting.\n" +
+        "Stopped following. The update goes on; run simlock --url https://farm.example status to see it.\n",
+    });
+  });
 
   it("follows an update to simlock <v> is running, reports a failure and a rollback, says when nothing is needed, stops following on Ctrl-C only, prints --json, refuses bad input, and shows the version, the update and the last failure in simlock status", async () => {
     let reconnects = 0;
@@ -177,6 +219,21 @@ describe("simlock update and simlock status", () => {
         stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nUpdate failed (restarting): 0.4.0 did not start: health failed. Rolled back to 0.3.0.\n`,
       },
       {
+        name: "adds no second full stop after a rollback reason that ends with one",
+        argv: ["update"],
+        script: {
+          first: started(),
+          polls: [answer({ update: state("restarting") }), lost()],
+          after: [
+            answer({
+              lastUpdateFailure: failure("restarting", "0.4.0 did not start: health failed."),
+            }),
+          ],
+        },
+        code: 1,
+        stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nUpdate failed (restarting): 0.4.0 did not start: health failed. Rolled back to 0.3.0.\n`,
+      },
+      {
         name: "waits through a daemon that answers while it is still starting",
         argv: ["update"],
         script: {
@@ -208,6 +265,17 @@ describe("simlock update and simlock status", () => {
         code: 1,
         stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nThe daemon did not come back; run simlock status.\n`,
         reconnects: RECONNECTS_IN_15_MINUTES,
+      },
+      {
+        name: "gives up on a gateway's daemon and names the gateway's status",
+        argv: ["--gateway", "update"],
+        script: {
+          first: started(),
+          polls: [answer({ update: state("restarting") }), lost()],
+          after: [new Error("refused")],
+        },
+        code: 1,
+        stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nThe daemon did not come back; run simlock --gateway status.\n`,
       },
       {
         name: "stops with the daemon's own error when a poll is refused for a reason other than a lost connection",
@@ -285,6 +353,17 @@ describe("simlock update and simlock status", () => {
         code: 0,
         stdout: `${header}${wait}Stopped following. The update goes on; run simlock status to see it.\n`,
         calls: [{}, { query: true }],
+      },
+      {
+        name: "Ctrl-C stops following a gateway's update and names the gateway's status",
+        argv: ["--gateway", "update"],
+        script: {
+          first: started(state("waiting", 2)),
+          polls: [answer({ update: state("waiting", 2) })],
+          onPoll: (_index, interrupt) => interrupt(),
+        },
+        code: 0,
+        stdout: `${header}Waiting for 2 leases to end. Ctrl-C stops following; simlock --gateway update --force stops waiting.\nStopped following. The update goes on; run simlock --gateway status to see it.\n`,
       },
       {
         name: "Ctrl-C while the daemon restarts stops following",

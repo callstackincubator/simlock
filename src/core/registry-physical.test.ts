@@ -111,7 +111,7 @@ describe("Registry: physical devices (ADR 0022 §1)", () => {
     const leasedChanges = totalChanges(state);
 
     await expect(
-      registry.endLeaseAndMarkDeviceMissing("lse_physical", "startup", () => undefined),
+      registry.endLeaseAndMarkDeviceMissing("lse_physical", "lease-engine", () => undefined),
     ).rejects.toThrow("Cannot mark a physical device missing");
 
     expect(totalChanges(state)).toBe(leasedChanges);
@@ -224,14 +224,14 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
     await registry.transitionDevice(
       plain.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: plain.id, initiator: "idle" }),
+      businessEvent("device.shutdown", { deviceId: plain.id, initiator: "lease-engine" }),
     );
     await registry.transitionDevice(
       plain.id,
       "deleted",
       businessEvent("device.deleted", {
         deviceId: plain.id,
-        initiator: "idle",
+        initiator: "lease-engine",
         // why: the caller's payload says physical, so only the registry's own record can make it false.
         physical: true,
       }),
@@ -241,7 +241,7 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
       { deviceId: quarantined.id, initiator: "lease-end", physical: false },
       { deviceId: missing.id, initiator: "doctor", physical: false },
       { deviceId: leased.id, initiator: "doctor", physical: false },
-      { deviceId: plain.id, initiator: "idle", physical: false },
+      { deviceId: plain.id, initiator: "lease-engine", physical: false },
     ]);
     expect(modules).toEqual(["registry", "registry", "registry", "registry"]);
   });
@@ -439,7 +439,7 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
     await registry.transitionDevice(
       stopped.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: stopped.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: stopped.id, initiator: "lease-engine" }),
     );
     await expect(registry.unenrollPhysical(stopped.id)).rejects.toThrow(
       `Cannot unenrol device: ${stopped.id}`,

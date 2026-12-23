@@ -320,7 +320,7 @@ export async function seedShutdown(
   return harness.registry.transitionDevice(
     ready.id,
     "shutdown",
-    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "lease-engine" }),
   );
 }
 

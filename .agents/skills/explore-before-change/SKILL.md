@@ -1,6 +1,6 @@
 ---
 name: explore-before-change
-description: Find out what the code does today before changing, specifying or reporting on it — choose between a direct search and a delegated one, search by name or by code shape, read each hit in its context, and report facts with their evidence and what the search did not cover. Use when a task starts in code you have not read, when you must answer "where is this handled", "who calls this", "does anything already do this" or "is it safe to change", before writing a helper that may already exist, before handing a search to a sub-agent, or when the user says "explore", "map this area", "find every place that" or "check how this works today".
+description: Find out what the code does today before changing, specifying or reporting on it — choose between a direct search and a delegated one, search by name or by code shape, read each hit in its context, and report facts with their evidence and what the search did not cover. Use when a task starts in code you have not read, when you must answer "where is this handled", "who calls this", "does anything already do this" or "is it safe to change", before writing a helper that may already exist, before handing a search to a sub-agent, or when the user asks to explore or map an area of the code.
 ---
 
 # Explore before a change

@@ -1,7 +1,7 @@
 import { setTimerAt, type Clock } from "../ports/clock/index.js";
 import type { CapturedStream } from "./feed.js";
 import type { StreamCaller } from "./caller.js";
-import { noSuchStream, StreamRefusalError } from "./refusal.js";
+import { noSuchStream, StreamRefusalError, viewerGone } from "./refusal.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 // why: a stream is asked for by the device it films; `workerId` is absent on the relay door, where the
@@ -80,7 +80,7 @@ export async function handleStreamRequest(
   request: Request,
   caller: StreamCaller,
   target: StreamTarget | undefined,
-  expiresAt?: number,
+  ends: StreamEnds = {},
 ): Promise<Response> {
   if (target === undefined) return refusalResponse(noSuchStream());
   if (request.method !== "GET") {
@@ -98,7 +98,9 @@ export async function handleStreamRequest(
     const refusal =
       error instanceof StreamRefusalError
         ? error
-        : new StreamRefusalError(500, "INTERNAL", errorMessage(error));
+        : request.signal.aborted
+          ? viewerGone()
+          : new StreamRefusalError(500, "INTERNAL", errorMessage(error));
     options.logger?.warn("Screen stream refused", {
       ...targetFields(target),
       code: refusal.code,
@@ -114,22 +116,32 @@ export async function handleStreamRequest(
     width: stream.meta.width,
   });
   return streamResponse(
-    options.clock === undefined || expiresAt === undefined
-      ? stream
-      : endingAt(stream, options.clock, expiresAt),
+    endingWithIdentity(stream, options.clock, ends),
     options.promisesKeyframes === true,
   );
 }
 
 // why: a stream opened by an identity that expires (a sign-in proxy's, or a token made with an expiry) ends then, as the event streams do,
-// so a person whose access was removed does not keep watching.
+// so a person whose access was removed does not keep watching; one whose token is revoked ends at once.
+export interface StreamEnds {
+  readonly expiresAt?: number | undefined;
+  readonly onRevoked?: ((end: () => void) => () => void) | undefined;
+}
 
-function endingAt(stream: CapturedStream, clock: Clock, expiresAt: number): CapturedStream {
+function endingWithIdentity(
+  stream: CapturedStream,
+  clock: Clock | undefined,
+  { expiresAt, onRevoked }: StreamEnds,
+): CapturedStream {
+  if (onRevoked === undefined && (clock === undefined || expiresAt === undefined)) return stream;
   const reader = stream.body.getReader();
+  let ended = false;
   let cancelTimer: (() => void) | undefined;
+  let forget: (() => void) | undefined;
   const stop = () => {
+    ended = true;
     cancelTimer?.();
-    cancelTimer = undefined;
+    forget?.();
   };
   const body = new ReadableStream<Uint8Array>({
     cancel: async (reason) => {
@@ -139,21 +151,28 @@ function endingAt(stream: CapturedStream, clock: Clock, expiresAt: number): Capt
     async pull(controller) {
       try {
         const step = await reader.read();
+        if (ended) return;
         if (step.done) {
           stop();
           controller.close();
         } else controller.enqueue(step.value);
       } catch (error) {
+        if (ended) return;
         stop();
         controller.error(error);
       }
     },
     start(controller) {
-      cancelTimer = setTimerAt(clock, expiresAt, () => {
-        cancelTimer = undefined;
+      const end = () => {
+        if (ended) return;
+        stop();
         void reader.cancel().catch(() => undefined);
         controller.close();
-      });
+      };
+      if (clock !== undefined && expiresAt !== undefined) {
+        cancelTimer = setTimerAt(clock, expiresAt, end);
+      }
+      forget = onRevoked?.(end);
     },
   });
   return { ...stream, body };

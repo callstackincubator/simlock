@@ -11,7 +11,7 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 ## Before you start
 
-- Admin rights on the gateway: run the commands on the gateway machine as the user who runs it, or pass an operator token with `--token`. See [Admin commands from the CLI](/simlock/docs/gateway/access#admin-commands-from-the-cli).
+- Admin rights on the gateway: run the commands on the gateway machine as the user who runs it, or pass an operator token with `--token-file`. See [Admin commands from the CLI](/simlock/docs/gateway/access#admin-commands-from-the-cli).
 - The commands take a worker's id, the first field of `simlock --gateway worker list`.
 - Baselines through a gateway: [Save a prepared device](/simlock/docs/worker/save-a-prepared-device#through-a-gateway).
 
@@ -102,7 +102,7 @@ The worker waits for its leases to end, installs the update and restarts, as `si
 | --- | --- |
 | `--version <version>` | Installs that exact version. |
 | `--force` | Doesn't wait for the leases. They survive the restart. |
-| `--detach` | Returns at once: `Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with simlock worker list.` |
+| `--detach` | Returns at once: `Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with simlock --gateway worker list.` |
 
 - A worker already on the newest release answers `mac-studio-2 (3f81a2c4) is already on the latest (0.4.0)`.
 - An update doesn't end a drain.
@@ -188,9 +188,9 @@ A worker that keeps trying with a revoked token raises `worker.rejected` on the 
 
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `UNKNOWN_WORKER` | 12 | The gateway has no worker with that id. | Check the id in `worker list`. |
+| `UNKNOWN_WORKER` | 12 | The gateway has no worker with that id. | Check the id in `simlock --gateway worker list`. |
 | `WORKER_CONNECTED` | 2 | `worker remove` of a connected worker: `Worker <id> is still connected; drain it and wait for it to disconnect, or stop it first`. | Stop the worker's daemon first. |
-| `WORKER_NOT_CONNECTED` | 2 | `worker update` of a worker that isn't connected, or doesn't answer within 90 seconds. The gateway doesn't save the update for later. | Run it again once `worker list` shows it `connected`. After a timeout the update may have started: check `worker list` first. |
+| `WORKER_NOT_CONNECTED` | 2 | `worker update` of a worker that isn't connected, or doesn't answer within 90 seconds. The gateway doesn't save the update for later. | Run it again once `simlock --gateway worker list` shows it `connected`. After a timeout the update may have started: check that list first. |
 | `Update failed (<stage>): <message>` | 1 | The worker's install or restart failed. It runs its old version and takes leases again. | Read the message. The console's Inbox lists it with **Update…** to try again. |
 | `UNSUPPORTED_IN_WORKER_MODE` | 2 | The command reached a worker, not the gateway. | Add `--gateway`. |
 

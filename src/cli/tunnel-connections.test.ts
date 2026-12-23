@@ -384,6 +384,22 @@ async function lossesOfTheSocket(): Promise<void> {
       error: errorBody("TUNNEL_LEASE_ENDED", "Lease L1 ended: device released"),
       exit: 14,
     },
+    {
+      drop: [4001, "identity expired"],
+      error: errorBody(
+        "UNAUTHENTICATED",
+        `${ENV.SIMLOCK_URL} closed the tunnel: the token expired`,
+      ),
+      exit: 1,
+    },
+    {
+      drop: [4003, "token revoked"],
+      error: errorBody(
+        "UNAUTHENTICATED",
+        `${ENV.SIMLOCK_URL} closed the tunnel: the token was revoked`,
+      ),
+      exit: 1,
+    },
     ...[1011, 1001, 1006].map((code) => ({
       drop: [code, ""] as [number, string],
       error: errorBody(
@@ -490,7 +506,7 @@ async function sigterm(): Promise<void> {
   expect(term.cli.clock.pendingTimerCount).toBe(0);
 }
 
-describe("simlock tunnel that is refused or loses its worker", () => {
+describe("simlock tunnel that is refused, loses its worker or loses its token", () => {
   it("exits with the worker's code and one JSON line, and a Ctrl-C closes and waits at most 2 s", async () => {
     await upgradeRefusals();
     await lookupFailures();

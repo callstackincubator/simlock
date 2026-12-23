@@ -68,7 +68,9 @@ async function expectUrlWithDaemonFlagRefused(): Promise<void> {
 async function expectNoToken(token: string | undefined): Promise<void> {
   const tokenless = session({ url: "https://farm.example.com", token });
   expect(await tokenless.run(["status"]), String(token?.length)).toBe(2);
-  expect(tokenless.output.stderr).toContain("No token: pass --token or set SIMLOCK_TOKEN");
+  expect(tokenless.output.stderr).toContain(
+    "No token: pass --token-file or --token, or set SIMLOCK_TOKEN",
+  );
   expect(tokenless.farm.connections).toHaveLength(0);
 }
 

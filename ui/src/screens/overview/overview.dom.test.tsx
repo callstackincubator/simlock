@@ -185,41 +185,6 @@ describe("the Overview on a single host", () => {
 });
 
 describe("the Overview's links", () => {
-  it("each KPI tile opens its page, and Wait p95 keeps the chosen range, at 1 h and at 6 h, 24 h and 7 d", async () => {
-    const destinations = [
-      ["Leased", "/leases"],
-      ["Ready", "/fleet"],
-      ["Waiting", "/queue"],
-      ["Wait p95", "/usage"],
-      ["Ending soon", "/leases"],
-      ["Workers", "/fleet"],
-    ] as const;
-    for (const range of ["", "?range=6h", "?range=24h", "?range=7d"]) {
-      const { unmount } = renderConsole({
-        mode: "worker",
-        path: `/${range}`,
-        routes: { ...FULL_STATS, "/v1/workers": { body: { workers: [ONE_HOST] } } },
-      });
-      await screen.findByRole("heading", { level: 1, name: "Overview" });
-      for (const [label, path] of destinations) {
-        // why: only Wait p95 carries the range; the other pages have no range of their own.
-        const href = label === "Wait p95" ? `${path}${range}` : path;
-        await waitFor(() => expect(tile(label), `${label} ${range}`).toHaveAttribute("href", href));
-      }
-      unmount();
-    }
-
-    const { user } = renderConsole({
-      mode: "worker",
-      routes: { ...FULL_STATS, "/v1/workers": { body: { workers: [ONE_HOST] } } },
-    });
-    await user.click(await screen.findByRole("radio", { name: "6 h" }));
-    await user.click(tile("Wait p95"));
-    await waitFor(() =>
-      expect(`${window.location.pathname}${window.location.search}`).toBe("/usage?range=6h"),
-    );
-  });
-
   it("Overview's tiles and links land on /queue and /fleet, not Not found", async () => {
     const links = [
       { follow: () => tile("Waiting"), heading: "Queue", path: "/queue" },

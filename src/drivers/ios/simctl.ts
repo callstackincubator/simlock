@@ -69,7 +69,12 @@ export class Simctl {
     if (outcome.kind === "timed-out") {
       throw new DriverCrashError(`simctl shutdown ${udid} timed out after ${COMMAND_TIMEOUT_MS}ms`);
     }
-    if (outcome.result.code !== 0 && !alreadyShutdown(outcome.result.stderr)) {
+    // why: a simulator deleted by hand is already shut down, and its record must still be settled.
+    if (
+      outcome.result.code !== 0 &&
+      !alreadyShutdown(outcome.result.stderr) &&
+      !unknownDevice(outcome.result)
+    ) {
       this.assertSuccessful(["shutdown", udid], outcome.result);
     }
   }

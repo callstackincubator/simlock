@@ -121,6 +121,15 @@ describe("loadConfig modes (ADR 0005)", () => {
     },
   );
 
+  it("a gateway with limits carries them over, then ignores capacity as it does for the new name", async () => {
+    const warn = vi.fn();
+    await load({ limits: { maxRunning: 2 } }, { role: "gateway", warn });
+
+    expect(warn.mock.calls).toEqual([
+      ['Ignoring "capacity": it configures a worker, and this daemon runs in gateway mode.'],
+    ]);
+  });
+
   it("turns HTTP on by default in gateway mode -- a gateway is the fleet's contact point", async () => {
     const config = await load({}, { role: "gateway" });
 
@@ -199,11 +208,11 @@ describe("loadConfig modes (ADR 0005)", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("raises the unknown-key warning for eventLog.rotateBytes in a gateway config", async () => {
+  it("carries eventLog.rotateBytes over in a gateway config with no unknown-key warning", async () => {
     const warn = vi.fn();
     await load({ eventLog: { rotateBytes: 1024 } }, { role: "gateway", warn });
 
-    expect(warn).toHaveBeenCalledWith('Unknown config key: "eventLog.rotateBytes"');
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("warns about android.emulator on a gateway without refusing the config", async () => {

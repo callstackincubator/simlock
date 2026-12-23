@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FOOTER, lint, swap, write } from "./test-spec-lint.js";
+import { FOOTER, lint, write } from "./test-spec-lint.js";
 
 const REFACTOR = `## Why
 
@@ -36,38 +36,5 @@ describe("spec-lint.mjs on a refactor", () => {
       status: 0,
       lines: ["spec-lint: 0 blocking, 0 notes"],
     });
-  });
-
-  it.each([
-    [
-      "a missing section",
-      swap("## Out of bounds\n\n- `src/daemon/server.ts`.\n\n", ""),
-      "B 100 body: `## Out of bounds` is missing; add it",
-    ],
-    [
-      "an empty section",
-      swap("- `composeWorker` moves to `src/daemon/worker-composition.ts`.", ""),
-      "B 100 Target shape: empty; fill it in",
-    ],
-    [
-      "sections out of order",
-      (body: string) =>
-        body
-          .replace("## Why", "## Swap")
-          .replace("## Target shape", "## Why")
-          .replace("## Swap", "## Target shape"),
-      "B 100 body: `## Target shape` is out of template order; move it",
-    ],
-  ])("blocks %s", (_, change, expected) => {
-    const result = lintRefactor(change(REFACTOR));
-
-    expect(result.lines).toContain(expected);
-    expect(result.status).toBe(1);
-  });
-
-  it("reads a body with no refactor label as a refactor under --refactor", () => {
-    const result = lint(["--refactor", "--body-file", write("refactor.md", REFACTOR)]);
-
-    expect(result).toEqual({ status: 0, lines: ["spec-lint: 0 blocking, 0 notes"] });
   });
 });

@@ -128,7 +128,7 @@ finding.
 `F0` is a good result: do not look for findings to have some.
 
 Output only your lists, then your findings: no preamble, no headings, no
-summary, no narration, at most 400 words besides the lists. Report every
+summary, no narration. Report every
 blocking finding; there is no limit. Write a note only for a suspected
 leak of a secret or a credential, or loss of user data, that you could not
 prove: at most two. One line per defect, in this form and no other:

@@ -10,6 +10,7 @@ Wiring:
 - `core.connect(ports)` runs once, before any request; a port used before it throws. `physicalDeviceReady` is optional and a no-op before `connect`.
 - Core never imports daemon, gateway, leasing or drivers (ARCHITECTURE dependency rules); only `usage/` imports history. The `Driver` contract, device records and driver errors are `driver-api`, below core.
 - The role comes from the daemon, never a config key; a `mode` key is refused.
+- A renamed or removed setting is one `ConfigMigration` on a list (ADR 0132); the loader names none.
 - A part takes the config sections it reads, never the whole `Config`: `CoreConfig` (`createCore`), `DoctorConfig`, `CleanupConfig`. A test builds that slice, or `testConfig` for a whole one, never a hand-written `Config`.
 
 Lock, claims and commits:
@@ -26,7 +27,7 @@ Lock, claims and commits:
 Devices:
 
 - The state machine is `transition` (`domain/`). `markDeviceMissing` writes `deleted` from any state of a device with no lease. A `deleted` record stays in `state.db` and `status.get` for `devices.deletedRetentionMs` from `deletedAt`; then `snapshot` stops listing it and the next commit drops it, with no event. A row already `deleted` at the first start after the upgrade gets that start's time.
-- Destroy only what the registry holds. Two opt-in exceptions: `doctor --purge-orphans`, and `nuke --delete-devices` over the set of a driver that refused to start (`refusedDrivers`, #2118), which deletes that set's simulators and seeds, after `revalidateRoot` before each destroy.
+- Destroy only what the registry holds. Two opt-in exceptions: `doctor --purge-orphans`, and `nuke --delete-devices` over a refused driver's set (`refusedDrivers`, #2118, ADR 0128), which deletes its seeds (sources root proven) and simulators, each after `revalidateRoot` (default set: its mark).
 - Nothing in core acts on a leased device except `recoverLeased`, which reboots under the lease with no commit and no event.
 - Grant paths select by exact state. `mayBeGranted` refuses every virtual device that has ended a lease, whatever its `leaseIdentity` (ADR 0061 §2).
 - A physical device is never destroyed or counted against capacity.
@@ -56,7 +57,7 @@ Baselines (ADR 0061 §4):
 
 - One save or remove at a time. A save: leasing's `releaseToSave` ends the lease, then `ReclaimCoordinator.retireSaved` calls `driver.saveSource` under the `reclaim` claim. A driver failure quarantines the device and answers `BASELINE_SAVE_FAILED`.
 - A replace keeps the leased devices of older versions. An older version is dropped only when no device record and no provision (`hold`) has it, checked after a save, on every `device.deleted` and at startup.
-- `remove` refuses a baseline a lease uses, and destroys each source before its row. `removeAll` (nuke) deletes rows first, only the platform's when nuke names one.
+- `remove` refuses in-use baselines and deletes sources first. Nuke deletes rows first for active drivers and preserves refused drivers' rows on failure.
 - `checkStale` runs before `list` and `doctor`, after `component.removed`, after a save, and at startup. A failure is logged and goes on, except before `list`, which fails with it.
 
 ## Known gaps

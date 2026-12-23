@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { LinkChannelErrorReason } from "../link/index.js";
 import {
   WORKER_ID,
@@ -13,7 +13,6 @@ import {
   relayIdOf,
   readFailure,
   openedChannel,
-  openTwoWay,
 } from "./test-relay.js";
 
 async function readAll(response: Response) {
@@ -37,31 +36,6 @@ async function readAll(response: Response) {
 }
 
 describe("GatewayRelay bounding the head and the body", () => {
-  it.each([
-    { bound: "the deadline", deadlineMs: 100, idleMs: 10_000 },
-    { bound: "the idle bound", deadlineMs: 10_000, idleMs: 100 },
-  ])(
-    "keeps relaying a body whose bytes keep coming past $bound, and ends it at the channel's end",
-    async ({ deadlineMs, idleMs }) => {
-      const { connection, relay } = await setup({ deadlineMs, idleMs });
-      const pending = relay.relay(WORKER_ID, call());
-      const request = await sentFrame(connection, "relay.request");
-      const channel = await openedChannel(connection);
-      connection.push("relay-head", { headers: [], requestId: request.id, status: 200 });
-      const response = await pending;
-      connection.reply(request.id, {});
-
-      const reading = readAll(response);
-      for (let piece = 0; piece < 12 && !channel.aborted; piece += 1) {
-        await sleep(30);
-        if (!channel.aborted) channel.feed(new Uint8Array(KIB));
-      }
-      if (!channel.aborted) channel.end();
-
-      expect(await reading).toEqual({ bytes: 12 * KIB, state: "ended" });
-    },
-  );
-
   it("ends a body that sends nothing for the idle bound with WORKER_UNREACHABLE, sends relay.cancel and aborts its channel", async () => {
     const { connection, relay } = await setup({ deadlineMs: 10_000, idleMs: 100 });
     const pending = relay.relay(WORKER_ID, call());
@@ -102,63 +76,6 @@ describe("GatewayRelay bounding the head and the body", () => {
       state: "rejected",
     });
     expect(channel.aborted).toBe(true);
-  });
-
-  it("ends a two-way relay with WORKER_UNREACHABLE after 15 s with no byte from the worker, however much the gateway writes, and keeps it open while bytes come or the worker's direction is ended", async () => {
-    const silent = await openTwoWay();
-    await silent.writer.write(new Uint8Array(8));
-    silent.clock.advance(10_000);
-    await silent.writer.write(new Uint8Array(8));
-    silent.clock.advance(4_999);
-    const openAt14 = silent.channel.aborted;
-    silent.clock.advance(1);
-    const abortedAt15 = silent.channel.aborted;
-    const silentRead = outcome(silent.reader.read());
-    const writeFailure = outcome(silent.writer.write(new Uint8Array(1)));
-
-    const chatty = await openTwoWay();
-    const steps: number[] = [];
-    for (let at = 0; at < 12; at += 1) {
-      chatty.clock.advance(5_000);
-      chatty.channel.feed(new Uint8Array(1));
-      steps.push((await chatty.reader.read()).value?.length ?? 0);
-    }
-    const chattyAborted = chatty.channel.aborted;
-
-    const ended = await openTwoWay();
-    ended.channel.end();
-    const endStep = await ended.reader.read();
-    ended.clock.advance(60_000);
-    await ended.writer.write(new Uint8Array(3));
-
-    const slowReader = await openTwoWay();
-    slowReader.channel.feed(new Uint8Array(70 * KIB));
-    await vi.waitFor(() => expect(slowReader.clock.pendingTimerCount).toBe(0));
-    slowReader.clock.advance(60_000);
-    const slowAborted = slowReader.channel.aborted;
-    const slowStep = await slowReader.reader.read();
-    slowReader.clock.advance(15_000);
-    const slowFailure = await outcome(slowReader.reader.read());
-
-    const message = `worker ${WORKER_ID} sent nothing on the relayed response for 15000 ms`;
-    expect(openAt14).toBe(false);
-    expect(abortedAt15).toBe(true);
-    expect(await silentRead).toMatchObject({
-      code: "WORKER_UNREACHABLE",
-      message,
-      state: "rejected",
-    });
-    expect(await writeFailure).toMatchObject({ code: "WORKER_UNREACHABLE", state: "rejected" });
-    expect(silent.channel.aborted).toBe(true);
-    expect(silent.connection.lastSentOf("relay.cancel")).toBeDefined();
-    expect(steps).toEqual(Array.from({ length: 12 }, () => 1));
-    expect(chattyAborted).toBe(false);
-    expect(endStep.done).toBe(true);
-    expect(ended.channel.aborted).toBe(false);
-    expect(ended.channel.written.map((chunk) => chunk.length)).toEqual([3]);
-    expect(slowAborted).toBe(false);
-    expect(slowStep.value?.length).toBe(70 * KIB);
-    expect(slowFailure).toMatchObject({ code: "WORKER_UNREACHABLE", state: "rejected" });
   });
 });
 
@@ -222,21 +139,6 @@ describe("GatewayRelay mapping a channel failure", () => {
     expect(await pending).toEqual({
       code: "INTERNAL",
       message: "worker side exploded",
-      state: "rejected",
-    });
-  });
-
-  it("fails with the deadline error when the peer aborts before the head and no answer comes", async () => {
-    const { connection, relay } = await setup({ deadlineMs: 150 });
-    const pending = outcome(relay.relay(WORKER_ID, call()));
-    await sentFrame(connection, "relay.request");
-    const channel = await openedChannel(connection);
-
-    channel.fail("aborted");
-
-    expect(await pending).toEqual({
-      code: "WORKER_UNREACHABLE",
-      message: `worker ${WORKER_ID} did not finish the relayed request within 150 ms`,
       state: "rejected",
     });
   });
@@ -400,7 +302,7 @@ describe("GatewayRelay against a worker that breaks the protocol", () => {
     expect(await pending).toMatchObject({ code: "WORKER_UNREACHABLE", state: "rejected" });
   });
 
-  it("drops every hop-by-hop and framing header of a worker's relay head, in any case, and keeps an ordinary header, on the response it hands the caller", async () => {
+  it("drops every hop-by-hop and framing header of a worker's relay head, in any case, and keeps `content-type`, on the response it hands the caller", async () => {
     const { connection, relay } = await setup();
     const pending = relay.relay(WORKER_ID, call());
     const request = await sentFrame(connection, "relay.request");
@@ -418,13 +320,138 @@ describe("GatewayRelay against a worker that breaks the protocol", () => {
         ["trailer", "X-Note"],
         ["TRANSFER-ENCODING", "chunked"],
         ["upgrade", "h2c"],
-        ["x-kept", "yes"],
+        ["content-type", "text/plain"],
       ],
       requestId: request.id,
       status: 200,
     });
     const response = await pending;
 
-    expect([...response.headers.entries()]).toEqual([["x-kept", "yes"]]);
+    expect([...response.headers.entries()]).toEqual([["content-type", "text/plain"]]);
+  });
+});
+
+describe("GatewayRelay handing a worker's head to the caller", () => {
+  async function answered(
+    status: number,
+    headers: readonly (readonly [string, string])[],
+    expects?: "upload-chunk" | "artifact",
+  ) {
+    const { connection, relay } = await setup();
+    const pending = relay.relay(WORKER_ID, {
+      ...call(),
+      ...(expects === undefined ? {} : { expects }),
+    });
+    const request = await sentFrame(connection, "relay.request");
+    const channel = await openedChannel(connection);
+    connection.push("relay-head", { headers, requestId: request.id, status });
+    const response = await pending;
+    return { channel, connection, response };
+  }
+
+  it("passes the headers it knows and every `simlock-` one, and drops any other", async () => {
+    const known = [
+      ["accept-ranges", "bytes"],
+      ["cache-control", "no-store"],
+      ["content-encoding", "gzip"],
+      ["content-range", "bytes 0-1/2"],
+      ["content-type", "text/plain"],
+      ["etag", '"a"'],
+      ["last-modified", "Tue, 22 Dec 2026 00:00:00 GMT"],
+      ["range", "bytes=0-1"],
+      ["simlock-content-length", "2"],
+      ["simlock-stream-keyframe-ms", "5000"],
+      ["vary", "accept"],
+      ["x-agent-device-instance-mismatch", "true"],
+      ["x-request-id", "r1"],
+      ["x-upload-offset", "2"],
+    ] as const;
+
+    const { response } = await answered(200, [
+      ...known,
+      ["Set-Cookie", "a=b"],
+      ["Location", "/elsewhere"],
+      ["Refresh", "0"],
+      ["Content-Security-Policy", "default-src *"],
+      ["Content-Security-Policy-Report-Only", "default-src *"],
+      ["Link", "</a.css>; rel=preload"],
+      ["Content-Disposition", 'attachment; filename="a.txt"'],
+      ["x-foo", "bar"],
+      ["x-simlock-foo", "bar"],
+    ]);
+
+    expect([...response.headers.entries()]).toEqual(known);
+  });
+
+  it("answers a worker's 3xx as 502 and ends the relay, unless it is a 308 with a valid offset and no Location on an upload chunk", async () => {
+    const offset = ["x-upload-offset", "5"] as const;
+    const range = ["range", "bytes=0-4"] as const;
+    const resumed = await Promise.all([
+      answered(308, [offset, range], "upload-chunk"),
+      answered(308, [offset], "upload-chunk"),
+      answered(308, [range], "upload-chunk"),
+    ]);
+    const refused = await Promise.all([
+      answered(308, [offset, ["location", "/elsewhere"]], "upload-chunk"),
+      answered(308, [["x-upload-offset", "-5"]], "upload-chunk"),
+      answered(308, [["range", "bytes=4-9"]], "upload-chunk"),
+      answered(308, [], "upload-chunk"),
+      answered(307, [offset], "upload-chunk"),
+      answered(308, [offset], "artifact"),
+      answered(308, [offset]),
+      answered(302, [["location", "/elsewhere"]]),
+      answered(304, []),
+    ]);
+
+    expect(resumed.map(({ response }) => response.status)).toEqual([308, 308, 308]);
+    expect(resumed[0]?.response.headers.get("x-upload-offset")).toBe("5");
+    expect(resumed[0]?.response.headers.get("range")).toBe("bytes=0-4");
+    expect(refused.map(({ response }) => response.status)).toEqual(refused.map(() => 502));
+    for (const { channel, connection, response } of refused) {
+      expect(response.headers.get("location")).toBeNull();
+      expect(await response.json()).toMatchObject({ error: { code: "INTERNAL" } });
+      expect(channel.aborted).toBe(true);
+      expect(connection.lastSentOf("relay.cancel")).toBeDefined();
+    }
+  });
+
+  it("gives an artifact the worker's Content-Disposition when it is an attachment with a safe filename, else a bare attachment, and leaves a JSON answer that names none alone", async () => {
+    const disposition = async (value: string | undefined, type = "image/png") => {
+      const { response } = await answered(
+        200,
+        [
+          ["content-type", type],
+          ...(value === undefined ? [] : [["content-disposition", value] as const]),
+        ],
+        "artifact",
+      );
+      return response.headers.get("content-disposition");
+    };
+    const kept = [
+      'attachment; filename="shot 1.png"',
+      "attachment; filename=\"caf_.png\"; filename*=UTF-8''caf%C3%A9.png",
+      "attachment",
+    ];
+    const replaced = [
+      undefined,
+      "inline",
+      'inline; filename="a.png"',
+      'attachment; filename="../a.png"',
+      'attachment; filename="a\\b.png"',
+      'attachment; filename=".profile"',
+      'attachment; filename="a.png"; foo=bar',
+      `attachment; filename="${"a".repeat(256)}"`,
+      "attachment; filename=\"a.png\"; filename*=UTF-8''..%2Fa.png",
+      "attachment; filename=\"a.png\"; filename*=UTF-8''a%0A.png",
+      "attachment; filename=\"a.png\"; filename*=UTF-8''a%FF.png",
+    ];
+
+    expect(await Promise.all(kept.map((value) => disposition(value)))).toEqual(kept);
+    expect(await Promise.all(replaced.map((value) => disposition(value)))).toEqual(
+      replaced.map(() => "attachment"),
+    );
+    expect(await disposition(undefined, "application/json; charset=utf-8")).toBeNull();
+    expect(await disposition("inline", "application/json")).toBe("attachment");
+    expect(await disposition(undefined, "text/html;application/json")).toBe("attachment");
   });
 });

@@ -26,8 +26,8 @@ function hostedLease() {
 }
 
 describe("GatewayDispatcher: handover", () => {
-  it("stores a handover on the gateway for a lease's owner, refuses another agent and an unknown lease, and holds a handover identity to its lease", async () => {
-    const { dispatcher, handovers, leaseIndex } = hostedLease();
+  it("stores a handover on the gateway for a lease's owner and announces it under the gateway's lease id, refuses another agent and an unknown lease, and holds a handover identity to its lease", async () => {
+    const { dispatcher, eventBus, handovers, leaseIndex } = hostedLease();
     const first = "wrk_1.lease_1";
     const second = "wrk_1.lease_2";
     const owner = session({ principal: "tok_owner", role: "agent", via: "token" });
@@ -52,6 +52,20 @@ describe("GatewayDispatcher: handover", () => {
     await expect(
       dispatcher.dispatch("lease.handover", { leaseId: "nothing" }, owner),
     ).rejects.toMatchObject({ code: "UNKNOWN_LEASE" });
+
+    const announced = eventBus.replay().filter(({ event }) => event.startsWith("lease."));
+    expect(announced.map(({ event, module, payload }) => ({ event, module, payload }))).toEqual([
+      {
+        event: "lease.handover-created",
+        module: "gateway",
+        payload: { leaseId: first, handoverId: "hov_1", requesterId: "tok_owner" },
+      },
+      {
+        event: "lease.handover-created",
+        module: "gateway",
+        payload: { leaseId: second, handoverId: "hov_2", requesterId: session().principal },
+      },
+    ]);
 
     const handed = session({
       principal: "tok_owner",

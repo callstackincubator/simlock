@@ -139,6 +139,9 @@ describe("AdminSecretManager", () => {
       chmod: () => {
         throw new Error("verify() must not touch the filesystem");
       },
+      isWritable: () => {
+        throw new Error("unexpected");
+      },
       realpath: () => {
         throw new Error("verify() must not touch the filesystem");
       },
@@ -246,6 +249,9 @@ describe("AdminSecretManager", () => {
       },
       chmod: () => {
         throw new Error("must not touch the filesystem");
+      },
+      isWritable: () => {
+        throw new Error("unexpected");
       },
       realpath: () => {
         throw new Error("must not touch the filesystem");

@@ -10,7 +10,7 @@ import type { createAgentDeviceClient, LeaseScopedOptions } from "agent-device";
 
 import type { ProviderOptions } from "./options.js";
 import { DeviceSetupFailed, installAll, limiter, type Installation } from "./install.js";
-import { messageOf } from "./errors.js";
+import { messageOf, withoutFinalStop } from "./errors.js";
 import { createExec, requestBase } from "./exec.js";
 import { allocateQueued } from "./queue.js";
 import { untilAborted } from "./pause.js";
@@ -224,7 +224,7 @@ export function createProvider(
       await farm.leases.release({ ...entry.scope, signal: context.signal });
     } catch (error) {
       context.log(
-        `simlock: releasing lease ${lease.id} failed: ${messageOf(error)}; it runs out by itself`,
+        `simlock: releasing lease ${lease.id} failed: ${withoutFinalStop(messageOf(error))}; it runs out by itself`,
       );
     }
   }

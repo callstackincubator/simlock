@@ -53,7 +53,7 @@ describe("a platform nuke", () => {
         processes: [],
       });
       harness.bus.subscribe("lease.released", () => {
-        void harness.registry.markDeviceMissing(goneByOtherPath.id, "test");
+        void harness.registry.markDeviceMissing(goneByOtherPath.id, "lease-engine");
       });
 
       const report = await nuke.run({ deleteDevices: true, platform });

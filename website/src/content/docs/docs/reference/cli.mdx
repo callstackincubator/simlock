@@ -51,8 +51,10 @@ Global flags work anywhere on the command line.
 | Flag | Meaning | Default |
 | --- | --- | --- |
 | `--url <url>` | Run against a remote worker or gateway (`https://`, or loopback `http://`). | `SIMLOCK_URL` |
-| `--token <secret>` | Bearer or admin token for authentication. | `SIMLOCK_TOKEN` or local admin token |
-| `--gateway` | Target this machine's gateway daemon (`~/.simlock/gateway`). | Auto-detected |
+| `--token-file <path>` | Read the bearer or admin token from a file that holds nothing else. A pipe such as `<(op read ...)` works too. Not with `--token`. | `SIMLOCK_TOKEN` or local admin token |
+| `--token -` | Read the token from the first line of stdin. Refused where the command reads stdin itself: `simlock mcp`, and `simlock adb` or `simlock simctl` with `--stdin`. | `SIMLOCK_TOKEN` or local admin token |
+| `--token <secret>` | The token itself. Other users of the machine can read it in the process list: prefer the two forms above or the environment variable. | `SIMLOCK_TOKEN` or local admin token |
+| `--gateway` | Target this machine's gateway daemon (`~/.simlock/gateway`). With no gateway running, `daemon stop`, `restart` and `status` print `Gateway not running` and exit 0. | Auto-detected |
 | `--local` | Target this machine's worker daemon (`~/.simlock`), overriding `SIMLOCK_URL`. | Auto-detected |
 | `--allow-insecure-http` | Allow non-loopback `http://` farm URLs (sends token unencrypted). | `SIMLOCK_ALLOW_INSECURE_HTTP=1` |
 | `--help`, `-h` | Show command usage and exit 0. | — |
@@ -63,7 +65,7 @@ Global flags are stripped anywhere on the command line, including after `simlock
 
 ### Remote mode
 
-Set `--url` / `SIMLOCK_URL` and `--token` / `SIMLOCK_TOKEN` to run commands against a remote worker or gateway. Local-only commands (`daemon *`, `config set`, `setup`) exit 2 in remote mode.
+Set `--url` / `SIMLOCK_URL` and `--token-file` / `SIMLOCK_TOKEN` to run commands against a remote worker or gateway. Local-only commands (`daemon *`, `config set`, `setup`) exit 2 in remote mode.
 
 In remote mode, `simlock simctl` and `simlock adb` execute on the worker, and held `simlock lease` / `simlock mcp` commands automatically reconnect and renew after network drops until the lease deadline.
 
@@ -129,8 +131,10 @@ simlock simctl [--lease <lease-id>] [--stdin] <simctl-args...>
 ```
 
 - `--lease` and `--stdin` apply in gateway/remote mode and must appear before `<simctl-args...>`.
-- Exits with `simctl`'s own exit code.
-- Simlock refuses `create`, `erase`, `delete`, `shutdown all`, `shutdown booted`, `reboot booted`, `runtime delete`, `--set`, `--profiles`, and (through a gateway) targeting another device such as `booted`, with `USAGE` (exit 2).
+- Commands that run return `simctl`'s exit code.
+- Simlock refuses `create`, `erase`, `delete`, `upgrade`, `shutdown all`, `shutdown booted`, `reboot booted`, `runtime delete`, `diagnose --all-logs`, and options before the subcommand, with `USAGE` (exit 2).
+- `logverbose` requires a UDID and `diagnose` requires `--udid=<UDID>`. Omitting either selector also returns `USAGE` (exit 2).
+- Through a gateway, Simlock refuses commands that target another device, including a simulator name after `shutdown`, `pbsync` or `diagnose --udid=`, and `pair`, `unpair`, `pair_activate` and `personalization`. Supply the lease's UDID when a device command requires it. See [Run commands through a gateway](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url).
 
 ## simlock adb
 
@@ -269,12 +273,13 @@ simlock daemon stop [--json]
 simlock daemon restart [--json]
 simlock daemon status [--json]
 simlock daemon logs [--follow | --json]
-simlock daemon install [--json]
+simlock daemon install [--at-boot | --at-login] [--json]
 simlock daemon uninstall [--json]
 ```
 
 - `stop` and `restart` keep active leases running.
 - `install` registers a login service (`launchd`, `systemd`, or Task Scheduler); `uninstall` removes it and stops the daemon.
+- `install --at-boot` (macOS, worker only) registers a service that starts at boot, before anyone logs in, and runs as your user. It asks for your `sudo` password when it has something to change. `--at-login` (macOS) switches back. With neither, `install` keeps the kind that is installed.
 - `logs` prints the last 100 lines of `daemon.log`. With no log yet it prints nothing (`{"logs":""}` with `--json`) and exits 0.
 
 ## simlock config
@@ -291,7 +296,7 @@ simlock config set <key> <value>
 
 ## simlock doctor
 
-Check platform prerequisites and reconcile device records on a worker. See [Troubleshooting](/simlock/docs/troubleshooting/worker).
+Check platform prerequisites, device records and unsafe settings on a worker, or with `--gateway` the gateway's own settings and tokens. See [Troubleshooting](/simlock/docs/troubleshooting/worker#check-the-machine-with-doctor).
 
 ```text
 simlock doctor [--fix] [--purge-orphans] [--yes]
@@ -299,6 +304,8 @@ simlock doctor [--fix] [--purge-orphans] [--yes]
 
 - `--fix` applies safe record repairs without installing tools or touching leased devices.
 - `--purge-orphans` deletes untracked devices, seeds, and baseline copies in Simlock's folders.
+
+Both flags need the admin role and run on a worker: a gateway refuses them with `UNSUPPORTED_IN_GATEWAY_MODE`. Findings never change the exit code.
 
 ## simlock cleanup
 
@@ -323,7 +330,7 @@ Requires a global `npm i -g simlock` install. `--force` restarts immediately whi
 Emergency worker reset: end all leases, stop Simlock devices, and clear the queue (admin). See [Free disk space](/simlock/docs/worker/free-disk).
 
 <Aside type="danger">
-`nuke` terminates every active lease (or every lease on `--platform`). Adding `--delete-devices` also deletes all managed devices, seeds, and baselines. Enrolled physical phones stay enrolled.
+`nuke` terminates every active lease (or every lease on `--platform`). Adding `--delete-devices` also deletes all managed devices, seeds, and baselines. After an iOS device-set switch, it also clears this worker’s simulators, seeds, and baselines from the old set. If the worker log reports a baseline it could not delete, rerun nuke while iOS is still off after that switch; otherwise [delete the orphans](/simlock/docs/worker/free-disk#delete-orphaned-devices), which covers iOS and Android together. If iOS stays off, see [Switching](/simlock/docs/concepts/ios-device-sets#switching). Enrolled physical phones stay enrolled.
 </Aside>
 
 ```text
@@ -381,9 +388,12 @@ simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]
 simlock device tag <id> [<a,b>] [--json]
 simlock device remove <id> [--json]
 simlock device attached [--json]
+simlock device allow-camera [--json]
 ```
 
 `attached` lists connected phones that are not yet enrolled; `tag` with no tags clears them.
+
+`allow-camera` asks macOS for the Camera permission that [streams an iPhone over USB](/simlock/docs/using-devices/watch-the-screen). Run it on the worker's Mac, logged in to its desktop. It needs no daemon, and exits 12 when the permission is not given.
 
 ## simlock token
 

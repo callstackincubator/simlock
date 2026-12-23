@@ -378,7 +378,8 @@ test("a hidden tab, removal, navigation and authentication loss close watched ca
   await expect(page.getByText("The lease was released.", { exact: true })).toBeVisible();
   await expect.poll(() => active(page)).toHaveLength(2);
   await page.evaluate(() => (window as unknown as { wallTest: Controls }).wallTest.remove());
-  await expect(page.locator(".screens-slot")).toHaveCount(1);
+  await expect(page.locator(".screens-slot")).toHaveCount(4);
+  await expect(page.getByText("The device is gone.", { exact: false })).toHaveCount(3);
   await expect.poll(() => active(page)).toEqual(["one"]);
   await page.getByRole("link", { name: "Fleet", exact: true }).click();
   await expect.poll(() => active(page)).toEqual([]);
@@ -422,7 +423,8 @@ test("a watched device whose stream cannot start says why in its place", async (
   await expect(page.getByText("Waiting for the first frame.", { exact: true })).toHaveCount(4);
   await page.evaluate(() => (window as unknown as { wallTest: Controls }).wallTest.mode("empty"));
   await expect(page.getByText("No leased devices.", { exact: true })).toBeVisible();
-  await expect(page.locator(".screens-slot")).toHaveCount(0);
+  await expect(page.locator(".screens-slot")).toHaveCount(4);
+  await expect(page.getByText("The device is gone.", { exact: false })).toHaveCount(4);
   await expect.poll(() => active(page)).toEqual([]);
 });
 

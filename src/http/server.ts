@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import type { Socket } from "node:net";
+import { Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -203,9 +203,7 @@ export class HttpGateway {
       // why: Node cuts any request that lasts over 300 s by default, which would cut a big upload that keeps moving; a stalled one is cut by the upload's own silence bound, and headers stay bounded by `headersTimeout`.
       server.requestTimeout = 0;
       server.on("request", (request: IncomingMessage, response: ServerResponse) => {
-        response.once("close", () => {
-          if (!request.complete) cutUnreadBody(request, this.#clock);
-        });
+        if (hasBody(request)) boundUnreadBody(request, response, this.#clock);
       });
       this.#server = server;
       // why: Before `listening` fires deliberately: an upgrade cannot arrive until the server is
@@ -233,23 +231,56 @@ export class HttpGateway {
   }
 }
 
-// why: `requestTimeout = 0` removed Node's only bound on a request whose body never ends, so an answer sent before its body ended (a refused upload) would leave the socket to the adapter's half-close alone; where that close never follows (reported, not explained, in issue 1810), the socket holds the unread bytes in kernel buffers for good (https://github.com/callstackincubator/simlock/issues/1810).
+// why: `requestTimeout = 0` removed Node's only bound on a request whose body never ends, so this is the one bound on what follows an answer sent before its body ended; without it a socket could hold unread bytes for good (https://github.com/callstackincubator/simlock/issues/1810).
 const UNREAD_BODY_LINGER_MS = 2_000;
 
-// why: the linger lets the client read the answer before the socket is cut; a socket whose body ended in it stays open for keep-alive. Every listener added here goes when the body ends, the timer fires or the socket closes, so a keep-alive socket does not collect them.
-function cutUnreadBody(request: IncomingMessage, clock: Clock): void {
-  const socket = request.socket;
-  const settle = () => {
-    clock.cancel(timer);
-    socket.off("close", settle);
-    request.off("end", settle);
+function hasBody(request: IncomingMessage): boolean {
+  const { "content-length": length, "transfer-encoding": encoding } = request.headers;
+  return encoding !== undefined || (length !== undefined && Number(length) !== 0);
+}
+
+// why: after an answer sent before its request body ended, the rest of the body is read and dropped for the linger, so the client can finish sending and read the answer: a socket closed with bytes unread is reset, and a reset takes an answer the client has not read yet.
+// Node (after "connection: close") and the node adapter (after 500 ms or 64 MiB) would both close it sooner through the socket's `destroySoon`, so that waits for the body's end or the linger.
+function boundUnreadBody(request: IncomingMessage, response: ServerResponse, clock: Clock): void {
+  const { socket } = request;
+  let timer: TimerHandle | undefined;
+  let closing = false;
+  const holdOpen = () => {
+    if (request.complete || !response.writableFinished) {
+      Socket.prototype.destroySoon.call(socket);
+      return;
+    }
+    // why: only Node asks before the response has closed, for a connection that takes no further request; its client is told by the half-close. The adapter asks later, and that connection may still be reused.
+    if (timer !== undefined) return;
+    closing = true;
+    socket.end();
   };
-  const timer: TimerHandle = clock.setTimer(UNREAD_BODY_LINGER_MS, () => {
+  const settle = () => {
+    if (timer !== undefined) clock.cancel(timer);
+    socket.off("close", settle);
+    request.off("end", bodyEnded);
+    if (socket.destroySoon === holdOpen) Reflect.deleteProperty(socket, "destroySoon");
+  };
+  const bodyEnded = () => {
     settle();
-    if (!request.complete) socket.destroy();
-  });
+    if (closing) socket.destroySoon();
+  };
+  socket.destroySoon = holdOpen;
   socket.once("close", settle);
-  request.once("end", settle);
+  response.once("close", () => {
+    if (request.complete || socket.destroyed) {
+      bodyEnded();
+      return;
+    }
+    timer = clock.setTimer(UNREAD_BODY_LINGER_MS, () => {
+      settle();
+      if (closing || !request.complete) socket.destroy();
+    });
+    request.once("end", bodyEnded);
+    // why: a body the app began to read keeps the web stream's listener, which pauses the request once its queue is full, so the rest would never be read.
+    request.removeAllListeners("data");
+    request.resume();
+  });
 }
 
 // why: the node adapter answers a body that fails mid-stream by ending the response cleanly with an error line, so a client would take a cut-short download for a whole one; this makes the client see the failure.

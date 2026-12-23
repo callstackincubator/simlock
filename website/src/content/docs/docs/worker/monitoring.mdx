@@ -126,9 +126,11 @@ Totals
   Requests:     214 (209 granted, 5 rejected)
   Granted:      warm 160, booted 41, provisioned 8
   Rejected:     no-wait 3, timeout 2
-  Wait:         p50 400ms, p95 38s, max 2m 10s (209 samples)
+  Wait:         p50 400ms, p95 38s, max 2m 10s (214 samples)
   Held:         p50 14m 2s, p95 52m 30s, max 3h 41m (205 samples)
 ```
+
+On a worker that belongs to a gateway, Requests also counts each gateway request the worker granted, and Probes counts each gateway request the worker took on, granted or not. One it turned away before taking it on, during an update for example, shows under Declined only.
 
 The report goes on with turnaround, provisioning and boot times (a boot time includes any wait for other simulator boots), slot, RAM and queue use, incidents, and a section per platform, per worker and per requester.
 

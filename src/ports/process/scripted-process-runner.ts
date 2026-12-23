@@ -188,6 +188,10 @@ class ScriptedStreamingProcessHandle implements StreamingProcessHandle {
     }
   }
 
+  get exited(): boolean {
+    return this.#finished;
+  }
+
   kill(signal: NodeJS.Signals = "SIGTERM"): void {
     if (this.#ignoresSigterm && signal !== "SIGKILL") return;
     this.#finish({ code: null, signal });

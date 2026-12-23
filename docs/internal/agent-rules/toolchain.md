@@ -1,7 +1,7 @@
 # Agent rules: toolchain
 
 For permitted test commands see [Tests agents run](../../../.agents/skills/write-tests/SKILL.md#tests-agents-run).
-A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
+For existing table designs only, generate the task skeleton with `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Code search
 
@@ -25,16 +25,16 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
   rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds;
-  and the four shapes of testing rule 5 in `.agents/test-shapes/`, on the
+  and the shapes of testing rules 5 and 11 in `.agents/test-shapes/`, on the
   whole of each staged test file and test helper, where CI reads every one) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
   `bug/<n>-repro` one that is not `test: reproduce #<n> — <claim>`.
 - **Push hook:** CI's Fallow command on the whole tree, the
-  `*.repo.test.ts` files, the protocol and docs-surface checks, then the
-  e2e typecheck. A test that reads the repository's files instead of
-  importing code is named `*.repo.test.ts` and runs in about a second:
+  `*.repo.test.ts` files, the protocol and docs-surface checks and the
+  e2e typecheck, side by side; lefthook prints how long each took. A test that reads the repository's files instead of
+  importing code is named `*.repo.test.ts`:
   `pnpm test:changed` selects it only when the branch edits the test
   itself, so the hook runs every one, except on `bug/<n>-repro` and
   `wip/<n>-repro`, where a triage's reproduction fails by design; CI runs
@@ -86,7 +86,7 @@ test titles, the module surfaces, the pins and the mutants. `--base <sha>
 Otherwise not part of delivery. The weekly `harden-tests` routine runs `pnpm mutate
 <base> --max-lines 1500` on `main` for the source lines changed since
 `<base>`, newest files first up to that many lines, kills the survivors that
-change behaviour a caller or user can see, and opens one tests-only PR. The
+would hurt a user, with at most five new tests, and opens one tests-only PR. The
 script first runs only the test files that import a changed file, or reach
 it through their own module's `index.ts`, or that the branch changed; a
 mutant those leave alive gets a second run with every related test file.
@@ -127,9 +127,16 @@ pull request that changes source, and weekly). One run per machine: ports 4180,
 `pnpm build` runs `scripts/build-capture.mjs`: it copies the vendored scrcpy
 server into `dist/vendor/scrcpy/` after checking its pinned SHA-256, and on a
 Mac with Xcode selected it builds `vendor/screen-capture/` (Swift) into
-`dist/bin/simlock-screen-capture` and `dist/bin/simlock-device-capture`, one
-product per `swift build`, each whether or not the other built. Elsewhere the
-Swift build is skipped and iOS streams report unavailable. Neither build checks
+`dist/bin/simlock-screen-capture`, `dist/bin/simlock-device-capture` and
+`dist/bin/simlock-usb-capture`, one product per `swift build`, each whether or
+not the others built. The USB program needs the Camera permission, which macOS
+ties to its signature. An ad hoc build that changed it is asked again: run
+`simlock device allow-camera` from that build at the Mac.
+`SIMLOCK_CODESIGN_IDENTITY` names a codesigning certificate to sign it with, and
+one answer then lasts across builds. The release workflow sets it from the
+secrets `APPLE_DEVELOPER_ID_P12` (base64) and `APPLE_DEVELOPER_ID_P12_PASSWORD`,
+and fails without them. Elsewhere the
+Swift build is skipped and iOS streams report unavailable. No build checks
 a CoreDevice version: the device program is the one place that enforces that
 pin.
 
@@ -196,6 +203,22 @@ What the jail changes for whoever boots under it: `simctl install`,
 simulator, so it must be in a folder the profile allows; `simctl spawn` of a
 program of the Mac's is refused; a loopback port is reachable only when it
 was named at compile time.
+
+## The service launcher
+
+On a Mac with Xcode the same script builds `src/ports/service/launcher/` (Swift)
+into `dist/bin/Simlock.app`, whose program `simlock-daemon` starts and supervises
+the installed Node of a macOS service (ADR 0138). The top of `main.swift` states
+what it reads, what it hands Node and its exit codes. Both CPUs are in one file,
+signed as `dev.simlock.daemon` the way `simlock-usb-capture` is: ad hoc, or with
+`SIMLOCK_CODESIGN_IDENTITY`. An app that did not build or could not be signed is
+left out with a warning. The release job checks the Developer ID signature of the
+packed app for each CPU. `src/ports/service/simlock-daemon.test.ts` runs the
+launcher against real processes on a Mac with Xcode or its command line tools; CI
+has no such unit run.
+
+To run it by hand, copy `Simlock.app` to an empty folder, write a `service.json`
+beside it and start `Simlock.app/Contents/MacOS/simlock-daemon`.
 
 ## Slow lane
 
@@ -331,7 +354,8 @@ require the adapter. Use the `copilot` profile for GitHub Copilot.
 ## Antigravity
 
 An Antigravity session (the `agy` CLI, the IDE, a T3 Code thread) works
-in this repository. Nothing routes work to one yet.
+in this repository. Use the `antigravity` profile (alias `gemini`): Antigravity and Pi
+models, in the order of `.agents/model-routing.json`'s families.
 
 - **Instructions.** Antigravity reads the root `AGENTS.md` and finds the
   skills through `.agents/skills`. It reads a skill's `name` and
@@ -414,8 +438,9 @@ in this repository. Nothing routes work to one yet.
   Between files vitest restores spies and module mocks, and
   `src/test-support/shared-worker.ts` puts back fake timers, stubbed
   globals and environment variables. State a helper module keeps outlives
-  the file; a helper registers no hook when it loads
-  (`src/unit-lane.test.ts`).
+  the file; a helper registers no hook when it loads.
+  `src/test-support/quick-waits.ts` makes `vi.waitFor` look again after
+  5 ms, not 50.
 
 ## Review measurement
 

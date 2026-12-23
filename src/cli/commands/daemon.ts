@@ -5,11 +5,19 @@ import { callRunningDaemon } from "../daemon-call.js";
 import { stopRunningDaemon } from "../daemon-service.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
+import { nameOf, nodeWarningLine, outdatedNode } from "../service-node.js";
 import type { StatusGetOutput } from "../../admin/index.js";
-import type { ServiceDefinition, ServiceManager } from "../../ports/service/index.js";
+import type {
+  AtBootAccount,
+  ServiceDefinition,
+  ServiceManager,
+} from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
 
-const RESTART_LOST_MESSAGE = "The daemon did not answer in 30 s. It may still restart.";
+const RESTART_LOST_MESSAGES = {
+  timeout: "The daemon did not answer in 30 s. It may still restart.",
+  closed: "The daemon closed the connection. It may still restart.",
+};
 
 function serviceAccess(
   environment: CommandContext["environment"],
@@ -19,6 +27,8 @@ function serviceAccess(
   readonly definition: () => Promise<ServiceDefinition>;
   readonly user: () => string;
   readonly checkConfig: () => Promise<void>;
+  readonly home: string;
+  readonly windowSettings: () => Promise<readonly string[]>;
 } {
   const { service } = environment;
   if (service?.manager === undefined) {
@@ -29,7 +39,47 @@ function serviceAccess(
     definition: service.definition,
     user: service.user,
     checkConfig: service.checkConfig,
+    home: service.home,
+    windowSettings: service.windowSettings,
   };
+}
+
+/** why: ADR 0134 §3: a flag picks the kind of service; without one install keeps the kind that is there. */
+async function wantsAtBoot(
+  access: ReturnType<typeof serviceAccess>,
+  service: ServiceDefinition,
+  flags: { readonly atBoot: boolean; readonly atLogin: boolean },
+): Promise<boolean> {
+  if (flags.atBoot && flags.atLogin) throw new UsageError("Pass --at-boot or --at-login, not both");
+  if (flags.atLogin && access.manager.manager !== "launchd") {
+    throw new UsageError("--at-login is supported on macOS only");
+  }
+  if (flags.atBoot || flags.atLogin) return flags.atBoot;
+  return access.manager.isAtBoot(service);
+}
+
+/** why: ADR 0134 §1, §2 and §6: the refusals of a service that starts at boot, all before anything changes. */
+async function atBootAccount(
+  access: ReturnType<typeof serviceAccess>,
+  service: ServiceDefinition,
+): Promise<AtBootAccount> {
+  if (access.manager.manager !== "launchd") {
+    throw new UsageError("--at-boot is supported on macOS only");
+  }
+  if (service.role !== "worker") throw new UsageError("--at-boot installs a worker's service only");
+  const user = access.user();
+  if (user === "root") {
+    throw new UsageError(
+      "Run simlock daemon install --at-boot as the worker's user, not as root; it asks for sudo where it needs it",
+    );
+  }
+  const windows = await access.windowSettings();
+  if (windows.length > 0) {
+    throw new UsageError(
+      `--at-boot needs ${windows.join(" and ")} true: with nobody logged in there is no screen to show devices on`,
+    );
+  }
+  return { user, home: access.home };
 }
 
 /** why: a container run with a uid that has no passwd entry makes the lookup throw; the hint is
@@ -49,7 +99,40 @@ async function serviceReport(
   if (service?.manager === undefined) return undefined;
   const definition = await service.definition();
   const state = await service.manager.state(definition);
-  return { ...state, manager: service.manager.manager, name: definition.name };
+  const outdated =
+    state.state === "not-installed" ? undefined : await outdatedNode(service, definition);
+  return {
+    ...state,
+    manager: service.manager.manager,
+    name: nameOf(state, definition),
+    ...(outdated === undefined ? {} : { outdatedNode: outdated }),
+  };
+}
+
+type DaemonRead =
+  | { readonly status: StatusGetOutput | undefined }
+  | { readonly refusal: { readonly code: string; readonly message: string } };
+
+/** why: only a refusal or an absent daemon is an answer; any other connect failure is thrown, never read as stopped (#2559). */
+async function readDaemonStatus(
+  environment: CommandContext["environment"],
+  token: string | undefined,
+): Promise<DaemonRead> {
+  try {
+    const client = await connectDaemonClient(environment, token, { launch: false });
+    try {
+      return { status: await client.getStatus() };
+    } finally {
+      await client.close();
+    }
+  } catch (error: unknown) {
+    const refusal = (await asDaemonRefusal(error)) as
+      | { readonly code: string; readonly message: string }
+      | undefined;
+    if (refusal !== undefined) return { refusal };
+    if (!(await environment.isDaemonAbsent(error))) throw error;
+    return { status: undefined };
+  }
 }
 
 /** why: the service lookup sits outside the connect `try`, so a failed manager call is not read as a stopped daemon. */
@@ -58,34 +141,22 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
   const write = (value: string): void => {
     environment.stdout.write(value);
   };
-  let status: StatusGetOutput | undefined;
-  try {
-    const client = await connectDaemonClient(environment, token, { launch: false });
-    try {
-      status = await client.getStatus();
-    } finally {
-      await client.close();
-    }
-  } catch (error: unknown) {
-    const refusal = (await asDaemonRefusal(error)) as
-      | { readonly code: string; readonly message: string }
-      | undefined;
-    if (refusal === undefined) {
-      status = undefined;
+  const read = await readDaemonStatus(environment, token);
+  if ("refusal" in read) {
+    const { refusal } = read;
+    if (json) {
+      writeResult(write, {
+        status: "handshake-refused",
+        error: { code: refusal.code, message: refusal.message },
+      });
     } else {
-      if (json) {
-        writeResult(write, {
-          status: "handshake-refused",
-          error: { code: refusal.code, message: refusal.message },
-        });
-      } else {
-        write(
-          `Daemon handshake refused: ${escapeControl(refusal.code)}: ${escapeControl(refusal.message)}\n`,
-        );
-      }
-      return 1;
+      write(
+        `Daemon handshake refused: ${escapeControl(refusal.code)}: ${escapeControl(refusal.message)}\n`,
+      );
     }
+    return 1;
   }
+  const { status } = read;
   const service = await serviceReport(environment);
   if (json) {
     writeResult(write, {
@@ -96,10 +167,17 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
   }
   write(
     status === undefined
-      ? "Daemon stopped\n"
+      ? `${stoppedLine(environment)}\n`
       : `${formatStatus(status, environment.clock.now())}\n`,
   );
-  if (service !== undefined) write(`${serviceLine(service)}\n`);
+  if (service !== undefined) {
+    const { daemonCommand } = await import("../../ports/service/index.js");
+    const install = daemonCommand(environment.daemonHome.role, "install");
+    write(`${serviceLine(service, install)}\n`);
+    if (service.outdatedNode !== undefined) {
+      write(`${nodeWarningLine(service.name, service.outdatedNode, install)}\n`);
+    }
+  }
   return 0;
 }
 
@@ -116,6 +194,14 @@ async function startDaemon(context: CommandContext): Promise<StatusGetOutput> {
   }
 }
 
+function stoppedLine(environment: CommandContext["environment"]): string {
+  return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon stopped";
+}
+
+function notRunning(environment: CommandContext["environment"]): string {
+  return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon not running";
+}
+
 function runningLines(status: StatusGetOutput): string {
   return `${["Daemon running", ...consoleLines(status.daemon)].join("\n")}\n`;
 }
@@ -125,18 +211,23 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const { environment, token } = context;
   const { command, flagArgs } = subcommand(argv, context.path);
   const values = commandArgs(flagArgs, {
+    "at-boot": { type: "boolean" },
+    "at-login": { type: "boolean" },
     follow: { type: "boolean" },
     help: { type: "boolean", short: "h" },
     json: { type: "boolean" },
   });
   if (command === undefined || isHelp(command) || values.help) {
     environment.stdout.write(
-      "Usage: simlock daemon <start|stop|restart|status|logs [--follow]|install|uninstall>\n",
+      "Usage: simlock daemon <start|stop|restart|status|logs [--follow]|install [--at-boot|--at-login]|uninstall>\n",
     );
     return 0;
   }
   if (values.positionals.length > 0) throw new UsageError("daemon accepts exactly one subcommand");
   if (values.follow && command !== "logs") throw new UsageError("--follow applies only to logs");
+  if ((values["at-boot"] || values["at-login"]) && command !== "install") {
+    throw new UsageError(`--at-${values["at-boot"] ? "boot" : "login"} applies only to install`);
+  }
   if (command === "start") {
     const status = await startDaemon(context);
     if (values.json) writeResult((value) => environment.stdout.write(value), { status: "running" });
@@ -144,16 +235,18 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "install") {
-    const {
-      manager,
-      definition,
-      user: lookupUser,
-      checkConfig,
-    } = serviceAccess(environment, "install");
+    const access = serviceAccess(environment, "install");
+    const { manager, definition, user: lookupUser, checkConfig } = access;
     const service = await definition();
+    const wanted = await wantsAtBoot(access, service, {
+      atBoot: values["at-boot"] === true,
+      atLogin: values["at-login"] === true,
+    });
     await checkConfig();
+    const options = wanted ? { atBoot: await atBootAccount(access, service) } : {};
+    await manager.prepare(service, "install", options);
     const stopped = await stopRunningDaemon(environment, token);
-    await manager.install(service);
+    const installed = await manager.install(service, options);
     const status = await startDaemon(context);
     if (values.json) {
       writeResult((value) => environment.stdout.write(value), {
@@ -162,18 +255,24 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
         service: {
           state: "installed",
           manager: manager.manager,
-          name: service.name,
-          path: service.path,
+          name: installed.name,
+          path: installed.path,
+          ...(wanted ? { atBoot: true } : {}),
         },
       });
     } else {
       if (stopped) environment.stdout.write("Stopped the running daemon; leases are kept.\n");
-      environment.stdout.write(`Service installed: ${service.name} (${manager.manager})\n`);
+      const kind = wanted ? " at boot" : "";
+      environment.stdout.write(
+        `Service installed: ${installed.name} (${manager.manager}${kind})\n`,
+      );
       environment.stdout.write(runningLines(status));
       environment.stdout.write(
-        manager.manager === "systemd"
-          ? `To start after a reboot without logging in, run: loginctl enable-linger ${userForHint(lookupUser)}\n`
-          : "To start after a reboot, turn on automatic login for this user.\n",
+        wanted
+          ? "It starts after a reboot, before anyone logs in.\n"
+          : manager.manager === "systemd"
+            ? `To start after a reboot without logging in, run: loginctl enable-linger ${userForHint(lookupUser)}\n`
+            : "To start after a reboot, turn on automatic login for this user.\n",
       );
     }
     return 0;
@@ -182,6 +281,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const { manager, definition } = serviceAccess(environment, "uninstall");
     const service = await definition();
     const state = await manager.state(service);
+    const name = nameOf(state, service);
     const writeJson = (status: string, extra: Record<string, unknown>): void =>
       writeResult((value) => environment.stdout.write(value), {
         status,
@@ -189,7 +289,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
         service: {
           state: "not-installed",
           manager: manager.manager,
-          name: service.name,
+          name,
         },
       });
     if (state.state === "not-installed") {
@@ -197,12 +297,13 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       else environment.stdout.write(`Service not installed: ${service.name}\n`);
       return 0;
     }
+    await manager.prepare(service, "uninstall");
     const stopped = await stopRunningDaemon(environment, token);
     await manager.uninstall(service);
     if (values.json) writeJson("removed", stopped ? { stopped: true } : {});
     else {
       if (stopped) environment.stdout.write("Daemon stopping\n");
-      environment.stdout.write(`Service removed: ${service.name} (${manager.manager})\n`);
+      environment.stdout.write(`Service removed: ${name} (${manager.manager})\n`);
     }
     return 0;
   }
@@ -210,18 +311,18 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const stopped = await stopRunningDaemon(environment, token);
     const status = stopped ? "stopping" : "not-running";
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
-    else environment.stdout.write(stopped ? "Daemon stopping\n" : "Daemon not running\n");
+    else environment.stdout.write(stopped ? "Daemon stopping\n" : `${notRunning(environment)}\n`);
     return 0;
   }
   if (command === "restart") {
-    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGE, (client) =>
+    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGES, (client) =>
       client.restartDaemon(),
     );
     const status = answer === undefined ? "not-running" : "restarting";
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
     else
       environment.stdout.write(
-        answer === undefined ? "Daemon not running\n" : "Daemon restarting\n",
+        answer === undefined ? `${notRunning(environment)}\n` : "Daemon restarting\n",
       );
     return 0;
   }

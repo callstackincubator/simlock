@@ -1,4 +1,4 @@
-// simlock's own: the lifecycle both capture programs run — the counters a stream reports with, the
+// simlock's own: the lifecycle the three capture programs run — the counters a stream reports with, the
 // scaler, the encode loop, and the one way out. MIT-licensed; see NOTICE.md.
 import CoreVideo
 import Dispatch

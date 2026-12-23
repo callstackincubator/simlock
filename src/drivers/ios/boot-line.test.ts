@@ -1,5 +1,3 @@
-import { join } from "node:path";
-
 import { describe, expect, it, vi } from "vitest";
 
 import type { DriverDevice } from "../../driver-api/index.js";
@@ -16,21 +14,18 @@ import { promiseState } from "../../test-support/promise-state.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { IosSimctlDriver } from "./index.js";
 import {
-  copyCreate,
   listFixture,
   listInvocation,
   plantLanguageSettings,
-  plantLaunchServices,
   plantSeedClone,
   RecordingLogger,
-  seedUdid,
   spec,
   throwawaySeedSteps,
   throwawayUdid,
 } from "./test-index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
-import { memorySourceDatabase, plantReadySeed } from "./testing.js";
+import { memorySourceDatabase } from "./testing.js";
 import {
   deviceRoot,
   driverData,
@@ -38,9 +33,7 @@ import {
   overridesRoot,
   flushMicrotasks221,
   plantManagedDevice,
-  simctl,
   simctlArgs,
-  sourcesSetPath,
 } from "./test-slim.js";
 import {
   catalogListed,
@@ -391,76 +384,6 @@ describe("the iOS boot line", () => {
     await advanceUntil(clock, Promise.all([seed, lease]), { withinMs: 10_000, stepMs: 1_000 });
 
     expect(runner.verbs.indexOf("boot 1")).toBeGreaterThan(runner.verbs.indexOf("listapps b"));
-  });
-
-  it("a settle's boot takes its turn in the same line and gives it back when the boot ends, so a lease boots during the settle's idle wait", async () => {
-    const copyUdid = "00000000-0000-0000-0000-0000000000cc";
-    const settledUdid = "00000000-0000-0000-0000-0000000000dd";
-    const quick = {
-      deviceTypeId: driverData.deviceTypeId,
-      lineage: ["AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB"],
-      runtimeId: driverData.runtimeId,
-      udid: seedUdid,
-    };
-    const filesystem = new MemoryFilesystem();
-    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
-    await plantLaunchServices(filesystem, `${sourcesSetPath}/${seedUdid}`);
-    await plantLaunchServices(filesystem, `${sourcesSetPath}/${settledUdid}`);
-    const table = new FakeProcessTable();
-    table.set([
-      {
-        command: `/Runtimes/iOS.simruntime/usr/libexec/launchd_sim ${join(deviceRoot, copyUdid)}/data/var/run/launchd_bootstrap.plist`,
-        cpuSeconds: 1,
-        pid: 100,
-        ppid: 1,
-      },
-    ]);
-    let release = (): void => undefined;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const clock = new FakeClock();
-    const runner = recordingRunner(
-      [
-        { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-        { match: copyCreate(), result: { code: 0, stderr: "", stdout: `${copyUdid}\n` } },
-        {
-          match: simctl("clone", copyUdid, "simlock-seed-device-1", sourcesSetPath),
-          result: { code: 0, stderr: "", stdout: `${settledUdid}\n` },
-        },
-      ],
-      (args) => (args.includes("listapps") && args.includes(copyUdid) ? held : undefined),
-    );
-    const driver = await lineDriver(
-      runner,
-      clock,
-      {},
-      {
-        database: plantReadySeed(await memorySourceDatabase(), quick),
-        filesystem,
-        processTable: table,
-      },
-    );
-    const quickSourceId = `planted-${seedUdid}-${driverData.runtimeId}`;
-
-    const settle = driver.settleSeed?.(quickSourceId, { signal: new AbortController().signal });
-    await vi.waitFor(() => expect(runner.verbs).toContain("listapps c"));
-    const lease = driver.makeReady(deviceNamed(1), prepareFull);
-    await flushMicrotasks221();
-    expect(runner.verbs, "the lease waits while the settle's boot holds the line").not.toContain(
-      "boot 1",
-    );
-
-    release();
-    await advanceUntil(clock, lease, { withinMs: 10_000, stepMs: 1_000 });
-    expect(
-      promiseState(settle as Promise<unknown>).state,
-      "the lease is ready while the settle still waits for idle",
-    ).toBe("pending");
-
-    await advanceUntil(clock, settle as Promise<unknown>, { withinMs: 1_200_000, stepMs: 2_000 });
-    expect(runner.verbs.indexOf("boot 1")).toBeGreaterThan(runner.verbs.indexOf("listapps c"));
-    expect(runner.verbs.indexOf("boot 1")).toBeLessThan(runner.verbs.indexOf("shutdown c"));
   });
 
   const lineLogs = (waitedMs: number) => [

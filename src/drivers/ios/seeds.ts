@@ -8,7 +8,7 @@ import {
   type VirtualDriverDevice,
 } from "../../driver-api/index.js";
 import { IdleWatch, type SignalReading } from "../idle-watch.js";
-import { ensureOwnedRoot } from "../device-root/index.js";
+import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../device-root/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
@@ -88,6 +88,7 @@ interface SeedsOptions {
   readonly boot: SimulatorBoot;
   readonly bootLine: BootLine;
   readonly clock: Clock;
+  readonly cleanupOnly: boolean;
   /** why: the `create` and the clone of its data wait as long as `simctl clone` does (`ios.simulator.createTimeoutMs`). */
   readonly createTimeoutMs: number;
   readonly slimBoot: SlimBoot;
@@ -101,7 +102,7 @@ interface SeedsOptions {
   readonly logger: Logger | undefined;
   readonly logsRoot: string | undefined;
   readonly marks: DeviceMarks;
-  readonly ownsDeviceSet: boolean;
+  readonly rootOptions: EnsureOwnedRootOptions | undefined;
   readonly seedTurns: SeedTurns;
   readonly simctl: Simctl;
   readonly sourcesSet: string;
@@ -125,6 +126,8 @@ export class Seeds {
   readonly #logsRoot: string | undefined;
   readonly #marks: DeviceMarks;
   readonly #ownsDeviceSet: boolean;
+  readonly #rootOptions: EnsureOwnedRootOptions | undefined;
+  readonly #cleanupOnly: boolean;
   readonly #notKept = new Set<string>();
   readonly #seedMakes = new Map<string, Promise<ReadySeed>>();
   readonly #seedTurns: SeedTurns;
@@ -151,7 +154,9 @@ export class Seeds {
     this.#logger = options.logger;
     this.#logsRoot = options.logsRoot;
     this.#marks = options.marks;
-    this.#ownsDeviceSet = options.ownsDeviceSet;
+    this.#rootOptions = options.rootOptions;
+    this.#ownsDeviceSet = options.rootOptions !== undefined;
+    this.#cleanupOnly = options.cleanupOnly;
     this.#seedTurns = options.seedTurns;
     this.#simctl = options.simctl;
     this.#sources = new IosSourceTable(options.database);
@@ -160,7 +165,10 @@ export class Seeds {
   }
 
   async listSources(): Promise<readonly DriverSource[]> {
-    await this.#sweepLeftovers();
+    if (!this.#cleanupOnly && !this.#swept) {
+      this.#swept = true;
+      await this.cleanupInterruptedSources();
+    }
     const rows = this.#sources.readyRows();
     const orphans = await this.#orphanSources();
     if (rows.length === 0) return orphans;
@@ -459,15 +467,21 @@ export class Seeds {
     const row = this.#sources.findRow(sourceId);
     if (row === undefined) {
       // why: safety rule 1 (ADR 0061 §1): a UDID no row names is deleted only when it is a simulator folder of the sources set.
-      if (!(await this.#isOrphanSource(sourceId))) {
+      const orphan = await this.#isOrphanSource(sourceId);
+      // why: a nuke stopped after this row went but before the baseline's did asks again; with no row and no folder there is nothing left to delete, and an error would keep the baseline for good.
+      if (this.#cleanupOnly && !orphan) return;
+      if (this.#cleanupOnly || !orphan) {
         throw new DriverCrashError(`iOS keeps no source ${sourceId}`);
       }
       await this.#deleteSeedInTurn(sourceId);
       return;
     }
+    if (this.#cleanupOnly) {
+      await this.#deleteRecordedSource(row);
+      return;
+    }
     if (row.udid !== undefined) {
-      const udid = row.udid;
-      await this.#deleteSeedInTurn(udid);
+      await this.#deleteSeedInTurn(row.udid);
     }
     this.#sources.deleteRow(sourceId);
   }
@@ -846,27 +860,84 @@ export class Seeds {
 
   /**
    * why: ADR 0061 §1: a `making` row another process left is a seed that process never finished, so
-   * its simulator (if `create` answered) and row go at the first source read of this process. A
-   * simulator no row names is left in place: `doctor` reports it.
+   * its simulator and row can be removed during an active driver’s first source read or explicit nuke cleanup.
    */
-  async #sweepLeftovers(): Promise<void> {
-    if (this.#swept) return;
-    this.#swept = true;
+  async cleanupInterruptedSources(): Promise<void> {
     for (const row of this.#sources.makingRowsNotMadeBy(this.#maker())) {
+      // why: an active driver cannot reach a set given up, and the row may be all that names an unmarked throwaway there, so it stays for the driver of that set.
+      if (!this.#cleanupOnly && row.setPath !== this.#sourcesSet) continue;
       await this.#removeLeftover(row);
     }
   }
 
   async #removeLeftover(row: SourceRow): Promise<void> {
     try {
-      if (row.udid !== undefined) await this.#deleteSeedSimulator(row.udid);
-      if (row.throwawayUdid !== undefined) await this.#deleteThrowaway(row.throwawayUdid, true);
-      this.#sources.deleteRow(row.sourceId);
+      await this.#deleteRecordedSource(row);
     } catch (error: unknown) {
       this.#logger?.warn(
         `could not remove leftover source ${row.udid ?? row.sourceId}: ${errorMessage(error)}`,
       );
     }
+  }
+
+  async #deleteRecordedSource(row: SourceRow): Promise<void> {
+    if (row.setPath !== this.#sourcesSet) {
+      throw new DriverCrashError(`Source ${row.sourceId} belongs to a different sources set`);
+    }
+    if (row.udid !== undefined) {
+      const udid = row.udid;
+      if (!UDID_PATTERN.test(udid)) {
+        throw new DriverCrashError(
+          `Refusing to delete source ${row.sourceId}: invalid simulator ID`,
+        );
+      }
+      await this.#seedTurns.takeToDelete(udid, () =>
+        this.#deleteSeedSimulator(udid, () => this.#proveSourcesRoot()),
+      );
+      if (row.throwawayUdid !== undefined) this.#sources.setUdid(row.sourceId, null);
+    }
+    if (row.throwawayUdid !== undefined) await this.#deleteRecordedThrowaway(row.throwawayUdid);
+    this.#sources.deleteRow(row.sourceId);
+  }
+
+  async #deleteRecordedThrowaway(udid: string): Promise<void> {
+    // why: ADR 0076 §1: an active driver deletes the throwaway its own `making` row names, marked or not, since a restart can fall between recording it and marking it; only nuke's cleanup driver (ADR 0128) needs the mark.
+    // why: a row keeps naming the throwaway its make deleted, and a deleted simulator has no folder and so no mark in Xcode's set: there is no simulator to prove or to ask simctl about, only what `simctl delete` leaves behind.
+    if (
+      !this.#ownsDeviceSet &&
+      UDID_PATTERN.test(udid) &&
+      !(await this.#filesystem.exists(join(this.#deviceRoot, udid)))
+    ) {
+      await this.#removeThrowawayTraces(udid);
+      return;
+    }
+    await this.#deleteThrowaway(udid, true, async () => {
+      // why: the throwaway lives in the device set, so an owned set is what is proven; Xcode's set has no root, and there the sources root is.
+      if (this.#rootOptions === undefined) await this.#proveSourcesRoot();
+      else await ensureOwnedRoot({ ...this.#rootOptions, mustExist: true });
+      if (
+        !UDID_PATTERN.test(udid) ||
+        (this.#cleanupOnly &&
+          !this.#ownsDeviceSet &&
+          !(await this.#marks.isMarkedByThisInstance(udid)))
+      ) {
+        throw new DriverCrashError(`Refusing to delete throwaway ${udid}: ownership is unproven`);
+      }
+    });
+  }
+
+  async #proveSourcesRoot(): Promise<void> {
+    if (this.#rootOptions !== undefined) {
+      await ensureOwnedRoot({ ...this.#rootOptions, mustExist: true });
+      const details = await this.#filesystem.lstat(this.#sourcesSet);
+      if (details.kind !== "directory") {
+        throw new DriverCrashError(
+          `Refusing to delete from sources set ${this.#sourcesSet}: expected a directory`,
+        );
+      }
+      return;
+    }
+    await this.#ensureSourcesSet(true);
   }
 
   #maker(): string {
@@ -890,18 +961,24 @@ export class Seeds {
     }
   }
 
-  async #deleteSeedSimulator(udid: string): Promise<void> {
-    await this.#simctl.bestEffortShutdown(udid, this.#sourcesSet);
-    await this.#deleteIn(udid, this.#sourcesSet);
+  async #deleteSeedSimulator(udid: string, prove?: () => Promise<void>): Promise<void> {
+    await this.#deleteIn(udid, this.#sourcesSet, true, prove);
     // why: the overrides and log folders live outside the device set, so `simctl delete` leaves them; a failed delete throws before this and keeps them.
     await this.#slimBoot.removeOverrides(udid);
     await this.deleteLogFolder(udid);
   }
 
   /** why: ADR 0076 §1: the throwaway lives in the device set and is deleted only through the `making` row that names it (ADR 0001 §6), with its log folder, which `simctl delete` leaves behind. */
-  async #deleteThrowaway(udid: string, shutdownFirst: boolean): Promise<void> {
-    if (shutdownFirst) await this.#simctl.bestEffortShutdown(udid);
-    await this.#deleteIn(udid, undefined);
+  async #deleteThrowaway(
+    udid: string,
+    shutdownFirst: boolean,
+    prove?: () => Promise<void>,
+  ): Promise<void> {
+    await this.#deleteIn(udid, undefined, shutdownFirst, prove);
+    await this.#removeThrowawayTraces(udid);
+  }
+
+  async #removeThrowawayTraces(udid: string): Promise<void> {
     if (!this.#ownsDeviceSet) await this.#deviceHub.removePasteboardPreference(udid);
     await this.deleteLogFolder(udid);
   }
@@ -918,11 +995,21 @@ export class Seeds {
     }
   }
 
-  async #deleteIn(udid: string, set: string | undefined): Promise<void> {
+  async #deleteIn(
+    udid: string,
+    set: string | undefined,
+    shutdownFirst = false,
+    prove?: () => Promise<void>,
+  ): Promise<void> {
+    if (shutdownFirst) {
+      await prove?.();
+      await this.#simctl.bestEffortShutdown(udid, set);
+    }
+    await prove?.();
     await this.#simctl.delete(udid, set);
   }
 
-  async #ensureSourcesSet(): Promise<void> {
+  async #ensureSourcesSet(mustExist = false): Promise<void> {
     if (this.#ownsDeviceSet) {
       await this.#filesystem.mkdirp(this.#sourcesSet, { mode: 0o700 });
       return;
@@ -931,6 +1018,7 @@ export class Seeds {
       filesystem: this.#filesystem,
       idGenerator: this.#idGenerator,
       instanceId: this.#instanceId,
+      mustExist,
       path: this.#sourcesSet,
       platform: "ios",
     });
