@@ -73,6 +73,18 @@ function definedOnly<T extends Record<string, unknown>>(
   };
 }
 
+function slimSettings(options: {
+  readonly slimmed?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly keep?: readonly string[];
+}) {
+  return definedOnly({
+    except: options.slimmed && exceptAllBut(...options.slimmed),
+    exclude: options.exclude,
+    keep: options.keep,
+  });
+}
+
 async function bootWithExcept(options: {
   readonly slimmed?: readonly string[];
   readonly except?: readonly string[];
@@ -105,11 +117,7 @@ async function bootWithExcept(options: {
     filesystem,
     {
       bootTimeoutMs: 300_000,
-      ...definedOnly({
-        except: options.slimmed && exceptAllBut(...options.slimmed),
-        exclude: options.exclude,
-        keep: options.keep,
-      }),
+      ...slimSettings(options),
     },
     onSlimmed,
     onSlimSkipped,
