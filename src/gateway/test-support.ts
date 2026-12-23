@@ -291,7 +291,6 @@ export class ScriptedWorkerClient {
   closed = false;
   readonly hangingCalls = new Set<string>();
   #statusHold: Promise<void> | undefined;
-  #subscribeHold: Promise<void> | undefined;
   /** why: Makes the closure `subscribeEvents` returns hang forever instead of resolving -- the exact
    * shape of D2's `events.unsubscribe` round trip that never answers. Read at call time, not
    * captured when the closure is created, so a test can flip this after the worker is already
@@ -365,18 +364,6 @@ export class ScriptedWorkerClient {
     // why: The cast is the point of this double: a `WorkerLink` only ever touches the members below,
     // and fabricating the other twenty would say less about what it depends on, not more.
     return this as unknown as GatewayWorkerClient;
-  }
-
-  /** why: `events.subscribe` registers its listener, then answers only once the returned function is called, as a worker whose subscribe answer is still on the wire. */
-  holdSubscribe(): () => void {
-    let release!: () => void;
-    this.#subscribeHold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    return () => {
-      this.#subscribeHold = undefined;
-      release();
-    };
   }
 
   holdStatus(): () => void {
@@ -641,7 +628,6 @@ export class ScriptedWorkerClient {
     this.calls.push("events.subscribe");
     if (!this.subscribeDespiteFailure) this.#throwIfFailing();
     this.#eventListener = listener;
-    await this.#subscribeHold;
     return async () => {
       if (this.hangUnsubscribe) return new Promise<never>(() => {});
       this.#eventListener = undefined;

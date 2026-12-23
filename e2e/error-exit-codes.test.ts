@@ -16,25 +16,17 @@ function expectStructuredFailure(result: CliResult, exitCode: number, errorCode:
 }
 
 describe("error and exit-code table", () => {
-  it.each([
-    { name: "unknown command", args: ["frobnicate"], exitCode: 2, errorCode: "USAGE" },
-    { name: "missing required lease flags", args: ["lease"], exitCode: 2, errorCode: "USAGE" },
-    {
-      name: "empty --agent-id",
-      args: ["lease", "--platform", "ios", "--device", "iPhone 16", "--agent-id", ""],
-      exitCode: 2,
-      errorCode: "USAGE",
-    },
-    {
-      name: "--json on an already-JSON-only command",
-      args: ["list", "--json"],
-      exitCode: 2,
-      errorCode: "USAGE",
-    },
-  ])("$name -> exit $exitCode ($errorCode)", async ({ args, exitCode, errorCode }) => {
+  it("an unknown command, missing lease flags, an empty --agent-id and --json on a JSON-only command -> exit 2 (USAGE)", async () => {
     const env = await withDaemon();
-    const result = await env.cli(args);
-    expectStructuredFailure(result, exitCode, errorCode);
+    const misuses = [
+      ["frobnicate"],
+      ["lease"],
+      ["lease", "--platform", "ios", "--device", "iPhone 16", "--agent-id", ""],
+      ["list", "--json"],
+    ];
+    for (const args of misuses) {
+      expectStructuredFailure(await env.cli(args), 2, "USAGE");
+    }
   });
 
   it("UNKNOWN_MODEL -> exit 12", async () => {

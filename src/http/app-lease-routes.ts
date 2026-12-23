@@ -144,7 +144,7 @@ export function registerLeaseRoutes(
     const outcome = await Promise.race([settled, started.then(() => undefined)]);
     if (outcome?.kind === "failed") return errorResponse(c, outcome.error);
 
-    return pipeSse(c, deps.clock, {
+    return pipeSse(c, deps, {
       subscribe(send, end) {
         relay.attach((chunk) => send({ data: chunk, event: "output" }));
         void settled.then((result) => {
@@ -194,7 +194,7 @@ export function registerLeaseRoutes(
     const outcome = await Promise.race([settled, admitted.then(() => undefined)]);
     if (outcome?.kind === "failed") return errorResponse(c, outcome.error);
 
-    return pipeSse(c, deps.clock, {
+    return pipeSse(c, deps, {
       subscribe(send, end) {
         deliver = (progress) => void send({ data: progress, event: "progress" });
         for (const progress of early.splice(0)) deliver(progress);
@@ -227,7 +227,7 @@ export function registerLeaseRoutes(
 
     return pipeSse(
       c,
-      deps.clock,
+      deps,
       {
         subscribe(send, end) {
           return notices.subscribe(

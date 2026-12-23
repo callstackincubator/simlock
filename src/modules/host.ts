@@ -261,12 +261,13 @@ async function createGatewaySide(
         leases: parts.leases,
         logger: options.logger.child(name),
         name,
-        relay: (workerId, request, tenant, leaseId) =>
+        relay: (workerId, request, tenant, leaseId, expects) =>
           parts.relay(workerId, {
             request,
             target: name,
             tenant,
             ...(leaseId === undefined ? {} : { leaseId }),
+            ...(expects === undefined ? {} : { expects }),
           }),
         relayTwoWay: (workerId, request, tenant, leaseId) =>
           parts.relayTwoWay(workerId, {

@@ -93,6 +93,8 @@ export interface ErrorDetailsMap {
     readonly availableBytes: number;
   };
   LICENSE_NOT_ACCEPTED: { readonly platform: Platform; readonly componentName: string };
+  /** why: a download that broke part way: the same request can pass when run again. */
+  DOWNLOAD_FAILED: Record<string, never>;
   DOWNLOAD_TIMEOUT: {
     readonly platform: Platform;
     readonly component: string;
@@ -145,6 +147,8 @@ export interface ErrorDetailsMap {
   PASSTHROUGH_REFUSED: { readonly tool: string };
   UNKNOWN_PASSTHROUGH_TOOL: { readonly tool: string };
   EXEC_TIMEOUT: Record<string, never>;
+  /** why: ADR 0139: the lease ended while its command ran, or before it started, so the command was stopped; `reason` is the lease's. */
+  EXEC_LEASE_ENDED: { readonly leaseId: string; readonly reason: string };
   /** why: ADR 0067 §5: the lease file named by `stdinFile` could not be read to its end after `bytesRead` bytes, and the command was stopped. */
   STDIN_FILE_FAILED: { readonly name: string; readonly bytesRead: number };
   /** why: `device.rotate` on a lease that is not on an iOS phone or tablet simulator, or on a foldable one; `class` is the physical class, the simulator's model family, or `emulator`. */
@@ -229,10 +233,11 @@ export interface ErrorDetailsMap {
    * version of the contract can produce -- purely a client-side wrapping target. */
   UNKNOWN_DAEMON_ERROR: { readonly code: string; readonly message: string };
 
-  /** why: ADR §10: the outcome `requestLease`'s `AbortSignal` surfaces for all four abort paths.
-   * Never sent by the daemon over the wire -- purely a client-side construction, the same way
-   * `UNKNOWN_DAEMON_ERROR` is. Kept in the closed set (rather than a separate ad hoc class) so
-   * callers can `isSimlockError(e) && e.code === "CANCELLED"` exactly like any other outcome. */
+  /** why: ADR §10: the outcome `requestLease`'s `AbortSignal` surfaces for all four abort paths,
+   * built client side. The daemon also sends it for a waiting request that someone else ends
+   * (`lease.cancel`, `lease.release-run`, `nuke`). Kept in the closed set (rather than a separate
+   * ad hoc class) so callers can `isSimlockError(e) && e.code === "CANCELLED"` exactly like any
+   * other outcome. */
   CANCELLED: Record<string, never>;
 }
 
@@ -274,6 +279,7 @@ const CODES_WITH_DECLARED_DETAILS_BY_CODE: Record<CodeWithDeclaredDetails, true>
   NOT_A_FOLDER: true,
   UNKNOWN_APP: true,
   APP_FILES_FAILED: true,
+  EXEC_LEASE_ENDED: true,
   STDIN_FILE_FAILED: true,
   UPLOAD_STALLED: true,
   FILE_BUSY: true,
@@ -536,6 +542,8 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
   // out of time" outcome (`QUEUE_TIMEOUT`) already uses -- so a script branching on "timed
   // out" does not need a second number for the second kind of wait.
   EXEC_TIMEOUT: { code: "EXEC_TIMEOUT", kind: "domain", cliExitCode: 10, httpStatus: 504 },
+  // why: 409 and 13 as `LEASE_ENDED`: the command conflicts with a lease that is over, and a new lease is the way on.
+  EXEC_LEASE_ENDED: { code: "EXEC_LEASE_ENDED", kind: "domain", cliExitCode: 13, httpStatus: 409 },
   // why: a fact about the lease's device, as `RUNTIME_MISSING` is about the host: 422 and 12.
   ROTATION_UNSUPPORTED: {
     code: "ROTATION_UNSUPPORTED",
@@ -545,6 +553,9 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
   },
   // why: the helper that takes the touch is down, like `DOCTOR_UNAVAILABLE`: 503 and 1.
   INPUT_UNAVAILABLE: { code: "INPUT_UNAVAILABLE", kind: "domain", cliExitCode: 1, httpStatus: 503 },
+  // why: a download that broke part way is busy-like: the same request can pass later, so 11, and
+  // 502 because the host's upstream, not the caller or the daemon, failed.
+  DOWNLOAD_FAILED: { code: "DOWNLOAD_FAILED", kind: "domain", cliExitCode: 11, httpStatus: 502 },
   DOWNLOAD_TIMEOUT: {
     code: "DOWNLOAD_TIMEOUT",
     kind: "domain",
@@ -704,9 +715,8 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
     cliExitCode: 1,
     httpStatus: 500,
   },
-  // why: Never sent over the wire (see the field comment on `ErrorDetailsMap.CANCELLED`); the
-  // `httpStatus` follows the conventional "client closed request" code even though HTTP never
-  // actually produces this error today.
+  // why: the `httpStatus` follows the conventional "client closed request" code; HTTP answers it
+  // for a waiting request someone else cancelled (see the field comment on `ErrorDetailsMap.CANCELLED`).
   CANCELLED: { code: "CANCELLED", kind: "domain", cliExitCode: 1, httpStatus: 499 },
 };
 

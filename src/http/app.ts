@@ -2,7 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { etag } from "hono/etag";
 
-import type { SessionOutcome } from "../ports/link/index.js";
+import type { LeaseSocket, LeaseSocketAccept, SessionOutcome } from "../ports/link/index.js";
 
 import type { Identity } from "../auth/index.js";
 import { eventsPageQuery } from "../contract/events-page/index.js";
@@ -21,6 +21,7 @@ import {
 import type {
   Env,
   HttpAppDisposable,
+  HttpCaller,
   HttpGatewayDeps,
   HttpLeaseSocketOutcome,
   LeaseSocketCapture,
@@ -76,10 +77,17 @@ import {
 } from "./route-declarations.js";
 import { validationHook } from "./routes.js";
 import { pipeSse } from "./sse.js";
+import { TOKEN_REVOKED_CLOSE, type TokenConnections } from "./token-connections.js";
 import { LeaseRequestTracker } from "./tracker.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 export type { HttpAppDisposable, HttpGatewayDeps, HttpLeaseFiles, HttpMount } from "./app-types.js";
+
+// why: an answer under `/v1` is data for a client, never a page, and these tell a browser so.
+const API_BROWSER_HEADERS = {
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
+  "X-Content-Type-Options": "nosniff",
+} as const;
 
 // fallow-ignore-next-line complexity -- route wiring for one focused resource surface; splitting it would scatter the shared closures (tracker, notices) across files for no clarity gain.
 export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpAppDisposable {
@@ -92,6 +100,11 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     answerDownloadsEarly: deps.answerDownloadsEarly,
   });
   const notices = new LeaseNoticeBuffer(deps.ownerRoutedFacts);
+
+  const callerOf = (identity: Identity): HttpCaller => ({
+    ...identity,
+    onRevoked: (end) => deps.tokenConnections.track(identity, end),
+  });
 
   const agentAuth = requireAuth(deps.auth);
   const identityAuth = requireAuth(deps.auth, { signInUrl: deps.auth.signInUrl });
@@ -111,6 +124,14 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   app.use("*", async (c, next) => {
     c.set("classifyError", deps.classifyError);
     await next();
+  });
+
+  // why: outside the ETag step, whose 304 keeps only a few headers, and outside `onError`, so every answer of the app passes here, a mount's and a relayed one too; a value the answer set itself stays.
+  app.use("*", async (c, next) => {
+    await next();
+    for (const [name, value] of Object.entries(API_BROWSER_HEADERS)) {
+      if (!c.res.headers.has(name)) c.header(name, value);
+    }
   });
 
   app.use("*", async (c, next) => {
@@ -146,6 +167,16 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     await etagStep(c, () => Promise.resolve());
   });
 
+  // why: Hono hands `onError` only an `Error` and rethrows any other thrown value past every step, so this innermost global step wraps one, and `onError` then answers it like any other.
+  app.use("*", async (_c, next) => {
+    try {
+      await next();
+    } catch (error) {
+      if (error instanceof Error) throw error;
+      throw new Error(errorMessage(error), { cause: error });
+    }
+  });
+
   app.openapi(healthzRoute, (c) => c.json({ ok: true as const }, 200));
 
   app.openapi({ ...sessionRoute, middleware: [agentAuth] }, (c) => {
@@ -156,7 +187,12 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     if (acceptSession === undefined) return c.notFound() as never;
     const session = buildHttpSession(identity);
     capture.session = {
-      accept: (connection) => acceptSession(connection, session),
+      accept: (connection) => {
+        acceptSession(connection, session);
+        const { code, reason } = TOKEN_REVOKED_CLOSE;
+        const close = () => connection.closeWith(code, reason);
+        connection.onClose(deps.tokenConnections.track(identity, close));
+      },
       ...(identity.expiresAt === undefined ? {} : { expiresAt: identity.expiresAt }),
     };
     return new Response(null, { status: 204 }) as never;
@@ -422,7 +458,7 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     await deps.dispatch("events.subscribe", {}, session);
     return pipeSse(
       c,
-      deps.clock,
+      deps,
       {
         subscribe(send) {
           unsubscribeBus = deps.eventBus.subscribeAll((envelope) => {
@@ -489,7 +525,7 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   );
 
   for (const mount of deps.mounts ?? []) {
-    const handler = (c: Context<Env>) => mount.handle(c.req.raw, c.get("identity"));
+    const handler = (c: Context<Env>) => mount.handle(c.req.raw, callerOf(c.get("identity")));
     app.all(`/v1/${mount.prefix}`, agentAuth, handler);
     app.all(`/v1/${mount.prefix}/*`, agentAuth, handler);
   }
@@ -510,11 +546,14 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
         ...(lease.workerLeaseId === undefined ? {} : { workerLeaseId: lease.workerLeaseId }),
       };
       const capture = (c.env as { leaseSocket?: LeaseSocketCapture } | undefined)?.leaseSocket;
-      if (capture === undefined) return route.handle(c.req.raw, identity, resolved);
+      if (capture === undefined) return route.handle(c.req.raw, callerOf(identity), resolved);
       if (route.socket === undefined) return c.notFound();
       const opened = await route.socket.open(c.req.raw, identity, resolved);
       if (typeof opened !== "function") return opened;
-      capture.accept = opened;
+      capture.lease = {
+        accept: closingOnRevoke(opened, identity, deps.tokenConnections),
+        ...(identity.expiresAt === undefined ? {} : { expiresAt: identity.expiresAt }),
+      };
       return new Response(null, { status: 204 });
     });
   }
@@ -534,7 +573,30 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     leaseSocket: async (request: Request): Promise<HttpLeaseSocketOutcome> => {
       const capture: LeaseSocketCapture = {};
       const response = await app.fetch(request, { leaseSocket: capture });
-      return capture.accept === undefined ? { response } : { accept: capture.accept };
+      return capture.lease ?? { response };
     },
   });
+}
+
+function closingOnRevoke(
+  accept: LeaseSocketAccept,
+  identity: Identity,
+  tokenConnections: TokenConnections,
+): LeaseSocketAccept {
+  return Object.assign(
+    (socket: LeaseSocket) => {
+      let closed = false;
+      let untrack: (() => void) | undefined;
+      socket.onClose(() => {
+        closed = true;
+        untrack?.();
+      });
+      // why: the module takes the socket first, so a close here reaches it and it lets go of the device or the relay.
+      accept(socket);
+      if (closed) return;
+      const { code, reason } = TOKEN_REVOKED_CLOSE;
+      untrack = tokenConnections.track(identity, () => socket.close(code, reason));
+    },
+    accept.abandon === undefined ? {} : { abandon: accept.abandon },
+  );
 }

@@ -12,6 +12,7 @@ import { FakeWebhookPoster } from "../ports/http/testing.js";
 import { createAlerts, type Alerts } from "./index.js";
 import { ALERT_FORMAT_REGISTRY } from "./formats/index.js";
 import { eventPayload } from "../test-support/events.js";
+import { withStop } from "../shared/error-message/index.js";
 
 const URL_TOKEN = "hook-token-xyz";
 
@@ -519,6 +520,104 @@ describe("alerts", () => {
     expect(h.poster.requests.map((request) => JSON.parse(request.body).text)).toEqual(
       cases.map(([, , text]) => text),
     );
+  });
+
+  it("component.install-failed and device.quarantine-stranded add a period after the error only when it does not already end with ., ! or ?", async () => {
+    const h = harness([
+      slackDestination({ events: ["component.install-failed", "device.quarantine-stranded"] }),
+    ]);
+    // why: stableError of AndroidLicenseNotAcceptedError("system-images;android-36;google_apis;arm64-v8a"), word for word (src/drivers/android/system-images.ts).
+    const license =
+      'AndroidLicenseNotAcceptedError: sdkmanager refused to install system-images;android-36;google_apis;arm64-v8a: an Android SDK license is not accepted. Set "downloads.acceptAndroidLicenses": true in config to accept automatically, or run `sdkmanager --licenses` manually.';
+    const install = (error: string) =>
+      [
+        "component.install-failed",
+        { workerId: "w1", platform: "android", componentId: "android-36", error },
+      ] as const;
+    const stranded = (error: string) =>
+      [
+        "device.quarantine-stranded",
+        { workerId: "w1", deviceId: "dev_1", attempts: 4, error },
+      ] as const;
+    const installed = "❌ Installing android android-36 on w1 failed:";
+    const strandedText = "🛑 Device dev_1 on w1 could not be cleaned up or deleted after 4 tries:";
+    const cases: [string, readonly [EventName, Record<string, unknown>], string][] = [
+      [
+        "install: the license refusal, which ends with a period",
+        install(license),
+        `${installed} ${license}`,
+      ],
+      [
+        "install: an error with no stop",
+        install("Error: no space"),
+        `${installed} Error: no space.`,
+      ],
+      [
+        "install: an error ending with !",
+        install("Error: refused!"),
+        `${installed} Error: refused!`,
+      ],
+      [
+        "install: an error ending with a newline",
+        install("Failed to find package system-images;android-36;google_apis;arm64-v8a\n"),
+        `${installed} Failed to find package system-images;android-36;google_apis;arm64-v8a.`,
+      ],
+      [
+        "install: an error ending with a period and a newline",
+        install("Error: no space.\n"),
+        `${installed} Error: no space.`,
+      ],
+      [
+        "stranded: an error ending with a newline",
+        stranded("Error: disk full\n"),
+        `${strandedText} Error: disk full. It needs a person.`,
+      ],
+      [
+        "stranded: an error ending with a period and a newline",
+        stranded("Error: disk full.\n\n"),
+        `${strandedText} Error: disk full. It needs a person.`,
+      ],
+      [
+        "stranded: an error ending with a period",
+        stranded("DriverCrashError: the device did not answer."),
+        `${strandedText} DriverCrashError: the device did not answer. It needs a person.`,
+      ],
+      [
+        "stranded: an error with no stop",
+        stranded("Error: disk full"),
+        `${strandedText} Error: disk full. It needs a person.`,
+      ],
+      [
+        "stranded: an error ending with ?",
+        stranded("Error: is the engine running?"),
+        `${strandedText} Error: is the engine running? It needs a person.`,
+      ],
+      // why: src/alerts may not import shared in production code, so this test holds its Slack copy of the stop rule to withStop over the cases of src/shared/error-message/with-stop.test.ts.
+      ...[
+        "no stop",
+        "no stop \n",
+        "one stop.",
+        "one stop.  \n",
+        "loud!",
+        "asked?",
+        "inner. stop",
+        "",
+      ].map((text): [string, readonly [EventName, Record<string, unknown>], string] => [
+        `install: withStop agrees on ${JSON.stringify(text)}`,
+        install(text),
+        `${installed} ${withStop(text)}`,
+      ]),
+    ];
+    for (const [, [event, payload]] of cases) {
+      h.emit(event, payload as never);
+      await settle();
+    }
+
+    const texts = h.poster.requests.map((request) => JSON.parse(request.body).text as string);
+    expect(texts).toHaveLength(cases.length);
+    for (const [index, [name, , text]] of cases.entries()) {
+      expect.soft(texts[index], name).toBe(text);
+    }
   });
 
   it("a relayed payload with missing fields posts the text the Known gap names", async () => {

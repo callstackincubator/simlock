@@ -40,6 +40,7 @@ export interface PlantedSource {
   readonly runtimeId: string;
   readonly sizeBytes?: number;
   readonly state?: "making" | "ready";
+  readonly setPath?: string;
   readonly throwawayUdid?: string;
   readonly udid?: string;
 }
@@ -58,7 +59,7 @@ export function plantSource(database: SqliteDatabase, source: PlantedSource): Sq
     runtimeBuild: source.runtimeBuild,
     runtimeId: source.runtimeId,
     ...(source.settleOf === undefined ? {} : { settleOf: source.settleOf }),
-    setPath: "/Devices/sources",
+    setPath: source.setPath ?? "/Devices/sources",
     sourceId,
     specKey: `${source.deviceTypeId}\u0000${source.runtimeId}`,
   });
@@ -159,3 +160,13 @@ export function appDatabaseBytes(
   Buffer.from(body).copy(bytes, APP_DATABASE_HEADER_BYTES);
   return bytes;
 }
+
+// why: a leasing test throws the driver's own refusal and may not import this file past its entry.
+export { IosVersionOutOfRangeError } from "./runtime-versions.js";
+
+// why: the daemon's parity test holds the gateway's copy of the iOS download floor equal to the driver's, and may not import this file past its entry.
+export {
+  belowDownloadFloor,
+  IOS_DOWNLOAD_FLOOR_VERSION,
+  IosDownloadFloorError,
+} from "./runtime-versions.js";

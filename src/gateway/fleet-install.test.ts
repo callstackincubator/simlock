@@ -25,6 +25,33 @@ const MISSING = { ...REQUEST, osVersion: "16.4" };
 
 // why: FleetInstalls is a part of the decomposed fleet coordinator; its ordering (which worker is asked, when a waiter queues) cannot be forced through one public call, so these tests drive the coordinator with scripted workers and read the install calls.
 describe("FleetLeaseCoordinator installs a missing runtime for a lease request, then routes it (ADR 0115)", () => {
+  it("refuses a request that would queue for an install with DAEMON_UPDATING and asks no worker to install while the gateway updates", async () => {
+    const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
+    const client = new ScriptedWorkerClient();
+    directory.add("wrk_a", client);
+    connectWorker(workers, "wrk_a", { downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS });
+    const installs: ComponentInstallInput[] = [];
+    client.installComponentHandler = async (input) => {
+      installs.push(input);
+      return {
+        component: input.version,
+        outcome: "installed",
+        platform: input.platform,
+        version: input.version,
+      };
+    };
+    coordinator.refuseQueuing(true);
+
+    const ended = coordinator
+      .request(MISSING, requestOptions({ allowDownload: true }))
+      .catch((error: unknown) => error);
+    await tick();
+
+    expect(await ended).toMatchObject({ code: "DAEMON_UPDATING" });
+    expect(installs).toEqual([]);
+    expect(coordinator.waitingRequests()).toEqual([]);
+  });
+
   it("asks one worker to install the exact version, lists the request as installing meanwhile, then grants it on the worker that lists the version", async () => {
     const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
     const client = new ScriptedWorkerClient();
@@ -77,6 +104,68 @@ describe("FleetLeaseCoordinator installs a missing runtime for a lease request, 
     expect(directory.catalogRefreshCalls).toEqual(["wrk_a"]);
     expect(grant.lease.worker?.id).toBe("wrk_a");
     expect(coordinator.waitingRequests()).toEqual([]);
+  });
+});
+
+const REDROID = { model: "Pixel 8", osVersion: "33", platform: "android" } as const;
+const REDROID_SHAPE = { models: ["Pixel 8"], platform: "android" } as const;
+
+describe("FleetLeaseCoordinator installs a Redroid request's image as redroid-<level> (ADR 0115)", () => {
+  it("asks the worker for redroid-<level>, names it as the downloading frames' component, and ends the request not-served when the worker installed it but the catalog lists the level with no pair", async () => {
+    const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
+    const client = new ScriptedWorkerClient();
+    directory.add("wrk_a", client);
+    connectWorker(workers, "wrk_a", { downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS, ...REDROID_SHAPE });
+    workers.refresh("wrk_a", { capabilities: [{ name: "redroid", state: "available" }] });
+    const installs: ComponentInstallInput[] = [];
+    client.installComponentHandler = async (input, options) => {
+      installs.push(input);
+      options.onProgress?.({ stage: "waiting" });
+      options.onProgress?.({ fraction: 0.5, stage: "downloading" });
+      return {
+        component: input.version,
+        outcome: "installed",
+        platform: input.platform,
+        version: input.version,
+      };
+    };
+    directory.onRefresh = (workerId) => {
+      connectWorker(workers, workerId, {
+        downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS,
+        modelRuntimes: { "Pixel 8": ["30"] },
+        refreshOnly: true,
+        runtimes: ["30", "33"],
+        ...REDROID_SHAPE,
+      });
+      workers.refresh(workerId, { capabilities: [{ name: "redroid", state: "available" }] });
+    };
+    const progress: unknown[] = [];
+
+    const pending = coordinator
+      .request(
+        REDROID,
+        requestOptions({
+          allowDownload: true,
+          onProgress: (update) => progress.push(update),
+          requires: ["redroid"],
+        }),
+      )
+      .catch((caught: unknown) => caught);
+    const state = promiseState(pending);
+    await tick(100);
+
+    expect(state.state).toBe("fulfilled");
+    const outcome = await pending;
+
+    expect(installs.map((input) => input.version)).toEqual(["redroid-33"]);
+    expect(progress).toEqual([
+      { component: "redroid-33", stage: "downloading", waiting: true },
+      { component: "redroid-33", percent: 50, stage: "downloading", waiting: false },
+    ]);
+    expect(outcome).toMatchObject({
+      code: "RUNTIME_MISSING",
+      details: { osVersion: "33", reason: "not-served" },
+    });
   });
 });
 
@@ -394,6 +483,24 @@ describe("FleetLeaseCoordinator picks the worker to install on (ADR 0115 §3)", 
       worker: { wrk_a: { freeDiskBytes: GB }, wrk_b: { freeDiskBytes: 50 * GB } },
       setup: (workers) => workers.refresh("wrk_a", { installs: [...installingNow] }),
       asked: "wrk_a",
+    },
+    {
+      name: "a worker already installing redroid-<level> for a Redroid request, over one with more free disk",
+      worker: {
+        wrk_a: { freeDiskBytes: 50 * GB, models: ["Pixel 8"], platform: "android" },
+        wrk_b: { freeDiskBytes: GB, models: ["Pixel 8"], platform: "android" },
+      },
+      setup: (workers) => {
+        const redroid = { name: "redroid", state: "available" } as const;
+        workers.refresh("wrk_a", { capabilities: [redroid] });
+        workers.refresh("wrk_b", {
+          capabilities: [redroid],
+          installs: [{ ...installingNow[0], component: "redroid-33", platform: "android" }],
+        });
+      },
+      request: { model: "Pixel 8", osVersion: "33", platform: "android" },
+      options: { requires: ["redroid"] },
+      asked: "wrk_b",
     },
     {
       name: "the worker with more free disk, over one installing a different component",

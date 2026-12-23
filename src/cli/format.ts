@@ -10,6 +10,8 @@ import type {
 import type { BaselineEntry } from "../contract/index.js";
 import type { ServiceManagerName, ServiceState } from "../ports/service/index.js";
 import { escapeControl as esc } from "./escape.js";
+import type { OutdatedNode } from "./service-node.js";
+import { formatWaitingRequests } from "./waiting-requests.js";
 
 export function formatWorkers(
   workers: WorkerView[],
@@ -35,7 +37,7 @@ export function formatWorkers(
       const skew =
         worker.protocol === undefined
           ? ""
-          : ` protocol ${worker.protocol.worker.min}-${worker.protocol.worker.max}` +
+          : ` -- protocol ${worker.protocol.worker.min}-${worker.protocol.worker.max}` +
             ` vs gateway ${worker.protocol.gateway.min}-${worker.protocol.gateway.max}`;
       const host = worker.host === undefined ? "" : ` -- ${formatHost(worker.host)}`;
       const capabilities = (worker.capabilities ?? [])
@@ -225,14 +227,17 @@ export function consoleLines(daemon: StatusGetOutput["daemon"]): string[] {
 export type ServiceReport = ServiceState & {
   readonly manager: ServiceManagerName;
   readonly name: string;
+  /** why: #2788: present only when the service runs an older Node of the command's major. */
+  readonly outdatedNode?: OutdatedNode;
 };
 
-export function serviceLine(service: ServiceReport): string {
+export function serviceLine(service: ServiceReport, installCommand: string): string {
   if (service.state === "not-installed") return "Service: not installed";
-  const who = `(${service.manager}, ${service.name})`;
+  const kind = "atBoot" in service && service.atBoot === true ? " at boot" : "";
+  const who = `(${service.manager}${kind}, ${service.name})`;
   if (service.state === "broken") {
     const verb = service.missing.length === 1 ? "is" : "are";
-    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run simlock daemon install`;
+    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run ${installCommand}`;
   }
   if (service.state === "installed") return `Service: installed ${who}`;
   return `Service: not loaded ${who}: commands start the daemon without it`;
@@ -377,6 +382,16 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
     (lease) =>
       `Lease ${esc(lease.id)}: ${esc(lease.requesterId)}${lease.workerId === undefined ? "" : ` on ${esc(lease.workerId)}`}${lease.runId === undefined ? "" : `, run ${esc(lease.runId)}`}${lease.label === undefined ? "" : `, label ${esc(lease.label)}`} since ${lease.grantedAt}, last renewed ${lease.lastRenewedAt}${lease.lastUsedAt === undefined ? "" : `, last used ${lease.lastUsedAt}`}${lease.inUse === true ? ", in use" : ""}${lease.idleDeadline === undefined ? "" : `, idle end ${lease.idleDeadline}`}`,
   );
+  const waitingLines =
+    status.waiting === undefined || status.waiting.length === 0
+      ? []
+      : [
+          formatWaitingRequests(
+            status.waiting,
+            now,
+            new Map((workers ?? []).map((worker) => [worker.id, worker.label])),
+          ),
+        ];
   return [
     ...daemonLines(daemon, cliVersion),
     `Host: ${formatHost(host)}`,
@@ -387,12 +402,22 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
     ...capacityLines,
     ...ramLines,
     ...warmPoolLines,
+    ...capabilityLines(status.capabilities),
     ...workerLines,
     ...deviceLines,
     ...leaseLines,
     ...(installs ?? []).map((install) => formatInstall(install, now)),
     `Queue depth: ${queueDepth}`,
+    ...waitingLines,
   ].join("\n");
+}
+
+/** why: a worker's optional modules and tags, one line each with its state, as `configuration.mdx` says `simlock status` lists them. */
+function capabilityLines(capabilities: StatusGetOutput["capabilities"]): string[] {
+  return (capabilities ?? []).map(
+    (entry) =>
+      `Capability ${esc(entry.name)}: ${entry.state}${entry.state === "unavailable" ? ` (${esc(entry.reason ?? "unknown")})` : ""}`,
+  );
 }
 
 function stateLabel(device: NonNullable<StatusGetOutput["devices"]>[number]): string {

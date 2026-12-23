@@ -9,17 +9,22 @@ import {
 export const LATEST_COMPONENT = "latest";
 
 // why: `xcodebuild -downloadPlatform iOS -buildVersion` only reaches back to iOS 16.0 (Xcode
-// 16.1+); older runtimes must be installed through Xcode itself.
+// 16.1+); older runtimes must be installed through Xcode itself. The gateway copies this floor in
+// `belowIosDownloadFloor` (gateway/fleet-download-policy.ts); the worker composition hands it to the seed handler.
 const IOS_DOWNLOAD_FLOOR: readonly [number, number, number] = [16, 0, 0];
 
+export const IOS_DOWNLOAD_FLOOR_VERSION = `${IOS_DOWNLOAD_FLOOR[0]}.${IOS_DOWNLOAD_FLOOR[1]}`;
+
+/** why: `what` says what is missing and `remedy` how to download it, apart, so a worker whose downloads policy is `never` can give the policy in the remedy's place. */
 export function missingRuntime(
   osVersion: string,
-  message: string,
+  what: string,
+  remedy: string,
   component: string,
 ): RuntimeMissingError {
   return belowDownloadFloor(component)
     ? new IosDownloadFloorError(component)
-    : new IosRuntimeMissingError(osVersion, message, component);
+    : new IosRuntimeMissingError(osVersion, what, component).withRemedy("; ", remedy);
 }
 
 export function belowDownloadFloor(component: string): boolean {
@@ -27,9 +32,17 @@ export function belowDownloadFloor(component: string): boolean {
 }
 
 class IosRuntimeMissingError extends RuntimeMissingError {
-  constructor(osVersion: string, message: string, component: string) {
+  constructor(osVersion: string, what: string, component: string) {
     super("ios", osVersion, { component });
-    this.message = message;
+    this.message = what;
+  }
+}
+
+/** why: a refusal no download could fix, so it carries no component and the caller is told nothing to install. */
+export class IosDeviceTypeNotIosError extends RuntimeMissingError {
+  constructor(model: string, requested = "default") {
+    super("ios", requested);
+    this.message = `No installed runtime pairs with ${model}; Simlock installs iOS runtimes only, and this device type needs another platform's`;
   }
 }
 
@@ -56,6 +69,8 @@ export class IosRuntimeUnpairedError extends RuntimeMissingError {
 }
 
 export class IosDownloadFloorError extends RuntimeMissingError {
+  override readonly installableByHand = true;
+
   constructor(requested: string) {
     super("ios", requested, { downloadable: false });
     this.message =
@@ -130,6 +145,11 @@ export function pairedVersions(
 
 function decodeVersionTriple(encoded: number): readonly [number, number, number] {
   return [(encoded >> 16) & 0xff, (encoded >> 8) & 0xff, encoded & 0xff];
+}
+
+/** why: the oldest runtime the device type's own range reaches. */
+export function oldestRuntimeVersion(deviceType: DeviceType): string {
+  return formatDecodedVersion(deviceType.minRuntimeVersion);
 }
 
 function formatDecodedVersion(encoded: number): string {

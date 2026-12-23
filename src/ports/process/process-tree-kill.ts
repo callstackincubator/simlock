@@ -105,8 +105,8 @@ function runWindowsKill(
 
 /**
  * why: Signals the child's whole process group (children are spawned `detached`, so the group is
- * the unit that actually dies; a `killChildren` child alone), or on Windows a batch file's whole
- * tree, a `killChildren` child with its own children, and any other child alone, treating an
+ * the unit that actually dies; a `killChildren` or `keepsTerminal` child alone), or on Windows a
+ * batch file's whole tree, a `killChildren` or `keepsTerminal` child with its own children, and any other child alone, treating an
  * already-exited process as success. Extracted so `ProcessHandle` and `StreamingProcessHandle`
  * kill identically -- a timeout that only reached the direct child would leave a tool's own
  * subprocesses running.
@@ -149,6 +149,21 @@ export function killProcessTree(
     // why: macOS answers EPERM, not ESRCH, for a group whose every member has exited and waits to be reaped: a child that ended by itself a moment before the kill. The child alone still takes the signal then, so only a process that is not ours to signal throws.
     if (!hasErrorCode(error, "EPERM")) throw error;
     signalUnlessGone(pid, signal);
+  }
+}
+
+/**
+ * why: a killed command's own children got the same signal through the group, but one that ignores
+ * it outlives the leader, and `killProcessTree` signals no group whose leader has exited. Called
+ * from the leader's `exit` event alone: its pid was freed in that same step, so the group id is
+ * still these children's, and with none left there is no group to signal.
+ */
+export function killLeftoverGroup(pid: number): void {
+  if (process.platform === "win32") return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch (error: unknown) {
+    if (!isNoSuchProcessError(error) && !hasErrorCode(error, "EPERM")) throw error;
   }
 }
 

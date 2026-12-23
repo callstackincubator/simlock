@@ -23,7 +23,9 @@ import type { ProcessResult, ProcessRunner, ProcessRunOptions } from "../ports/p
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
-import { runningDaemons, temporaryDirectories } from "./test-server.js";
+import { flush, runningDaemons, temporaryDirectories } from "./test-server.js";
+import { advanceUntil } from "../test-support/advance-until.js";
+import { promiseState } from "../test-support/promise-state.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
@@ -434,6 +436,89 @@ describe("startDaemon version check", () => {
   });
 });
 
+describe("startDaemon automatic update", () => {
+  async function startAutomatic(filesystem = new MemoryFilesystem()) {
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-auto-update-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(Date.parse("2026-12-16T12:00:00.000Z"));
+    const launcher = new FakeUpdaterLauncher();
+    const npm = new FakeNpmCli({
+      view: [{ ok: true, output: "0.4.0" }],
+      globalRoot: [{ ok: true, output: "/opt" }],
+      versions: [{ ok: true, value: ["0.3.0", "0.4.0"] }],
+      times: [{ ok: true, value: { "0.4.0": "2026-12-01T00:00:00.000Z" } }],
+      field: [{ ok: true, value: null }],
+    });
+    const { started: daemon } = await startOnFreePort(() =>
+      startDaemon({
+        clock,
+        configOverrides: { ...STANDALONE_OFF, update: { auto: "latest" } },
+        dataDirectory: directory,
+        drivers: [],
+        filesystem,
+        ...hostFakes(),
+        // why: no real socket, so a stop ends within turns of the event loop and one that does not wait is seen to end.
+        ipc: new MemoryIpcTransport(),
+        logger: new NoopLogger(),
+        npm,
+        socketPath: resolveDaemonSocketPath(directory),
+        updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+        version: "0.3.0",
+      } as StartDaemonOptions),
+    );
+    runningDaemons.push(daemon);
+    return { clock, daemon, launcher, stored: join(directory, "auto-update.json") };
+  }
+
+  it("a worker with update.auto on launches the updater by itself, and one stopped before its tick launches none", async () => {
+    const idle = await startAutomatic();
+    await advanceUntil(idle.clock, () => idle.launcher.launches.length > 0, {
+      withinMs: 60 * 60_000,
+      stepMs: 60_000,
+    });
+    expect(idle.launcher.launches).toMatchObject([{ from: "0.3.0", to: "0.4.0", role: "worker" }]);
+
+    const stopped = await startAutomatic();
+    await flush();
+    await stopped.daemon.stop("test");
+    stopped.clock.advance(24 * 60 * 60_000);
+    await flush();
+    expect(stopped.launcher.launches).toEqual([]);
+  });
+
+  it("a stop during the write of pending waits for it to be taken back", async () => {
+    let writing = false;
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    class GatedFilesystem extends MemoryFilesystem {
+      override async writeFileAtomic(
+        ...arguments_: Parameters<MemoryFilesystem["writeFileAtomic"]>
+      ): Promise<void> {
+        if (String(arguments_[1]).includes('"pending"')) {
+          writing = true;
+          await gate;
+        }
+        return super.writeFileAtomic(...arguments_);
+      }
+    }
+    const filesystem = new GatedFilesystem();
+    const worker = await startAutomatic(filesystem);
+    await advanceUntil(worker.clock, () => writing, { withinMs: 60 * 60_000, stepMs: 60_000 });
+    const stopped = worker.daemon.stop("test");
+    // why: a stop that does not wait for the write ends within a few turns of the event loop.
+    for (let turn = 0; turn < 20; turn += 1) await flush();
+    const state = promiseState(stopped).state;
+    release();
+    await stopped;
+    expect(state, "the stop waits for the write").toBe("pending");
+    expect(JSON.parse(await filesystem.readFile(worker.stored))).toEqual({});
+    expect(worker.launcher.launches).toEqual([]);
+  });
+});
+
 describe("startDaemon gateway update", () => {
   const operator = {
     manageEventSubscription: () => undefined,
@@ -757,34 +842,48 @@ describe("startDaemon restart", () => {
     });
   });
 
-  it("a restart is refused, with nothing launched, while config.json does not load", async () => {
+  it("a restart is refused, with nothing launched, while config.json does not load, with one period between the config error and the refusal whether the error ends with one or not", async () => {
+    const files = [
+      { file: "{ not json", problem: (path: string) => `Invalid JSON in config file: ${path}.` },
+      {
+        file: '{"mode":"worker"}',
+        problem: () =>
+          '"mode" is no longer a config key. A daemon started with --gateway is a gateway; any other is a worker. Remove "mode" from config.json.',
+      },
+    ];
     const outcomes = [];
-    for (const role of ["worker", "gateway"] as const) {
-      const launcher = new FakeUpdaterLauncher();
-      const filesystem = new MemoryFilesystem();
-      const directory = await mkdtemp(join(tmpdir(), "simlock-main-restart-config-"));
-      temporaryDirectories.push(directory);
-      const daemon = await startRestartable(role, launcher, filesystem, directory);
-      await filesystem.writeFileAtomic(join(directory, "config.json"), "{ not json");
+    const expected = [];
+    for (const { file, problem } of files) {
+      for (const role of ["worker", "gateway"] as const) {
+        const launcher = new FakeUpdaterLauncher();
+        const filesystem = new MemoryFilesystem();
+        const directory = await mkdtemp(join(tmpdir(), "simlock-main-restart-config-"));
+        temporaryDirectories.push(directory);
+        const daemon = await startRestartable(role, launcher, filesystem, directory);
+        const configPath = join(directory, "config.json");
+        await filesystem.writeFileAtomic(configPath, file);
 
-      const refused = await daemon.dispatch("daemon.restart", {}, operator).then(
-        () => undefined,
-        (error: unknown) => error as { code: string; message: string },
-      );
+        const refused = await daemon.dispatch("daemon.restart", {}, operator).then(
+          () => undefined,
+          (error: unknown) => error as { code: string; message: string },
+        );
 
-      outcomes.push({
-        role,
-        code: refused?.code,
-        message: refused?.message,
-        launches: launcher.launches.length,
-      });
+        outcomes.push({
+          file,
+          role,
+          code: refused?.code,
+          message: refused?.message,
+          launches: launcher.launches.length,
+        });
+        expected.push({
+          file,
+          role,
+          code: "BAD_REQUEST",
+          message: `config.json does not load: ${problem(configPath)} The daemon was not restarted.`,
+          launches: 0,
+        });
+      }
     }
-    const refusal = expect.stringMatching(
-      /^config\.json does not load: .+\. The daemon was not restarted\.$/s,
-    );
-    expect(outcomes).toEqual([
-      { role: "worker", code: "BAD_REQUEST", message: refusal, launches: 0 },
-      { role: "gateway", code: "BAD_REQUEST", message: refusal, launches: 0 },
-    ]);
+    expect(outcomes).toEqual(expected);
   });
 });

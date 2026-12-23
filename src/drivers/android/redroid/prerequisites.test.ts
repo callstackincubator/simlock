@@ -5,6 +5,7 @@ import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
 } from "../../../ports/process/testing.js";
+import { recorded } from "../../test-recordings.js";
 import { missingRedroidPrerequisites } from "./index.js";
 
 const INFO = { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] };
@@ -23,8 +24,15 @@ const DOCKER_ABSENT: ProcessRunner = Object.assign(new ScriptedProcessRunner([])
     throw new ProcessSpawnError(command, args);
   },
 });
-const CONTEXT_MISSING =
-  'Failed to initialize: unable to resolve docker endpoint: context "colima": context not found: open /h/.docker/contexts/meta/x/meta.json';
+// why: what docker itself prints for a `--context` it cannot find, as recorded; the other names are that line with the name changed.
+const RECORDED_CONTEXT = "simlock-no-such-context";
+const contextNotFound = recorded("docker", ["--context", RECORDED_CONTEXT, ...INFO.args]);
+const contextMissing = (name: string): string =>
+  contextNotFound.stderr.trim().replaceAll(RECORDED_CONTEXT, name);
+const ENGINE_START =
+  "Start the container engine that serves the configured context or host: `colima start` for Colima, Docker Desktop, or `sudo systemctl start docker` on Linux.";
+const NO_ENGINE_FOR_CONTEXT =
+  "If no engine makes that context, set `android.redroid.context` to a name `docker context ls` lists, or leave the setting out.";
 const UNREACHABLE = "failed to connect to the docker API at unix:///colima.sock; check the path";
 
 describe("the Redroid prerequisites name what keeps Redroid from booting, with a fix", () => {
@@ -38,6 +46,7 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
     ProcessRunner,
     readonly { prerequisite: string; message: string; remedy: string }[],
     NodeJS.Platform?,
+    { context: string }?,
   ])[] = [
     [
       "everything answers",
@@ -56,18 +65,28 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
         },
       ],
     ],
-    [
-      "the context is not found",
-      new ScriptedProcessRunner([{ match: INFO, result: fails(`${CONTEXT_MISSING}\n`) }]),
-      [
-        {
-          message: `the Docker context is not found: ${CONTEXT_MISSING}`,
-          prerequisite: "redroid-context-missing",
-          remedy:
-            "Set `android.redroid.context` to a name `docker context ls` lists, or leave the setting out.",
-        },
-      ],
-    ],
+    // why: #2496: a stopped engine may remove its own context (Colima's `stop` runs `docker context rm`), and simlock cannot tell that from a wrong name, so no name is read as a setting to change first and none names an engine.
+    ...[RECORDED_CONTEXT, "colima", "colima-work", "remote"].map(
+      (name) =>
+        [
+          `the context \`${name}\` is not found`,
+          new ScriptedProcessRunner([
+            {
+              match: { ...INFO, args: ["--context", name, ...INFO.args] },
+              result: { ...contextNotFound, stderr: `${contextMissing(name)}\n` },
+            },
+          ]),
+          [
+            {
+              message: `the Docker engine does not answer: ${contextMissing(name)}`,
+              prerequisite: "redroid-engine-unreachable",
+              remedy: `${ENGINE_START} ${NO_ENGINE_FOR_CONTEXT}`,
+            },
+          ],
+          "darwin",
+          { context: name },
+        ] as const,
+    ),
     [
       "the engine is unreachable",
       new ScriptedProcessRunner([{ match: INFO, result: fails(`${UNREACHABLE}\n`) }]),
@@ -75,8 +94,7 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
         {
           message: `the Docker engine does not answer: ${UNREACHABLE}`,
           prerequisite: "redroid-engine-unreachable",
-          remedy:
-            "Start the engine: `colima start` on a Mac, `sudo systemctl start docker` on Linux.",
+          remedy: ENGINE_START,
         },
       ],
     ],
@@ -198,11 +216,11 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
     ],
   ];
 
-  it("reports docker missing, a missing context, an engine that does not answer or is not Linux, binder missing and binder not checkable, once the engine answers runs the binder check bounded at 120 s, and aims every call at the operator's context and host", async () => {
-    for (const [name, runner, expected, hostPlatform] of cases) {
+  it("reports docker missing, a context docker cannot find as a stopped engine, an engine that does not answer or is not Linux, binder missing and binder not checkable, once the engine answers runs the binder check bounded at 120 s, and aims every call at the operator's context and host", async () => {
+    for (const [name, runner, expected, hostPlatform, docker] of cases) {
       const found = await missingRedroidPrerequisites({
         baseEnv: {},
-        docker: {},
+        docker: docker ?? {},
         hostPlatform: hostPlatform ?? "darwin",
         processRunner: runner,
       });

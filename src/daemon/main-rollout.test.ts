@@ -20,6 +20,8 @@ afterEach(stopDaemons);
 
 const DAY_MS = 24 * 60 * 60_000;
 const TICK_MS = 5 * 60_000;
+// why: a rollout step awaits real I/O; a loaded Windows runner needs more than expect.poll's 1 s.
+const POLL = { timeout: 10_000 };
 
 const operator = {
   manageEventSubscription: () => undefined,
@@ -154,7 +156,9 @@ async function joinWorker(
     ...extra,
   });
   runningDaemons.push(worker);
-  await expect.poll(async () => (await workersOf(gateway.daemon))[0]?.connection).toBe("connected");
+  await expect
+    .poll(async () => (await workersOf(gateway.daemon))[0]?.connection, POLL)
+    .toBe("connected");
   return worker;
 }
 
@@ -197,7 +201,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
       if (leave === "disconnect") {
         await worker.stop("test");
         await expect
-          .poll(async () => (await workersOf(gateway.daemon))[0]?.connection)
+          .poll(async () => (await workersOf(gateway.daemon))[0]?.connection, POLL)
           .toBe("disconnected");
       }
 
@@ -205,7 +209,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
       gateway.clock.advance(DAY_MS);
 
       await expect
-        .poll(() => (gateway.clock.advance(TICK_MS), launchTargets(gateway)))
+        .poll(() => (gateway.clock.advance(TICK_MS), launchTargets(gateway)), POLL)
         .toEqual([to]);
     },
   );
@@ -225,7 +229,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
 
     const asked = (npm: FakeNpmCli) =>
       npm.calls.filter((call) => call.path === "simlock.oldestWorker");
-    await expect.poll(() => asked(gateway.npm)).not.toEqual([]);
+    await expect.poll(() => asked(gateway.npm), POLL).not.toEqual([]);
     expect(asked(workerNpm)).toEqual([]);
     expect(workerNpm.calls.some((call) => call.path === "deprecated")).toBe(true);
   });
@@ -259,7 +263,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
     },
   );
 
-  it("carries the rollout's last skip and the last automatic update in autoUpdate", async () => {
+  it("carries the rollout's last skip and the last automatic update in autoUpdate, taking no step in the 5 minutes after its start", async () => {
     const gateway = await startGateway({
       files: {
         "auto-update.json": JSON.stringify({ lastUpdate: { from: "0.2.0", to: "0.3.0", at: 500 } }),
@@ -268,9 +272,14 @@ describe("a gateway's rollout composed by startDaemon", () => {
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ lastSkip: null });
 
     await joinWorker(gateway, "0.2.0");
+    gateway.clock.advance(TICK_MS);
+    await flush();
+    expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ lastSkip: null });
 
+    // why: the tick bounds its call to the worker by 90 s on the fake clock, and the worker's refusal crosses a real socket; a clock advanced on every poll fires that bound first where the socket is slow (Windows), the update counts as sent, the worker is never skipped and no skip shows. One advance to the first tick past the soak, then a wait with the clock still, leaves the refusal the only way the call ends.
+    gateway.clock.advance(TICK_MS);
     await expect
-      .poll(async () => (await autoUpdateOf(gateway.daemon)).lastSkip)
+      .poll(async () => (await autoUpdateOf(gateway.daemon)).lastSkip, POLL)
       .toMatchObject({ reason: "workers-behind", to: "0.5.0" });
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({
       lastUpdate: { at: 500, from: "0.2.0", to: "0.3.0" },
@@ -310,8 +319,9 @@ describe("a gateway's rollout composed by startDaemon", () => {
     const npm = gateway.npm as ReleaseNpm;
     let release: () => void = () => undefined;
     npm.gate = new Promise<void>((resolve) => (release = resolve));
-    gateway.clock.advance(TICK_MS);
-    await expect.poll(() => npm.installChecks).toBeGreaterThan(0);
+    await expect
+      .poll(() => (gateway.clock.advance(TICK_MS), npm.installChecks), POLL)
+      .toBeGreaterThan(0);
 
     const stopped = gateway.daemon.stop("test");
     release();

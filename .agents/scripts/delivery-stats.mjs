@@ -173,9 +173,10 @@ function reviewOf(body) {
     rounds: roundsOf(body, section),
     tokens: tokensOf(section),
     rejected: rejectedIn(section),
-    measured: /^Runs: (\d+)\. Cost USD: ([\d.]+|unknown)\. Agent seconds: (\d+|unknown)\./m.exec(
-      section,
-    ),
+    measured:
+      /^Runs: (\d+)\. Cost USD: ([\d.]+|unknown)\. Agent seconds: (\d+(?:\.\d+)?|unknown)\./m.exec(
+        section,
+      ),
   };
 }
 
@@ -272,8 +273,8 @@ function report({ now, prs, handoffs, needsHardware }, weekCount) {
     "",
     "Review columns are confirmed-and-fixed / blocking raised (every finding raised, on PRs",
     "from before the blocking/note split). Raised minus fixed includes several outcomes, not just false positives. Notes are never verified.",
-    "Hours, rounds and tokens are medians over the week's reviewed PRs; tokens are the session's",
-    "total when the PR body was finished, so a run of several PRs counts them cumulatively.",
+    "Hours, rounds and tokens are medians over measured PRs. Tokens cover journaled workers",
+    "for routed deliveries and the cumulative local session for legacy PRs.",
     "",
     "| Week from | Merged | Reviewed | Spec review | Code review | Claims review | Notes | No fix | Round 2 | Hours | Rounds | Tokens | Handoffs |",
     "| --- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |",

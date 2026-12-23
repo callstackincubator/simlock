@@ -6,9 +6,9 @@ import { promiseState } from "../test-support/promise-state.js";
 import type { FleetRolloutRecord } from "./fleet-rollout.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { startFleetRolloutTicks } from "./fleet-rollout.js";
-import { buildFleet, connectWorker, tick } from "./test-fleet.js";
+import { buildFleet, connectWorker, REQUEST, requestOptions, tick } from "./test-fleet.js";
 import { addWorker, GATEWAY_VERSION, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
-import { ScriptedWorkerClient } from "./test-support.js";
+import { grantFixture, ScriptedWorkerClient } from "./test-support.js";
 
 // why: the rollout is a part of the decomposed gateway module, driven over `buildFleet`'s registry and directory as the fleet coordinator's tests are.
 describe("the fleet rollout's canary", () => {
@@ -110,6 +110,89 @@ describe("the fleet rollout's canary after a restart", () => {
   });
 });
 
+describe("the fleet rollout just after a restart", () => {
+  it.each([
+    { name: "the canary first", order: ["wrk_a", "wrk_b", "wrk_c"] },
+    { name: "the canary last", order: ["wrk_c", "wrk_b", "wrk_a"] },
+  ])(
+    "holds, sends, announces and updates itself not at all for 10 minutes while workers reconnect, then goes on past the canary and announces the end once: $name",
+    async ({ order }) => {
+      const fleet = buildFleet();
+      const finished: unknown[] = [];
+      fleet.eventBus.subscribe("fleet.update-finished", (event) => finished.push(event.payload));
+      const own: string[] = [];
+      const rollout = rolloutOver(
+        fleet,
+        1,
+        memoryFile({ lastUpdate: { to: GATEWAY_VERSION } }),
+        undefined,
+        {
+          startedAt: fleet.clock.now(),
+          step: () => ({ ok: true, to: "0.13.0" }),
+          update: {
+            ready: () => true,
+            requireInstall: async () => {},
+            start: async (to) => own.push(to),
+          },
+        },
+      );
+      const workers = {
+        wrk_a: { version: GATEWAY_VERSION, leases: 0 },
+        wrk_b: { version: "0.11.0", leases: 1 },
+        wrk_c: { version: "0.11.0", leases: 2 },
+      };
+      const clients = new Map<string, ScriptedWorkerClient>();
+      const held = () => order.filter((id) => fleet.workers.view(id)?.held === true);
+      const sends = () => [...clients.values()].flatMap((client) => client.updateInputs);
+      const reconnect = async (id: keyof typeof workers) => {
+        clients.set(id, addWorker(fleet, id, workers[id].version, workers[id].leases));
+        await rollout.tick();
+      };
+      const [first, second, last] = order as [
+        keyof typeof workers,
+        keyof typeof workers,
+        keyof typeof workers,
+      ];
+      await reconnect(first);
+      await reconnect(second);
+      fleet.clock.advance(10 * 60_000 - 1);
+      await rollout.tick();
+      await reconnect(last);
+
+      expect({ held: held(), sends: sends(), finished, own }).toEqual({
+        held: [],
+        sends: [],
+        finished: [],
+        own: [],
+      });
+
+      fleet.clock.advance(1);
+      await rollout.tick();
+
+      expect(held()).toEqual(["wrk_b"]);
+      expect(sends()).toEqual([]);
+
+      fleet.workers.refresh("wrk_b", { leases: [] });
+      await rollout.tick();
+      fleet.workers.refresh("wrk_b", { version: GATEWAY_VERSION });
+      await rollout.tick();
+
+      expect(held()).toEqual(["wrk_c"]);
+      expect(clients.get("wrk_c")?.updateInputs).toEqual([]);
+      expect(finished).toEqual([]);
+
+      fleet.workers.refresh("wrk_c", { leases: [] });
+      await rollout.tick();
+      fleet.workers.refresh("wrk_c", { version: GATEWAY_VERSION });
+      await rollout.tick();
+      await rollout.tick();
+
+      expect(sends()).toHaveLength(2);
+      expect(finished).toEqual([{ to: GATEWAY_VERSION, workers: 2 }]);
+    },
+  );
+});
+
 describe("the fleet rollout's health", () => {
   it.each([
     {
@@ -156,6 +239,25 @@ describe("the fleet rollout's health", () => {
       expect(next.updateInputs).toEqual([]);
     },
   );
+
+  it("halts worker-unhealthy when a sent worker is first seen healthy on the new version after its 30 minutes", async () => {
+    const fleet = buildFleet();
+    const client = addWorker(fleet, "wrk_a", "0.11.0");
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 1, file);
+    await rollout.tick();
+    expect(client.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+    fleet.clock.advance(31 * 60_000);
+    fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
+
+    await rollout.tick();
+
+    expect(file.record.halted).toMatchObject({
+      reason: "worker-unhealthy",
+      workerId: "wrk_a",
+      message: `worker wrk_a was not back on ${GATEWAY_VERSION} within 30 minutes`,
+    });
+  });
 
   it("halts worker-unhealthy once when the canary is not back within 30 minutes, announcing it once", async () => {
     const fleet = buildFleet();
@@ -341,6 +443,179 @@ describe("the fleet rollout's pause", () => {
     }
     expect(sent.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(waiting.updateInputs).toEqual([]);
+  });
+});
+
+// why: the one request only `wrk_a` can serve, queued while the worker is leased, under the running rollout and its ticks.
+async function queuedForTheRolledWorker() {
+  const fleet = buildFleet();
+  const worker = addWorker(fleet, "wrk_a", "0.11.0", 1);
+  worker.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+  const rejected: unknown[] = [];
+  fleet.eventBus.subscribe("lease.rejected", (event) => rejected.push(event.payload));
+  const rollout = rolloutOver(fleet);
+  const ticks = startFleetRolloutTicks({
+    clock: fleet.clock,
+    eventBus: fleet.eventBus,
+    logger: new NoopLogger(),
+    rollout,
+    workers: fleet.workers,
+  });
+  onTestFinished(() => ticks.dispose());
+  await rollout.tick();
+  const request = fleet.coordinator.request(REQUEST, requestOptions());
+  const state = promiseState(request);
+  await tick(64);
+  return { fleet, rejected, request, rollout, state, worker };
+}
+
+type Queued = Awaited<ReturnType<typeof queuedForTheRolledWorker>>;
+
+// why: the worker goes idle, is sent its update and drops for the restart.
+async function restartForUpdate({ fleet, rejected, state, worker }: Queued): Promise<void> {
+  fleet.workers.refresh("wrk_a", { leases: [] });
+  await tick(64);
+  expect(worker.updateInputs).toContainEqual({ version: GATEWAY_VERSION });
+  // why: a read before the restart still shows the old release, which ends nothing.
+  fleet.workers.refresh("wrk_a", { health: "running" });
+  fleet.workers.disconnected("wrk_a");
+  await tick(64);
+  expect(state.state).toBe("pending");
+  expect(rejected).toEqual([]);
+}
+
+async function refusesForNoCapacity(
+  request: Promise<unknown>,
+  state: { readonly state: string },
+): Promise<void> {
+  await tick(64);
+  expect(state.state).toBe("rejected");
+  await expect(request).rejects.toMatchObject({ code: "NO_CAPACITY" });
+}
+
+async function comesBack({ fleet, request, state }: Queued) {
+  fleet.workers.connected("wrk_a", undefined, GATEWAY_VERSION);
+  await tick(64);
+  expect(state.state).toBe("pending");
+  connectWorker(fleet.workers, "wrk_a", { refreshOnly: true });
+  const grant = await request;
+  await tick(64);
+  return grant;
+}
+
+async function returns(queued: Queued): Promise<void> {
+  const { fleet } = queued;
+  const grant = await comesBack(queued);
+  expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+  await expect(fleet.coordinator.renew(grant.lease.id, undefined)).resolves.toMatchObject({
+    id: grant.lease.id,
+  });
+  // why: the restart is over, so the next absence is an ordinary one.
+  fleet.workers.disconnected("wrk_a");
+  const later = fleet.coordinator.request(REQUEST, requestOptions({ requesterId: "agent-2" }));
+  await refusesForNoCapacity(later, promiseState(later));
+}
+
+async function pauses({ fleet, rollout, state }: Queued): Promise<void> {
+  await rollout.pause();
+  await tick(64);
+  expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+  expect(state.state).toBe("pending");
+}
+
+async function neverReturns({ fleet, request, rollout, state }: Queued): Promise<void> {
+  fleet.clock.advance(30 * 60_000);
+  await tick(64);
+  await rollout.tick();
+  await refusesForNoCapacity(request, state);
+}
+
+describe("a queued request that only the worker being rolled can serve", () => {
+  it.each<[string, (queued: Queued) => Promise<void>]>([
+    ["returns", returns],
+    [
+      "returns after a pause",
+      async (queued) => {
+        await pauses(queued);
+        await returns(queued);
+      },
+    ],
+    ["never returns", neverReturns],
+    [
+      "never returns after a pause",
+      async (queued) => {
+        await pauses(queued);
+        await neverReturns(queued);
+      },
+    ],
+    [
+      "is drained while away",
+      async ({ fleet, request, rollout, state }) => {
+        await rollout.pause();
+        await fleet.workers.setDrained("wrk_a", true);
+        await refusesForNoCapacity(request, state);
+      },
+    ],
+    [
+      "returns while the only other worker cannot provision it",
+      async (queued) => {
+        const { fleet, state } = queued;
+        const other = new ScriptedWorkerClient();
+        other.requestLeaseDefault = {
+          error: new SimlockError("PROVISION_FAILED", "domain", "no room on disk", {}),
+          kind: "error",
+        };
+        fleet.directory.add("wrk_b", other);
+        connectWorker(fleet.workers, "wrk_b");
+        await tick(64);
+        expect(other.calls).toContainEqual(expect.stringContaining("lease.request"));
+        expect(state.state).toBe("pending");
+        await expect(comesBack(queued)).resolves.toBeDefined();
+      },
+    ],
+  ])(
+    "waits through the restart the rollout asked for, until it ends: the worker %s",
+    async (_ending, ends) => {
+      const queued = await queuedForTheRolledWorker();
+      await restartForUpdate(queued);
+      await ends(queued);
+    },
+  );
+
+  it("still waits when the uplink is lost on the update call itself", async () => {
+    const queued = await queuedForTheRolledWorker();
+    queued.worker.updateFailWith = new SimlockError(
+      "DAEMON_CONNECTION_LOST",
+      "transport",
+      "gone",
+      {},
+    );
+    await restartForUpdate(queued);
+    await returns(queued);
+  });
+
+  it("does not wait for an incompatible worker being caught up: not while it is connected, and not once it drops having never been read", async () => {
+    const protocol = { gateway: { min: 7, max: 7 }, worker: { min: 5, max: 5 } };
+    for (const ending of ["connected, read before", "dropped, never read"] as const) {
+      const fleet = buildFleet();
+      if (ending === "connected, read before") addWorker(fleet, "wrk_a", "0.11.0");
+      const client = new ScriptedWorkerClient();
+      fleet.directory.add("wrk_a", client);
+      fleet.workers.incompatible("wrk_a", undefined, protocol, "0.11.0");
+      await rolloutOver(fleet).tick();
+      expect(client.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+      if (ending === "dropped, never read") fleet.workers.disconnected("wrk_a");
+
+      const request = fleet.coordinator.request(REQUEST, requestOptions());
+      await refusesForNoCapacity(request, promiseState(request));
+    }
+  });
+
+  it("does not wait for a worker that drops before it is sent its update", async () => {
+    const { fleet, request, state, worker } = await queuedForTheRolledWorker();
+    fleet.workers.disconnected("wrk_a");
+    await refusesForNoCapacity(request, state);
+    expect(worker.updateInputs).toEqual([]);
   });
 });
 
@@ -581,6 +856,24 @@ describe("the fleet rollout's refusals", () => {
     });
     expect(broken.workers.view("wrk_a")?.held).not.toBe(true);
 
+    // why: a refused worker is not restarting, so its later absence keeps no request waiting.
+    for (const code of ["INTERNAL", "UPDATE_UNSUPPORTED_INSTALL"] as const) {
+      const refused = buildFleet();
+      addWorker(refused, "wrk_a", "0.11.0").updateFailWith = new SimlockError(
+        code,
+        "domain",
+        "no",
+        {},
+      );
+      await rolloutOver(refused).tick();
+      refused.workers.disconnected("wrk_a");
+      const later = refused.coordinator.request(REQUEST, requestOptions());
+      const laterState = promiseState(later);
+      await tick(64);
+      expect(laterState.state).toBe("rejected");
+      await expect(later).rejects.toMatchObject({ code: "NO_CAPACITY" });
+    }
+
     const verbose = buildFleet();
     addWorker(verbose, "wrk_a", "0.11.0").updateFailWith = new SimlockError(
       "INTERNAL",
@@ -633,30 +926,47 @@ describe("the fleet rollout's sends", () => {
     expect(client.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
   });
 
-  it.each(["a refused update", "pause"] as const)(
-    "starts no call and holds no worker after %s ended the rollout in the middle of a tick",
+  it.each(["a refused update", "pause", "a drain", "the window closing", "a stop"] as const)(
+    "starts no call to the next worker and holds none beyond those already held after %s ended the rollout in the middle of a tick",
     async (ending) => {
       const fleet = buildFleet();
       addWorker(fleet, "wrk_x", GATEWAY_VERSION);
       const first = addWorker(fleet, "wrk_a", "0.11.0");
       const second = addWorker(fleet, "wrk_b", "0.11.0");
       const file = memoryFile();
-      const rollout = rolloutOver(fleet, 2, file);
+      // why: the fake clock starts at minute 0, so this window is open at the soak's end (minute 10) and closed 6 minutes later.
+      const rollout = rolloutOver(
+        fleet,
+        2,
+        file,
+        ending === "the window closing" ? "00:00-00:15" : undefined,
+      );
       await rollout.tick();
       fleet.clock.advance(10 * 60_000);
-      if (ending === "pause") {
+      const during: Record<string, () => Promise<void>> = {
+        pause: () => rollout.pause(),
+        "a drain": async () => {
+          await fleet.workers.setDrained("wrk_b", true);
+        },
+        "the window closing": async () => fleet.clock.advance(6 * 60_000),
+        "a stop": async () => rollout.stop(),
+      };
+      const act = during[ending];
+      if (act === undefined) {
+        first.updateFailWith = new SimlockError("INTERNAL", "domain", "boom", {});
+      } else {
         first.updateDaemon = async () => {
-          await rollout.pause();
+          await act();
           return first.updateAnswer;
         };
-      } else {
-        first.updateFailWith = new SimlockError("INTERNAL", "domain", "boom", {});
       }
 
       await rollout.tick();
 
       expect(second.updateInputs).toEqual([]);
-      for (const id of ["wrk_a", "wrk_b"]) {
+      // why: only a refusal or a pause releases the worker already sent; after a drain, a closed window or a stop it is in flight and stays held.
+      const released = act === undefined || ending === "pause" ? ["wrk_a", "wrk_b"] : ["wrk_b"];
+      for (const id of released) {
         expect(fleet.workers.view(id)?.held).not.toBe(true);
       }
     },
@@ -747,6 +1057,19 @@ describe("the fleet rollout's catch-up", () => {
     expect(clients.get("wrk_a")?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(clients.get("wrk_b")?.updateInputs).toEqual([]);
     expect(level.updateInputs).toEqual([]);
+  });
+
+  it("updates an incompatible worker behind the gateway that still lists the leases of its earlier session", async () => {
+    const fleet = buildFleet();
+    const protocol = { gateway: { max: 9, min: 9 }, worker: { max: 8, min: 8 } };
+    const client = addWorker(fleet, "wrk_a", "0.10.0", 1);
+    expect(fleet.workers.view("wrk_a")?.leases).toHaveLength(1);
+    fleet.workers.incompatible("wrk_a", undefined, protocol, "0.10.0");
+    const rollout = rolloutOver(fleet);
+
+    await rollout.tick();
+
+    expect(client.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
   });
 
   it.each([

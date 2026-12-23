@@ -42,9 +42,10 @@ import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig, redroidDriverConfig } from "../drivers/android/index.js";
-import { iosDriverConfig } from "../drivers/ios/index.js";
+import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
+import { createTokenConnections } from "../http/token-connections.js";
 import { appFilesRefusal } from "./app-files-refusal.js";
 import { createLeaseFiles, LeaseFilesError, type LeaseFilesLimits } from "../lease-files/index.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
@@ -87,6 +88,7 @@ import { DaemonEndpointHost } from "./connection-host.js";
 import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
+import { ExecRuns } from "./exec-runs.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
@@ -133,6 +135,8 @@ export interface SharedParts {
   readonly eventBus: EventBus;
   readonly eventHistory: EventHistoryHandle;
   readonly filesystem: Filesystem;
+  /** why: told the history's start once the socket is claimed, so `startDaemon` can wait on it before it rewrites `config.json`. */
+  readonly historyStarted: (outcome: Promise<void>) => void;
   readonly hostSystem: HostSystem;
   readonly install: InstallParts;
   readonly idGenerator: IdGenerator;
@@ -264,6 +268,7 @@ export async function composeWorker(
           processRunner,
           processSupervisor,
           processTable: new NodeProcessTable({ platform: process.platform, processRunner }),
+          registry,
           simlockHome: dataDirectory,
           iosConfig: driverConfig(config, iosDriverConfig),
           slimByDefault: deviceModeWiring(config).slimByDefault,
@@ -484,6 +489,7 @@ export async function composeWorker(
     ...(options.leaseFilesLimits === undefined ? {} : { limits: options.leaseFilesLimits }),
     logger: logger.child("lease-files"),
   });
+  const execRuns = new ExecRuns(clock);
   const leasing = createLeasing({
     clock,
     components,
@@ -496,6 +502,8 @@ export async function composeWorker(
     eventBus,
     idGenerator,
     leaseEndParticipants: [
+      // why: first, so a running command has its signal before the lease's folder goes.
+      execRuns.leaseEnd,
       leaseInputs.leaseEnd,
       leaseFiles.leaseEnd,
       ...moduleHost.leaseEndParticipants,
@@ -630,7 +638,9 @@ export async function composeWorker(
   };
   let update: ReturnType<typeof createUpdateCoordinator> | undefined;
   let autoUpdate: AutoUpdate | undefined;
+  const tokenConnections = createTokenConnections();
   const daemon = new DaemonServer({
+    closeConnectionsForToken: (tokenId) => tokenConnections.closeForToken(tokenId),
     // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop. The automatic update is disposed here too, so an attempt already running launches no updater into a stop.
     beginStop: () => {
       autoUpdate?.dispose();
@@ -695,6 +705,7 @@ export async function composeWorker(
     passthrough: core.catalog,
     inputs: leaseInputs,
     processRunner,
+    execRuns,
     leaseFiles,
     execEnv: execBaseEnvironment(process.env),
     queue: leasing,
@@ -718,6 +729,10 @@ export async function composeWorker(
     baselines: core.baselines,
     seeds: {
       resolveSeedSpec: (request) => leasing.resolveSeedSpec(request),
+      iosDownloadFloor: IOS_DOWNLOAD_FLOOR_VERSION,
+      oldestRuntime: (platform, model) =>
+        drivers.find((driver) => driver.platform === platform)?.oldestRuntime?.(model) ??
+        Promise.resolve(undefined),
       settler: core.seedSettler,
     },
     stalls: { claims: core.claimReader, drivers },
@@ -749,6 +764,8 @@ export async function composeWorker(
     settle: async () => {
       stopping = true;
       await update?.settleAutomatic();
+      // why: ADR 0139 §3: before anything acts on the devices, and no command outlives the daemon.
+      await execRuns.stop();
       await leasing.settle();
       await core.autoEnrollment.settle();
       // why: before the drain cancels a creation: a cancelled make frees its slot, and a queued request would start its own creation in front of the stop.
@@ -819,10 +836,12 @@ export async function composeWorker(
         () => undefined,
         (error: unknown) => error ?? new Error("worker lock check failed"),
       );
-      startHistory(
-        eventHistory,
-        logger,
-        stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+      parts.historyStarted(
+        startHistory(
+          eventHistory,
+          logger,
+          stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+        ),
       );
       moduleHost.afterSocketClaimed();
       // why: dialled here, once the socket is claimed and `#readyPromise` is set. The gateway's first
@@ -867,6 +886,7 @@ export async function composeWorker(
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry,
       auth,
+      tokenConnections,
     });
     const gateway = new HttpGateway(app, {
       clock,

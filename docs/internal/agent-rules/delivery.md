@@ -59,7 +59,7 @@ Transitions per kind:
 - **feature**: `spec` → `planned` when the spec session has set its tasks
   ready, then closed when its last sub-issue closes (rule 9).
 - **task**: `draft` → `ready` when its spec check passes, and back to
-  `draft` if the technical spec is emptied or the maintainer moves it.
+  `draft` if the Journey or Technical spec is emptied or the maintainer moves it.
 - **refactor**: `new` → `ready` when the maintainer sets it, a session
   does on the refactor the maintainer asked it to build (rule 19), or the
   `refactor` routine does on an issue it opened (rule 18).
@@ -133,7 +133,7 @@ is open, done means closed as completed.
    each item. Only then does the session write the section it was started
    for. Before its first question, it maps what exists today (the code, the
    docs and ADRs, open work in the same area, other tools) with direct searches
-   or bounded read-only explorers under `docs/internal/EXPLORATION.md`. It
+   or bounded read-only explorers under `.agents/skills/explore-before-change/SKILL.md`. It
    checks the evidence and puts unresolved requirement contradictions and
    work conflicts to the maintainer first; intended changes are not conflicts. It ends by editing the body and leaving one short
    comment saying which sections moved, so a reader of the thread can see
@@ -145,52 +145,41 @@ is open, done means closed as completed.
    issue authored by the maintainer, linked from and to the request; the
    request stays open, and closes with the feature.
 
-6. **A feature spec describes outcomes, not implementation.** The business
-   sections of `docs/internal/templates/feature.md` say what a user can do afterwards
-   that they could not before, and how anyone would check it. An
-   implementation detail belongs there only when it *is* a requirement — "no
-   inbound port on the worker" is an outcome; "use a WebSocket" is not.
-   Implementation lives in an ADR and in the feature's design tables
-   (Behaviours, Stored state, Interfaces, Existing code), each fact once.
-   The same spec session writes the business sections, the design and the
-   tasks.
+6. **A feature spec describes outcomes.** Use a [worked journey](../../../.agents/skills/spec-session/journey.md)
+   for new work. State each guarantee once, including any shared contract,
+   migration and recovery. Include an implementation detail only when it
+   is a requirement. Keep existing table designs and their task rows on
+   revision. An ADR holds the decision and its reasons.
 
-7. **The design is checked before a task is written, and a task names
-   its rows.** A task's Scope is the slice of the parent's outcome it
-   delivers; its Technical spec names the parent's design rows it
-   delivers and adds what a delivery agent needs to build them without
-   asking: the facts no row holds, modules touched, which rules in this
-   directory are in play, and one test per Behaviours row. A task never
-   restates a row. A fact is what existing code,
-   another tool or the machine does today; each cites the line or the
-   command output it was read from, never a summary. It need not repeat
-   what `always-in-scope.md` lists, and a small gap it leaves is an
-   assumption, not a question (rule 3). A task with an empty technical
-   section is `task:draft` no matter what anyone says in a comment. The
-   lint runs before the check: `.agents/scripts/spec-lint.mjs` checks the
-   body's structure, the spec session fixes its blocking lines before any
-   checker starts, and the issue-state workflow moves a task whose lint
-   fails back to `task:draft`. A fresh `spec-checker` agent reads the
-   feature's design against the code before any task exists (three, one
-   per lens, for a feature of five tasks or more), and one reads the
-   tasks against the design before they get `task:ready` when there are
-   three or more or `task-overlap.mjs` printed a line; the spec
-   session fixes what they report, and the same checker rechecks only
-   what the fix changed. A new one checks the design once more only when
-   the first check found three blocking lines or more, or a fix changed a
-   Seam cell or a Stored state row.
-   Before the tasks are written the maintainer
-   approves the feature, its design and its ADRs once, when a new ADR or a
-   `Decision: yes` finding is left; otherwise the session posts its summary
-   and goes on. A later finding that needs a decision goes back to them.
+7. **Check the consumer before splitting work.** Prove the example and
+   the next observable state. Give every outcome a task and every shared
+   contract one writer. Order consumers after it. Keep expected write
+   paths on tasks for overlap checks. In a table design keep the row
+   references, sourced Facts and Tests lines. Run spec lint on either
+   format and fix blocking lines before independent review and readiness.
+
+   Apply [the design check](../../../.agents/skills/spec-session/design.md#check)
+   once for a migration, protocol change, consequential shared contract or
+   unresolved risk. Check tasks independently only for new unresolved
+   cross-task risk or standing overlap. Batch fixes and limit rechecks to
+   the affected guarantees and consumers. Get one approval before writing
+   tasks when there is a new ADR, decision finding or open blocker. Later
+   decisions and outstanding risks go back to the maintainer.
 
 8. **Triage produces a report, not a fix.** An agent triaging a `bug:new`
    issue reproduces the bug as a failing test whose title states the claim
    the test proves, finds the root cause, and posts one comment with exactly
-   these sections: *Reproduction*, *Root cause* (with file and line),
-   *Simplest fix*, *Alternatives rejected* (at most three, one line each),
-   *Risk* (at most three bullets), *Fast track* (rule 17's five lines), and
-   *Side findings* when there are any. The root cause says first whether this is a defect
+   these sections: *Reproduction* (with where the bug was seen and the
+   commit the report was read at), *Cases*, *Root cause* (with file and
+   line), *Same cause elsewhere*, *Simplest fix*, *Alternatives rejected*
+   (at most three, one line each), *Risk* (at most three bullets), *Fast
+   track* (rule 17's five lines), and *Side findings* when there are any.
+   Cases holds every command, input and symptom the reporter stated, each
+   pinned by the test, shown not to be a defect, or split into its own
+   issue: none is dropped. Same cause elsewhere holds the search for other
+   sites of the cause, on every surface and in the docs, and what becomes
+   of each: in this fix, filed, or unaffected. The fix is reviewed against
+   both lists. The root cause says first whether this is a defect
    (the code does the wrong thing) or a gap (nothing is wrong and something
    is missing); for a gap the test's expectation is a proposal
    and the report says so; `bug:ready` on a gap accepts that proposal. A
@@ -229,7 +218,8 @@ is open, done means closed as completed.
     narration of what the agent did or considered. Evidence goes in a code
     block or a link, never in prose. Cut anything that does not change the
     reader's next decision. Budgets, counted outside code blocks: a triage
-    report 300 words, a handoff 150, a PR body 200 plus its checklist, its
+    report 300 words outside its Cases, Same cause elsewhere and Fast
+    track, a handoff 150, a PR body 200 plus its checklist, its
     Assumptions and its Review section, a "Spec updated" comment one line,
     the review notes comment one line per note. Text over budget is cut before it is
     posted, not excused after. Do not restate the issue body: confirm or
@@ -248,8 +238,13 @@ is open, done means closed as completed.
 
 13. **Assume every agent is in a worktree:** [coding.md](coding.md) rule 4.
 
-14. **Review before ready.** Every PR starts in draft and leaves it only
-    after [the review protocol](../REVIEW.md): independent spec, code and
+14. **Review before ready.** Every PR starts in draft. The bounded T3
+    journey path uses a fresh verifier and a head-bound receipt instead of
+    separate lenses. Direct documentation changes and standalone T3
+    issues can use the author check in `make-change`: any change to the
+    website's documentation pages, or spelling and formatting alone on
+    other pages. Issue work needs the planner's receipt on the
+    checked head and base. Otherwise follow [the review protocol](../../../.agents/skills/review/REVIEW.md): independent spec, code and
     claims lenses on a pinned commit, rules and briefs from the PR base, and
     at most one full round, two later checks (four when a review called
     the change high-risk) and one close-out by the coordinator alone, as
@@ -274,7 +269,7 @@ is open, done means closed as completed.
     task of the same feature starts on top of it: the issue-state workflow
     counts it as done. The script merges only a ready PR with no
     `needs-hardware` label, a body `pr-body-check.mjs` accepts (a `## Review`
-    section with its counts line, no "spec needs" line, the agent footer),
+    section with current proof, no "spec needs" line, the agent footer),
     no CodeRabbit finding nobody answered (REVIEW.md, the cap),
     green CI, and no conflict. Before calling it the agent also checks what
     the script cannot read: no blocking finding is open and assessment is complete. A conflict, or red
@@ -288,7 +283,10 @@ is open, done means closed as completed.
     two runs at once produce timeouts that look like bugs. Agents run it
     only through the script [toolchain.md](toolchain.md) names, which holds
     a machine-wide lock, runs detached so no tool time limit kills it
-    halfway, and logs to a file. It runs once per PR, on the commit the
+    halfway, and logs to a file. Release scenarios, device debugging and
+    the nightly driver contract share this reservation. Only the owner
+    renews, stops or releases it. A busy machine waits or reports busy.
+    The PR lane runs once per PR, on the commit the
     last review round passed (no blocking finding open), so review fixes do
     not each cost a lane run. A failure starts a loop: a fix run that may
     rerun the failing tests on the lane, then the whole lane again, until it
@@ -341,8 +339,8 @@ is open, done means closed as completed.
     The gate (rule 15) runs the script on the fix's PR
     and refuses one that changes source in more than one component,
     touches the protocol version or an ADR, or carries a
-    `## Decision taken` comment, or is the ninth fast-track PR merged in
-    24 hours; it always refuses the fix of an issue whose author cannot write to the repo, whatever its labels. Size holds nothing, and neither does a surface file inside the one
+    `## Decision taken` comment. Earlier merges never hold a fix.
+    The gate always refuses the fix of an issue whose author cannot write to the repo, whatever its labels. Size holds nothing, and neither does a surface file inside the one
     component.
     An `Assumption:` line is a minor decision and passes. A held PR stays
     open and ready: the maintainer merges it, or removes `fast-track` and
@@ -502,10 +500,10 @@ is open, done means closed as completed.
 
     *Direct work.* The session is the author: no stage agents, and no
     issue or claim unless it builds a request. The branch is not `<kind>/<n>`, which coding rule 3
-    keeps for issues. The PR body holds `## Request` (the maintainer's
-    words, quoted), `## What`, `## Done when` (each line ticked with how
-    it was checked) and `## Decisions` when one was asked; a PR asked to
-    settle a `request:new` issue closes it. Everything
+    keeps for issues. Leave the original request out of the PR body. Include
+    `## What`, `## Done when` (each line ticked with how it was checked)
+    and `## Decisions` when a question was asked. A PR that settles a
+    `request:new` issue closes it. Everything
     [always-in-scope.md](always-in-scope.md) lists is part of it. It gets
     the reviews its diff's kind gets (rule 14) and merges through the
     gate (rule 15). Agent kit work may take several PRs, planned in the
@@ -523,7 +521,9 @@ is open, done means closed as completed.
     shell with no terminal, but nothing stops an agent determined to get
     past it; this rule does. An agent never grants
     an exemption, to itself or to another session, never writes the
-    exemption file, and never changes a `CLAUDE_BUDGET_*` limit. An agent
+    exemption file, and never changes a `CLAUDE_BUDGET_*` or `SIMLOCK_BUDGET_*`
+    limit. The [T3 journal](../T3-MODEL-ROUTING.md#5-measurement-and-rollout)
+    checks the issue's budget across worker launches and resumes. An agent
     that reaches its limit posts its handoff and stops, as the block
     message says.
 
@@ -611,10 +611,10 @@ gh issue edit <n> --add-label bug:needs-info --remove-label bug:new
 The repo's own skills encode these procedures; use them rather than
 retyping the steps. `deliver` is the orchestrator: it claims, then hands
 each stage to a background agent — `implementer`, `reviewer`,
-`hardware-verifier` — that runs on the model its frontmatter pins and returns a fixed report.
+`hardware-verifier` — with the selected profile and a fixed report contract.
 `spec-session` and `triage-bug` cover the rest; `spec-session` starts with
-selective exploration (rule 4) and has the `spec-checker` agent check the
-design, then the tasks (rule 7). `route-work` sorts what a session is
+selective exploration (rule 4) and requests independent checks
+by risk (rule 7). `route-work` sorts what a session is
 asked for into its lane, and `make-change` holds the steps of direct work
 (rule 19).
 
@@ -626,7 +626,7 @@ rules mechanically, so nobody has to remember them:
 - Adding a `<kind>:<state>` label removes any other one on the issue. Every
   transition is therefore a single add.
 - A `task:ready` issue with no assignee goes back to `task:draft` when its
-  Technical spec section is emptied. A claimed task is left alone.
+  Journey or Technical spec section is emptied. A claimed task is left alone.
 - A comment by the reporter on a `bug:needs-info` issue moves it back to
   `bug:new`, reopening the issue if it had been closed. Two weeks of
   silence closes it as not planned.

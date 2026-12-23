@@ -40,10 +40,14 @@ import { Steps, Aside } from '@astrojs/starlight/components';
    ```
 
    ```text
+   Stopped the running daemon; leases are kept.
    Service installed: com.callstack.simlock.gateway (launchd)
    Daemon running
+   Console: http://127.0.0.1:4700/
    To start after a reboot, turn on automatic login for this user.
    ```
+
+   It stops the gateway you started in step 1 and starts it again through the service.
 
    The service manager is `launchd` on macOS, `systemd` on Linux and Task Scheduler on Windows. What each needs to start after a reboot: [Start, stop and update the daemon](/simlock/docs/worker/daemon).
 
@@ -84,18 +88,22 @@ You can instead set `http.host` to `0.0.0.0` and let workers and agents connect 
 ## 3. Make your operator token
 
 ```sh
-simlock --gateway token create --role operator --label alex-laptop
+simlock --gateway token create --role operator --label alex-laptop --expires-in 90d
 ```
 
 ```json
-{"secret":"slk_Qm9vdHN0cmFwIHRoZSBjb25zb2xlIGFuZCBzaWduIGl","token":{"id":"tok_3f9c2a1e-7b4d-4e8a-9c61-2d5f0b7a8e14","role":"operator","label":"alex-laptop","createdAt":1792569600000}}
+{"secret":"slk_Qm9vdHN0cmFwIHRoZSBjb25zb2xlIGFuZCBzaWduIGl","token":{"id":"tok_3f9c2a1e-7b4d-4e8a-9c61-2d5f0b7a8e14","role":"operator","label":"alex-laptop","createdAt":1792569600000,"expiresAt":1800345600000}}
 ```
 
 Copy the `secret`: it is printed once. Paste it into the console at the gateway's address.
 
+The token stops working after 90 days. To replace it, before or after that, run the same command again on the gateway's machine, as the user who runs the gateway: there it needs no token. Then [revoke the old one](/simlock/docs/gateway/access#revoke-a-token).
+
 **Check:** the console at `https://gateway.example.com` signs you in.
 
 Next: [add workers](/simlock/docs/gateway/add-a-worker), and [give agents and people tokens](/simlock/docs/gateway/access).
+
+Before other machines reach the gateway, go through the [deployment checklist](/simlock/docs/concepts/security-model#deployment-checklist).
 
 ## Change a gateway setting
 
@@ -135,6 +143,7 @@ Device settings, such as `capacity`, `warmPool` or `ios`, belong on the workers.
 | `Invalid config value for "http.enabled": expected true in gateway mode (a gateway is reached over HTTP)` | `http.enabled` is `false` in the gateway's `config.json`. | Set it to `true`, or remove it. |
 | `"mode" is no longer a config key. …` | A `mode` key left from an older Simlock. | Remove `mode` from `config.json`. A daemon started with `--gateway` is a gateway. |
 | `DAEMON_STARTUP_FAILED` (exit 1), the message names the port | Something else holds `http.port`. | Stop it, or set another `http.port`. |
-| `GATEWAY_NOT_PRESENT` (exit 2) | A `--gateway` command on a machine where no gateway has started. | Run `simlock --gateway daemon start` first. |
+| `GATEWAY_NOT_PRESENT` (exit 2) | A `--gateway` command that requires a gateway on a machine where none is set up (`daemon stop`, `restart` and `status` answer `Gateway not running` instead). | Run `simlock --gateway daemon start` first. |
+| The console says `Token tok_1 expired at 2026-11-30T10:00:00.000Z` | The token was made with `--expires-in` and that time has passed. | Make a new one on the gateway's machine: [Make your operator token](#3-make-your-operator-token). |
 | Workers do not join through the proxy | The proxy does not pass WebSocket upgrades to `/v1/uplink`. | Fix the proxy, then see [Add a worker](/simlock/docs/gateway/add-a-worker#when-it-fails). |
 | Lease progress or command output arrives all at once | The proxy buffers responses. | Turn buffering off (Caddy: `flush_interval -1`). |

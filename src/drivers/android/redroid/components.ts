@@ -24,6 +24,11 @@ export function isRedroidComponent(component: string): boolean {
   return component.startsWith(COMPONENT_PREFIX);
 }
 
+/** why: the API level a `redroid-<API level>` component is the image of. */
+export function redroidLevelOf(component: string): string {
+  return component.slice(COMPONENT_PREFIX.length);
+}
+
 /** why: B21: an API level simlock has an image of is a missing component a download can supply; any other level, or none, is a runtime no download supplies. */
 export function missingRedroidImage(level: string | undefined): RuntimeMissingError {
   const known = level !== undefined && redroidImageTag(level) !== undefined;
@@ -32,6 +37,30 @@ export function missingRedroidImage(level: string | undefined): RuntimeMissingEr
     level ?? "",
     known ? { component: COMPONENT_PREFIX + level } : undefined,
   ).withInstallHint();
+}
+
+/** why: with no image installed and no level asked for, the refusal names the newest image the model runs, so the user has a command that supplies one; simlock never pulls it on its own, `--allow-download` included. */
+export function noRedroidImage(model: string, newest: string | undefined): RuntimeMissingError {
+  if (newest === undefined) {
+    return new RuntimeMissingError("android", "default", { downloadable: false });
+  }
+  const error = new RuntimeMissingError("android", newest);
+  error.message = `No Redroid image is installed for ${model}`;
+  return error.withRemedy(
+    ": ",
+    `install one with simlock component install android ${COMPONENT_PREFIX + newest}`,
+  );
+}
+
+/** why: an installed image the model's API range rules out is no remedy a download offers, so the refusal names the model's range and gives no command. */
+export function redroidImageOutOfRange(
+  model: string,
+  level: string,
+  reason: string,
+): RuntimeMissingError {
+  const error = new RuntimeMissingError("android", level, { downloadable: false });
+  error.message = `No Redroid image runs ${model} at Android ${level}: ${reason}`;
+  return error;
 }
 
 /** why: B22: the refusal for an id no worker serves, naming the ids simlock has an image of, whether or not this worker runs the engine. */

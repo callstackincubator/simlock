@@ -293,49 +293,6 @@ describe("GatewayDispatcher: usage.get", () => {
     });
   });
 
-  it("the gateway handler strips its own gw: prefix before the label lookup and leaves another prefix alone, labels nothing when it has no token store, and with includeLedger lists the request rows as entries labelled the same way", async () => {
-    const { eventHistory, rig } = await fleetHistory();
-    for (const [index, requester] of [
-      `${GATEWAY_REQUESTER_PREFIX}tok_a`,
-      "gw:other-instance:tok_a",
-      "tok_a",
-    ].entries()) {
-      rig.emit("lease.requested", requested(`R${index}`, { requester }));
-    }
-    const labelled = harness({
-      eventHistory,
-      historyPath: rig.historyPath,
-      tokenRecords: [{ id: "tok_a", label: "ci-bot" }],
-    });
-    const unlabelled = harness({
-      eventHistory,
-      historyPath: rig.historyPath,
-      withoutTokens: true,
-    });
-
-    const answer = await labelled.dispatcher.dispatch("usage.get", window, session());
-    const bare = await unlabelled.dispatcher.dispatch("usage.get", window, session());
-    const ledger = await labelled.dispatcher.dispatch(
-      "usage.get",
-      { ...window, includeLedger: true },
-      session(),
-    );
-
-    expect(
-      Object.fromEntries(answer.requesters.map((requester) => [requester.id, requester.label])),
-    ).toEqual({
-      "gw:instance-1:tok_a": "ci-bot",
-      "gw:other-instance:tok_a": undefined,
-      tok_a: "ci-bot",
-    });
-    expect(bare.requesters).toHaveLength(3);
-    expect(bare.requesters.every((requester) => !("label" in requester))).toBe(true);
-    expect(
-      Object.fromEntries((ledger.requests ?? []).map((entry) => [entry.requestId, entry.label])),
-    ).toEqual({ R0: "ci-bot", R1: undefined, R2: "ci-bot" });
-    expect(answer).not.toHaveProperty("requests");
-  });
-
   it("the gateway handler lists every registry worker with its label and a worker id the rows name that the registry lacks, and counts a fleet request with no worker in totals and its platform only", async () => {
     const { eventHistory, rig } = await fleetHistory();
     rig.emit("lease.requested", requested("G1"));

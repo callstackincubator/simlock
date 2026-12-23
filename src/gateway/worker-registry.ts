@@ -12,8 +12,12 @@ import { errorMessage } from "../shared/error-message/index.js";
 
 export type WorkerView = z.infer<typeof workerViewSchema>;
 
+/** why: a view as routing reads it. `restartingForUpdate` is the gateway's own knowledge, apart from the rollout's hold (ADR 0125 §8 releases holds on a halt), so it is never on the view an operator is shown. */
+export type RoutingWorkerView = WorkerView & { readonly restartingForUpdate?: true };
+
 export type WorkerViewSnapshot = Pick<
   WorkerView,
+  | "autoUpdate"
   | "baselines"
   | "capabilities"
   | "capacity"
@@ -115,6 +119,8 @@ export class WorkerRegistry {
    * set is what `load()` restores and what `setDrained` writes back.
    */
   readonly #drained = new Set<string>();
+  // why: each worker the rollout told to update, with the release it restarts on; the read that shows it ends the mark. Memory only, as fleet requests are.
+  readonly #restarting = new Map<string, string>();
   readonly #viewsChangedListeners = new Set<() => void>();
   /** why: ADR 0109 §3: the workers whose link is catching up; a snapshot that lands meanwhile may lack a lease the catch-up is about to end, so the lease index only adds from it. */
   readonly #catchingUp = new Set<string>();
@@ -147,8 +153,9 @@ export class WorkerRegistry {
    * Never shown to an operator: the view itself says "not read yet".
    */
   // fallow-ignore-next-line unused-class-member -- called through the gateway's views port, and by its tests through the test-* harness.
-  routingViews(): readonly WorkerView[] {
+  routingViews(): readonly RoutingWorkerView[] {
     return this.views().map((view) => {
+      const restarting = this.#restarting.has(view.id);
       const catalog = this.#lastCatalog.get(view.id);
       const baselines = view.baselines === undefined ? this.#lastBaselines.get(view.id) : undefined;
       const physical =
@@ -158,6 +165,7 @@ export class WorkerRegistry {
         ...(catalog === undefined ? {} : { catalog }),
         ...(baselines === undefined ? {} : { baselines }),
         ...(physical === undefined || physical.length === 0 ? {} : { devices: physical }),
+        ...(restarting ? { restartingForUpdate: true as const } : {}),
       };
     });
   }
@@ -349,7 +357,7 @@ export class WorkerRegistry {
    * why: replaces what the worker reports, and is partial on purpose: a refresh triggered by a lease event
    * re-reads status and devices but not the catalog, so an absent key leaves the previous
    * value standing rather than blanking it, except `load` (a refresh without one removes it, since a
-   * stale load would mislead routing) and a `starting` refresh, which says the
+   * stale load would mislead routing), `autoUpdate` (a status read without one removes it, since a worker one release older sends none and a kept one would show a policy it no longer has; a patch with no status read, `refreshUpdate`'s, keeps it) and a `starting` refresh, which says the
    * worker has checked nothing: it drops baselines, capacity, catalog, catalogReadAt, devices, installs,
    * leases, queueDepth and waiting from the view (absent means "not known"), keeping the last
    * baselines, catalog, leases and physical devices aside for routing and retention. A refresh for a worker whose view is gone
@@ -360,12 +368,11 @@ export class WorkerRegistry {
     if (existing === undefined) return;
     const { grantedDevices, ...snapshot } = refresh;
     const now = this.options.clock.now();
-    // why: a worker one release older sends no `autoUpdate`, so a read without one must not keep the last one a newer build sent.
-    const {
-      load: _old,
-      autoUpdate: _oldAuto,
-      ...held
-    } = snapshot.health === "starting" ? withoutReadFields(existing) : existing;
+    const { load: _old, ...kept } =
+      snapshot.health === "starting" ? withoutReadFields(existing) : existing;
+    // why: a worker one release older sends no `autoUpdate`, so a status read without one must not keep the last one a newer build sent; a patch that carries no status read (`refreshUpdate`) leaves it standing.
+    const { autoUpdate: _oldAuto, ...cleared } = kept;
+    const held = snapshot.health === undefined ? kept : cleared;
     const built: WorkerView = {
       ...held,
       ...snapshot,
@@ -373,6 +380,9 @@ export class WorkerRegistry {
       ...(snapshot.catalog === undefined ? {} : { catalogReadAt: now }),
     };
     const next = built.connection === "connected" ? built : withoutLoad(built);
+    if (next.health !== undefined && this.#restarting.get(workerId) === next.version) {
+      this.#restarting.delete(workerId);
+    }
     this.#workers.set(workerId, next);
     this.#keepLastReads(workerId, snapshot);
     if (grantedDevices !== undefined) this.#grantedDevices.set(workerId, grantedDevices);
@@ -482,6 +492,14 @@ export class WorkerRegistry {
     if (existing === undefined || (existing.held === true) === held) return;
     const { held: _held, ...rest } = existing;
     this.#workers.set(workerId, held ? { ...rest, held } : rest);
+    this.#notifyViewsChanged();
+  }
+
+  /** why: `to` is the release the worker was told to restart on, or `undefined` once it is no longer expected back; routing keeps a request only it can serve waiting meanwhile. */
+  setRestarting(workerId: string, to: string | undefined): void {
+    if (this.#restarting.get(workerId) === to) return;
+    if (to === undefined) this.#restarting.delete(workerId);
+    else this.#restarting.set(workerId, to);
     this.#notifyViewsChanged();
   }
 
@@ -617,6 +635,7 @@ export class WorkerRegistry {
     this.#lastBaselines.delete(view.id);
     this.#lastLeases.delete(view.id);
     this.#lastPhysicalDevices.delete(view.id);
+    this.#restarting.delete(view.id);
     if (clearDrain && this.#drained.delete(view.id)) {
       await this.options.drainStore?.save([...this.#drained]);
     }

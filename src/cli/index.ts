@@ -1,10 +1,11 @@
 // why: this file imports no component for a value -- the command's modules load on a tree hit
 // and the default environment builds only once a command runs -- so `--help` and a usage error
 // are answered without loading the control plane (see `lazy-loading.test.ts`).
-import { COMMANDS, resolveCommand } from "./tree.js";
+import { COMMANDS, resolveCommand, type CommandModule } from "./tree.js";
 import { errorExitCode, UsageError, withHelpHint, writeError } from "./errors.js";
 import type { DaemonFlag } from "../ports/service/index.js";
-import type { CliEnvironment, RemoteFarm } from "./types.js";
+import type { TokenSource } from "./token-source.js";
+import type { CliEnvironment, Output, RemoteFarm } from "./types.js";
 
 export type { CliEnvironment, CliEnvironmentPorts } from "./types.js";
 /** why: re-exported, not re-implemented, so another edge enters the CLI through its index;
@@ -43,6 +44,8 @@ Commands:
                               Replace an enrolled phone's tags; no names clears them
   device remove <id> [--json] Forget an enrolled physical device; the device is untouched
   device attached [--json]    List the phones plugged into this host that have no record
+  device allow-camera [--json]
+                              Ask macOS for the permission that streams an iPhone over USB
   rotate <orientation> [--lease <id>]
                               Turn the leased iOS simulator: portrait, portrait-upside-down,
                               landscape-left or landscape-right
@@ -68,8 +71,10 @@ Commands:
 Run 'simlock <command> --help' for command usage.
 Run 'simlock --version' (or -v) to print the installed version.
 
-Pass --token <secret> anywhere on the command line to set the credential a command
-sends; the CLI reference lists the default resolution order.
+Pass --token-file <path> anywhere on the command line to read the credential a command
+sends from a file, or --token - to read it from the first line of stdin. --token <secret>
+works too, but other users of this machine can see it in the process list. The CLI
+reference lists the default resolution order.
 
 Pass --url <url> anywhere on the command line (or set SIMLOCK_URL and SIMLOCK_TOKEN) to run
 the command on a remote worker or gateway instead of this machine's daemon.
@@ -111,26 +116,41 @@ function takeValueFlag(
   return undefined;
 }
 
+type ValueFlag = "token" | "token-file" | "url";
+
 function takeNamedValueFlag(
   argv: readonly string[],
   index: number,
-): { readonly name: "token" | "url"; readonly value: string; readonly next: number } | undefined {
-  for (const name of ["token", "url"] as const) {
+): { readonly name: ValueFlag; readonly value: string; readonly next: number } | undefined {
+  for (const name of ["token", "token-file", "url"] as const) {
     const flag = takeValueFlag(argv, index, name);
     if (flag !== undefined) return { name, ...flag };
   }
   return undefined;
 }
 
+function tokenFlagOf(
+  values: Readonly<Partial<Record<ValueFlag, string>>>,
+): string | TokenSource | undefined {
+  const { token, "token-file": path } = values;
+  if (token !== undefined && path !== undefined) {
+    throw new UsageError("--token and --token-file cannot be used together");
+  }
+  if (path === "") throw new UsageError("--token-file requires a value");
+  if (path !== undefined) return { kind: "file", path };
+  if (token === "-") return { kind: "stdin" };
+  return token;
+}
+
 function extractGlobalFlags(argv: readonly string[]): {
-  readonly token: string | undefined;
+  readonly tokenFlag: string | TokenSource | undefined;
   readonly url: string | undefined;
   readonly daemonFlag: DaemonFlag;
   readonly allowInsecureHttp: boolean;
   readonly rest: string[];
 } {
   const rest: string[] = [];
-  const values: Record<"token" | "url", string | undefined> = { token: undefined, url: undefined };
+  const values: Partial<Record<ValueFlag, string>> = {};
   let daemonFlag: DaemonFlag;
   let allowInsecureHttp = false;
   let index = 0;
@@ -156,7 +176,7 @@ function extractGlobalFlags(argv: readonly string[]): {
   if (values.url !== undefined && daemonFlag !== undefined) {
     throw new UsageError("--url cannot be used with --local or --gateway");
   }
-  return { allowInsecureHttp, daemonFlag, rest, token: values.token, url: values.url };
+  return { allowInsecureHttp, daemonFlag, rest, tokenFlag: tokenFlagOf(values), url: values.url };
 }
 
 /** why: the ports families are loaded here, not statically, so `simlock --help` answers without
@@ -191,7 +211,8 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
   const root = resolveSimlockHome(process.env);
   const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const daemonHome = await resolveDaemonHome({ root, flag, filesystem });
-  const mainPath = join(dirname(fileURLToPath(import.meta.url)), "../daemon/main.js");
+  const here = dirname(fileURLToPath(import.meta.url));
+  const mainPath = join(here, "../daemon/main.js");
   const serviceManager = productionServiceManager(process.platform, {
     runner: new NodeProcessRunner(),
     filesystem,
@@ -217,6 +238,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
       codexHome: process.env.CODEX_HOME,
       hostPlatform: process.platform,
       processRunner: new NodeProcessRunner(),
+      usbCaptureProgram: join(here, "../bin/simlock-usb-capture"),
       runTool: async (bin, args, options) => {
         const { toolRunner } = await import("../instructions/index.js");
         return toolRunner(new NodeProcessRunner())(bin, args, options);
@@ -228,21 +250,12 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
         user: () => userInfo().username,
         root,
         nodePath: process.execPath,
+        nodeVersion: process.versions.node,
         mainPath,
       },
     },
     process.env,
   );
-}
-
-// why: remote mode is the URL without an explicit `--local` or `--gateway`, which beats a `SIMLOCK_URL` left over in the shell.
-function remoteFarm(
-  url: string | undefined,
-  token: string | undefined,
-  daemonFlag: DaemonFlag,
-  insecure: Pick<RemoteFarm, "allowInsecureHttpFlag" | "allowInsecureHttpVariable">,
-): RemoteFarm | undefined {
-  return url !== undefined && daemonFlag === undefined ? { ...insecure, token, url } : undefined;
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -253,10 +266,36 @@ function isHelp(value: string | undefined): boolean {
   return value === "--help" || value === "-h";
 }
 
+// why: `adb` and `simctl` have no help of their own and hand every argument to the tool, so a `-h` after them is never a help request.
+function asksForHelp(path: readonly string[], rest: readonly string[]): boolean {
+  return path[0] !== "adb" && path[0] !== "simctl" && rest.some(isHelp);
+}
+
+// why: loaded only for a flag that reads something. A request for help sends no token, so it waits for none; past a `--` a `-h` is a name, never help.
+async function readToken(
+  flag: string | TokenSource | undefined,
+  environment: CliEnvironment,
+  command: {
+    readonly module: CommandModule;
+    readonly path: readonly string[];
+    readonly rest: readonly string[];
+  },
+): Promise<string | undefined> {
+  if (flag === undefined || typeof flag === "string") return flag;
+  const { module, path, rest } = command;
+  const end = rest.indexOf("--");
+  if (asksForHelp(path, end === -1 ? rest : rest.slice(0, end))) return undefined;
+  const { tokenOf } = await import("./token-source.js");
+  return tokenOf(flag, environment, module.stdinReader?.(rest, path));
+}
+
 const GATEWAY_EXEMPT_PATHS: readonly (readonly string[])[] = [
   ["daemon", "start"],
   ["daemon", "install"],
   ["daemon", "uninstall"],
+  ["daemon", "stop"],
+  ["daemon", "restart"],
+  ["daemon", "status"],
   ["config", "set"],
   ["mcp"],
   ["instructions"],
@@ -273,6 +312,7 @@ const REMOTE_REFUSED_PATHS: readonly (readonly string[])[] = [
   ["daemon", "install"],
   ["daemon", "uninstall"],
   ["config", "set"],
+  ["device", "allow-camera"],
   ["setup"],
 ];
 
@@ -313,11 +353,22 @@ async function refuseWhenNoGateway(
 ): Promise<void> {
   if (environment.daemonHome.gatewayPresent) return;
   if (GATEWAY_EXEMPT_PATHS.some((exempt) => exempt.join(" ") === path.join(" "))) return;
-  // why: `adb` and `simctl` have no help of their own and hand every argument to the tool, so a `-h` after them is never a help request.
-  const passthrough = path[0] === "adb" || path[0] === "simctl";
-  if (!passthrough && rest.some(isHelp)) return;
+  if (asksForHelp(path, rest)) return;
   const { gatewayNotPresentError } = await import("../contract/errors/index.js");
   throw gatewayNotPresentError();
+}
+
+// why: the version and the usage need no command and no environment.
+async function answersAlone(rest: readonly string[], stdout: Output): Promise<boolean> {
+  if (rest[0] === "--version" || rest[0] === "-v") {
+    // why: loaded here, not statically, so only this request pays for the host family, as a real command does.
+    const { readPackageVersion } = await import("../ports/host/index.js");
+    stdout.write(`${readPackageVersion()}\n`);
+    return true;
+  }
+  if (rest.length > 0 && !isHelp(rest[0])) return false;
+  stdout.write(`${USAGE}\n`);
+  return true;
 }
 
 export async function runCli(
@@ -328,37 +379,38 @@ export async function runCli(
   let flag: DaemonFlag;
   let remote: RemoteFarm | undefined;
   try {
-    const { allowInsecureHttp, token, url: urlFlag, daemonFlag, rest } = extractGlobalFlags(argv);
+    const {
+      allowInsecureHttp,
+      tokenFlag,
+      url: urlFlag,
+      daemonFlag,
+      rest,
+    } = extractGlobalFlags(argv);
     flag = daemonFlag;
-    if (rest[0] === "--version" || rest[0] === "-v") {
-      // why: loaded here, not statically, so only this request pays for the host family, as a real command does.
-      const { readPackageVersion } = await import("../ports/host/index.js");
-      (environment?.stdout ?? process.stdout).write(`${readPackageVersion()}\n`);
-      return 0;
-    }
-    if (rest.length === 0 || isHelp(rest[0])) {
-      (environment?.stdout ?? process.stdout).write(`${USAGE}\n`);
-      return 0;
-    }
+    if (await answersAlone(rest, environment?.stdout ?? process.stdout)) return 0;
     const command = await resolveCommand(COMMANDS, rest);
     if (command === undefined)
       throw new UsageError(withHelpHint(`Unknown command: ${String(rest[0])}`));
     resolved = environment ?? (await buildDefaultEnvironment(daemonFlag));
     if (daemonFlag === "gateway") await refuseWhenNoGateway(resolved, command.path, command.rest);
     const url = urlFlag ?? nonEmpty(resolved.tunnelUrl);
-    remote = remoteFarm(url, token ?? resolved.tunnelToken, daemonFlag, {
+    const isRemote = url !== undefined && daemonFlag === undefined;
+    if (isRemote) refuseInRemoteMode(command.path, command.rest);
+    const token = await readToken(tokenFlag, resolved, command);
+    const insecure = {
       allowInsecureHttpFlag: allowInsecureHttp,
       allowInsecureHttpVariable: resolved.allowInsecureHttpFromEnv,
-    });
-    if (remote !== undefined) refuseInRemoteMode(command.path, command.rest);
+    };
+    // why: remote mode is the URL without an explicit `--local` or `--gateway`, which beats a `SIMLOCK_URL` left over in the shell.
+    if (isRemote) remote = { ...insecure, token: token ?? resolved.tunnelToken, url };
     return await command.module.run(command.rest, {
       path: command.path,
       environment: remote === undefined ? resolved : { ...resolved, remote },
       token,
       url,
+      urlFlag,
       daemonFlag,
-      allowInsecureHttpFlag: allowInsecureHttp,
-      allowInsecureHttpVariable: resolved.allowInsecureHttpFromEnv,
+      ...insecure,
     });
   } catch (error: unknown) {
     await writeError(

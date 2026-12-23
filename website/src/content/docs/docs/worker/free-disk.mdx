@@ -147,10 +147,10 @@ Use `simlock nuke` when leases or devices are stuck and you want to start over o
 - shuts down every simulator and emulator Simlock created;
 - makes the warm pool forget what it learned, so it does not boot those devices again by itself. Your `warmPool.targets` stay.
 
-With `--delete-devices` it also deletes every simulator and emulator Simlock created, every seed and every baseline. The next lease of each kind makes its seed again, and Simlock settles it again in the background. It never touches devices Simlock did not create, and never deletes or unenrols a physical device.
+With `--delete-devices` it also deletes every simulator and emulator Simlock created, their seeds and baselines. The next lease of each kind makes its seed again, and Simlock settles it again in the background. It never touches devices Simlock did not create, and never deletes or unenrols a physical device.
 
 <Aside type="danger" title="Nuke ends every lease on this machine">
-Every agent holding a device here loses it at once, mid-task. With `--delete-devices`, every device Simlock created is deleted with its apps and data, and every seed and baseline with it. There is no undo. Tell the agents using this machine first.
+Every agent holding a device here loses it at once, mid-task. With `--delete-devices`, every device Simlock created is deleted with its apps and data, along with its seeds and baselines. There is no undo. Tell the agents using this machine first.
 </Aside>
 
 ```sh
@@ -162,7 +162,7 @@ Nuke Simlock-managed devices? [y/N] y
 {"deletedDevices":["dev_3f1c9a52-6b0e-4d7a-9c21-8e4f5b7a2d10"],"releasedLeaseIds":["lse_7d2c41e8-93a5-4b1f-8e60-2fa9c3d5b174"],"removedBaselines":[],"deletedSeeds":[]}
 ```
 
-**Check:** `simlock status` lists no leases and no Simlock devices.
+**Check:** `simlock status` lists no leases, and any Simlock device it lists is `deleted`. A deleted device stays listed for `devices.deletedRetentionMs`, an hour by default.
 
 To reset one platform and leave the other alone, add `--platform ios` or `--platform android`. It ends only that platform's leases, and with `--delete-devices` deletes only that platform's devices, seeds and baselines and makes the warm pool forget only that platform's learned kinds. Waiting requests of both platforms are still cancelled.
 

@@ -27,6 +27,7 @@ import {
 } from "../../../ports/process/testing.js";
 import { FakeTcpProbe } from "../../../ports/tcp/index.js";
 import { promiseState, type PromiseState } from "../../../test-support/promise-state.js";
+import { recorded } from "../../test-recordings.js";
 import { createRedroidBackend } from "./index.js";
 
 const IMAGE = "redroid/redroid:14.0.0_64only-240527";
@@ -282,13 +283,14 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       "unable to delete 0a1b2c3d4e5f (cannot be forced) - image is being used by running container 4f1c2a9b8d77",
     );
     const CONFLICT_NEW_WORDING = conflict("a refusal worded some other way");
-    /** why: the real stderr of `docker --context nope-ctx ...` for a context that does not exist. */
-    const NO_CONTEXT = {
-      code: 1,
-      stderr:
-        'context "nope-ctx": context not found: open /home/u/.docker/contexts/meta: no such file\n',
-      stdout: "",
-    };
+    /** why: what docker itself prints for a `--context` it cannot find, as recorded from its `info` call. */
+    const NO_CONTEXT = recorded("docker", [
+      "--context",
+      "simlock-no-such-context",
+      "info",
+      "--format",
+      "{{.OSType}} {{.Architecture}}",
+    ]);
     /** why: a Docker failure no list of ours knows: the engine may be fine, so the backend keeps serving leases. */
     const UNKNOWN_FAILURE = {
       code: 1,

@@ -11,7 +11,13 @@ import type { LeaseRequestRecord, SerializedDecision } from "../domain/index.js"
 /** why: the verbs of a driver the settler calls; a driver without `settleSeed` is never listed. */
 export type SettlerDriver = Pick<
   Driver,
-  "platform" | "listSources" | "settleSeed" | "ensureSeed" | "settlesSeedsEarly" | "needsSeedMake"
+  | "platform"
+  | "listSources"
+  | "settleSeed"
+  | "ensureSeed"
+  | "settlesSeedsEarly"
+  | "needsSeedMake"
+  | "defaultSeedImageTag"
 >;
 
 export interface SeedSettlerOptions {
@@ -42,11 +48,12 @@ export type SeedSettleProgress =
       readonly stage: "waiting";
       readonly reason: "settle-running" | "memory-pressure" | "disk-pressure" | "capacity";
     }
-  | { readonly stage: "settling" };
+  | { readonly stage: "settling"; readonly imageTag?: string };
 
 export interface SeedSettleResult {
   readonly sourceId: string;
   readonly sizeBytes?: number;
+  readonly imageTag?: string;
   readonly outcome: "settled" | "already-settled";
   readonly settledAfterMs?: number;
 }

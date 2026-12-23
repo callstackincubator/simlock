@@ -108,11 +108,12 @@ export class TokenStore {
     return this.#database.prepare("SELECT * FROM tokens ORDER BY rowid").all().map(toRecord);
   }
 
-  async revoke(id: string): Promise<boolean> {
-    return inTransaction(
-      this.#database,
-      () => Number(this.#database.prepare("DELETE FROM tokens WHERE id = ?").run(id).changes) > 0,
+  // why: the answer is the row as it was removed, so what announces the revoke needs no second read; undefined when no token has the id.
+  async revoke(id: string): Promise<TokenRecord | undefined> {
+    const row = inTransaction(this.#database, () =>
+      this.#database.prepare("DELETE FROM tokens WHERE id = ? RETURNING *").get(id),
     );
+    return row === undefined ? undefined : toRecord(row);
   }
 
   // why: OR IGNORE leaves the row unpinned when another token holds the id, and the re-read in the same transaction decides, so two first joins at once cannot both win.

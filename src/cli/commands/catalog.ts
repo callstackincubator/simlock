@@ -47,6 +47,24 @@ function modesLine(entry: CatalogGetOutput["platforms"][number]): string[] {
   return [`  Modes served: ${(entry.modes ?? ["slim", "full"]).join(", ")}`];
 }
 
+/** why: a level only an automated test device image carries is marked, so a reader does not pick it from the list and get refused (ADR 0118 §2). */
+function levelsOf(
+  entry: CatalogGetOutput["platforms"][number],
+  model: string,
+  paired: readonly string[],
+): string {
+  const tagOnly = Object.hasOwn(entry.tagOnlyRuntimes ?? {}, model)
+    ? (entry.tagOnlyRuntimes?.[model] ?? [])
+    : [];
+  return paired
+    .map((level) => `${esc(level)}${tagOnly.includes(level) ? " (needs --image-tag)" : ""}`)
+    .join(", ");
+}
+
+function listLine(label: string, names: readonly string[] | undefined): string[] {
+  return names === undefined || names.length === 0 ? [] : [`  ${label}: ${esc(names.join(", "))}`];
+}
+
 function formatCatalog(response: CatalogGetOutput): string {
   if (response.platforms.length === 0) return "No platforms available.";
   return response.platforms
@@ -59,8 +77,9 @@ function formatCatalog(response: CatalogGetOutput): string {
           [];
         const aliases =
           (Object.hasOwn(entry.modelAliases, model) ? entry.modelAliases[model] : undefined) ?? [];
+        const levels = levelsOf(entry, model, paired);
         return [
-          `      ${esc(model)}${custom.has(model) ? " (custom)" : ""}: ${paired.length > 0 ? esc(paired.join(", ")) : "(no paired runtime)"}`,
+          `      ${esc(model)}${custom.has(model) ? " (custom)" : ""}: ${paired.length > 0 ? levels : "(no paired runtime)"}`,
           ...(aliases.length > 0 ? [`        Other names: ${esc(aliases.join(", "))}`] : []),
         ];
       };
@@ -85,9 +104,11 @@ function formatCatalog(response: CatalogGetOutput): string {
         ...phonesOnlyLine(entry),
         `  Runtimes: ${entry.runtimes.length > 0 ? esc(entry.runtimes.join(", ")) : "(none)"} (default: ${esc(defaultRuntime)})`,
         ...modesLine(entry),
+        ...listLine("Slim categories (--except takes these)", entry.slimCategories),
         ...(entry.defaultImageTag === undefined
           ? []
           : [`  Default image tag: ${esc(entry.defaultImageTag)}`]),
+        ...listLine("Virtual device tags", entry.virtualTags),
         models.length > 0 ? "  Models:" : "  Models: (none)",
         ...models,
         ...(entry.images === undefined

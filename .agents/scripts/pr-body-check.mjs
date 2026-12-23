@@ -3,8 +3,12 @@
 // rules 12, 14 and 15 for a PR body, so no prose has to repeat them. It fails (exit 1, one
 // `pr-body: ...` line per defect) when:
 //
+//   - routed quality checks are missing or stale on the candidate commit. The gate passes
+//     --merge-member on lower PRs and --merge-target on the top one. Both need
+//     current hardware proof when required, and the feature target needs integration;
 //   - the last line is not `*Written by an agent.*` (rule 12);
-//   - there is no `## Review` section, or its first line is not the counts line
+//   - there is no `## Review` section, or its first line is not a head-bound journey
+//     receipt, a docs-only editorial check or the native counts line
 //     `Spec review: <b> blocking, <m> fixed, <k> notes. Code review: ... Claims review: ...`
 //     (`skipped` in place of the counts for a review the diff's kind left out) (rule 14);
 //   - a line under `Rejected:` is not tagged `spec:`, `code:` or `claims:` (rule 14);
@@ -64,6 +68,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
+import { documentationPage } from "./surface-paths.mjs";
+import { qualityFailure } from "./delivery-quality.mjs";
 import { localPaths, withoutLocalPaths } from "./local-paths.mjs";
 
 const BUDGET = 200;
@@ -131,6 +137,20 @@ const failures = [];
 const warnings = [];
 const prose = withoutCodeBlocks(body);
 const lines = prose.split("\n");
+const status = section(lines, /^### Status\s*$/);
+const target = args.includes("--merge-target");
+const review = section(lines, /^## Review\s*$/);
+const first = review?.find((l) => l.trim() !== "") ?? "";
+const journey = first.startsWith("Journey verified:");
+const editorial = /^Editorial checked: [a-f0-9]{40}$/.test(first);
+const gap = qualityFailure(status ?? [], diffHead, {
+  target,
+  branch,
+  base: diffBase,
+  review: first,
+  merging: target || args.includes("--merge-member"),
+});
+if (gap) failures.push(gap);
 
 const last =
   body
@@ -142,18 +162,18 @@ if (!/^[*_]Written by an agent\.[*_]$/.test(last)) {
   failures.push('the last line is not "*Written by an agent.*" (delivery rule 12)');
 }
 
-const review = section(lines, /^## Review\s*$/);
+if (journey && !status?.some((line) => line.startsWith("Routing: ")))
+  failures.push("missing journey routing");
 if (review === null) {
   failures.push("no `## Review` section (delivery rule 14)");
 } else {
-  const first = review.find((l) => l.trim() !== "") ?? "";
-  if (!REVIEW_COUNTS.test(first)) {
+  if (!editorial && !journey && !REVIEW_COUNTS.test(first)) {
     failures.push(
       "the `## Review` section does not start with the counts line " +
         '"Spec review: <b> blocking, <m> fixed, <k> notes. Code review: ... Claims review: ..." (delivery rule 14)',
     );
   }
-  if (!ROUNDS.test(review.join("\n"))) {
+  if (!editorial && !journey && !ROUNDS.test(review.join("\n"))) {
     warnings.push('the `## Review` section has no "Rounds: <n>. Tokens: <n>M." line');
   }
   if (/^Assessment: incomplete\b/im.test(review.join("\n"))) {
@@ -181,7 +201,7 @@ if (/spec needs/i.test(prose)) {
 }
 
 if (DELIVERY_BRANCH.test(branch)) {
-  if (section(lines, /^### Status\s*$/) === null) failures.push("no `### Status` section");
+  if (status === null) failures.push("no `### Status` section");
   if (section(lines, /^## Assumptions\s*$/) === null) {
     failures.push("no `## Assumptions` section (coding rule 2)");
   }
@@ -394,8 +414,34 @@ function checkDiff() {
   }
   if (refactor) checkRefactor(counts);
   const kind = option("--kind", args) ?? kindFromGit();
+  if (editorial) checkEditorial(kind);
   if (kind !== null) checkKind(kind, counts);
   checkSeenOn();
+}
+
+function routedEditorial(base) {
+  return (
+    /^(bug|task)\/\d+$/.test(branch) &&
+    base &&
+    status?.some((line) => line.startsWith("Routing: ")) &&
+    status.some((line) => line.startsWith("State: "))
+  );
+}
+
+function checkEditorial(kind) {
+  const base = mergeBase();
+  const paths = base
+    ? git(["diff", "--name-only", "-z", "--no-renames", base, diffHead, "--"])
+        .split("\0")
+        .filter(Boolean)
+    : [];
+  if (
+    (!branch.startsWith("docs/") && !routedEditorial(base)) ||
+    kind !== "docs-only" ||
+    first !== `Editorial checked: ${diffHead}` ||
+    (base && (!paths.length || !paths.every(documentationPage)))
+  )
+    failures.push("editorial checks require documentation pages at the checked head");
 }
 
 function checkSeenOn() {

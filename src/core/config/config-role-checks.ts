@@ -8,11 +8,10 @@ import type {
   Config,
   DownloadPolicy,
   DriverConfigEntry,
-  Layer,
   ModuleConfigEntry,
 } from "./config-types.js";
 import { MIN_EVENT_LOG_MAX_BYTES } from "./config-defaults.js";
-import { asObject, mergeConfig, omit, pick } from "./config-helpers.js";
+import { asObject } from "./config-helpers.js";
 import {
   ConfigError,
   invalidValue,
@@ -332,37 +331,4 @@ export function resolveStrategyName(layers: readonly unknown[]): CapacityStrateg
   }
 
   return resolved;
-}
-
-const LEGACY_RESOURCE_KEYS = ["limits", "ramBudget"] as const;
-
-/**
- * why: Folds the legacy top-level keys into `capacity.config`. Runs per layer, before
- * merging, so precedence between layers is unaffected by which spelling each one
- * happens to use. Within a layer `capacity.config` wins.
- */
-export function normalizeLayer(layer: Layer, strategy: CapacityStrategyName, warn: Warn): Layer {
-  const legacy = pick(layer, LEGACY_RESOURCE_KEYS);
-  const present = Object.keys(legacy);
-  if (present.length === 0) return layer;
-
-  const rest = omit(layer, LEGACY_RESOURCE_KEYS);
-  if (strategy !== "resource") {
-    warn(legacyIgnoredMessage(present, strategy));
-    return rest;
-  }
-
-  const capacity = asObject(rest["capacity"]);
-  return {
-    ...rest,
-    capacity: { ...capacity, config: mergeConfig(legacy, asObject(capacity["config"])) },
-  };
-}
-
-function legacyIgnoredMessage(keys: readonly string[], strategy: CapacityStrategyName): string {
-  const subject = keys.length > 1 ? "these keys configure" : "this key configures";
-  return (
-    `Ignoring ${keys.join(" and ")}: ${subject} the "resource" capacity strategy, ` +
-    `but "${strategy}" is selected. Move the settings under "capacity.config".`
-  );
 }

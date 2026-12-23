@@ -30,6 +30,7 @@ simlock status
 Daemon: running (worker)
 Simlock: 0.7.0
 CLI: 0.7.0
+Automatic updates: off
 Console: http://127.0.0.1:4701/
 Host: macOS 15.5 arm64; xcode 16.4 (16F6)
 Load: CPU 38% busy (10 cores) · memory 9.2 GiB of 32.0 GiB available · swap 0 MiB used · pressure normal · disk 212.4 GiB of 994.7 GiB free · read 2s ago
@@ -39,6 +40,7 @@ Capacity android: managed 0/4, running 0 + 0 reserved/2, warm 0
 RAM budget: 11.50 GiB/22.00 GiB used
 warm pool: enabled, reserve ios 0 android 0
   iPhone 16 / 18.4 / full   configured   wanted 1  ready 1  booting 0
+Capability relay: available
 Device dev_6f1c2a9e-3b7d-4e0a-9c55-2d8f1e4a7b10: leased, mode full, serves default mode: yes (CPU 0.4 cores, first minute 21 CPU-seconds)
 Device dev_0b93d4c1-8a2e-4f6b-b1d7-5e9c3a2f8d64: ready, mode full, serves default mode: yes
 Lease lse_9d2e7b14-6c3a-4f81-a0e5-7b1c9d4e2f36: claude-code:5f0e8a3c-1b2d-4c6e-9f7a-0d3b8e1c4a92, label checkout-flow since 1761036720000, last renewed 1761037320000
@@ -50,6 +52,7 @@ Queue depth: 0
 | `Daemon` | `starting`, `running` or `failed`, and whether it is a `worker` or a `gateway`. |
 | `Simlock` | The daemon's version, with `(0.7.1 available)` when a newer release exists. The `CLI` line is the version of the `simlock` you ran. |
 | `Updating to`, `Last update failed` | Shown only during or after an update. See [Update Simlock](/simlock/docs/worker/daemon#update-simlock). |
+| `Automatic updates` | `off`, `managed by the gateway`, or the policy, window and minimum release age. `Last automatic update` and `Automatic update skipped` lines follow when there is one. See [Update by itself](/simlock/docs/worker/daemon#update-by-itself). |
 | `Console` | The web console's address. Shown only when HTTP is on. |
 | `Host` | The operating system, CPU architecture, and the Xcode version the iOS tools report. |
 | `Load` | CPU, memory, swap and free disk, and how many seconds ago they were read. A part that could not be read says `unavailable`. |
@@ -57,10 +60,12 @@ Queue depth: 0
 | `History` | Shown only when the event history has a problem. See [The event history is not written](/simlock/docs/troubleshooting/worker#the-event-history-is-not-written). |
 | `Running global`, `Capacity`, `RAM budget` | How full the machine is. See [See how full the machine is](/simlock/docs/worker/capacity#see-how-full-the-machine-is). |
 | `warm pool` | Targets and learned kinds, and why one is short. See [Read the warm pool](/simlock/docs/worker/warm-pool#read-the-warm-pool-in-simlock-status). |
+| `Capability` | One line per optional module or tag of the worker, with its state: `available`, `off`, or `unavailable (<reason>)`. Shown only when the worker has any. |
 | `Device` | One line per device: id, state, and its mode, or `physical` and its class for a phone. A baseline copy names its baseline. Markers in brackets flag a problem, such as `quarantined (purge retry 2, ...)` or `stalled`, and give a running simulator's or emulator's CPU. |
 | `Lease` | One line per lease: id, the requester, its label if it has one, and when it was granted and last renewed, in milliseconds since 1970. |
 | `Install` | A runtime or system image being downloaded, for how long, and how many requests wait on it. |
 | `Queue depth` | How many lease requests wait. |
+| `Request` | One line per request in the daemon's own queue, after `Queue depth`: the same line as in `simlock list --requests`. |
 
 A running simulator or emulator also shows its CPU in the brackets: `CPU` is the cores it uses now (read every 15 seconds, from the two newest readings), and `first minute` is the CPU time it used in its first minute after it got ready. A device that was not watched for that whole minute shows no first-minute figure. A figure is a lower bound: it adds up the device's own processes and what they started, which includes the app your agent runs on it, and it leaves out the work of processes outside that tree. Emulators share one helper process, which belongs to none of them, so no figure includes it. A phone and a Windows worker show no CPU. The first minute is also sent as the `device.cpu-measured` event.
 
@@ -121,9 +126,11 @@ Totals
   Requests:     214 (209 granted, 5 rejected)
   Granted:      warm 160, booted 41, provisioned 8
   Rejected:     no-wait 3, timeout 2
-  Wait:         p50 400ms, p95 38s, max 2m 10s (209 samples)
+  Wait:         p50 400ms, p95 38s, max 2m 10s (214 samples)
   Held:         p50 14m 2s, p95 52m 30s, max 3h 41m (205 samples)
 ```
+
+On a worker that belongs to a gateway, Requests also counts each gateway request the worker granted, and Probes counts each gateway request the worker took on, granted or not. One it turned away before taking it on, during an update for example, shows under Declined only.
 
 The report goes on with turnaround, provisioning and boot times (a boot time includes any wait for other simulator boots), slot, RAM and queue use, incidents, and a section per platform, per worker and per requester.
 

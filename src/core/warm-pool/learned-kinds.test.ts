@@ -189,6 +189,44 @@ describe("warm pool learned kinds", () => {
     ).toEqual([false, false, true, false]);
   });
 
+  it("deletes a copy of a baseline version replaced while it was made, and one whose delete failed stays claimed, out of every grant, until a later pass deletes it", async () => {
+    const stored = { ...device("d1", "ready", 0).spec, baseline: { name: "checkout", version: 1 } };
+    const state = await openMemoryState([warmPoolOwner]);
+    new LearnedKinds(state).learn(stored, "l1", now - minute);
+    const baselines: Record<string, { version: number }> = { checkout: { version: 1 } };
+    const failing = { value: true };
+    const rig = harness([], {
+      baselines,
+      catalog: async () => [iosListing],
+      disposeFails: () => failing.value,
+      provision: async () => {
+        baselines.checkout = { version: 2 };
+      },
+      state,
+    });
+
+    await rig.pool.pass();
+    await rig.pool.settle();
+    const copy = rig.provisionCalls[0]?.deviceId ?? "";
+    const afterFailure = {
+      claimed: rig.claims.operationFor(copy),
+      state: rig.state.devices.find((item) => item.id === copy)?.state,
+    };
+    failing.value = false;
+    await rig.pool.pass();
+    await rig.pool.settle();
+
+    expect({
+      afterFailure,
+      claimedAfterwards: rig.claims.isClaimed(copy),
+      state: rig.state.devices.find((item) => item.id === copy)?.state,
+    }).toEqual({
+      afterFailure: { claimed: "cleanup", state: "ready" },
+      claimedAfterwards: false,
+      state: "deleted",
+    });
+  });
+
   it("warms a learned baseline kind as the baseline's newest version: its model, OS, mode, image tag, platform, backend and version, and forgets it on its third failed creation in a row", async () => {
     const stored = { ...device("d1", "ready", 0).spec, baseline: { name: "checkout", version: 1 } };
     const storedAndroid = {

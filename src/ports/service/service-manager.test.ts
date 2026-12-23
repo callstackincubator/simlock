@@ -458,6 +458,120 @@ describe("LaunchdServiceManager (#830)", () => {
     expect(runner.calls).toHaveLength(1);
     expect(runner.calls[0]?.options.timeoutMs).toBe(10_000);
   });
+
+  // why: #2788: the Node the service runs is read from its plist with the worker stopped, from the
+  // LaunchDaemon when one is there, and anything unreadable is `undefined`, never an error.
+  it("nodeVersion runs the Node the plist names, from the agent or the LaunchDaemon, and answers undefined for a plist, a program or an answer it cannot read", async () => {
+    const definition = definitionFor("worker");
+    const bootPath = `/Library/LaunchDaemons/${definition.name}.u501.plist`;
+    const stub = "/opt/node-v22.9.0/bin/node";
+    const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
+    const plutil = (path: string) => ({
+      command: "plutil",
+      args: ["-convert", "json", "-o", "-", path],
+    });
+    const plistOf = (...args: string[]) => ok(JSON.stringify({ ProgramArguments: args }));
+    const version = (program: string) => ({ command: program, args: ["--version"] });
+    const cases: readonly {
+      readonly label: string;
+      readonly at: string | undefined;
+      readonly script: ConstructorParameters<typeof ScriptedProcessRunner>[0];
+      readonly expected: string | undefined;
+    }[] = [
+      {
+        label: "agent, env shape",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/usr/bin/env", stub, "/m.js") },
+          { match: version(stub), result: ok("v22.9.0\n") },
+        ],
+        expected: "22.9.0",
+      },
+      {
+        label: "agent, a path with = runs directly",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/opt/a=b/node", "/m.js") },
+          { match: version("/opt/a=b/node"), result: ok("v26.13.0\n") },
+        ],
+        expected: "26.13.0",
+      },
+      {
+        label: "LaunchDaemon, read instead of the agent",
+        at: bootPath,
+        script: [
+          { match: plutil(bootPath), result: plistOf("/usr/bin/env", stub, "/m.js") },
+          { match: version(stub), result: ok("v24.9.0\n") },
+        ],
+        expected: "24.9.0",
+      },
+      { label: "no plist", at: undefined, script: [], expected: undefined },
+      {
+        label: "plutil cannot read it",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: { code: 1, stdout: "", stderr: "bad" } },
+        ],
+        expected: undefined,
+      },
+      {
+        label: "no program in the plist",
+        at: definition.path,
+        script: [{ match: plutil(definition.path), result: plistOf() }],
+        expected: undefined,
+      },
+      {
+        label: "the Node is gone or cannot be run",
+        at: definition.path,
+        script: [{ match: plutil(definition.path), result: plistOf("/usr/bin/env", stub) }],
+        expected: undefined,
+      },
+      {
+        label: "the Node exits with an error",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/usr/bin/env", stub) },
+          { match: version(stub), result: { code: 126, stdout: "", stderr: "denied" } },
+        ],
+        expected: undefined,
+      },
+      {
+        label: "the Node hangs",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/usr/bin/env", stub) },
+          { match: version(stub), result: { code: null, stdout: "", stderr: "" } },
+        ],
+        expected: undefined,
+      },
+      {
+        label: "the answer is no version",
+        at: definition.path,
+        script: [
+          { match: plutil(definition.path), result: plistOf("/usr/bin/env", stub) },
+          { match: version(stub), result: ok("hello\n") },
+        ],
+        expected: undefined,
+      },
+    ];
+    for (const testCase of cases) {
+      const filesystem = new MemoryFilesystem();
+      if (testCase.at !== undefined) {
+        await filesystem.mkdirp(dirname(testCase.at));
+        await filesystem.writeFileAtomic(testCase.at, "<plist/>");
+      }
+      const runner = new ScriptedProcessRunner(testCase.script);
+
+      const found = await new LaunchdServiceManager({ runner, filesystem, uid: 501 }).nodeVersion(
+        definition,
+      );
+
+      expect(found, testCase.label).toBe(testCase.expected);
+      for (const call of runner.calls) expect(call.options.timeoutMs, testCase.label).toBeTruthy();
+      const asked = runner.calls.filter((call) => call.args[0] === "--version");
+      for (const call of asked) expect(call.options.env, testCase.label).toEqual({});
+    }
+  });
 });
 
 const linuxHome = "/home/me";
@@ -805,4 +919,332 @@ describe("SystemdServiceManager (#832)", () => {
       await checkUninstall();
     },
   );
+});
+
+// why: ADR 0134: the LaunchDaemon a macOS worker may run as, written and driven through sudo.
+describe("LaunchdServiceManager at boot (#2733)", () => {
+  const account = { user: "me", home };
+  const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+  const sudo = (...args: (string | RegExp)[]) => ({ command: "sudo", args: ["-n", ...args] });
+
+  // why: `sudo -v` asks, and `sudo -n true` shows that later steps find the approval.
+  const approved = [
+    { match: { command: "sudo", args: ["-v"] }, result: ok() },
+    { match: { command: "sudo", args: ["-n", "true"] }, result: ok() },
+  ];
+  const bootOf = (definition: ServiceDefinition) => ({
+    bootName: `${definition.name}.u501`,
+    bootPath: `/Library/LaunchDaemons/${definition.name}.u501.plist`,
+  });
+
+  // why: the staged plist is deleted once sudo copied it, so the test keeps what was written there.
+  class StagingFilesystem extends MemoryFilesystem {
+    readonly staged: string[] = [];
+    override async writeFileAtomic(
+      path: string,
+      contents: string,
+      options?: Parameters<MemoryFilesystem["writeFileAtomic"]>[2],
+    ): Promise<void> {
+      if (path.endsWith("service-boot.plist")) this.staged.push(contents);
+      await super.writeFileAtomic(path, contents, options);
+    }
+  }
+
+  it.skipIf(process.platform === "win32")(
+    "install --at-boot asks sudo once, removes the agent, installs a root-owned LaunchDaemon that runs as the user, and loads it into the system domain",
+    async () => {
+      const definition = definitionFor("worker");
+      const { bootName, bootPath } = bootOf(definition);
+      const filesystem = new StagingFilesystem();
+      await filesystem.mkdirp(dirname(definition.path));
+      await filesystem.writeFileAtomic(definition.path, "<plist/>");
+      const runner = new ScriptedProcessRunner([
+        { match: { command: "id", args: ["-gn", "me"] }, result: ok("staff\n") },
+        ...approved,
+        {
+          match: { command: "launchctl", args: ["bootout", `gui/501/${definition.name}`] },
+          result: ok(),
+        },
+        { match: sudo("launchctl", "bootout", `system/${bootName}`), result: reply(113) },
+        {
+          match: sudo(
+            "install",
+            "-o",
+            "root",
+            "-g",
+            "wheel",
+            "-m",
+            "644",
+            /service-boot\.plist$/,
+            bootPath,
+          ),
+          result: ok(),
+        },
+        { match: sudo("launchctl", "bootstrap", "system", bootPath), result: ok() },
+      ]);
+
+      await new LaunchdServiceManager({ runner, filesystem, uid: 501 }).install(definition, {
+        atBoot: account,
+      });
+
+      expect(runner.calls.map((call) => [call.command, ...call.args].join(" "))).toHaveLength(7);
+      const sudoCalls = runner.calls.filter((call) => call.command === "sudo");
+      expect(sudoCalls[0]?.options.timeoutMs, "the password prompt gets time").toBe(120_000);
+      expect(
+        sudoCalls.every((call) => call.options.keepsTerminal === true),
+        "sudo asks on the terminal, and finds its approval only from there",
+      ).toBe(true);
+      expect(await filesystem.exists(definition.path), "the agent's plist is gone").toBe(false);
+      expect(await filesystem.exists(`${root}/service-boot.plist`), "nothing staged is left").toBe(
+        false,
+      );
+      const plist = parsePlist(filesystem.staged[0] ?? "") as { [key: string]: PlistValue };
+      expect(plist).toMatchObject({
+        Label: bootName,
+        UserName: "me",
+        GroupName: "staff",
+        KeepAlive: { SuccessfulExit: false },
+        AbandonProcessGroup: true,
+        ExitTimeOut: 300,
+        EnvironmentVariables: { SIMLOCK_HOME: root, HOME: home, USER: "me" },
+      });
+      expect(plist).not.toHaveProperty("LimitLoadToSessionType");
+    },
+  );
+
+  it.each([
+    {
+      label: "fails",
+      load: reply(5, "", "Bootstrap failed: 5: Input/output error"),
+      message: "failed: Bootstrap failed: 5",
+    },
+    { label: "hangs", load: { ...reply(0), code: null }, message: "did not finish within 10 s" },
+  ])(
+    "install --at-boot whose load $label removes the LaunchDaemon and fails with SERVICE_FAILED",
+    async ({ load, message }) => {
+      const definition = definitionFor("worker");
+      const { bootPath } = bootOf(definition);
+      const runner = new ScriptedProcessRunner([
+        { match: { command: "id", args: ["-gn", "me"] }, result: ok("staff\n") },
+        ...approved,
+        { match: { command: "launchctl", args: ["bootout", /.*/] }, result: reply(113) },
+        { match: sudo("launchctl", "bootout", /.*/), result: reply(113) },
+        {
+          match: sudo("install", /.*/, /.*/, /.*/, /.*/, /.*/, /.*/, /.*/, bootPath),
+          result: ok(),
+        },
+        {
+          match: sudo("launchctl", "bootstrap", "system", bootPath),
+          result: load,
+        },
+        { match: sudo("rm", "-f", bootPath), result: ok() },
+      ]);
+
+      const install = new LaunchdServiceManager({
+        runner,
+        filesystem: new MemoryFilesystem(),
+        uid: 501,
+      }).install(definition, { atBoot: account });
+
+      await expect(install).rejects.toThrow(ServiceFailedError);
+      await expect(install).rejects.toThrow(
+        `sudo -n launchctl bootstrap system ${bootPath} ${message}`,
+      );
+      expect(runner.calls.at(-1)?.args).toEqual(["-n", "rm", "-f", bootPath]);
+    },
+  );
+
+  it("prepare refuses what cannot work and changes nothing: a declined password, a sudo that keeps no approval, and a login service with nobody logged in at the screen", async () => {
+    const definition = definitionFor("worker");
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp(dirname(definition.path));
+    await filesystem.writeFileAtomic(definition.path, "<plist/>");
+    const manager = (script: ConstructorParameters<typeof ScriptedProcessRunner>[0]) =>
+      new LaunchdServiceManager({
+        runner: new ScriptedProcessRunner(script),
+        filesystem,
+        uid: 501,
+      });
+
+    const declined = manager([
+      { match: { command: "sudo", args: ["-v"] }, result: reply(1, "", "Sorry, try again.") },
+    ]).prepare(definition, "install", { atBoot: account });
+    await expect(declined).rejects.toThrow("sudo -v failed: Sorry, try again.");
+
+    const forgets = manager([
+      { match: { command: "sudo", args: ["-v"] }, result: ok() },
+      {
+        match: { command: "sudo", args: ["-n", "true"] },
+        result: reply(1, "", "a password is required"),
+      },
+    ]).prepare(definition, "install", { atBoot: account });
+    await expect(forgets, "sudo keeps no approval").rejects.toThrow("does not remember it");
+
+    const nobody = manager([
+      { match: { command: "launchctl", args: ["print", "gui/501"] }, result: reply(113) },
+    ]).prepare(definition, "install", {});
+    await expect(nobody).rejects.toThrow(ServiceFailedError);
+    await expect(nobody).rejects.toThrow("simlock daemon install --at-boot");
+
+    expect(await filesystem.exists(definition.path), "the agent stays").toBe(true);
+  });
+
+  it("install --at-boot over the same loaded LaunchDaemon asks for no password, and another Node path asks", async () => {
+    const definition = definitionFor("worker");
+    const { bootName, bootPath } = bootOf(definition);
+    const filesystem = new StagingFilesystem();
+    const id = { match: { command: "id", args: ["-gn", "me"] }, result: ok("staff\n") };
+    const first = new ScriptedProcessRunner([
+      id,
+      ...approved,
+      { match: { command: "launchctl", args: ["bootout", /.*/] }, result: reply(113) },
+      { match: sudo("launchctl", "bootout", /.*/), result: reply(113) },
+      { match: sudo("install", /.*/, /.*/, /.*/, /.*/, /.*/, /.*/, /.*/, bootPath), result: ok() },
+      { match: sudo("launchctl", "bootstrap", "system", bootPath), result: ok() },
+    ]);
+    await new LaunchdServiceManager({ runner: first, filesystem, uid: 501 }).install(definition, {
+      atBoot: account,
+    });
+    await filesystem.mkdirp(dirname(bootPath));
+    await filesystem.writeFileAtomic(bootPath, filesystem.staged[0] ?? "");
+
+    const printed = {
+      match: { command: "launchctl", args: ["print", `system/${bootName}`] },
+      result: ok(),
+    };
+    const agent = {
+      match: { command: "launchctl", args: ["bootout", `gui/501/${definition.name}`] },
+      result: reply(113),
+    };
+    const again = new ScriptedProcessRunner([id, printed, id, printed, agent]);
+    const manager = new LaunchdServiceManager({ runner: again, filesystem, uid: 501 });
+    await manager.prepare(definition, "install", { atBoot: account });
+    await manager.install(definition, { atBoot: account });
+    expect(again.calls.map((call) => call.command)).not.toContain("sudo");
+
+    const moved = new ScriptedProcessRunner([id, ...approved]);
+    await new LaunchdServiceManager({ runner: moved, filesystem, uid: 501 }).prepare(
+      { ...definition, command: "/opt/other/node" },
+      "install",
+      { atBoot: account },
+    );
+    expect(moved.calls.map((call) => call.args)).toContainEqual(["-v"]);
+  });
+
+  it("state reads an installed LaunchDaemon before the agent: installed, not loaded or broken, each marked at boot", async () => {
+    const definition = definitionFor("worker");
+    const { bootName, bootPath } = bootOf(definition);
+    const nodePath = definition.command;
+    const mainPath = definition.args[0] ?? "";
+    const plutil = { command: "plutil", args: ["-convert", "json", "-o", "-", bootPath] };
+    const printed = { command: "launchctl", args: ["print", `system/${bootName}`] };
+    const plist = ok(JSON.stringify({ ProgramArguments: ["/usr/bin/env", nodePath, mainPath] }));
+    const cases = [
+      {
+        label: "loaded",
+        present: [nodePath, mainPath],
+        print: ok(),
+        state: { state: "installed", path: bootPath, name: bootName, atBoot: true },
+      },
+      {
+        label: "not loaded",
+        present: [nodePath, mainPath],
+        print: reply(113),
+        state: { state: "not-loaded", path: bootPath, name: bootName, atBoot: true },
+      },
+      {
+        label: "Node gone",
+        present: [mainPath],
+        print: undefined,
+        state: {
+          state: "broken",
+          path: bootPath,
+          missing: [nodePath],
+          name: bootName,
+          atBoot: true,
+        },
+      },
+    ];
+    for (const testCase of cases) {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp(dirname(bootPath));
+      await filesystem.writeFileAtomic(bootPath, "<plist/>");
+      await filesystem.mkdirp(dirname(definition.path));
+      await filesystem.writeFileAtomic(definition.path, "<agent/>");
+      for (const path of testCase.present) {
+        await filesystem.mkdirp(dirname(path));
+        await filesystem.writeFileAtomic(path, "");
+      }
+      const runner = new ScriptedProcessRunner([
+        { match: plutil, result: plist },
+        ...(testCase.print === undefined ? [] : [{ match: printed, result: testCase.print }]),
+      ]);
+      const state = await new LaunchdServiceManager({ runner, filesystem, uid: 501 }).state(
+        definition,
+      );
+      expect(state, testCase.label).toEqual(testCase.state);
+    }
+  });
+
+  it("start kickstarts the LaunchDaemon as the user, without sudo, and a failure is SERVICE_FAILED", async () => {
+    const definition = definitionFor("worker");
+    const { bootName, bootPath } = bootOf(definition);
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp(dirname(bootPath));
+    await filesystem.writeFileAtomic(bootPath, "<plist/>");
+    const match = { command: "launchctl", args: ["kickstart", `system/${bootName}`] };
+    const start = (result: ReturnType<typeof ok>) =>
+      new LaunchdServiceManager({
+        runner: new ScriptedProcessRunner([{ match, result }]),
+        filesystem,
+        uid: 501,
+      }).start(definition);
+
+    await start(ok());
+    await expect(start(reply(1, "", "Operation not permitted"))).rejects.toThrow(
+      `launchctl kickstart system/${bootName} failed: Operation not permitted`,
+    );
+  });
+
+  it("a login install and an uninstall remove an installed LaunchDaemon through sudo", async () => {
+    const definition = definitionFor("worker");
+    const { bootName, bootPath } = bootOf(definition);
+    const removal = [
+      ...approved,
+      { match: sudo("launchctl", "bootout", `system/${bootName}`), result: ok() },
+      { match: sudo("rm", "-f", bootPath), result: ok() },
+      {
+        match: { command: "launchctl", args: ["bootout", `gui/501/${definition.name}`] },
+        result: reply(113),
+      },
+    ];
+    for (const action of ["install", "uninstall"] as const) {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp(dirname(bootPath));
+      await filesystem.writeFileAtomic(bootPath, "<plist/>");
+      const runner = new ScriptedProcessRunner([
+        ...removal,
+        ...(action === "install"
+          ? [
+              {
+                match: { command: "launchctl", args: ["bootstrap", "gui/501", definition.path] },
+                result: ok(),
+              },
+            ]
+          : []),
+      ]);
+      const manager = new LaunchdServiceManager({ runner, filesystem, uid: 501 });
+      await (action === "install" ? manager.install(definition) : manager.uninstall(definition));
+      const commands = runner.calls.map((call) => [call.command, ...call.args].join(" "));
+      expect(commands.slice(0, 4), action).toEqual([
+        "sudo -v",
+        "sudo -n true",
+        `sudo -n launchctl bootout system/${bootName}`,
+        `sudo -n rm -f ${bootPath}`,
+      ]);
+      expect(await filesystem.exists(definition.path), `${action}: the agent's plist`).toBe(
+        action === "install",
+      );
+    }
+  });
 });

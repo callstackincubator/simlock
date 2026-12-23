@@ -119,7 +119,11 @@ export class FleetLeaseCoordinator {
         ),
       onTimeout: (waiter) => this.#facts.rejected(waiter, "timeout"),
     });
-    const outcomes = new FleetOutcomes({ queue: this.#queue, facts: this.#facts });
+    const outcomes = new FleetOutcomes({
+      queue: this.#queue,
+      facts: this.#facts,
+      refusingQueuing: () => this.#refusingQueuing,
+    });
     const grants = new FleetGrants({
       forwarding: this.#forwarding,
       leaseIndex: options.leaseIndex,
@@ -141,7 +145,6 @@ export class FleetLeaseCoordinator {
       outcomes,
       grants,
       ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
-      refusingQueuing: () => this.#refusingQueuing,
     });
     this.#admission = new FleetAdmission({
       ...(options.admission === undefined ? {} : { admission: options.admission }),

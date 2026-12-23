@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink, type Logger } from "../ports/logging/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
@@ -8,6 +8,7 @@ import { eventPayload } from "../test-support/events.js";
 import {
   createClient,
   createHarness,
+  deferred,
   flush,
   hello,
   leaseIdOf,
@@ -39,6 +40,7 @@ function npmWith(
 
 // why: a gate on the install check holds an attempt open, so a test can make a lease end or a stop arrive while one runs.
 class GatedNpm extends FakeNpmCli {
+  readonly entered = deferred<void>();
   #calls = 0;
 
   constructor(
@@ -56,7 +58,10 @@ class GatedNpm extends FakeNpmCli {
 
   override async globalRoot(): Promise<NpmOutcome> {
     this.#calls += 1;
-    if (this.#calls === this.gatedCall) await this.gate;
+    if (this.#calls === this.gatedCall) {
+      this.entered.resolve();
+      await this.gate;
+    }
     return super.globalRoot();
   }
 }
@@ -80,6 +85,7 @@ interface RigExtra {
   readonly launcher?: FakeUpdaterLauncher;
   readonly logger?: Logger;
   readonly npm?: FakeNpmCli;
+  readonly version?: string;
   readonly settle?: () => Promise<void>;
 }
 
@@ -117,7 +123,7 @@ describe("a worker with update.auto on", () => {
       update: {
         npm,
         launcher,
-        version: "0.11.0",
+        version: extra.version ?? "0.11.0",
         localMinuteOfDay: utcMinuteOfDay,
         ...optionalUpdate(extra),
       },
@@ -494,7 +500,14 @@ describe("a worker with update.auto on", () => {
     const gate = new Promise<void>((resolve) => {
       open = resolve;
     });
-    const overlapped = await rigFor({ npm: new GatedNpm(gate) });
+    // why: a failed updater gives the hold back, so only the running attempt keeps a second one from launching.
+    const overlapped = await rigFor({
+      npm: new GatedNpm(gate),
+      launcher: new FakeUpdaterLauncher({
+        lines: [JSON.stringify({ failed: { stage: "installing", message: "npm failed" } })],
+        exit: 1,
+      }),
+    });
     overlapped.clock.advance(5 * 60_000);
     await flush();
     const granted = leaseIdOf(await overlapped.lease("holder"));
@@ -506,6 +519,60 @@ describe("a worker with update.auto on", () => {
     expect(overlapped.launcher.launches).toHaveLength(1);
     expect(overlapped.started).toHaveLength(1);
   });
+
+  it.each(["the final install check", "the pending write"] as const)(
+    "abandons the automatic update and admits a renewable lease when the window closes during %s",
+    async (stage) => {
+      const gate = deferred<void>();
+      const pendingWritten = deferred<void>();
+      const npm = new GatedNpm(gate.promise, 2);
+      const worker = await rig(
+        { auto: "latest", window: "12:00-12:05" },
+        undefined,
+        { defaultTtlMs: 600_000 },
+        stage === "the final install check" ? { npm } : {},
+      );
+      if (stage === "the pending write") {
+        const write = worker.updateFilesystem.writeFileAtomic.bind(worker.updateFilesystem);
+        worker.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+          await write(path, contents, options);
+          if (path === "/data/auto-update.json" && String(contents).includes('"pending"')) {
+            pendingWritten.resolve();
+            await gate.promise;
+          }
+        };
+      }
+      const holder = leaseIdOf(await worker.lease("holder"));
+      worker.clock.advance(5 * 60_000 - 1_000);
+      try {
+        await expect(
+          worker.client.request("lease.release", { leaseId: holder }),
+        ).resolves.toMatchObject({
+          ok: true,
+        });
+        await (stage === "the final install check" ? npm.entered.promise : pendingWritten.promise);
+        expect(worker.clock.now()).toBe(Date.parse("2026-12-16T12:04:59.000Z"));
+        expect(worker.launcher.launches).toEqual([]);
+        expect(worker.started).toEqual([]);
+        worker.clock.advance(2_000);
+        expect(worker.clock.now()).toBe(Date.parse("2026-12-16T12:05:01.000Z"));
+      } finally {
+        gate.resolve();
+      }
+      await flush();
+
+      expect(worker.launcher.launches, "no launch after the window closed").toEqual([]);
+      expect(worker.started, "no start event after the window closed").toEqual([]);
+      expect(await worker.stored()).toEqual({});
+      const next = await worker.lease("next");
+      expect(next).toMatchObject({ ok: true });
+      const leaseId = leaseIdOf(next);
+      await expect(worker.client.request("lease.renew", { leaseId })).resolves.toMatchObject({
+        ok: true,
+        payload: { id: leaseId },
+      });
+    },
+  );
 
   it("stops ticking and launches nothing once the daemon is stopping or stopped", async () => {
     for (const [mode, gatedCall] of [
@@ -612,6 +679,53 @@ describe("a worker with update.auto on", () => {
     }
   });
 
+  it("preserves a stored failure and admits a lease when npm falls back to an older patch, then allows a newer patch", async () => {
+    const failed = { from: "0.12.0", to: "0.12.2", stage: "installing", at: 5 };
+    const published = {
+      "0.12.1": "2026-12-10T12:00:00.000Z",
+      "0.12.2": "2026-12-11T12:00:00.000Z",
+    };
+    const start = (npm: FakeNpmCli) =>
+      rig({ auto: "patch" }, undefined, undefined, {
+        version: "0.12.0",
+        autoUpdateFile: JSON.stringify({ failed }),
+        npm,
+      });
+    const fallback = await start(
+      new FakeNpmCli({
+        view: [{ ok: true, output: "0.12.2" }],
+        versions: [{ ok: true, value: Object.keys(published) }],
+        times: [{ ok: true, value: published }],
+        field: [
+          { ok: true, value: "withdrawn" },
+          { ok: true, value: null },
+        ],
+        globalRoot: [{ ok: true, output: "/opt" }],
+      }),
+    );
+    const writes = vi.spyOn(fallback.updateFilesystem, "writeFileAtomic");
+    fallback.clock.advance(5 * 60_000);
+    await flush();
+    expect(fallback.launcher.launches, "no launch of an older patch").toEqual([]);
+    expect(writes.mock.calls.filter(([path]) => path === "/data/auto-update.json")).toEqual([]);
+    expect(await fallback.stored()).toEqual({ failed });
+    expect(fallback.skipped).toEqual([
+      {
+        to: "0.12.1",
+        reason: "failed-before",
+        message: "0.12.2 failed before (installing); waiting for a newer release",
+      },
+    ]);
+    await expect(fallback.lease("next")).resolves.toMatchObject({ ok: true });
+
+    const newer = await start(
+      npmWith({ ...published, "0.12.3": "2026-12-12T12:00:00.000Z" }, "0.12.3"),
+    );
+    newer.clock.advance(5 * 60_000);
+    await flush();
+    expect(newer.launcher.launches).toMatchObject([{ from: "0.12.0", to: "0.12.3" }]);
+  });
+
   it("reads auto-update.json before it acts, even when the update result file cannot be read", async () => {
     const failed = JSON.stringify({
       failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5 },
@@ -658,6 +772,54 @@ describe("a worker with update.auto on", () => {
     }
   });
 
+  it.each(["settles", "throws"] as const)(
+    "starts no automatic update while the write that forgets a stale failure is open, and starts one once that write %s",
+    async (ending) => {
+      // why: a failure recorded by an update from another version is stale at this start, so the start writes the file back without it.
+      const stale = JSON.stringify({
+        failed: { from: "0.10.0", to: "0.12.0", stage: "installing", at: 5 },
+      });
+      const writing = deferred<void>();
+      const written = deferred<void>();
+      const launcher = new FakeUpdaterLauncher();
+      const clock = new FakeClock(NOW);
+      const harness = await createHarness({
+        clock,
+        start: false,
+        config: { update: { auto: "latest" } },
+        update: {
+          npm: npmFor({}),
+          launcher,
+          version: "0.11.0",
+          localMinuteOfDay: utcMinuteOfDay,
+          autoUpdateFile: stale,
+        },
+      });
+      const write = harness.updateFilesystem.writeFileAtomic.bind(harness.updateFilesystem);
+      let gated = true;
+      harness.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+        if (path === "/data/auto-update.json" && gated) {
+          gated = false;
+          written.resolve();
+          await writing.promise;
+          if (ending === "throws") throw new Error("EIO");
+        }
+        await write(path, contents, options);
+      };
+      const starting = harness.daemon.start().catch(() => undefined);
+      await written.promise;
+      harness.eventBus.emit("lease.released", eventPayload("lease.released"), "test");
+      clock.advance(5 * 60_000);
+      await flush();
+      expect(launcher.launches, "an attempt ran while the write was open").toEqual([]);
+
+      writing.resolve();
+      await starting;
+      harness.eventBus.emit("lease.released", eventPayload("lease.released"), "test");
+      await expect.poll(() => launcher.launches.length).toBe(1);
+    },
+  );
+
   it("clears a busy round once a later attempt takes the hold, so its round end says nothing", async () => {
     let calls = 0;
     const held = await rig(
@@ -683,34 +845,82 @@ describe("a worker with update.auto on", () => {
     expect(held.launcher.launches).toEqual([]);
   });
 
-  it("goes on when auto-update.json cannot be written after a failed update, releasing the hold and announcing the failure", async () => {
+  it.each([
+    ["the log takes the warning", false],
+    ["the log write fails too", true],
+  ])(
+    "goes on when auto-update.json cannot be written after a failed update, releasing the hold and announcing the failure: %s",
+    async (_name, logFails) => {
+      const sink = new MemoryLogSink();
+      const record = sink.write.bind(sink);
+      sink.write = (line) => {
+        record(line);
+        if (logFails && line.includes("Could not write auto-update.json")) {
+          throw new Error("no space left on device");
+        }
+      };
+      const failing = await rigFor({
+        launcher: new FakeUpdaterLauncher({
+          lines: [JSON.stringify({ failed: { stage: "installing", message: "npm failed" } })],
+          exit: 1,
+        }),
+        logger: new JsonLinesLogger({ clock: new FakeClock(NOW), level: "warn", sink }),
+      });
+      const announced: unknown[] = [];
+      failing.eventBus.subscribe("daemon.update-failed", (envelope) => {
+        announced.push(envelope.payload);
+      });
+      const write = failing.updateFilesystem.writeFileAtomic.bind(failing.updateFilesystem);
+      failing.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+        if (contents.includes('"failed"')) throw new Error("no space left on device");
+        return write(path, contents, options);
+      };
+      await advanceUntil(failing.clock, () => announced.length > 0, {
+        withinMs: DAY_MS,
+        stepMs: 60_000,
+      });
+      expect(announced).toMatchObject([
+        { stage: "installing", from: "0.11.0", to: "0.12.0", message: "npm failed" },
+      ]);
+      expect(
+        sink.records.filter((record) => record.message === "Could not write auto-update.json"),
+      ).toHaveLength(1);
+      await expect(failing.lease("next")).resolves.toMatchObject({ ok: true });
+    },
+  );
+
+  it("tries again at later ticks and keeps taking leases when the pending write and the log write both fail", async () => {
     const sink = new MemoryLogSink();
+    const record = sink.write.bind(sink);
+    sink.write = (line) => {
+      record(line);
+      if (line.includes("The automatic update failed to start")) {
+        throw new Error("no space left on device");
+      }
+    };
     const failing = await rigFor({
-      launcher: new FakeUpdaterLauncher({
-        lines: [JSON.stringify({ failed: { stage: "installing", message: "npm failed" } })],
-        exit: 1,
-      }),
       logger: new JsonLinesLogger({ clock: new FakeClock(NOW), level: "warn", sink }),
     });
-    const announced: unknown[] = [];
-    failing.eventBus.subscribe("daemon.update-failed", (envelope) => {
-      announced.push(envelope.payload);
-    });
     const write = failing.updateFilesystem.writeFileAtomic.bind(failing.updateFilesystem);
+    let full = true;
     failing.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
-      if (contents.includes('"failed"')) throw new Error("no space left on device");
+      if (full && contents.includes('"pending"')) throw new Error("no space left on device");
       return write(path, contents, options);
     };
-    await advanceUntil(failing.clock, () => announced.length > 0, {
+    const failures = () =>
+      sink.records.filter((entry) => entry.message === "The automatic update failed to start");
+    await advanceUntil(failing.clock, () => failures().length > 1, {
       withinMs: DAY_MS,
       stepMs: 60_000,
     });
-    expect(announced).toMatchObject([
-      { stage: "installing", from: "0.11.0", to: "0.12.0", message: "npm failed" },
-    ]);
-    expect(
-      sink.records.filter((record) => record.message === "Could not write auto-update.json"),
-    ).toHaveLength(1);
-    await expect(failing.lease("next")).resolves.toMatchObject({ ok: true });
+    const granted = await failing.lease("next");
+    expect(granted, "each failed attempt gave its hold back").toMatchObject({ ok: true });
+    await failing.client.request("lease.release", { leaseId: leaseIdOf(granted) });
+    full = false;
+    await advanceUntil(failing.clock, () => failing.launcher.launches.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    expect(failing.launcher.launches).toMatchObject([{ from: "0.11.0", to: "0.12.0" }]);
   });
 });

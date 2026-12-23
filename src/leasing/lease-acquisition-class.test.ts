@@ -4,6 +4,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { type ModelPreferences } from "../core/index.js";
 import { RuntimeMissingError, type VirtualSpec } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
+import { recordedSystemImages } from "../drivers/test-recordings.js";
 import { IdempotencyConflictError } from "./errors/index.js";
 import {
   createHarness,
@@ -499,6 +500,38 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
       expect(asked).toEqual([]);
     });
 
+    it("ends a class request for an uninstalled level with the install command a later model gives when the first preferred model's range leaves that level out and names no component", async () => {
+      // why: the fake serves every model at every level; only a driver whose first preferred model refuses the level with no component shows the first candidate alone does not give the command.
+      class FirstModelRangeDriver extends FakeDriver {
+        override async resolveSpec(request: Parameters<FakeDriver["resolveSpec"]>[0]) {
+          if (request.model === "iPhone 17") throw new RuntimeMissingError("ios", "18.5");
+          return super.resolveSpec(request);
+        }
+      }
+      const driver = new FirstModelRangeDriver({
+        availableOsVersions: ["18.4", "26.5"],
+        clock: new FakeClock(1_000),
+        knownModels: iosModels,
+        modelClasses: iosClasses,
+        modelRuntimes: {
+          "iPhone 15": ["18.4"],
+          "iPhone 16": ["18.4"],
+          "iPhone 17": ["26.5"],
+        },
+        platform: "ios",
+      });
+      const harness = await classHarness(driver);
+
+      await expect(
+        harness.coordinator.request({ ...phone, osVersion: "18.5" }, owner("agent")),
+      ).rejects.toMatchObject({
+        downloadable: false,
+        message: expect.stringContaining("simlock component install ios 18.5"),
+        name: "RuntimeMissingError",
+      });
+      expect(installs(driver)).toEqual([]);
+    });
+
     it("creates an exact model with a range on the newest listed pairing in range", async () => {
       const harness = await classHarness(rangeDriver());
 
@@ -651,6 +684,141 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
         ...options,
       });
 
+    it("grants a model-free lease for API 37 using the installed 37.0 aosp_atd image", async () => {
+      const harness = await createHarness({
+        drivers: [
+          pixel9({
+            availableOsVersions: ["37.0"],
+            images: [{ abi: "arm64-v8a", runtime: "37.0", tag: "aosp_atd" }],
+            modelRuntimes: { "Pixel 9": ["37.0"] },
+            tagOnlyRuntimes: { "Pixel 9": ["37.0"] },
+          }),
+        ],
+        maxDevices: 2,
+        maxRunning: 2,
+        preferences: { android: { phone: ["Pixel 9"] } },
+      });
+
+      await expect(
+        harness.coordinator.request(
+          { imageTag: "aosp_atd", osVersion: "37.0", platform: "android" },
+          owner("explicit"),
+        ),
+      ).resolves.toMatchObject({
+        device: { spec: { imageTag: "aosp_atd", model: "Pixel 9", osVersion: "37.0" } },
+      });
+
+      await expect(
+        harness.coordinator.request(
+          { imageTag: "aosp_atd", osVersion: "37", platform: "android" },
+          owner("agent"),
+        ),
+      ).resolves.toMatchObject({
+        device: { spec: { imageTag: "aosp_atd", model: "Pixel 9", osVersion: "37.0" } },
+      });
+    });
+
+    it("takes a bare Android level's literal image before its zero-minor one, and leaves a minor level and an iOS level exact", async () => {
+      const both = await createHarness({
+        drivers: [
+          pixel9({
+            availableOsVersions: ["37", "37.0"],
+            images: [
+              { abi: "arm64-v8a", runtime: "37", tag: "aosp_atd" },
+              { abi: "arm64-v8a", runtime: "37.0", tag: "aosp_atd" },
+            ],
+            modelRuntimes: { "Pixel 9": ["37", "37.0"] },
+            tagOnlyRuntimes: { "Pixel 9": ["37", "37.0"] },
+          }),
+        ],
+        maxDevices: 2,
+        maxRunning: 2,
+        preferences: { android: { phone: ["Pixel 9"] } },
+      });
+      await expect(
+        both.coordinator.request(
+          { imageTag: "aosp_atd", osVersion: "37", platform: "android" },
+          owner("agent"),
+        ),
+      ).resolves.toMatchObject({ device: { spec: { osVersion: "37" } } });
+
+      const minor = await createHarness({
+        drivers: [
+          pixel9({
+            availableOsVersions: ["37.1.0"],
+            images: [{ abi: "arm64-v8a", runtime: "37.1.0", tag: "aosp_atd" }],
+            modelRuntimes: { "Pixel 9": ["37.1.0"] },
+            tagOnlyRuntimes: { "Pixel 9": ["37.1.0"] },
+          }),
+        ],
+        maxDevices: 2,
+        maxRunning: 2,
+        preferences: { android: { phone: ["Pixel 9"] } },
+      });
+      await expect(
+        minor.coordinator.request(
+          { imageTag: "aosp_atd", osVersion: "37.1", platform: "android" },
+          owner("agent"),
+        ),
+      ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+
+      const ios = await createHarness({
+        drivers: [iosDriver({ availableOsVersions: ["18.0"] })],
+        maxDevices: 2,
+        maxRunning: 2,
+        preferences: iosPreferences,
+      });
+      await expect(
+        ios.coordinator.request({ ...phone, osVersion: "18" }, owner("agent")),
+      ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+    });
+
+    it("grants a lease that names a level the way the docs write it, the whole number for a level the SDK lists as `.0`, for every level the recorded sdkmanager catalog offers, on that level's installed images", async () => {
+      // why: #2489 hid behind levels typed by hand (`37`); these are the SDK's own spellings, so a level a later night records is covered that night.
+      const offered = recordedSystemImages();
+      const levels = [...new Set(offered.map((image) => image.apiLevel))];
+      // why: the docs name API 37 `--os 37` where the SDK lists `android-37.0`; any other level is named as the SDK spells it.
+      const asTheDocsWriteIt = (level: string): string =>
+        /^\d+\.0$/.test(level) ? level.slice(0, -".0".length) : level;
+      const granted: Record<string, string> = {};
+
+      for (const level of levels) {
+        const harness = await createHarness({
+          drivers: [
+            pixel9({
+              availableOsVersions: [level],
+              images: offered
+                .filter((image) => image.apiLevel === level)
+                .map(({ abi, tag }) => ({ abi, runtime: level, tag })),
+              modelRuntimes: { "Pixel 9": [level] },
+              tagOnlyRuntimes: {},
+            }),
+          ],
+          maxDevices: 2,
+          maxRunning: 2,
+          preferences: { android: { phone: ["Pixel 9"] } },
+        });
+        const asked = asTheDocsWriteIt(level);
+        granted[level] = await harness.coordinator
+          .request({ osVersion: asked, platform: "android" }, owner("agent"))
+          .then(
+            (lease) => `--os ${asked} granted on ${lease.device.spec.osVersion}`,
+            (error: unknown) => `--os ${asked} refused: ${String(error)}`,
+          );
+      }
+
+      expect(granted).toEqual(
+        Object.fromEntries(
+          levels.map((level) => [level, `--os ${asTheDocsWriteIt(level)} granted on ${level}`]),
+        ),
+      );
+      // why: two levels written out, so a catalog with no `.0` level, or a whole number never asked for, fails here and does not pass on nothing.
+      expect(granted).toMatchObject({
+        "36": "--os 36 granted on 36",
+        "37.0": "--os 37 granted on 37.0",
+      });
+    });
+
     it("picks an untagged class or range lease's level among the levels it can use, and a tagged or default-tagged one among every paired level", async () => {
       const images = [
         { abi: "arm64-v8a", runtime: "35", tag: "google_apis" },
@@ -740,7 +908,7 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
         },
         {
           driver: pixel9({ modelRuntimes: { "Pixel 9": ["36"] } }),
-          message: `Runtime missing for android default: ${tagOnlyMessage}`,
+          message: `No installed android runtime fits class phone: ${tagOnlyMessage}`,
           request: { class: "phone", platform: "android" },
         },
       ] as const;
@@ -912,20 +1080,30 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
     });
 
     it.each([
-      ["names none", undefined, "default"],
-      ["names a version", "18.4", "18.4"],
-    ])(
-      "names the OS in the RuntimeMissingError of a class whose models pair with no runtime when the request %s",
-      async (_label, osVersion, named) => {
-        const driver = iosDriver({ modelRuntimes: { "iPhone 16": [] } });
-        const harness = await classHarness(driver, { ios: { phone: ["iPhone 16"] } });
+      ["names none", "phone", undefined, "default", "No installed ios runtime fits class phone"],
+      [
+        "names none, class auto",
+        "auto",
+        undefined,
+        "default",
+        "No installed ios runtime fits class auto",
+      ],
+      ["names a version", "phone", "18.4", "18.4", "Runtime missing for ios 18.4"],
+    ] as const)(
+      "names the OS in the RuntimeMissingError of a class whose models pair with no runtime when the request %s, and words its message with no version the request did not name",
+      async (_label, deviceClass, osVersion, named, message) => {
+        const driver = iosDriver({
+          modelClasses: { ...iosClasses, "iPhone 16": deviceClass },
+          modelRuntimes: { "iPhone 16": [] },
+        });
+        const harness = await classHarness(driver, { ios: { [deviceClass]: ["iPhone 16"] } });
 
         await expect(
           harness.coordinator.request(
-            { ...phone, ...(osVersion === undefined ? {} : { osVersion }) },
+            { ...phone, class: deviceClass, ...(osVersion === undefined ? {} : { osVersion }) },
             owner("agent"),
           ),
-        ).rejects.toMatchObject({ name: "RuntimeMissingError", osVersion: named });
+        ).rejects.toMatchObject({ message, name: "RuntimeMissingError", osVersion: named });
       },
     );
 

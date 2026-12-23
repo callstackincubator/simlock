@@ -903,7 +903,7 @@ describe("FleetLeaseCoordinator retries a worker's cannot-serve refusal on anoth
   });
 });
 
-describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime, by the gateway's policy (ADR 0115 §2, §5)", () => {
+describe("FleetLeaseCoordinator refuses a lease whose runtime is missing with why the gateway installs nothing, by its policy or by the request (ADR 0115 §2, §5)", () => {
   const exact = { ...REQUEST, osVersion: "16.4" };
   const pixel = { model: "Pixel 8", osVersion: "33", platform: "android" } as const;
   const never = "this gateway does not let lease requests start installs";
@@ -923,10 +923,51 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
     readonly baselines?: BaselineEntry[];
     /** why: a plain row's own code: a physical request never reaches a runtime verdict. */
     readonly code?: "UNKNOWN_MODEL";
-    /** why: set, the request is refused with this reason and message (after `Runtime missing for <platform> <version>: `); unset, it gets a plain RUNTIME_MISSING. */
-    readonly refusal?: { readonly reason: "gateway-policy" | "no-wait"; readonly message: string };
+    /** why: set, the request is refused with this message (after `Runtime missing for <platform> <version>: `), and with this reason or, unset, none; unset, it gets a plain RUNTIME_MISSING. */
+    readonly refusal?: { readonly reason?: "gateway-policy" | "no-wait"; readonly message: string };
   }
+  const floor =
+    "iOS 15.5 predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode";
+  const belowFloor = { ...exact, osVersion: "15.5" };
   const ROWS: readonly PolicyRow[] = [
+    {
+      name: "an iOS version below 16.0, policy never",
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0 outside the allowlist",
+      downloads: { allow: { ios: ">=17.0 <26" }, policy: "allowlist" },
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0 inside the allowlist",
+      downloads: { allow: { ios: ">=15.0 <26" }, policy: "allowlist" },
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0, policy workers",
+      downloads: { policy: "workers" },
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0, policy workers with --no-wait",
+      downloads: { policy: "workers" },
+      noWait: true,
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "iOS 16.0, the oldest a worker installs, policy never",
+      request: { ...exact, osVersion: "16.0" },
+      refusal: {
+        reason: "gateway-policy",
+        message: `${never}; ${install("ios", "16.0", "wrk_a")}`,
+      },
+    },
     {
       name: "a request for an exact version, policy never",
       request: exact,
@@ -935,10 +976,41 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
         message: `${never}; ${install("ios", "16.4", "wrk_a")}`,
       },
     },
-    { name: "no allowDownload", request: exact, allowDownload: false },
+    {
+      name: "no allowDownload",
+      request: exact,
+      allowDownload: false,
+      refusal: {
+        message: `a request without --allow-download starts no install; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
     { name: "a range", request: { ...exact, osVersion: ">=16.0 <26" } },
-    { name: "an iOS major only", request: { ...exact, osVersion: "16" } },
-    { name: "a class", request: { class: "phone", osVersion: "16.4", platform: "ios" } },
+    {
+      name: "an iOS major only",
+      request: { ...exact, osVersion: "16" },
+      refusal: {
+        message:
+          "a request for an iOS version without its minor never installs; name it with its minor",
+      },
+    },
+    {
+      name: "an iOS version below 16.0, a class",
+      request: { class: "phone", osVersion: "15.5", platform: "ios" },
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0, no allowDownload",
+      allowDownload: false,
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "a class",
+      request: { class: "phone", osVersion: "16.4", platform: "ios" },
+      refusal: {
+        message: `a request for a device class never installs; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
     {
       name: "an image tag",
       request: { imageTag: "google_apis", model: "Pixel 8", osVersion: "34", platform: "android" },
@@ -1028,9 +1100,18 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
         downloads: expected.downloads ?? { policy: "never" },
       });
       const client = new ScriptedWorkerClient();
+      // why: what a worker's iOS driver answers an install below 16.0, the one install a row could start; a row that starts it fails on `client.calls` below.
+      client.installComponentHandler = async (input) => {
+        throw new DispatchError(
+          "RUNTIME_MISSING",
+          `iOS ${input.version} predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode`,
+          { downloadable: false, osVersion: input.version, platform: "ios" },
+        );
+      };
       directory.add("wrk_a", client);
       connectWorker(workers, "wrk_a", {
         ...(expected.baselines === undefined ? {} : { baselines: expected.baselines }),
+        downloadsTimeoutMs: 1_200_000,
         modelClasses: { "iPhone 17": "phone" },
       });
       connectWorker(workers, "wrk_b", { models: ["Pixel 8"], platform: "android" });
@@ -1054,11 +1135,15 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
         expect((error as DispatchError).message).not.toContain("this gateway");
       } else {
         const version = request.osVersion;
+        expect((error as DispatchError).message).toBe(
+          `Runtime missing for ${request.platform} ${version}: ${refusal.message}`,
+        );
         expect(error).toMatchObject({
           code: "RUNTIME_MISSING",
-          details: { downloadable: false, osVersion: version, reason: refusal.reason },
-          message: `Runtime missing for ${request.platform} ${version}: ${refusal.message}`,
+          details: { downloadable: false, osVersion: version },
         });
+        const details: { readonly reason?: unknown } = (error as DispatchError).details ?? {};
+        expect(details.reason).toBe(refusal.reason);
       }
       expect(client.calls).toEqual([]);
     },

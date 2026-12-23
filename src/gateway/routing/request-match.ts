@@ -3,6 +3,7 @@ import {
   type OsConstraint,
   parseOsConstraint,
   satisfies,
+  zeroMinorSpelling,
 } from "../../contract/grammar/index.js";
 import { requestedClass } from "../../contract/index.js";
 import {
@@ -20,6 +21,7 @@ import {
   pairedRuntimes,
   untaggedRuntimes,
 } from "../../contract/catalog/index.js";
+import { ANDROID_BACKENDS, AVD_BACKEND } from "../../shared/android-backends/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
 
@@ -87,9 +89,27 @@ export function withBaseline(worker: WorkerView, request: RoutableRequest): Rout
 }
 
 function servingModel(catalog: PlatformEntry, request: RoutableRequest): string | undefined {
-  return candidates(catalog, request).find((model) =>
-    pairedRuntimesOf(catalog, model, request).some((runtime) => osFits(runtime, request)),
-  );
+  return candidates(catalog, request).find((model) => {
+    const runtimes = pairedRuntimesOf(catalog, model, request);
+    const resolved = withZeroMinor(request, runtimes);
+    return runtimes.some((runtime) => osFits(runtime, resolved));
+  });
+}
+
+/**
+ * why: ADR 0015 §2 (#2489): the worker lets a bare Android level no listed runtime spells literally
+ * select its zero-minor spelling (`37` -> `37.0`, never `37.1`), so routing reads the request as
+ * the worker will resolve it, over the runtimes this model can use.
+ */
+function withZeroMinor(request: RoutableRequest, runtimes: readonly string[]): RoutableRequest {
+  const { osVersion } = request;
+  const zeroMinor = osVersion === undefined ? undefined : zeroMinorSpelling(osVersion);
+  if (request.platform !== "android" || osVersion === undefined || zeroMinor === undefined) {
+    return request;
+  }
+  return runtimes.includes(osVersion) || !runtimes.includes(zeroMinor)
+    ? request
+    : { ...request, osVersion: zeroMinor };
 }
 
 export function deviceFit(
@@ -105,17 +125,29 @@ export function deviceFit(
   const model = servingModel(defaulted.catalog, effective);
   if (model === undefined) return undefined;
   const entry = baselineEntry(worker, request);
+  const backend = requiredBackend(effective);
   const requirement: DeviceRequirement = {
     imageTag: effective.imageTag,
-    osVersion: osRequirement(defaulted.catalog, model, effective),
+    osVersion: osRequirement(
+      defaulted.catalog,
+      model,
+      withZeroMinor(effective, pairedRuntimesOf(defaulted.catalog, model, effective)),
+    ),
     platform: effective.platform,
     target:
       effective.model === undefined
         ? { class: wantedClass(effective), kind: "class" }
         : { kind: "model", model },
+    ...(backend === undefined ? {} : { backend }),
     ...(entry === undefined ? {} : { baseline: { name: entry.name, version: entry.version } }),
   };
   return (spec) => fits(requirement, spec, (listed) => modelClass(catalog, listed));
+}
+
+/** why: ADR 0102 §5: a worker grants only a device of the backend `requires` names, and refuses a request that names two. */
+function requiredBackend(request: RoutableRequest): string | undefined {
+  if (request.platform !== "android") return undefined;
+  return request.requires?.find((name) => ANDROID_BACKENDS.includes(name));
 }
 
 /**
@@ -131,9 +163,8 @@ function withDefaultImageTag(
   request: RoutableRequest,
 ): { readonly request: RoutableRequest; readonly catalog: PlatformEntry } {
   const asCame = { request, catalog };
-  const { defaultImageTag } = catalog;
-  if (request.platform !== "android" || request.imageTag !== undefined) return asCame;
-  if (request.baseline !== undefined || defaultImageTag === undefined) return asCame;
+  const defaultImageTag = appliedDefaultTag(catalog, request);
+  if (defaultImageTag === undefined) return asCame;
   const abi = worker.host === undefined ? undefined : hostAbiOf(worker.host.arch);
   const hostCatalog =
     abi === undefined
@@ -143,6 +174,14 @@ function withDefaultImageTag(
   return servingModel(hostCatalog, tagged) === undefined
     ? asCame
     : { request: tagged, catalog: hostCatalog };
+}
+
+/** why: ADR 0102 §5: the default tag is the emulator's; no other backend takes an image tag. */
+function appliedDefaultTag(catalog: PlatformEntry, request: RoutableRequest): string | undefined {
+  if (request.platform !== "android" || request.imageTag !== undefined) return undefined;
+  if (request.baseline !== undefined) return undefined;
+  const backend = requiredBackend(request) ?? AVD_BACKEND;
+  return backend === AVD_BACKEND ? catalog.defaultImageTag : undefined;
 }
 
 /** why: the worker's `hostAbiFor` (src/drivers/android/index.ts:898), which the gateway cannot import: arm64 runs `arm64-v8a` images, any other CPU `x86_64`. */

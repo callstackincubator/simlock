@@ -65,7 +65,7 @@ describe("createLeasing", () => {
     await harness.registry.transitionDevice(
       shutdown.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "lease-engine" }),
     );
     const callsBefore = harness.driver.calls.length;
 
@@ -177,7 +177,7 @@ describe("createLeasing", () => {
       await harness.registry.transitionDevice(
         device.id,
         "shutdown",
-        businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+        businessEvent("device.shutdown", { deviceId: device.id, initiator: "lease-engine" }),
       );
     }
     const seededBoots = driver.calls.filter((call) => call.operation === "makeReady").length;
@@ -356,7 +356,7 @@ describe("createLeasing", () => {
     await harness.registry.transitionDevice(
       shutdown.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "lease-engine" }),
     );
     const booted: string[] = [];
     const bootEtas: (number | undefined)[] = [];
@@ -394,7 +394,7 @@ describe("createLeasing", () => {
     await harness.registry.transitionDevice(
       shutdown.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "lease-engine" }),
     );
 
     const granted = harness.engine

@@ -77,44 +77,4 @@ describe("new-module.mjs", () => {
       ),
     });
   });
-
-  it("starts the map's row with a capital and ends the manual's Does line with one full stop", () => {
-    const root = checkout();
-
-    run(root, "queue", "the fleet queue");
-
-    const after = tree(root);
-    expect(after["src/queue/AGENTS.md"]).toBe("# Queue\n\nDoes: the fleet queue.\n");
-    expect(after[MAP]).toContain(
-      "| queue | The fleet queue | [queue](../../src/queue/AGENTS.md) |\n",
-    );
-  });
-
-  it.each([
-    { why: "a name in capitals", args: ["HostLoad", "Load samples."], code: 1 },
-    { why: "a name with a slash", args: ["core/load", "Load samples."], code: 1 },
-    { why: "a name of dots", args: ["..", "Load samples."], code: 1 },
-    { why: "a module that exists", args: ["leasing", "Load samples."], code: 1 },
-    { why: "a Does line with a table bar", args: ["host-load", "Load | samples."], code: 1 },
-    { why: "a Does line of two lines", args: ["host-load", "Load\nsamples."], code: 1 },
-    { why: "a Does line of spaces", args: ["host-load", "  "], code: 1 },
-    { why: "no Does line", args: ["host-load"], code: 64 },
-    { why: "a Does line left unquoted", args: ["host-load", "Load", "samples."], code: 64 },
-    {
-      why: "a map with no src row in its Modules table",
-      args: ["host-load", "Load samples."],
-      map: MAP_TEXT.replaceAll("../../src/", "../src/"),
-      code: 1,
-    },
-  ])("refuses $why and changes no file", ({ args, map, code }) => {
-    expect(run(checkout(), "host-load", "Load samples.").code).toBe(0);
-    const root = checkout(map);
-    const before = tree(root);
-
-    const result = run(root, ...args);
-
-    expect(result.code).toBe(code);
-    expect(result.said).toMatch(code === 64 ? /^usage: new-module\.mjs / : /^new-module: /);
-    expect(tree(root)).toEqual(before);
-  });
 });

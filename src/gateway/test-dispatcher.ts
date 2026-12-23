@@ -32,8 +32,14 @@ export const gatewayConfig = testConfig(
   "gateway",
 );
 
+interface FakeTokenRecord {
+  readonly id: string;
+  readonly label?: string;
+  readonly role?: "agent" | "operator";
+}
+
 class FakeTokens implements TokenOperations {
-  constructor(private readonly records: readonly { id: string; label?: string }[] = []) {}
+  constructor(private readonly records: readonly FakeTokenRecord[] = []) {}
 
   readonly created: string[] = [];
   readonly revoked: string[] = [];
@@ -71,7 +77,7 @@ class FakeTokens implements TokenOperations {
 
   async revoke(id: string) {
     this.revoked.push(id);
-    return id === "tok_1";
+    return (await this.list()).find((record) => record.id === id);
   }
 }
 
@@ -172,7 +178,7 @@ export function harness(
     readonly downloads?: GatewayDownloads;
     readonly eventHistory?: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
     readonly historyPath?: string;
-    readonly tokenRecords?: readonly { id: string; label?: string }[];
+    readonly tokenRecords?: readonly FakeTokenRecord[];
     readonly withoutTokens?: boolean;
     readonly http?: (typeof gatewayConfig)["http"];
     readonly health?: "starting" | "running" | "failed";
@@ -252,6 +258,7 @@ export function harness(
     config: options.http === undefined ? gatewayConfig : { ...gatewayConfig, http: options.http },
     coordinator,
     directory,
+    eventBus,
     eventHistory: options.eventHistory ?? ringEventHistory(eventBus),
     ...(options.historyPath === undefined ? {} : { historyPath: options.historyPath }),
     health: () => options.health ?? "running",

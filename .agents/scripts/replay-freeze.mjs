@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `node .agents/scripts/replay-freeze.mjs --pr <M> --round <1|2|fix-check> --head <sha> --base <sha>
-// [--previous <sha>] [--issue <N>] [--escaped <file.json>] [--replace-truth]`: freezes one review snapshot of a PR so review-replay.sh can
+// [--previous <sha>] [--issue <N>] [--routed] [--escaped <file.json>] [--replace-truth]`: freezes one review snapshot of a PR so review-replay.sh can
 // review it again later, with today's or tomorrow's agents, and review-score.mjs can score the
 // result against what the real review found.
 //
@@ -17,10 +17,12 @@
 //
 // --escaped names a file kept outside the checkout: the bugs the round's review let through,
 // `[{"bug": <issue>, "fix": "<commit>", "places": [{"file": "<path>", "start": <n>, "end": <n>}],
-// "note": "<optional>"}]`. A place is the smallest block of the round's head that holds the
-// defect. The fix must be a local commit, every place must exist at the head, and one place of
-// each bug must overlap a line the reviewed diff adds; anything else is refused and nothing is
-// written or pushed. They go into the truth blob under `escaped`, tagged with the round; the
+// "note": "<optional>", "outside": <optional true>}]`. A place is the smallest block of the
+// round's head that holds the defect. The fix must be a local commit, every place must exist at
+// the head, and one place of each bug must overlap a line the reviewed diff adds; anything else
+// is refused and nothing is written or pushed. `"outside": true` marks a bug whose defect sits
+// outside the diff, such as a sibling of the fixed code the diff never touched: its places must
+// still exist at the head but need not overlap the diff, and it is stored with `outside: true`. They go into the truth blob under `escaped`, tagged with the round; the
 // blob keeps the entries it has for other rounds, and without --escaped this round's too.
 //
 // Git refuses to replace a pinned blob. A freeze whose truth differs from the one on origin is
@@ -82,9 +84,11 @@ const comments = JSON.parse(
   gh("api", "-X", "GET", `repos/${nwo}/issues/${pr}/comments`, "-f", "per_page=100"),
 );
 let findings = null;
+let routed = process.argv.includes("--routed");
 const recordedRounds = {};
 for (const c of comments) {
   if (!/^## Review ledger/m.test(c.body ?? "")) continue;
+  if (/^T3 attempts: /m.test(c.body)) routed = true;
   const m = c.body.match(/```json\s*(\{[\s\S]*?\})\s*```/);
   if (m) findings = JSON.parse(m[1]).findings;
   for (const [, r, sha] of c.body.matchAll(/^Round (\S+): ([0-9a-f]{7,40})/gm))
@@ -115,15 +119,16 @@ try {
         "--pr",
         pr,
         ...(issue ? ["--issue", issue] : []),
+        ...(routed ? ["--routed"] : []),
         "--json",
       ],
-      { encoding: "utf8" },
+      { cwd: root, encoding: "utf8" },
     ),
   );
   // why: --issue also brings the runs of a closed PR that held the same issue before this one.
-  const runs = metrics.runs.filter(
-    (r) => r.stage === "review" && r.round === round && (r.pr === pr || r.pr === "-"),
-  );
+  const runs = metrics.runs
+    .filter((r) => r.stage === "review" && r.round === round && (r.pr === pr || r.pr === "-"))
+    .filter((r) => !r.id || (r.head === full.head && r.base === full.base));
   // why: a PR whose review left no transcript on this machine has an unknown baseline, not a free one.
   const sum = (k) =>
     runs.length === 0 || runs.some((r) => r[k] === null)
@@ -223,7 +228,7 @@ function escapedBug(entry, fork) {
   const reviewed = places.some(({ file, start, end }) =>
     addedLines(fork, file).some(([from, to]) => from <= end && to >= start),
   );
-  if (!reviewed)
+  if (!reviewed && entry.outside !== true)
     refuseEscaped(
       `bug #${entry.bug}: no place overlaps a line the diff ${fork.slice(0, 8)}..${full.head.slice(0, 8)} adds, so this review never saw the defect`,
     );
@@ -233,6 +238,7 @@ function escapedBug(entry, fork) {
     round,
     places: places.map(({ file, start, end }) => ({ file, start, end })),
     ...(typeof entry.note === "string" ? { note: entry.note } : {}),
+    ...(entry.outside === true ? { outside: true } : {}),
   };
 }
 

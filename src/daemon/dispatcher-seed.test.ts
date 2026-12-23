@@ -15,6 +15,17 @@ function unfixable(message: string): RuntimeMissingError {
   error.message = message;
   return error;
 }
+/** why: the Android driver's refusal of a model with no level when no image fits: it names no component, and words its own message. */
+function androidDefault(message: string): RuntimeMissingError {
+  const error = new RuntimeMissingError("android", "default", { downloadable: false });
+  error.message = message;
+  return error;
+}
+/** why: iPhone 8 is a model whose own range starts well below 16.0, so a range under 16.0 is one Xcode can fill. */
+const OLD_MODEL = {
+  driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 8"] },
+  oldestRuntimes: { "iPhone 8": "11.0" },
+};
 type Built = Awaited<ReturnType<typeof buildDispatcher>>;
 
 describe("Dispatcher: seed.make", () => {
@@ -58,6 +69,96 @@ describe("Dispatcher: seed.make", () => {
       sizeBytes: 1_800_000_000,
       sourceId: "quick-settled",
     });
+  });
+
+  it.each([
+    {
+      ensured: { leases: 0, settled: false, sourceId: "seed_quick" },
+      expected: { outcome: "settled", settledAfterMs: 181_000, sourceId: "seed_settled" },
+      outcome: "settled",
+    },
+    {
+      ensured: { leases: 2, settled: true, sizeBytes: 4_773_131_025, sourceId: "seed_571e067b" },
+      expected: { outcome: "already-settled", sizeBytes: 4_773_131_025, sourceId: "seed_571e067b" },
+      outcome: "already-settled",
+    },
+  ] as const)(
+    "answers an Android call that names no image tag with the tag of the image its seed was made from, on the $outcome answer",
+    async ({ ensured, expected }) => {
+      const built = await buildDispatcher({
+        driverOptions: {
+          availableOsVersions: ["36"],
+          knownModels: ["Pixel 8"],
+          platform: "android",
+        },
+        seedVerbs: {
+          ensureSeed: async () => ({ ...ensured, imageTag: "google_apis" }),
+          settleSeed: async () => ({
+            reason: "idle",
+            settledAfterMs: 181_000,
+            sourceId: "seed_settled",
+          }),
+        },
+      });
+      built.driver.setSources([
+        {
+          id: ensured.sourceId,
+          imageTag: "google_apis",
+          kind: "seed",
+          leases: ensured.leases,
+          model: "Pixel 8",
+          osVersion: "36",
+          settled: ensured.settled,
+        },
+      ]);
+      built.engine.core.seedSettler.start();
+
+      const answer = built.dispatcher.dispatch(
+        "seed.make",
+        { model: "Pixel 8", osVersion: "36", platform: "android" },
+        admin,
+      );
+      await flushPromises();
+
+      await expect(answer).resolves.toEqual({
+        imageTag: "google_apis",
+        model: "Pixel 8",
+        osVersion: "36",
+        platform: "android",
+        ...expected,
+      });
+    },
+  );
+
+  it("reports the settling stage of an Android call that names no image tag with the tag of the image its seed was made from", async () => {
+    const stages: unknown[] = [];
+    const built = await buildDispatcher({
+      driverOptions: { availableOsVersions: ["36"], knownModels: ["Pixel 8"], platform: "android" },
+      seedVerbs: {
+        ensureSeed: async () => ({
+          imageTag: "google_apis",
+          leases: 0,
+          settled: false,
+          sourceId: "seed_quick",
+        }),
+        settleSeed: async (sourceId) => ({ reason: "idle", settledAfterMs: 1, sourceId }),
+      },
+    });
+    built.engine.core.seedSettler.start();
+
+    const made = built.dispatcher.dispatch(
+      "seed.make",
+      { model: "Pixel 8", osVersion: "36", platform: "android" },
+      { ...admin, onSeedProgress: (kind, progress) => stages.push({ kind, progress }) },
+    );
+    await flushPromises();
+    await made;
+
+    const kind = { model: "Pixel 8", osVersion: "36", platform: "android" };
+    expect(stages).toEqual([
+      { kind, progress: { stage: "making" } },
+      { kind: { ...kind, imageTag: "google_apis" }, progress: { stage: "settling" } },
+    ]);
   });
 
   it("reports each stage with the seed's kind, and answers a seed that is already settled at once with no settle", async () => {
@@ -423,26 +524,83 @@ describe("Dispatcher: seed.make", () => {
     {
       code: "RUNTIME_MISSING",
       input: { model: "iPhone 17", platform: "ios" },
-      label: "a default runtime when none is installed",
+      label:
+        "a default runtime when none is installed, naming the model and the runtime the driver would install",
       message:
-        "no installed iOS runtime fits the default; install one with simlock component install ios and a version",
+        "no installed iOS runtime fits iPhone 17; install one with simlock component install ios latest",
       options: { driverOptions: { availableOsVersions: [] } },
     },
     {
       code: "RUNTIME_MISSING",
       input: { model: "iPhone 17", osVersion: ">=27", platform: "ios" },
-      label: "a range no installed runtime fits",
-      message:
-        "no installed iOS runtime fits >=27; install one with simlock component install ios and a version",
+      label:
+        "a range no installed runtime fits, in the lease's own words and with no half-written command",
+      message: "Runtime missing for ios >=27",
       options: { driverOptions: { knownModels: ["iPhone 17"] } },
     },
     {
       code: "RUNTIME_MISSING",
-      failure: new RuntimeMissingError("android", "default", { downloadable: false }),
-      input: { model: "Pixel 9", platform: "android" },
-      label: "an Android default with no system image installed, as the Android driver refuses it",
+      input: { model: "iPhone 8", osVersion: "<16", platform: "ios" },
+      label:
+        "an iOS range whose every version is below 16.0 that the model's own range reaches, sending the user to Xcode and naming no component install, which refuses every such version",
       message:
-        "no installed Android runtime fits the default; install one with simlock component install android and a version",
+        "Runtime missing for ios <16: iOS 16.0 is the oldest runtime Simlock can install; install one from Xcode",
+      options: OLD_MODEL,
+    },
+    {
+      code: "RUNTIME_MISSING",
+      input: { model: "iPhone 14", osVersion: "<16", platform: "ios" },
+      label:
+        "an iOS range below 16.0 for iPhone 14, whose own range starts at 16.0, in the lease's own words because Xcode has no runtime it pairs with",
+      message: "Runtime missing for ios <16",
+      options: {
+        driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 14"] },
+        oldestRuntimes: { "iPhone 14": "16.0" },
+      },
+    },
+    {
+      code: "RUNTIME_MISSING",
+      input: { model: "iPhone 17", osVersion: "<16", platform: "ios" },
+      label:
+        "an iOS range below 16.0 for iPhone 17, whose own range starts at 26.0, in the lease's own words because Xcode has no runtime it pairs with",
+      message: "Runtime missing for ios <16",
+      options: {
+        driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 17"] },
+        oldestRuntimes: { "iPhone 17": "26.0" },
+      },
+    },
+    {
+      code: "RUNTIME_MISSING",
+      input: { model: "iPhone 8", osVersion: "<16", platform: "ios" },
+      label:
+        "an iOS range below 16.0 when the read of the model's own range fails, in the lease's own words and not with the read's error",
+      message: "Runtime missing for ios <16",
+      options: { ...OLD_MODEL, oldestRuntimes: { "iPhone 8": new Error("simctl failed") } },
+    },
+    {
+      code: "RUNTIME_MISSING",
+      input: { model: "iPhone 8", osVersion: ">=15.0 <15.6", platform: "ios" },
+      label: "an iOS range wholly inside 15.x, sending the user to Xcode",
+      message:
+        "Runtime missing for ios >=15.0 <15.6: iOS 16.0 is the oldest runtime Simlock can install; install one from Xcode",
+      options: OLD_MODEL,
+    },
+    {
+      code: "RUNTIME_MISSING",
+      input: { model: "iPhone 14", osVersion: "<16.1", platform: "ios" },
+      label: "an iOS range that admits 16.0, in the lease's own words",
+      message: "Runtime missing for ios <16.1",
+      options: { driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 14"] } },
+    },
+    {
+      code: "RUNTIME_MISSING",
+      failure: androidDefault(
+        "No installed system image fits Pixel 9: no system image is installed",
+      ),
+      input: { model: "Pixel 9", platform: "android" },
+      label:
+        "an Android default with no system image installed, in the driver's own words, which name no version the call did not name",
+      message: "No installed system image fits Pixel 9: no system image is installed",
       options: { driverOptions: { knownModels: ["Pixel 9"], platform: "android" as const } },
     },
     {
@@ -506,4 +664,67 @@ describe("Dispatcher: seed.make", () => {
       expect(built.driver.calls.map((call) => call.operation)).not.toContain("provision");
     },
   );
+
+  it("under downloads.policy never, refuses every seed whose runtime is missing with RUNTIME_MISSING and a message that says downloads are disabled and names no component install, which the worker refuses, and keeps a refusal of an exact version that names no install in its own words", async () => {
+    const disabled = '(downloads are disabled by configuration: downloads.policy is "never")';
+    const rows = [
+      {
+        input: { model: "iPhone 17", osVersion: "27.0", platform: "ios" },
+        message: `iOS 27.0 is not installed ${disabled}`,
+        options: {},
+      },
+      {
+        input: { model: "iPhone 17", platform: "ios" },
+        message: `no installed iOS runtime fits iPhone 17 ${disabled}`,
+        options: { driverOptions: { availableOsVersions: [] } },
+      },
+      {
+        input: { model: "iPhone 17", osVersion: ">=27", platform: "ios" },
+        message: `Runtime missing for ios >=27 ${disabled}`,
+        options: { driverOptions: { knownModels: ["iPhone 17"] } },
+      },
+      {
+        input: { model: "Pixel 9", osVersion: "36", platform: "android" },
+        message: `Android 36 is not installed ${disabled}`,
+        options: { driverOptions: { knownModels: ["Pixel 9"], platform: "android" as const } },
+      },
+      {
+        failure: androidDefault(
+          "No installed system image fits Pixel 9: no system image is installed",
+        ),
+        input: { model: "Pixel 9", platform: "android" },
+        message: "No installed system image fits Pixel 9: no system image is installed",
+        options: { driverOptions: { knownModels: ["Pixel 9"], platform: "android" as const } },
+      },
+      {
+        failure: unfixable("iOS 15.0 predates the download floor; install it manually via Xcode"),
+        input: { model: "iPhone 17", osVersion: "15.0", platform: "ios" },
+        message: "iOS 15.0 predates the download floor; install it manually via Xcode",
+        options: {},
+      },
+    ];
+    const verdicts = [];
+    for (const { failure, input, options } of rows) {
+      const built = await buildDispatcher({
+        ...options,
+        downloadsPolicy: "never",
+        seedVerbs: {
+          ensureSeed: async () => ({ leases: 0, settled: false, sourceId: "made" }),
+          settleSeed: async () => {
+            throw new Error("unreachable");
+          },
+        },
+      });
+      if (failure !== undefined) built.driver.failOn("resolveSpec", 1, failure);
+      const error = await built.dispatcher
+        .dispatch("seed.make", input, admin)
+        .catch((caught: unknown) => caught);
+      verdicts.push({
+        code: classifyError(error),
+        message: error instanceof Error ? error.message : "made",
+      });
+    }
+
+    expect(verdicts).toEqual(rows.map(({ message }) => ({ code: "RUNTIME_MISSING", message })));
+  });
 });

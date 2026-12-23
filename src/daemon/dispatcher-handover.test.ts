@@ -3,8 +3,8 @@ import { UnknownLeaseError } from "../core/errors/index.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: lease.handover", () => {
-  it("a lease's owner makes a handover credential stored under the lease's owner, an operator can too, another agent and an unknown lease and a malformed input are refused, and two handovers both work", async () => {
-    const { clock, dispatcher, handovers } = await buildDispatcher();
+  it("a lease's owner makes a handover credential stored under the lease's owner, an operator can too, each is announced once with who made it and no secret, another agent and an unknown lease and a malformed input are refused, and two handovers both work", async () => {
+    const { clock, dispatcher, eventBus, handovers } = await buildDispatcher();
     const grant = await dispatcher.dispatch(
       "lease.request",
       { model: "iPhone 17 Pro", osVersion: "26.5", platform: "ios" },
@@ -50,6 +50,18 @@ describe("Dispatcher: lease.handover", () => {
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     }
     expect(byOperator.secret).not.toBe(made.secret);
+    expect(
+      eventBus
+        .replay()
+        .filter(({ event }) => event === "lease.handover-created")
+        .map(({ payload }) => payload),
+    ).toEqual([
+      { leaseId: lease.id, handoverId: made.handover.id, requesterId: "tok_owner" },
+      { leaseId: lease.id, handoverId: byOperator.handover.id, requesterId: "tok_operator" },
+    ]);
+    const everything = JSON.stringify(eventBus.replay());
+    for (const { hash } of await handovers.list()) expect(everything).not.toContain(hash);
+    expect(everything).not.toContain(made.secret);
     await expect(handovers.verify(made.secret)).resolves.toBeDefined();
   });
 });

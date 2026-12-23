@@ -11,7 +11,7 @@ import {
   type PhysicalSeed,
   type SeededLease,
 } from "./physical-state.js";
-import { patchPhysicalRows, readPhysicalRecords } from "./state-db.js";
+import { patchPhysicalRows } from "./state-db.js";
 import { waitFor } from "./wait.js";
 
 export const ENROLLED = ["com.example.mail", "com.example.maps"] as const;
@@ -29,22 +29,11 @@ export interface PresenceSeed extends Omit<PhysicalSeed, "state"> {
   readonly quarantineNextRetryAt?: number;
 }
 
-export const READY_TWO: PresenceSeed = {
-  driverDeviceId: "00008110-00000000READY2",
-  id: "dev_pready2",
-  state: "ready",
-};
 export const ABSENT: PresenceSeed = {
   absentReason: "not-present",
   driverDeviceId: "00008110-00000000ABSNT1",
   id: "dev_pabsent",
   state: "absent",
-};
-export const QUARANTINED: PresenceSeed = {
-  driverDeviceId: "00008110-00000000QUART1",
-  id: "dev_pquarant",
-  quarantineAttempts: 1,
-  state: "quarantined",
 };
 
 export interface DeviceScript {
@@ -93,7 +82,7 @@ function iosScript(
   };
 }
 
-export async function setIosScript(
+async function setIosScript(
   env: TestEnv,
   devices: readonly ScriptedSeed[],
   options: { readonly failReclaim?: boolean } = {},
@@ -166,12 +155,6 @@ export async function patchPhysicalRecords(
   patch: (record: Record<string, unknown>) => Record<string, unknown>,
 ): Promise<void> {
   patchPhysicalRows(env, patch);
-}
-
-export async function physicalRecords(
-  env: Pick<TestEnv, "home">,
-): Promise<Record<string, unknown>[]> {
-  return readPhysicalRecords(env);
 }
 
 export interface DeviceRow {
@@ -285,7 +268,7 @@ export async function queuedAtFirst(handle: CliBackgroundHandle): Promise<boolea
   );
 }
 
-export async function callsOn(env: TestEnv, driverDeviceId: string) {
+async function callsOn(env: TestEnv, driverDeviceId: string) {
   return (await env.driverLog.calls()).filter((call) =>
     JSON.stringify(call.arguments).includes(driverDeviceId),
   );
@@ -295,17 +278,4 @@ export async function presenceReadTimes(env: TestEnv, driverDeviceId: string): P
   return (await callsOn(env, driverDeviceId))
     .filter((call) => call.operation === "listPresentPhysical")
     .map((call) => call.timestampMs);
-}
-
-export async function changingCallsOn(env: TestEnv, driverDeviceId: string): Promise<string[]> {
-  return (await callsOn(env, driverDeviceId))
-    .map((call) => String(call.operation))
-    .filter((operation) => ["reclaim", "uninstall", "shutdown", "destroy"].includes(operation));
-}
-
-export async function uninstallsOf(env: TestEnv): Promise<(readonly unknown[])[]> {
-  return (await env.driverLog.calls())
-    .filter((call) => call.operation === "uninstall")
-    .map((call) => call.arguments)
-    .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
 }

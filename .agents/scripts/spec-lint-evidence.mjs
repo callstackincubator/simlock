@@ -1,13 +1,18 @@
 // The evidence checks of `spec-lint.mjs --feature`: what the feature template asks a writer to
 // show in the body, so a checker need not find it missing. The header of spec-lint.mjs lists
 // them. `evidenceFindings(parsed)` answers `{ level, section, text }` per finding.
+// `privateEvidence(cell, anywhere)` answers the first path in a cell that only its writer's
+// machine holds and that the cell cites as evidence, or null; `anywhere` counts every such path,
+// as in a task's Facts Source. `PRIVATE_FIX` is what to do instead, which a finding ends with.
 //
 // They run only on a body written from the template that asks for the evidence: one whose
 // Behaviours header has the `Seam (reached: n/n)` cell, or whose Stored state header has one of
 // the two upgrade columns. Any other feature body gets one note and none of these lines, so a
-// feature planned from the older template is not sent back.
+// feature planned from the older template is not sent back. A body that asks for the evidence
+// but whose Interfaces header lacks `Shown on` gets one note for that column instead of its
+// checks, for the same reason.
 import { bullets, designRows, prose, section, tables } from "./spec-body.mjs";
-import { isNone } from "./spec-lint-text.mjs";
+import { bare, isNone } from "./spec-lint-text.mjs";
 
 const UPGRADE_COLUMNS = [
   "Written by the old version, or under the old default",
@@ -16,9 +21,40 @@ const UPGRADE_COLUMNS = [
 const REACHED = /\breached:\s*(\d+)\s*\/\s*(\d+)/;
 const SEARCH = /^(.+)\s(?:→|->)\s*(\d+) hits?(?::\s*(\d+) rows?,\s*(\d+) unaffected)?$/;
 // why: "emulator" is also the device, so it counts as the tool only inside a code span.
-const TOOL = /\b(simctl|adb|avdmanager|docker|devicectl|xcrun)\b|`[^`]*\b(emulator)\b[^`]*`/;
+const TOOL =
+  /\b(simctl|adb|avdmanager|sdkmanager|docker|colima|devicectl|xcrun)\b|`[^`]*\b(emulator)\b[^`]*`/;
+// why: `src/fixtures/tmp/x` is a repo path, so a temporary path must start the word.
+const PRIVATE = /(?<![\w./~-])(?:(?:\/private)?\/tmp\/|\/var\/folders\/|~\/)[^\s`)|,;]*/g;
+// why: a row may say what the product does with a path (`writes ~/.simlock/config.json`), so a
+// path counts as evidence only where a run's output or a log is cited: in a `ran:` clause (to
+// the next `;` of its cell), or right after "see", "log" or "exit <n>,". "from" counts only for
+// a temporary path, since the product reads its own files from the home directory, and a path in
+// the product's own data directory (`~/.simlock`) is evidence only inside a `ran:` clause: "the
+// daemon log ~/.simlock/daemon.log" names a file every install has. The directory's name ends
+// where a character no folder name continues with follows it: `~/.simlock.` at the end of a
+// sentence is the directory, `~/.simlock-notes` and `~/.simlock.bak` are other folders.
+const OWN = /^~\/\.simlock(?![\w-]|\.[\w-])/;
+const CITES = /(?:\b(?:see|logs?|exit \d+,)|(?<tmp>\bfrom))\s*:?\s*[`(]?\s*$/i;
+export const PRIVATE_FIX =
+  "evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`";
 const PREDATES =
   "written from the feature template before its evidence checks (reached counts, row ids under Completion conditions, searches that account for their hits, the two upgrade columns of Stored state); none of them ran";
+
+const NO_SHOWN_ON =
+  "no `Shown on` column, so no row says where what it adds is shown; written from the feature template before that column, none of its checks ran";
+
+export function privateEvidence(cell, anywhere = false) {
+  for (const m of cell.matchAll(PRIVATE)) {
+    const before = cell.slice(0, m.index);
+    const lead = CITES.exec(before);
+    const home = m[0].startsWith("~");
+    const cited = lead !== null && !OWN.test(m[0]) && !(home && lead.groups.tmp);
+    if (anywhere || /\bran:[^;]*$/.test(before) || cited) {
+      return m[0].replace(/[.:]$/, "");
+    }
+  }
+  return null;
+}
 
 function idTable(parsed, name) {
   const s = section(parsed, name, 2);
@@ -172,7 +208,54 @@ function toolRuns(parsed) {
   return out;
 }
 
+function privatePaths(parsed) {
+  const out = [];
+  for (const name of ["Behaviours", "Interfaces", "Existing code"]) {
+    for (const row of idTable(parsed, name)?.rows ?? []) {
+      const path = row.map((cell) => privateEvidence(cell)).find((p) => p !== null) ?? null;
+      if (path !== null) {
+        out.push({
+          level: "B",
+          section: name,
+          text: `${row[0]} cites \`${path}\`: ${PRIVATE_FIX}`,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+// why: one Shown on cell has one defect at most, the first of these that fits.
+function shownOnDefect(name, cell, known) {
+  if (/^(\.\.\.)?$/.test(cell)) {
+    return `${name}'s Shown on cell is empty; list every place that shows what the row adds, each followed by the Behaviours row that proves it there, as in \`seed --json (B7)\`, or \`not shown: <why>\`; write \`—\` when nothing outside the code reads it`;
+  }
+  if (/^(—|-)$/.test(bare(cell))) return null;
+  const ids = cell.match(/\bB\d+\b/g) ?? [];
+  if (ids.length === 0 && !/\bnot shown:/i.test(cell)) {
+    return `${name}'s Shown on cell names no Behaviours row and no \`not shown:\`; follow each place with the row whose case proves it there, as in \`seed --json (B7)\`, or write \`not shown: <why>\``;
+  }
+  const unknown = ids.find((id) => !known.has(id));
+  if (unknown === undefined) return null;
+  return `${name}'s Shown on cell names ${unknown}, which is no Behaviours row; fix the id`;
+}
+
+function shownOn(parsed) {
+  const s = section(parsed, "Interfaces", 2);
+  const table = idTable(parsed, "Interfaces");
+  if (s === undefined || table === null || isNone(s)) return [];
+  const at = table.header.indexOf("Shown on");
+  if (at === -1) return [{ level: "N", section: "Interfaces", text: NO_SHOWN_ON }];
+  const known = new Set((idTable(parsed, "Behaviours")?.rows ?? []).map((r) => r[0]));
+  return table.rows
+    .map((row) => shownOnDefect(row[0], row[at] ?? "", known))
+    .filter((text) => text !== null)
+    .map((text) => ({ level: "B", section: "Interfaces", text }));
+}
+
 export function evidenceFindings(parsed) {
   if (!asksForEvidence(parsed)) return [{ level: "N", section: "body", text: PREDATES }];
-  return [reached, conditions, accounted, upgrades, toolRuns].flatMap((check) => check(parsed));
+  return [reached, conditions, accounted, upgrades, shownOn, toolRuns, privatePaths].flatMap(
+    (check) => check(parsed),
+  );
 }

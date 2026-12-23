@@ -125,13 +125,30 @@ describe("GatewayDispatcher", () => {
     },
   );
 
-  it("mints its own tokens, worker join tokens included", async () => {
-    const { dispatcher, tokens } = harness();
+  it("mints its own tokens, worker join tokens included, and announces each one it makes or revokes", async () => {
+    const { dispatcher, eventBus, tokens } = harness();
 
     await expect(
       dispatcher.dispatch("token.create", { role: "worker", label: "mac-mini-1" }, session()),
     ).resolves.toMatchObject({ secret: "slk_secret", token: { role: "worker" } });
     expect(tokens.created).toEqual(["worker"]);
+    await dispatcher.dispatch("token.revoke", { id: "tok_1" }, session());
+    await dispatcher.dispatch("token.revoke", { id: "tok_unknown" }, session());
+    const requesterId = session().principal;
+    expect(
+      eventBus.replay().map(({ event, module, payload }) => ({ event, module, payload })),
+    ).toEqual([
+      {
+        event: "token.created",
+        module: "gateway",
+        payload: { tokenId: "tok_1", role: "worker", label: "mac-mini-1", requesterId },
+      },
+      {
+        event: "token.revoked",
+        module: "gateway",
+        payload: { tokenId: "tok_1", role: "worker", requesterId },
+      },
+    ]);
   });
 
   it("token.create with expiresInMs answers the token with its expiresAt, as a worker does", async () => {

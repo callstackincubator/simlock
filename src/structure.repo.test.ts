@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, matchesGlob } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   type RuntimeGraph,
@@ -670,6 +670,8 @@ const importConfig = async (
  * cannot import it statically (`tsconfig.json` roots at `src/`), and a copy would drift. The `unit`
  * project is a config file of its own whose groups hold the globs (#2157). */
 const loadTestFilePredicate = async (): Promise<(path: string) => boolean> => {
+  // why: the groups CI leaves out of one run (ADR 0127) are still test files a change reruns.
+  vi.stubEnv("SIMLOCK_UNIT_SKIP", undefined);
   const named = await Promise.all(
     (await importConfig("vitest.config.ts")).test.projects.map(async (project) =>
       typeof project === "string"
@@ -677,6 +679,7 @@ const loadTestFilePredicate = async (): Promise<(path: string) => boolean> => {
         : project,
     ),
   );
+  vi.unstubAllEnvs();
   const groups = named
     .filter(({ test }) => ["unit", "ui-dom"].includes(test.name))
     .flatMap(({ test }) =>
@@ -702,12 +705,18 @@ const trackedCode = (): string[] =>
     .split("\0")
     .filter((path) => /\.tsx?$/.test(path) && !path.endsWith(".d.ts"));
 
+// why: parsing every file takes about two seconds, and the push hook runs this file: the tests below only read the graph, so they share one.
+let parsed: Promise<RuntimeGraph> | undefined;
+const repoGraph = (): Promise<RuntimeGraph> =>
+  (parsed ??= loadTestFilePredicate().then((isTestFile) =>
+    readRuntimeGraph(trackedCode(), (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
+      isTestFile,
+    }),
+  ));
+
 describe("the repository's structure", () => {
   it("lets a driver load the driver model from driver-api and not from core", async () => {
-    const files = trackedCode();
-    const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
-      isTestFile: await loadTestFilePredicate(),
-    });
+    const graph = await repoGraph();
     const driverCode = [...graph.files.values()].filter(
       ({ path, kind }) => path.startsWith("src/drivers/") && kind === "code",
     );
@@ -729,10 +738,7 @@ describe("the repository's structure", () => {
     const known = JSON.parse(
       readFileSync(join(REPO_ROOT, ".structure-known.json"), "utf8"),
     ) as Known;
-    const files = trackedCode();
-    const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
-      isTestFile: await loadTestFilePredicate(),
-    });
+    const graph = await repoGraph();
     expect(structureFailures(graph, known)).toEqual([]);
   });
 });
@@ -751,10 +757,7 @@ describe("the contract's families", () => {
 
 describe("core's children", () => {
   it("keeps the core index at 25 runtime names or fewer, with no child a wide index, and lets the classifier enter core and leasing errors through their errors children", async () => {
-    const files = trackedCode();
-    const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
-      isTestFile: await loadTestFilePredicate(),
-    });
+    const graph = await repoGraph();
     const figures = new Map(indexFigures(graph).map((figure) => [figure.component, figure]));
     const children = ["domain", "config", "errors", "presence"].map((name) => `src/core/${name}`);
     const classifierEdges = graph.files.get("src/daemon/error-code.ts")?.edges ?? [];

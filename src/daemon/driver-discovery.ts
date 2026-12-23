@@ -60,9 +60,10 @@ import {
   type TcpProbe,
 } from "../ports/tcp/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
-import { logSilenceFailure, logWindowFailure } from "./ios-driver-logging.js";
+import { deviceIdFields, registryIdOf, type RegistryDevices } from "./driver-device-id.js";
+import { logSilenceFailure, logSlimSkipped, logWindowFailure } from "./ios-driver-logging.js";
 
-// why: `pnpm build` puts both capture artifacts beside the compiled daemon (scripts/build-capture.mjs),
+// why: `pnpm build` puts the capture programs beside the compiled daemon (scripts/build-capture.mjs),
 // so a checkout that built finds them without configuration, and no config key names another program (ADR 0099 §5).
 const PACKAGED_SCREEN_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-screen-capture", import.meta.url),
@@ -74,6 +75,8 @@ const PACKAGED_JAIL = fileURLToPath(new URL("../jail", import.meta.url));
 const PACKAGED_DEVICE_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-device-capture", import.meta.url),
 );
+
+const PACKAGED_USB_CAPTURE = fileURLToPath(new URL("../bin/simlock-usb-capture", import.meta.url));
 
 const PACKAGED_SCRCPY_SERVER = fileURLToPath(
   new URL("../vendor/scrcpy/scrcpy-server-v5.0.1", import.meta.url),
@@ -103,6 +106,8 @@ export interface DriverDiscoveryContext {
   /** why: the drivers' idle check reads the booted tree's CPU from it (ADR 0090). */
   readonly processTable?: ProcessTable;
   readonly processSupervisor: ProcessSupervisor;
+  /** why: the registry is loaded before the drivers are discovered; a driver's fact names its device by the driver's own id, which the bridge and the log lines translate into the registry's. */
+  readonly registry: RegistryDevices;
   readonly simlockHome: string;
   readonly tcpProbe: TcpProbe;
   readonly iosConfig?: IosDriverConfig;
@@ -287,32 +292,25 @@ async function discoverIosDriver(
  * why: #2118: a refusal over the device set (`device-set-changed`, `invalid-device-set`) can leave
  * seeds and simulators in Simlock's own set that no setting reaches while the driver is down. This
  * driver is the same one over that set alone, with the window setting off, so nuke can delete them;
- * it exists only when the set is already on disk and this instance owns it, and it serves no lease.
+ * it exists only when `cleanupDeviceSet` finds a set to clean (Simlock's own set on disk, or the sets of `default` after a switch), and it serves no lease. #2527: after a switch to `simlock` the refusal is over Xcode's set and the sources set of `default` (ADR 0128), and the driver is the `default` one, which lists only simulators this instance marked.
  */
 async function iosCleanupDriver(
   options: DriverDiscoveryContext,
   logger: Logger,
   refusal: OwnedRootError,
 ): Promise<Driver | undefined> {
-  if (refusal.reason !== "device-set-changed" && refusal.reason !== "invalid-device-set") {
-    return undefined;
-  }
-  const driverConfig = options.driversConfig["ios"] ?? {};
-  const root =
-    typeof driverConfig["deviceRoot"] === "string"
-      ? driverConfig["deviceRoot"]
-      : defaultIosDeviceRoot(options.simlockHome);
-  if (!(await options.filesystem.exists(root))) return undefined;
+  const deviceSet = await cleanupDeviceSet(options, refusal);
+  if (deviceSet === undefined) return undefined;
   try {
-    return await IosSimctlDriver.create(
+    return await IosSimctlDriver.createForCleanup(
       iosOptions(
         {
           ...options,
           driversConfig: {
             ...options.driversConfig,
-            ios: { ...driverConfig, deviceSet: "simlock" },
+            ios: cleanupDriverSection(options.driversConfig["ios"], deviceSet),
           },
-          iosConfig: cleanupConfig(options.iosConfig),
+          iosConfig: cleanupConfig(options.iosConfig, deviceSet),
         },
         logger,
       ),
@@ -325,9 +323,44 @@ async function iosCleanupDriver(
   }
 }
 
-function cleanupConfig(config: IosDriverConfig | undefined): IosDriverConfig {
+/** why: the set a cleanup driver is over: under `simlock`, `device-set-changed` is a refusal over what a switch left in the sets of `default` (Xcode's set and the sources set), which no set on disk of Simlock's own is needed for; otherwise Simlock's own set, only once it is on disk. */
+async function cleanupDeviceSet(
+  options: DriverDiscoveryContext,
+  refusal: OwnedRootError,
+): Promise<"default" | "simlock" | undefined> {
+  if (refusal.reason !== "device-set-changed" && refusal.reason !== "invalid-device-set") {
+    return undefined;
+  }
+  const driverConfig = options.driversConfig["ios"] ?? {};
+  if (refusal.reason === "device-set-changed" && driverConfig["deviceSet"] !== "default") {
+    return "default";
+  }
+  const root =
+    typeof driverConfig["deviceRoot"] === "string"
+      ? driverConfig["deviceRoot"]
+      : defaultIosDeviceRoot(options.simlockHome);
+  return (await options.filesystem.exists(root)) ? "simlock" : undefined;
+}
+
+/** why: the `default` driver has no owned root and no sandbox (ADR 0048 §2), and the driver refuses `deviceRoot` or `ios.sandbox` beside it; the refusal being cleaned up came from the `simlock` settings, which may hold both. */
+function cleanupDriverSection(
+  section: Readonly<Record<string, string | number | boolean>> | undefined,
+  deviceSet: "default" | "simlock",
+): Record<string, string | number | boolean> {
+  const copy: Record<string, string | number | boolean> = { ...section, deviceSet };
+  if (deviceSet === "default") delete copy["deviceRoot"];
+  return copy;
+}
+
+function cleanupConfig(
+  config: IosDriverConfig | undefined,
+  deviceSet: "default" | "simlock",
+): IosDriverConfig {
   const base = config ?? iosDriverConfig.defaults;
-  return { ...base, simulator: { ...base.simulator, headless: true } };
+  const simulator = { ...base.simulator, headless: true };
+  return deviceSet === "default"
+    ? { ...base, sandbox: { ...base.sandbox, enabled: false }, simulator }
+    : { ...base, simulator };
 }
 
 function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlDriverOptions {
@@ -347,9 +380,9 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlD
       leaseFilesRoot: join(options.simlockHome, "lease-files"),
     },
     logsRoot: `${homedir()}/Library/Logs/CoreSimulator`,
-    onSilenceFailed: logSilenceFailure(logger),
-    onWindowFailed: logWindowFailure(logger),
-    onSlimmed: emitSlimDiagnostic(options.eventBus),
+    onSilenceFailed: logSilenceFailure(logger, options.registry),
+    onWindowFailed: logWindowFailure(logger, options.registry),
+    onSlimmed: emitSlimDiagnostic(options.eventBus, options.registry),
     sqliteOpener: new NodeSqliteOpener(),
     screenCapture: {
       baseEnvironment: process.env,
@@ -357,14 +390,9 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlD
       deviceCommand: PACKAGED_DEVICE_CAPTURE,
       launcher: new NodeBytePipeLauncher(),
       onLog: (line) => logger.debug("Screen capture", { line }),
+      usbCommand: PACKAGED_USB_CAPTURE,
     },
-    onSlimSkipped: (fact) => {
-      logger.warn("Skipped iOS device slim", {
-        deviceId: fact.deviceId,
-        detail: fact.detail,
-        reason: fact.reason,
-      });
-    },
+    onSlimSkipped: logSlimSkipped(logger, options.registry),
     processRunner: options.processRunner,
     processSupervisor: options.processSupervisor,
     ...(options.processTable === undefined ? {} : { processTable: options.processTable }),
@@ -381,10 +409,14 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlD
   };
 }
 
-export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDiagnostic): void {
+export function logAndroidDiagnostic(
+  logger: Logger,
+  diagnostic: AndroidDriverDiagnostic,
+  registry: RegistryDevices,
+): void {
   if (diagnostic.kind === "snapshot-cold-boot") {
     logger.warn("Android snapshot boot fell back to a cold boot", {
-      deviceId: diagnostic.deviceId,
+      ...deviceIdFields(registry, "android", diagnostic.deviceId),
       readyAfterMs: diagnostic.readyAfterMs,
     });
     return;
@@ -434,7 +466,7 @@ async function discoverAndroidDriver(
       idGenerator: options.idGenerator,
       instanceId: options.instanceId,
       logger: logger.child("android"),
-      onDiagnostic: (diagnostic) => logAndroidDiagnostic(logger, diagnostic),
+      onDiagnostic: (diagnostic) => logAndroidDiagnostic(logger, diagnostic, options.registry),
       processRunner: options.processRunner,
       processTable: options.processTable,
       processSupervisor: options.processSupervisor,
@@ -646,12 +678,18 @@ async function loadDriversModule(
 }
 
 // why: the iOS driver never depends on the event bus directly (architecture rule 5); this is the one place that bridges its `onSlimmed` callback to a post-commit fact. A skipped slim is not bridged: `onSlimSkipped` in `discoverDrivers` logs it instead.
-export function emitSlimDiagnostic(eventBus: Pick<EventBus, "emit">): (fact: SlimmedFact) => void {
+export function emitSlimDiagnostic(
+  eventBus: Pick<EventBus, "emit">,
+  registry: RegistryDevices,
+): (fact: SlimmedFact) => void {
   return (fact) => {
+    // why: the driver slimmed a simulator it owns, and every simulator it boots is registered first (`DeviceProvisioner`); a fact with no record has no registry id to join the other device events by, so it is not announced.
+    const deviceId = registryIdOf(registry, "ios", fact.deviceId);
+    if (deviceId === undefined) return;
     eventBus.emit(
       "device.slimmed",
       {
-        deviceId: fact.deviceId,
+        deviceId,
         address: fact.address,
         platform: "ios",
         categories: fact.categories,
