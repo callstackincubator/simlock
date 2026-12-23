@@ -28,6 +28,7 @@ import type { Logger } from "../../../../ports/logging/index.js";
 import type { SqliteDatabase } from "../../../../ports/storage/index.js";
 import { memorySourceDatabase } from "../../testing.js";
 import {
+  exceptAllBut,
   deviceRoot,
   driverData,
   instanceId,
@@ -127,7 +128,7 @@ describe("the iOS boot line", () => {
       ...(extra.processTable === undefined ? {} : { processTable: extra.processTable }),
       ...(extra.logger === undefined ? {} : { logger: extra.logger }),
       processRunner: runner,
-      config: { slim: { bootTimeoutMs: 600_000, categories: ["widgets"] }, ...config },
+      config: { slim: { bootTimeoutMs: 600_000, except: exceptAllBut("widgets") }, ...config },
     });
   }
 
@@ -300,7 +301,7 @@ describe("the iOS boot line", () => {
     {
       title: "ios.slim.bootTimeoutMs",
       call: slim,
-      config: { slim: { bootTimeoutMs: 250_000, categories: ["widgets"] } },
+      config: { slim: { bootTimeoutMs: 250_000, except: exceptAllBut("widgets") } },
       limitMs: 250_000,
     },
   ])(

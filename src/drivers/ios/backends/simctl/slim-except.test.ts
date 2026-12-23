@@ -9,6 +9,7 @@ import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
 import { SLIM_CATEGORIES, type SlimmedFact, type SlimSkippedFact } from "../../index.js";
 import { slimSignature } from "./slim-labels.js";
 import {
+  exceptAllBut,
   createSlimDriver,
   driverData,
   FaultyFilesystem,
@@ -73,10 +74,10 @@ function definedOnly<T extends Record<string, unknown>>(
 }
 
 async function bootWithExcept(options: {
-  readonly categories?: readonly string[];
+  readonly slimmed?: readonly string[];
   readonly except?: readonly string[];
   readonly exclude?: readonly string[];
-  readonly include?: readonly string[];
+  readonly keep?: readonly string[];
   readonly needs?: readonly string[];
   readonly purpose?: "recover";
   readonly readback: string | "hangs" | { readonly code: number; readonly stderr: string };
@@ -105,9 +106,9 @@ async function bootWithExcept(options: {
     {
       bootTimeoutMs: 300_000,
       ...definedOnly({
-        categories: options.categories,
+        except: options.slimmed && exceptAllBut(...options.slimmed),
         exclude: options.exclude,
-        include: options.include,
+        keep: options.keep,
       }),
     },
     onSlimmed,
@@ -183,7 +184,7 @@ describe("iOS simulators makeReady with an except list", () => {
     expect(mismatched.onSlimmed).not.toHaveBeenCalled();
 
     const wholeSet = await bootWithExcept({
-      categories: ["store"],
+      slimmed: ["store"],
       except: ["store"],
       readback: readbackOf(expectedWrite(["store"], ["store"])),
     });
@@ -193,7 +194,7 @@ describe("iOS simulators makeReady with an except list", () => {
 
     const sharedLabel = expectedWrite(["store", "icloud"], ["store"]);
     const shared = await bootWithExcept({
-      categories: ["store", "icloud"],
+      slimmed: ["store", "icloud"],
       except: ["store"],
       readback: readbackOf(sharedLabel),
     });
@@ -263,8 +264,8 @@ describe("iOS simulators makeReady with needs", () => {
         wanted: unset,
       },
       {
-        name: "a need's label in include",
-        run: { include: [apsd], needs: ["push"], readback: readbackOf(unset) },
+        name: "a need's label in ios.slim.keep",
+        run: { keep: [apsd], needs: ["push"], readback: readbackOf(unset) },
         wanted: unset,
       },
       {
@@ -336,7 +337,7 @@ describe("iOS simulators makeReady with needs", () => {
     }
 
     const met = await bootWithExcept({
-      categories: ["web"],
+      slimmed: ["web"],
       needs: ["push"],
       readback: { code: 1, stderr: "boom\n" },
     });
@@ -363,8 +364,8 @@ describe("iOS simulators makeReady with needs", () => {
     }
 
     const nothingOff = await bootWithExcept({
-      categories: ["mdm"],
-      include: ["com.apple.managedassetsd"],
+      slimmed: ["mdm"],
+      keep: ["com.apple.managedassetsd"],
       needs: ["mdm"],
       readback: readbackOf(mdm),
     });
@@ -376,7 +377,7 @@ describe("iOS simulators makeReady with needs", () => {
 describe("iOS simulators resolveSpec with an except list", () => {
   const listFixture = readFileSync(new URL("./fixtures/simctl-list.json", import.meta.url), "utf8");
 
-  async function resolveWith(categories: readonly string[] | undefined, except: readonly string[]) {
+  async function resolveWith(slimmed: readonly string[] | undefined, except: readonly string[]) {
     const driver = await createSlimDriver(
       new ScriptedProcessRunner([
         {
@@ -385,7 +386,10 @@ describe("iOS simulators resolveSpec with an except list", () => {
         },
       ]),
       new MemoryFilesystem(),
-      { bootTimeoutMs: 300_000, ...(categories === undefined ? {} : { categories }) },
+      {
+        bootTimeoutMs: 300_000,
+        ...(slimmed === undefined ? {} : { except: exceptAllBut(...slimmed) }),
+      },
     );
     return await driver
       .resolveSpec({

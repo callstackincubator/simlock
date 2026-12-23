@@ -13,15 +13,18 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
 2. With `$OLD`: set the worker config, `daemon start`, then lease and release once each: iOS full,
    iOS `--mode slim`, Android. Record each time to grant and the seeds in `status --json`.
    Then `daemon stop` and write `$WORKER/config.json` by hand with the old names, `limits.maxRunning` 3,
-   `ramBudget.iosBytesPerDevice` 8589934592, `eventLog.rotateBytes` 5 and `nope` 1, keeping the other keys of the
-   config. Keep a copy of the text as `$RUN/old-config.json`. The newest published `$OLD` may already
+   `ramBudget.iosBytesPerDevice` 8589934592, `eventLog.rotateBytes` 5, `nope` 1,
+   `ios.slim.categories` `["siri", "store", "nope"]` and `ios.slim.include` `["com.apple.apsd"]`, with no
+   `ios.slim.except` or `ios.slim.keep`, keeping the other keys of the config. Keep a copy of the text as `$RUN/old-config.json`. The newest published `$OLD` may already
    refuse an old name; the file is written by hand for that reason.
-3. With `$SL`: `daemon start`, `status`, `doctor`, `config get capacity.config.limits.maxRunning`. Wait for
+3. With `$SL`: `daemon start`, `status`, `doctor`, `config get capacity.config.limits.maxRunning`,
+   `config get ios.slim.except`, `config get ios.slim.keep`, `catalog --json`. Wait for
    `config.json now has the new setting names` in `daemon.log`.
 4. Lease and release the same three kinds again with `$SL`. Record each time to grant.
 5. `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4721/`; `$SL events --since 1h`.
 6. `cat $WORKER/config.json`; `stat -f %Lp $WORKER/config.json.before-*`; `diff $RUN/old-config.json
-   $WORKER/config.json.before-*`; `$SL config set limits.maxRunning 4`; `$SL daemon restart`, then `cat` and
+   $WORKER/config.json.before-*`; `$SL config set limits.maxRunning 4`;
+   `$SL config set ios.slim.categories '["siri"]'`; `$SL daemon restart`, then `cat` and
    `ls $WORKER` again.
 7. `$SL daemon stop`. Put `$RUN/old-config.json` back, `rm $WORKER/config.json.before-*`, then `chmod 444 $WORKER/config.json`, `$SL daemon start`,
    and read `daemon.log` and `cat $WORKER/config.json`. `chmod 644` it, then `daemon stop`.
@@ -45,12 +48,15 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
 - Step 1: Exit 0, says no daemon runs.
 - Step 3: The daemon starts on the old home: no migration error in `daemon.log`; `doctor` passes and names
   the pinned agent-device version. `limits.maxRunning` 3 is in force, as `capacity.config.limits.maxRunning`.
+  `ios.slim.except` lists the 14 categories other than `siri` and `store`, `ios.slim.keep` lists `com.apple.apsd`, and
+  the catalog's `slimCategories` for iOS are `siri` and `store`, the ones the old file turned off.
 - Step 4: Every lease reuses its seed: no new seed make in events or the log, and each grant is faster than in step 2.
 - Step 5: 200; the leases from step 2 are still in the history.
 - Step 6: `config.json` has the new names, `nope` is still in it, and `eventLog.rotateBytes` is gone. The backup is
   mode 600 and `diff` prints nothing. `daemon.log` has one line for each name that moved or was dropped and one
-  that says where the old file is, none holding a value. `config set limits.maxRunning 4` exits 2 as an unknown
-  key and changes nothing. After the restart the log has no such line again and `ls` shows one backup, unchanged.
+  that says where the old file is, none holding a value but the dropped category name, as
+  `ios.slim.categories.nope was dropped`. `config set limits.maxRunning 4` and
+  `config set ios.slim.categories` exit 2 as an unknown key and change nothing. After the restart the log has no such line again and `ls` shows one backup, unchanged.
 - Step 7: `config.json` is as it was, with no backup; the daemon runs with 3 and `daemon.log` warns that the file
   is read-only.
 - Step 8: `config.json` is still a link; `$RUN/kept/config.json` has the new names; the backup is beside the link.
@@ -68,6 +74,7 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
 - A migration error, a new seed for a kind that had one, a lost history row, or a doctor check that fails on the new build.
 - `config.json` has an old name after step 3 or a new name is missing, the backup is missing, differs or is readable
   by others, the old file is rewritten in step 7, 8 or 9 in a way the step does not allow, a link is replaced by
-  a file, or a value shows in `daemon.log`.
+  a file, or a value other than the dropped category name shows in `daemon.log`.
 
-Leave the worker running for the next scenario.
+Put slimming back to every category for the scenarios that follow: `$SL config set ios.slim.except '[]'`,
+`$SL config set ios.slim.keep '[]'`, `$SL daemon restart`. Leave the worker running for the next scenario.

@@ -7,7 +7,7 @@ import {
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { SLIM_CATEGORIES } from "./index.js";
-import { deviceRoot, sourcesSetPath, createSlimDriver } from "./test-slim.js";
+import { exceptAllBut, deviceRoot, sourcesSetPath, createSlimDriver } from "./test-slim.js";
 import {
   UNSCOPED_LEGACY_CALLS,
   createDriver,
@@ -325,11 +325,11 @@ describe("iOS simulators", () => {
     });
   });
 
-  it("lists every slim category with none configured, and only the configured ones otherwise", async () => {
+  it("lists every slim category with no `ios.slim.except`, and only those it does not name otherwise", async () => {
     const unset = await createDriver(scriptedListRunner());
     const configured = await createSlimDriver(scriptedListRunner(), new MemoryFilesystem(), {
       bootTimeoutMs: 1000,
-      categories: ["store"],
+      except: exceptAllBut("store"),
     });
 
     expect((await unset.listCatalog()).slimCategories).toEqual(

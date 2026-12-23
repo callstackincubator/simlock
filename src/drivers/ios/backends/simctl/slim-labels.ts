@@ -299,35 +299,20 @@ export const SLIM_CATEGORIES: readonly SlimCategory[] = [
 ];
 
 /**
- * why: Resolves a set of requested category names to their {@link SlimCategory}
- * definitions. `undefined` (no filter given) resolves to every category.
- * Names that don't match any known category are reported separately as
- * `unknown` rather than throwing, so a caller can warn and proceed with the
- * categories it did recognize instead of failing the whole request.
+ * why: the categories a slim device turns off: all but those `except` names (`ios.slim.except`), and
+ * all when it is unset. A name no category has is reported as `unknown` rather than thrown, so one
+ * dead name does not stop every slim boot.
  */
-export function resolveSlimCategories(requested: readonly string[] | undefined): {
+export function resolveSlimCategories(except: readonly string[] = []): {
   readonly categories: readonly SlimCategory[];
   readonly unknown: readonly string[];
 } {
-  if (requested === undefined) {
-    return { categories: SLIM_CATEGORIES, unknown: [] };
-  }
-  const byName = new Map(SLIM_CATEGORIES.map((c) => [c.name, c] as const));
-  const categories: SlimCategory[] = [];
-  const seen = new Set<string>();
-  const unknown: string[] = [];
-  for (const name of requested) {
-    const category = byName.get(name);
-    if (category === undefined) {
-      unknown.push(name);
-      continue;
-    }
-    if (!seen.has(name)) {
-      seen.add(name);
-      categories.push(category);
-    }
-  }
-  return { categories, unknown };
+  return {
+    categories: SLIM_CATEGORIES.filter((category) => !except.includes(category.name)),
+    unknown: [...new Set(except)].filter(
+      (name) => !SLIM_CATEGORIES.some((category) => category.name === name),
+    ),
+  };
 }
 
 /**
@@ -341,7 +326,7 @@ export const NEVER_DISABLE_LABELS: readonly string[] = [
 ];
 
 export interface NamedServices {
-  readonly include: readonly string[];
+  readonly keep: readonly string[];
   readonly exclude: readonly string[];
   readonly recorded: readonly string[];
 }
@@ -350,13 +335,13 @@ export interface NamedServices {
  * why: Every managed label (all categories, the never-disable labels and the worker's named
  * services) mapped to what the overrides file must say, last rule wins (ADR 0083 S1): `false`
  * for all; `true` for a label of a configured category (never-disable labels excepted); `true`
- * for an `exclude` name; `false` for an `include` name, for every label of a kept category and for
+ * for an `exclude` name; `false` for a `keep` name, for every label of a kept category and for
  * every needed label (ADR 0105 §3: a need wins over `exclude`, as a kept category does).
  */
 export function overridesFor(
   categories: readonly SlimCategory[],
-  keep: readonly SlimCategory[] = [],
-  named: NamedServices = { exclude: [], include: [], recorded: [] },
+  kept: readonly SlimCategory[] = [],
+  named: NamedServices = { exclude: [], keep: [], recorded: [] },
   needed: readonly string[] = [],
 ): ReadonlyMap<string, boolean> {
   const wanted = new Map<string, boolean>();
@@ -366,7 +351,7 @@ export function overridesFor(
   for (const label of [
     ...NEVER_DISABLE_LABELS,
     ...named.recorded,
-    ...named.include,
+    ...named.keep,
     ...named.exclude,
   ]) {
     wanted.set(label, false);
@@ -375,9 +360,9 @@ export function overridesFor(
     if (!NEVER_DISABLE_LABELS.includes(label)) wanted.set(label, true);
   }
   for (const label of named.exclude) wanted.set(label, true);
-  for (const label of named.include) wanted.set(label, false);
+  for (const label of named.keep) wanted.set(label, false);
   // why: an excepted category wins over a slimmed one that lists the same label (ADR 0066 §2).
-  for (const label of labelsFor(keep)) wanted.set(label, false);
+  for (const label of labelsFor(kept)) wanted.set(label, false);
   for (const label of needed) wanted.set(label, false);
   return wanted;
 }

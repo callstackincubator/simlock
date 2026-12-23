@@ -8,7 +8,7 @@ import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
 import { promiseState } from "../../../../test-support/promise-state.js";
 import { type WindowFailedFact } from "../../index.js";
 import { memorySourceDatabase } from "../../testing.js";
-import { deviceHubDisable } from "../../test-slim.js";
+import { exceptAllBut, deviceHubDisable } from "../../test-slim.js";
 
 const instanceId = "instance-1";
 const overridesRoot = "/private/var/tmp";
@@ -159,7 +159,7 @@ describe("iOS simulators simulator window", () => {
         simlockHome: "/home/.simlock",
         config: {
           simulator: { audio: true, createTimeoutMs: 30_000, headless: c.headless ?? false },
-          slim: { bootTimeoutMs: 300_000, categories: ["widgets"] },
+          slim: { bootTimeoutMs: 300_000, except: exceptAllBut("widgets") },
         },
       });
 

@@ -173,7 +173,7 @@ Other slim settings:
 | You want to | Key |
 | --- | --- |
 | Serve only slim or only full simulators | `ios.modes`: `["slim"]` or `["full"]`. A lease, warm target or learned kind of the other mode is refused with `MODE_UNAVAILABLE`. |
-| Turn off only some groups of services | `ios.slim.categories`: a list of `widgets`, `siri`, `search`, `icloud`, `store`, `pim`, `web`, `family`, `health`, `photos`, `apps`, `messaging`, `connectivity`, `telemetry`, `mdm`, `other`. |
+| Leave some groups of services on | `ios.slim.except`: a list of `widgets`, `siri`, `search`, `icloud`, `store`, `pim`, `web`, `family`, `health`, `photos`, `apps`, `messaging`, `connectivity`, `telemetry`, `mdm`, `other`. Every group it does not name is off, one added by a later version included. |
 | Give a slim first boot more or less time | `ios.slim.bootTimeoutMs` (10 minutes by default). |
 
 ## Settle a seed before the first lease

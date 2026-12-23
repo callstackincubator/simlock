@@ -16,15 +16,14 @@ describe("SLIM_CATEGORIES", () => {
     }
   });
 
-  it("matches simslim v0.14.0: an unset slim set has 16 categories and 173 labels, and a set naming mdm has exactly its 3", () => {
+  it("matches simslim v0.14.0: an unset slim set has 16 categories and 173 labels, and mdm has exactly 3", () => {
     const all = resolveSlimCategories(undefined).categories;
     const other = SLIM_CATEGORIES.find((c) => c.name === "other");
-    const mdm = resolveSlimCategories(["mdm"]);
+    const mdm = SLIM_CATEGORIES.filter((c) => c.name === "mdm");
 
     expect(all).toHaveLength(16);
     expect(labelsFor(all)).toHaveLength(173);
-    expect(mdm.unknown).toEqual([]);
-    expect(labelsFor(mdm.categories)).toEqual([
+    expect(labelsFor(mdm)).toEqual([
       "com.apple.RemoteManagementAgent",
       "com.apple.managedassetsd",
       "com.apple.remotemanagementd",
@@ -58,33 +57,13 @@ describe("SLIM_CATEGORIES", () => {
 });
 
 describe("resolveSlimCategories", () => {
-  it("resolves to every category when undefined", () => {
-    const { categories, unknown } = resolveSlimCategories(undefined);
-    expect(categories).toEqual(SLIM_CATEGORIES);
-    expect(unknown).toEqual([]);
-  });
+  it("resolves to the categories `ios.slim.except` does not name, and reports a name no category has once", () => {
+    expect(resolveSlimCategories(undefined)).toEqual({ categories: SLIM_CATEGORIES, unknown: [] });
 
-  it("resolves a subset by name, preserving requested order", () => {
-    const { categories, unknown } = resolveSlimCategories(["telemetry", "siri"]);
-    expect(categories.map((c) => c.name)).toEqual(["telemetry", "siri"]);
-    expect(unknown).toEqual([]);
-  });
-
-  it("dedupes repeated requested names", () => {
-    const { categories } = resolveSlimCategories(["siri", "siri"]);
-    expect(categories.map((c) => c.name)).toEqual(["siri"]);
-  });
-
-  it("reports unknown names separately instead of throwing", () => {
-    const { categories, unknown } = resolveSlimCategories(["siri", "bogus", "also-bogus"]);
-    expect(categories.map((c) => c.name)).toEqual(["siri"]);
-    expect(unknown).toEqual(["bogus", "also-bogus"]);
-  });
-
-  it("resolves an empty request to no categories", () => {
-    const { categories, unknown } = resolveSlimCategories([]);
-    expect(categories).toEqual([]);
-    expect(unknown).toEqual([]);
+    const { categories, unknown } = resolveSlimCategories(["siri", "bogus", "siri", "bogus"]);
+    expect(categories).toHaveLength(15);
+    expect(categories.map((c) => c.name)).not.toContain("siri");
+    expect(unknown).toEqual(["bogus"]);
   });
 });
 

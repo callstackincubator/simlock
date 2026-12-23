@@ -9,7 +9,7 @@ A **slim** iOS simulator boots with background services turned off that most age
 
 ## What slim turns off
 
-Services are grouped in categories. A slim simulator turns off all of them unless the worker narrows the list:
+Services are grouped in categories. A slim simulator turns off all of them unless the worker leaves some on:
 
 `widgets`, `siri`, `search`, `icloud`, `store`, `pim`, `web`, `family`, `health`, `photos`, `apps`, `messaging`, `connectivity`, `telemetry`, `mdm`, `other`
 
@@ -68,14 +68,15 @@ An operator can limit a worker to one mode with `ios.modes`. The worker then ref
 
 ## What a worker can tune
 
-The operator chooses which categories slim turns off (`ios.slim.categories`), and can keep or turn off single services by name:
+The operator chooses which categories slim leaves on (`ios.slim.except`), and can keep or turn off single services by name:
 
-- `ios.slim.include` keeps a service running even when its category is off.
-- `ios.slim.exclude` turns a service off, even one no category holds, and even the three slim never touches (`assistantd`, `gamed`, `sharingd`). With no categories, `exclude` alone makes a simulator slim; a simulator with nothing turned off is `full`.
+- `ios.slim.except` lists categories. Every category it does not name is turned off, and so is one that a later version of Simlock adds.
+- `ios.slim.keep` keeps a service running even when its category is off.
+- `ios.slim.exclude` turns a service off, even one no category holds, and even the three slim never touches (`assistantd`, `gamed`, `sharingd`). With every category in `except`, `exclude` alone makes a simulator slim; a simulator with nothing turned off is `full`.
 - A category a lease keeps with `--except` wins over `exclude` for its own services.
 - These change every slim simulator the worker prepares from then on, including idle ones after a restart. A lease cannot change them. A lease keeps services running with `--except` (categories) or `--needs` (features).
 - Simlock does not check that a service name is real: a misspelt name changes nothing. A named service that does not read back as written gives a full device, as for any slim service.
-- Taking a name out of `exclude` turns the service back on at the next prepare. A baseline saved before Simlock had these settings has no record of the names: to turn a service back on in its copies, put the name in `include`.
+- Taking a name out of `exclude` turns the service back on at the next prepare. A baseline saved before Simlock had these settings has no record of the names: to turn a service back on in its copies, put the name in `keep`.
 
 A slim simulator can also count at a smaller size in the [RAM budget](/simlock/docs/concepts/queue-and-capacity#how-capacity-is-counted), so more fit.
 
