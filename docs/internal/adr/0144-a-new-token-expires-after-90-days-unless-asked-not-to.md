@@ -8,10 +8,10 @@
 - **Narrows:** [ADR 0033][33] §4 (what `identity.get` answers) and §6 (a stream ends at the expiry it
   was opened with); [0035][35] §3 (the fixed event list); [0081][81] §2 (a session does too);
   [0093][93] §1 ("Without it a token never expires"), §2 (an expired token stays refused) and its
-  rejected alternative "A default lifetime"; [0110][110] §1 (one `token.list` answer for viewers and
-  operators).
-- **Leaves as they are:** ADR 0003, 0036, 0046, 0098 and 0140. Join tokens stay as today, or as the
-  proposed ADR 0142 (PR #2815) §9 decides.
+  rejected alternative "A default lifetime"; [0098][98] §3 (a handover credential ends when its
+  owner's token expires); [0110][110] §1 (one `token.list` answer for viewers and operators).
+- **Leaves as they are:** ADR 0003, 0036, 0046 and 0140. Join tokens are for ADR 0142
+  (PR #2815) §9 to decide.
 
 ## Context
 
@@ -44,6 +44,9 @@ that exist are left alone, and the local profile's token is made below the opera
    - It moves open connections too. The registry that closes them on a revoke already knows them by
      token; it takes over their expiry timer, in place of one timer in each.
    - An expired token can be renewed for 30 days after its end, then only replaced.
+   - A handover credential made for the token's lease works again too, as long as that same lease is
+     still live. So one renewal repairs the whole job, and nothing new is stored. An old copy of the
+     credential works again as well. It still ends with its lease and when the token is revoked.
    - Only an operator may. Worker tokens and the local agent-device token are refused.
    - **After a leak, revoke; never renew.** Renewing makes every copy of the secret work again. The
      command's help and the docs say so.
@@ -133,4 +136,5 @@ One release with everything but the default, and with the notice of decision 1. 
 [35]: 0035-a-gateway-sends-chosen-fleet-events-to-webhook-destinations.md
 [81]: 0081-a-remote-caller-speaks-the-daemon-protocol-over-one-websocket-path-with-its-tokens-identity.md
 [93]: 0093-an-agent-or-operator-token-may-carry-an-expiry.md
+[98]: 0098-a-lease-owner-hands-one-lease-to-an-agent-with-a-credential-that-dies-with-it.md
 [110]: 0110-a-viewer-role-reads-the-fleet-without-changing-it.md

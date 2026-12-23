@@ -9,7 +9,8 @@
   and which `http.proxyAuth` keys go together), §4 (any caller gets an answer from `identity.get`), §7
   (what the console does with a 403) and its rejected alternative on mapping groups, reversed for
   `operator` and `viewer`; ADR 0110's Consequence that proxy sign-in stays `operator`; ADR 0132
-  §1 and §2 (a migration only renames or removes), as the proposed ADR 0141 (PR #2814) does.
+  §1 and §2 (a migration only renames or removes), as ADR 0141 (PR #2814) does.
+- **Depends on:** ADR 0141 (PR #2814) §7, the pinned default that decision 6 uses.
 
 ## Context
 
