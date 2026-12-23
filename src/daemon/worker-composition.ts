@@ -735,6 +735,7 @@ export async function composeWorker(
         filesystem,
         ipc,
         npm,
+        processSupervisor,
         role,
         settings,
         version,

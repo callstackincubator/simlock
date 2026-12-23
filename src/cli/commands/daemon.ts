@@ -2,7 +2,7 @@ import { asDaemonRefusal, UsageError } from "../errors.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl, escapeControlLines } from "../escape.js";
 import { callRunningDaemon } from "../daemon-call.js";
-import { stopRunningDaemon } from "../daemon-service.js";
+import { stopRunningDaemon, type RunningUpdate } from "../daemon-service.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
 import { nameOf, nodeWarningLine, serviceNode } from "../service-node.js";
@@ -202,6 +202,26 @@ function notRunning(environment: CommandContext["environment"]): string {
   return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon not running";
 }
 
+/** why: a stop ends an update that waits for leases (ADR 0042 §6), and no other. */
+function updateNotice(update: RunningUpdate): string {
+  if (update === null || update.stage === "waiting") return "";
+  const stage = update.stage === "installing" ? "installing" : "installed";
+  return `An update to ${escapeControl(update.to)} is ${stage} and will start the daemon again.\n`;
+}
+
+/** why: the updater outlives the daemon and starts one when it ends, which would undo the uninstall. */
+async function refuseWhileUpdating(environment: CommandContext["environment"]): Promise<void> {
+  const update = await environment.service?.updater?.();
+  if (update === undefined) return;
+  const { SimlockError } = await import("../../contract/errors/index.js");
+  throw new SimlockError(
+    "DAEMON_UPDATING",
+    "domain",
+    `An update to ${update.to} is running and starts the daemon again. The service was not removed. Run this again when the update has ended.`,
+    {},
+  );
+}
+
 function runningLines(status: StatusGetOutput): string {
   return `${["Daemon running", ...consoleLines(status.daemon)].join("\n")}\n`;
 }
@@ -298,6 +318,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       return 0;
     }
     await manager.prepare(service, "uninstall");
+    await refuseWhileUpdating(environment);
     const stopped = await stopRunningDaemon(environment, token);
     await manager.uninstall(service);
     if (values.json) writeJson("removed", stopped ? { stopped: true } : {});
@@ -308,10 +329,22 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "stop") {
-    const stopped = await stopRunningDaemon(environment, token);
+    let update: RunningUpdate = null;
+    const stopped = await stopRunningDaemon(
+      environment,
+      token,
+      values.json
+        ? undefined
+        : (running) => {
+            update = running;
+          },
+    );
     const status = stopped ? "stopping" : "not-running";
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
-    else environment.stdout.write(stopped ? "Daemon stopping\n" : `${notRunning(environment)}\n`);
+    else {
+      environment.stdout.write(stopped ? "Daemon stopping\n" : `${notRunning(environment)}\n`);
+      environment.stdout.write(updateNotice(update));
+    }
     return 0;
   }
   if (command === "restart") {

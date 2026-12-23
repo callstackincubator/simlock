@@ -70,6 +70,8 @@ export interface CliServiceAccess {
   readonly home: string;
   /** why: ADR 0134 §6: the settings that show devices in a window; that needs the screen, so `install --at-boot` refuses them. */
   readonly windowSettings: () => Promise<readonly string[]>;
+  /** why: the update this role's updater runs right now, also with no daemon; `uninstall` waits for its end. Absent where no process can be looked up. */
+  readonly updater?: () => Promise<{ readonly to: string } | undefined>;
   /** why: #2788: the Node this command runs; absent, `process.versions.node`. */
   readonly nodeVersion?: string | undefined;
 }

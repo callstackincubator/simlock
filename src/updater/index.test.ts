@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +28,8 @@ const PACKAGE_ROOT = "/global/node_modules/simlock";
 const CLI = join(PACKAGE_ROOT, "dist", "cli", "main.js");
 const PID = 4242;
 const DAEMON_LINE = `/usr/bin/node ${join(PACKAGE_ROOT, "dist", "daemon", "main.js")}`;
+/** why: the folder both roles share, where the updater keeps its lock, and its own pid. */
+const HOME = { simlockHome: "/home/.simlock", ownPid: 777 };
 const EPOCH = 1_700_000_000_000;
 
 class StopRecordingNpm extends FakeNpmCli {
@@ -121,7 +124,11 @@ interface Scenario {
       readonly filesRestored?: boolean;
       readonly backupLeft: boolean;
     };
-    readonly resultFile?: { readonly message: string; readonly mode: number };
+    readonly resultFile?: {
+      readonly stage?: "installing";
+      readonly message: string;
+      readonly mode: number;
+    };
   };
 }
 
@@ -153,6 +160,12 @@ const SCENARIOS: readonly Scenario[] = [
         '{"stage":"installing"}',
         '{"failed":{"stage":"installing","message":"npm error 404 simlock@0.4.0 is not in this registry"}}',
       ],
+      stderr: ["update to 0.4.0 failed: npm error 404 simlock@0.4.0 is not in this registry"],
+      resultFile: {
+        stage: "installing",
+        message: "npm error 404 simlock@0.4.0 is not in this registry",
+        mode: 0o600,
+      },
       exit: 1,
       installs: ["simlock@0.4.0"],
       stops: 0,
@@ -503,17 +516,15 @@ async function expectResultFile(
   expect(written).toEqual({
     from: "0.3.0",
     to: "0.4.0",
-    stage: "restarting",
+    stage: expected.resultFile.stage ?? "restarting",
     message: expected.resultFile.message,
     at: expect.any(Number),
-    rolledBack: true,
+    rolledBack: expected.resultFile.stage === undefined,
   });
   expect(written.at).toBeGreaterThanOrEqual(EPOCH);
   expect(written.at).toBeLessThanOrEqual(clock.now());
   expect((await filesystem.stat(resultPath)).mode).toBe(expected.resultFile.mode);
-  expect(seen.fileAtRollbackStart).toEqual(
-    expected.startArgs.length === 2 ? [false, true] : [false],
-  );
+  expect(seen.fileAtRollbackStart).toEqual([false, true].slice(0, expected.startArgs.length));
 }
 
 describe("runUpdater", () => {
@@ -533,6 +544,7 @@ describe("runUpdater", () => {
       const filesystem = new MemoryFilesystem();
       const dataDirectory = role === "gateway" ? "/home/.simlock/gateway" : "/home/.simlock";
       await filesystem.mkdirp(dataDirectory);
+      await filesystem.mkdirp(PACKAGE_ROOT);
       const resultPath = `${dataDirectory}/update-result.json`;
       const fileAtRollbackStart: boolean[] = [];
       const statePath = `${dataDirectory}/state.db`;
@@ -620,8 +632,9 @@ describe("runUpdater", () => {
           filesystem,
           clock,
           packageRoot: PACKAGE_ROOT,
+          ...HOME,
           dataDirectory,
-          stdout: { write: (chunk) => lines.push(chunk) },
+          stdout: { write: (chunk) => lines.push(chunk), on: () => undefined },
           stderr: { write: (chunk) => errors.push(chunk) },
         }),
         clock,
@@ -680,6 +693,7 @@ describe("runUpdater", () => {
     const dataDirectory = "/home/.simlock";
     const backupPath = `${dataDirectory}/update-backup`;
     await filesystem.mkdirp(dataDirectory);
+    await filesystem.mkdirp(PACKAGE_ROOT);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "state at attempt 1");
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db-wal`, "state wal at attempt 1");
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db-shm`, "state shm at attempt 1");
@@ -720,8 +734,9 @@ describe("runUpdater", () => {
           filesystem,
           clock,
           packageRoot: PACKAGE_ROOT,
+          ...HOME,
           dataDirectory,
-          stdout: { write: () => undefined },
+          stdout: { write: () => undefined, on: () => undefined },
           stderr: { write: (chunk) => errors.push(chunk) },
         }),
         clock,
@@ -775,6 +790,195 @@ describe("runUpdater", () => {
   });
 });
 
+describe("runUpdater after the user stopped the daemon that started it", () => {
+  const UPDATER_LINE = `/usr/bin/node ${join(PACKAGE_ROOT, "dist", "updater", "main.js")}`;
+  const LOCK = `${HOME.simlockHome}/updater.json`;
+
+  const orphan = async (
+    spec: {
+      readonly role?: DaemonRole;
+      readonly install?: readonly NpmOutcome[];
+      /** why: whether each version npm installs starts, by its order. */
+      readonly runs?: readonly boolean[];
+      readonly pipe?: "throws" | "emits";
+      readonly uninstalledBeforeStart?: boolean;
+      readonly lock?: {
+        readonly pid: number;
+        readonly line?: string;
+        readonly endsAfterMs?: number;
+      };
+    } = {},
+  ) => {
+    const role = spec.role ?? "worker";
+    const clock = new FakeClock(EPOCH);
+    const filesystem = new MemoryFilesystem();
+    const dataDirectory = role === "gateway" ? "/home/.simlock/gateway" : "/home/.simlock";
+    await filesystem.mkdirp(dataDirectory);
+    await filesystem.mkdirp(PACKAGE_ROOT);
+    await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
+    const supervisor = new FakeProcessSupervisor();
+    if (spec.lock !== undefined) {
+      const { pid, line, endsAfterMs } = spec.lock;
+      await filesystem.writeFileAtomic(LOCK, JSON.stringify({ pid, role: "worker", to: "0.3.9" }));
+      if (line !== undefined) {
+        supervisor.markAlive(pid);
+        supervisor.answerCommandLine(pid, line);
+      }
+      if (endsAfterMs !== undefined) {
+        clock.setTimer(endsAfterMs, () => supervisor.markDead(pid));
+      }
+    }
+    let running: { health: string; version: string } | undefined;
+    const probe: DaemonProbe = {
+      stop: async () => {
+        // why: a stopped daemon took its admin.token with it.
+        if (running === undefined) throw new Error("ENOENT: admin.token");
+        running = undefined;
+      },
+      listening: async () => running !== undefined,
+      state: async () => running,
+    };
+    const lockDuringInstall: unknown[] = [];
+    const npm = new (class extends FakeNpmCli {
+      override async install(what: string): Promise<NpmOutcome> {
+        lockDuringInstall.push(JSON.parse(await filesystem.readFile(LOCK)));
+        return super.install(what);
+      }
+    })(spec.install === undefined ? {} : { install: spec.install });
+    const start = {
+      match: {
+        command: process.execPath,
+        args: started(...(role === "gateway" ? ["--gateway"] : [])),
+      },
+    };
+    const runs = spec.runs ?? [true];
+    const processes = new ScriptedProcessRunner(
+      runs.map((works, index) => ({
+        ...start,
+        result: { code: works ? 0 : 1, stdout: "", stderr: works ? "" : "broken" },
+        onSpawn: async () => {
+          if (works) running = { health: "running", version: index === 0 ? "0.4.0" : "0.3.0" };
+          if (spec.uninstalledBeforeStart === true) await filesystem.rm(PACKAGE_ROOT);
+        },
+      })),
+    );
+    const pipe = new EventEmitter();
+    const errors: string[] = [];
+    const exit = await settle(
+      runUpdater({
+        from: "0.3.0",
+        to: "0.4.0",
+        role,
+        pid: PID,
+        npm,
+        probe,
+        processes,
+        supervisor,
+        filesystem,
+        clock,
+        packageRoot: PACKAGE_ROOT,
+        ...HOME,
+        dataDirectory,
+        stdout: {
+          write: () => {
+            if (spec.pipe === "throws") throw new Error("write EPIPE");
+            // why: a broken pipe tells of itself after the write returned.
+            setImmediate(() => pipe.emit("error", new Error("write EPIPE")));
+          },
+          on: (event, listener) => pipe.on(event, listener),
+        },
+        stderr: { write: (chunk) => errors.push(chunk) },
+      }),
+      clock,
+    );
+    const resultPath = `${dataDirectory}/update-result.json`;
+    return {
+      exit,
+      errors,
+      lockDuringInstall,
+      running: running?.version,
+      installs: npm.calls.map((call) => call.spec),
+      lockLeft: await filesystem.exists(LOCK),
+      result: (await filesystem.exists(resultPath))
+        ? (JSON.parse(await filesystem.readFile(resultPath)) as unknown)
+        : undefined,
+    };
+  };
+
+  it("starts the new version, or rolls back one that does not start, with its pipe broken and no daemon left to stop, on a worker and on a gateway", async () => {
+    for (const role of ["worker", "gateway"] as const) {
+      for (const pipe of ["throws", "emits"] as const) {
+        const good = await orphan({ role, pipe });
+        expect(good, `${role}, ${pipe}`).toMatchObject({
+          exit: 0,
+          running: "0.4.0",
+          installs: ["simlock@0.4.0"],
+          result: undefined,
+          lockLeft: false,
+        });
+        const broken = await orphan({ role, pipe, runs: [false, true] });
+        expect(broken, `${role}, ${pipe}`).toMatchObject({
+          exit: 1,
+          running: "0.3.0",
+          installs: ["simlock@0.4.0", "simlock@0.3.0"],
+          result: { stage: "restarting", message: "0.4.0 did not start: daemon start: broken" },
+          lockLeft: false,
+        });
+      }
+    }
+  });
+
+  it("a failed install starts no daemon and leaves its failure in the result file and the log", async () => {
+    const failed = await orphan({ install: [{ ok: false, message: "npm error E404" }] });
+    expect(failed).toMatchObject({
+      exit: 1,
+      running: undefined,
+      errors: ["update to 0.4.0 failed: npm error E404\n"],
+      result: { stage: "installing", from: "0.3.0", to: "0.4.0", message: "npm error E404" },
+      lockLeft: false,
+    });
+  });
+
+  it("does not put back a version that does not start once the user uninstalled simlock", async () => {
+    const removed = await orphan({ runs: [false], uninstalledBeforeStart: true });
+    expect(removed).toMatchObject({
+      exit: 1,
+      running: undefined,
+      installs: ["simlock@0.4.0"],
+      errors: ["update to 0.4.0 ended: simlock was uninstalled\n"],
+      lockLeft: false,
+    });
+  });
+
+  it("installs nothing while another updater of either role runs, waits for one about to end, and takes over from one that crashed", async () => {
+    const own = { pid: HOME.ownPid, role: "gateway", to: "0.4.0" };
+    const cases = [
+      { name: "crashed", lock: { pid: 555 }, installs: true },
+      { name: "its pid is another program", lock: { pid: 555, line: "/bin/zsh" }, installs: true },
+      {
+        name: "ends in a moment",
+        lock: { pid: 555, line: UPDATER_LINE, endsAfterMs: 3_000 },
+        installs: true,
+      },
+      { name: "still runs", lock: { pid: 555, line: UPDATER_LINE }, installs: false },
+    ];
+    for (const { name, lock, installs } of cases) {
+      const second = await orphan({ role: "gateway", lock });
+      expect(second, name).toMatchObject(
+        installs
+          ? { exit: 0, installs: ["simlock@0.4.0"], lockDuringInstall: [own], lockLeft: false }
+          : {
+              exit: 1,
+              installs: [],
+              errors: ["update to 0.4.0 failed: the update to 0.3.9 is still running\n"],
+              result: undefined,
+              lockLeft: true,
+            },
+      );
+    }
+  });
+});
+
 describe("runUpdater in restart mode", () => {
   const restart = async (spec: {
     readonly role: DaemonRole;
@@ -787,6 +991,7 @@ describe("runUpdater in restart mode", () => {
     const filesystem = new MemoryFilesystem();
     const dataDirectory = spec.role === "gateway" ? "/home/.simlock/gateway" : "/home/.simlock";
     await filesystem.mkdirp(dataDirectory);
+    await filesystem.mkdirp(PACKAGE_ROOT);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
     const npm = new StopRecordingNpm();
     const probe = new FakeProbe(spec.oldDaemonStaysUp);
@@ -823,8 +1028,9 @@ describe("runUpdater in restart mode", () => {
         filesystem,
         clock,
         packageRoot: PACKAGE_ROOT,
+        ...HOME,
         dataDirectory,
-        stdout: { write: (chunk) => lines.push(chunk) },
+        stdout: { write: (chunk) => lines.push(chunk), on: () => undefined },
         stderr: { write: (chunk) => errors.push(chunk) },
       }),
       clock,
@@ -944,6 +1150,7 @@ describe("runUpdater when the socket or the old pid is another's by now", () => 
     const clock = new FakeClock(EPOCH);
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp(dataDirectory);
+    await filesystem.mkdirp(PACKAGE_ROOT);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db-wal`, "original wal");
     await filesystem.writeFileAtomic(`${dataDirectory}/history.db`, "original history");
@@ -1011,8 +1218,9 @@ describe("runUpdater when the socket or the old pid is another's by now", () => 
         filesystem,
         clock,
         packageRoot: PACKAGE_ROOT,
+        ...HOME,
         dataDirectory,
-        stdout: { write: () => undefined },
+        stdout: { write: () => undefined, on: () => undefined },
         stderr: { write: (chunk) => errors.push(chunk) },
       }),
       clock,
@@ -1137,6 +1345,7 @@ describe("createDaemonProbe", () => {
   const setup = async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp(dataDirectory);
+    await filesystem.mkdirp(PACKAGE_ROOT);
     await filesystem.writeFileAtomic(`${dataDirectory}/admin.token`, "token\n");
     // why: the endpoint is a named pipe on Windows, which leaves no file behind.
     if (process.platform !== "win32") await filesystem.writeFileAtomic(endpoint, "");

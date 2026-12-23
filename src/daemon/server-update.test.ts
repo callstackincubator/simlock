@@ -5,6 +5,7 @@ import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
 import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeIpcTransport } from "../ports/link/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { createDaemonProbe } from "../updater/index.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import {
@@ -474,6 +475,85 @@ describe("daemon.update", () => {
       );
       expect(await harness.updateFilesystem.exists("/data/update-result.json"), name).toBe(false);
     }
+  });
+
+  it("reports a failed install once: on the pipe while the daemon runs, from the result file when it was stopping or was started again during the install", async () => {
+    const message = "npm error code EACCES";
+    const file = JSON.stringify({
+      from: "0.3.0",
+      to: "0.4.0",
+      stage: "installing",
+      message,
+      at: 500,
+      rolledBack: false,
+    });
+    const path = "/data/update-result.json";
+    const failuresOf = (rig: Awaited<ReturnType<typeof createHarness>>) =>
+      rig.eventBus.replay().filter(({ event }) => event === "daemon.update-failed").length;
+    class HeldLauncher extends FakeUpdaterLauncher {
+      fail: () => void = () => undefined;
+      readonly #failed = new Promise<void>((resolve) => {
+        this.fail = resolve;
+      });
+      override async launch(...args: Parameters<FakeUpdaterLauncher["launch"]>) {
+        await super.launch(...args);
+        const promise = this.#failed;
+        return {
+          lines: (async function* (): AsyncGenerator<string> {
+            await promise;
+            yield JSON.stringify({ failed: { stage: "installing", message } });
+          })(),
+          exited: promise.then(() => 1),
+        };
+      }
+    }
+
+    const onPipe = new HeldLauncher();
+    const running = await updateRig(0, 2, { launcher: onPipe });
+    await running.client.request("daemon.update", {});
+    await running.updateFilesystem.writeFileAtomic(path, file);
+    onPipe.fail();
+    await expect.poll(() => failuresOf(running)).toBe(1);
+    expect(await running.updateFilesystem.exists(path)).toBe(false);
+
+    const unread = new HeldLauncher();
+    const stopping = await updateRig(0, 2, { launcher: unread });
+    await stopping.client.request("daemon.update", {});
+    await stopping.updateFilesystem.writeFileAtomic(path, file);
+    const stopped = stopping.daemon.stop("test");
+    unread.fail();
+    await stopped;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(failuresOf(stopping)).toBe(0);
+    expect(await stopping.updateFilesystem.exists(path)).toBe(true);
+
+    const supervisor = new FakeProcessSupervisor([555]);
+    supervisor.answerCommandLine(555, "/usr/bin/node /opt/simlock/dist/updater/main.js");
+    const again = await createHarness({
+      update: {
+        npm: new FakeNpmCli(),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.3.0",
+        supervisor,
+        lock: JSON.stringify({ pid: 555, role: "worker", to: "0.4.0" }),
+      },
+    });
+    const client = await createClient(again.socketPath);
+    await hello(client);
+    const lastFailure = async () =>
+      ((await client.request("daemon.update", { query: true })).payload as Record<string, unknown>)
+        .lastUpdateFailure;
+    await again.updateFilesystem.writeFileAtomic(path, file);
+    expect(await lastFailure()).toBeNull();
+    supervisor.markDead(555);
+    await expect
+      .poll(async () => {
+        again.clock.advance(1_000);
+        return lastFailure();
+      })
+      .toMatchObject({ stage: "installing", message });
+    expect(failuresOf(again)).toBe(1);
+    expect(await again.updateFilesystem.exists(path)).toBe(false);
   });
 
   it("refuses an update that cannot resolve, change or install anything, and answers upToDate when nothing is needed", async () => {

@@ -7,6 +7,9 @@ import type { Filesystem } from "../ports/filesystem/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
 
+import { releaseUpdaterLock, takeUpdaterLock } from "./lock.js";
+
+export { liveUpdater, type LiveUpdater } from "./lock.js";
 export { createDaemonProbe, socketHeld } from "./probe.js";
 
 interface DaemonState {
@@ -31,7 +34,12 @@ interface RunCommon {
   readonly clock: Clock;
   readonly packageRoot: string;
   readonly dataDirectory: string;
-  readonly stdout: { write(chunk: string): void };
+  readonly simlockHome: string;
+  readonly ownPid: number;
+  readonly stdout: {
+    write(chunk: string): unknown;
+    on(event: "error", listener: () => void): unknown;
+  };
   readonly stderr: { write(chunk: string): void };
 }
 
@@ -190,8 +198,33 @@ function boundProbe(clock: Clock, probe: DaemonProbe): DaemonProbe {
   };
 }
 
-function writeLine(options: RunUpdaterOptions, line: unknown): void {
-  options.stdout.write(`${JSON.stringify(line)}\n`);
+// why: the pipe breaks when the daemon that reads it stops, and the update goes on without it.
+function writeLine(options: UpdateRun, line: unknown): void {
+  try {
+    options.stdout.write(`${JSON.stringify(line)}\n`);
+  } catch {
+    return;
+  }
+}
+
+async function writeResult(
+  options: UpdateRun,
+  stage: "installing" | "restarting",
+  message: string,
+): Promise<void> {
+  const { clock, dataDirectory, filesystem, from, to } = options;
+  await filesystem.writeFileAtomic(
+    join(dataDirectory, RESULT_FILE),
+    JSON.stringify({
+      from,
+      to,
+      stage,
+      message,
+      at: clock.now(),
+      rolledBack: stage === "restarting",
+    }),
+    { mode: 0o600 },
+  );
 }
 
 async function runRestart(given: RestartRun): Promise<number> {
@@ -219,13 +252,40 @@ async function replaceDaemon(
 
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   if (given.restart === true) return runRestart(given);
-  const options = { ...given, probe: boundProbe(given.clock, given.probe) };
-  const { clock, npm, probe, to } = options;
+  const probe = boundProbe(given.clock, given.probe);
+  const options: UpdateRun = {
+    ...given,
+    // why: a daemon the user stopped has no admin.token to stop it with; the wait that follows sees whether one still runs.
+    probe: { ...probe, stop: () => probe.stop().catch(() => undefined) },
+  };
+  options.stdout.on("error", () => undefined);
   writeLine(options, { stage: "installing" });
+  const { ownPid: pid, role, to } = options;
+  const other = await takeUpdaterLock(options, { pid, role, to });
+  if (other !== undefined) {
+    // why: no result file: the other updater may be about to write its own.
+    return refuseInstall(options, `the update to ${other.to} is still running`);
+  }
+  try {
+    return await installAndReplace(options);
+  } finally {
+    await releaseUpdaterLock(options);
+  }
+}
+
+function refuseInstall(options: UpdateRun, message: string): number {
+  options.stderr.write(`update to ${options.to} failed: ${message}\n`);
+  writeLine(options, { failed: { stage: "installing", message } });
+  return 1;
+}
+
+async function installAndReplace(options: UpdateRun): Promise<number> {
+  const { npm, probe, to } = options;
   const installed = await npm.install(`simlock@${to}`);
   if (!installed.ok) {
-    writeLine(options, { failed: { stage: "installing", message: installed.message } });
-    return 1;
+    // why: written even while the pipe works, because a daemon that is stopping may never read it; the daemon that does removes the file. A full disk must not keep the line from it.
+    await writeResult(options, "installing", installed.message).catch(() => undefined);
+    return refuseInstall(options, installed.message);
   }
   writeLine(options, { stage: "restarting" });
   const { copied, reason } = await replaceDaemon(options);
@@ -237,18 +297,11 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
     await probe.stop();
     await waitUntilStopped(options);
   }
-  await options.filesystem.writeFileAtomic(
-    join(options.dataDirectory, RESULT_FILE),
-    JSON.stringify({
-      from: options.from,
-      to,
-      stage: "restarting",
-      message: `${to} did not start: ${reason}`,
-      at: clock.now(),
-      rolledBack: true,
-    }),
-    { mode: 0o600 },
-  );
+  if (!(await options.filesystem.exists(options.packageRoot))) {
+    options.stderr.write(`update to ${to} ended: simlock was uninstalled\n`);
+    return 1;
+  }
+  await writeResult(options, "restarting", `${to} did not start: ${reason}`);
   const reinstalled = await npm.install(`simlock@${options.from}`);
   let rollbackFailure: string | undefined;
   if (reinstalled.ok) {

@@ -393,6 +393,7 @@ export class DaemonServer {
     }
     this.#stopping = true;
     this.options.beginStop?.();
+    this.options.update?.stop();
     this.#stopPromise = this.#stop(reason);
     return this.#stopPromise;
   }

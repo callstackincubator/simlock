@@ -276,7 +276,7 @@ simlock daemon uninstall [--json]
 ```
 
 - `stop` and `restart` keep active leases running.
-- `install` registers a login service (`launchd`, `systemd`, or Task Scheduler); `uninstall` removes it and stops the daemon.
+- `install` registers a login service (`launchd`, `systemd`, or Task Scheduler); `uninstall` removes it and stops the daemon, and is refused with `DAEMON_UPDATING` while an update installs.
 - `install --at-boot` (macOS, worker only) registers a service that starts at boot, before anyone logs in, and runs as your user. It asks for your `sudo` password when it has something to change; moving the service to another Node does not. `--at-login` (macOS) switches back. With neither, `install` keeps the kind that is installed.
 - On macOS `install` records the Node it ran with, and the service starts that one until you run `install` again. `status` names its version: `Service: installed (launchd, <name>, Node <version>)`, and `nodeVersion` in `--json`.
 - `logs` prints the last 100 lines of `daemon.log`. With no log yet it prints nothing (`{"logs":""}` with `--json`) and exits 0.
@@ -322,7 +322,7 @@ Install a Simlock release from npm and restart the daemon once active leases fin
 simlock update [--version <version>] [--force] [--json]
 ```
 
-Requires a global `npm i -g simlock` install. `--force` restarts immediately while keeping leases alive.
+Requires a global `npm i -g simlock` install. `--force` restarts immediately while keeping leases alive. A `daemon stop` during the install does not end the update.
 
 ## simlock nuke
 

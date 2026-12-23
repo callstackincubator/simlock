@@ -21,6 +21,7 @@ import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
 import type { StdinLine } from "../ports/host/index.js";
 import type { HttpStreamClient } from "../ports/http/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
@@ -403,6 +404,22 @@ function hostToolPorts(
   };
 }
 
+function updaterLookup(
+  { daemonHome, filesystem }: CliEnvironmentPorts,
+  processRunner: ProcessRunner,
+  simlockHome: string,
+): () => Promise<{ readonly to: string } | undefined> {
+  return async () => {
+    const [{ liveUpdater }, { NodeProcessSupervisor }] = await Promise.all([
+      import("../updater/index.js"),
+      import("../ports/supervision/index.js"),
+    ]);
+    const supervisor = new NodeProcessSupervisor({ platform: process.platform, processRunner });
+    const updater = await liveUpdater({ filesystem, supervisor, simlockHome });
+    return updater?.role === daemonHome.role ? updater : undefined;
+  };
+}
+
 export function buildCliEnvironment(
   ports: CliEnvironmentPorts,
   env: NodeJS.ProcessEnv = process.env,
@@ -504,6 +521,9 @@ export function buildCliEnvironment(
                 ...(showsWindows(config.android, "emulator") ? ["android.emulator.headless"] : []),
               ];
             },
+            ...(ports.processRunner === undefined
+              ? {}
+              : { updater: updaterLookup(ports, ports.processRunner, service.root) }),
             definition: async () => {
               const { serviceDefinition } = await import("../ports/service/index.js");
               return serviceDefinition({

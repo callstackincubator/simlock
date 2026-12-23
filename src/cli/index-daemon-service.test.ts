@@ -254,6 +254,8 @@ describe("CLI: daemon install (#830)", () => {
     readonly user?: string;
     readonly windowSettings?: readonly string[];
     readonly refusal?: string;
+    readonly query?: () => Promise<{ readonly update: unknown }>;
+    readonly updatingTo?: string;
   }): Promise<{
     readonly exitCode: number;
     readonly output: ReturnType<typeof outputCapture>;
@@ -284,8 +286,13 @@ describe("CLI: daemon install (#830)", () => {
       // why: a stopping daemon refuses new connections while it still holds its socket.
       if (stops > 0) throw new IpcError("connection-refused", "Connection refused", undefined);
       return fakeClient({
+        updateDaemon: (async () => {
+          if (options.query === undefined) throw new Error("no query was expected");
+          return options.query();
+        }) as never,
         stopDaemon: async () => {
           stops += 1;
+          setImmediate(() => clock.advance(1_000));
           return { stopping: true };
         },
       });
@@ -311,6 +318,8 @@ describe("CLI: daemon install (#830)", () => {
         checkConfig: async () => {},
         home: "/Users/me",
         windowSettings: async () => options.windowSettings ?? [],
+        updater: async () =>
+          options.updatingTo === undefined ? undefined : { to: options.updatingTo },
         definition: async () =>
           serviceDefinition({
             ...(options.manager === undefined ? {} : { manager: options.manager }),
@@ -346,6 +355,116 @@ describe("CLI: daemon install (#830)", () => {
     expect(json.output.stderr).toBe("");
     expect(json.exitCode).toBe(0);
     expect(JSON.parse(json.output.stdout)).toEqual({ status: "not-running" });
+  });
+
+  it("daemon stop says that an update past its wait will start the daemon again, and prints as before for any other answer, a query that fails or never answers, and --json", async () => {
+    const at = (stage: string) => async () => ({ update: { stage, to: "0.7.0", leases: 1 } });
+    const notice = (stage: string) =>
+      `Daemon stopping\nAn update to 0.7.0 is ${stage} and will start the daemon again.\n`;
+    for (const { name, query, json, stdout } of [
+      { name: "installing", query: at("installing"), stdout: notice("installing") },
+      { name: "restarting", query: at("restarting"), stdout: notice("installed") },
+      { name: "waiting", query: at("waiting"), stdout: "Daemon stopping\n" },
+      { name: "none", query: async () => ({ update: null }), stdout: "Daemon stopping\n" },
+      {
+        name: "failed",
+        query: () => Promise.reject(new Error("unknown operation")),
+        stdout: "Daemon stopping\n",
+      },
+      {
+        name: "silent",
+        query: () => new Promise<never>(() => undefined),
+        stdout: "Daemon stopping\n",
+      },
+      { name: "json", json: true, query: at("installing"), stdout: '{"status":"stopping"}\n' },
+    ]) {
+      const result = await runWithService({
+        argv: ["daemon", "stop", ...(json === true ? ["--json"] : [])],
+        running: true,
+        socketHeldPolls: 1,
+        query,
+      });
+      expect(result, name).toMatchObject({ exitCode: 0, stops: 1, output: { stdout, stderr: "" } });
+    }
+  });
+
+  it("daemon uninstall changes nothing while an update runs, with or without a daemon, and names the update", async () => {
+    const state: ServiceState = { state: "installed", path: "/x.plist" };
+    for (const running of [true, false]) {
+      const base = { argv: ["daemon", "uninstall"], running, socketHeldPolls: 0, state };
+      expect((await runWithService(base)).serviceManager.uninstalls).toHaveLength(1);
+      const refused = await runWithService({ ...base, updatingTo: "0.7.0" });
+      expect(refused).toMatchObject({ exitCode: 1, stops: 0 });
+      expect(refused.serviceManager.uninstalls).toEqual([]);
+      expect(JSON.parse(refused.output.stderr).error).toEqual({
+        code: "DAEMON_UPDATING",
+        message:
+          "An update to 0.7.0 is running and starts the daemon again. The service was not removed. Run this again when the update has ended.",
+      });
+    }
+  });
+
+  it("daemon uninstall finds the updater of its own role in the root folder, and is not held by the other role's", async () => {
+    const root = "/Users/me/.simlock";
+    const outcomes = [];
+    for (const [role, updating] of [
+      ["worker", "worker"],
+      ["worker", "gateway"],
+      ["gateway", "gateway"],
+    ] as const) {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp(root);
+      // why: this test's own pid is alive on every platform, and its command line is not read, so it may be an updater.
+      await filesystem.writeFileAtomic(
+        `${root}/updater.json`,
+        JSON.stringify({ pid: process.pid, role: updating, to: "0.7.0" }),
+      );
+      const serviceManager = new FakeServiceManager({
+        state: { state: "installed", path: "/x.plist" },
+      });
+      const output = outputCapture({
+        filesystem,
+        clock: new FakeClock(0),
+        systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+        ipc: new MemoryIpcTransport(),
+        launcher: new FakeDaemonLauncher(),
+        daemonHome: {
+          role,
+          dataDirectory: role === "gateway" ? join(root, "gateway") : root,
+          gatewayPresent: role === "gateway",
+        },
+        homeDirectory: "/home/operator",
+        workingDirectory: "/work/project",
+        hostPlatform: process.platform,
+        runTool: async () => ({ outcome: "not-found" }),
+        processRunner: {
+          run: async () => ({ code: 1, stdout: "", stderr: "" }),
+          spawn: () => {
+            throw new Error("nothing is spawned");
+          },
+          spawnStreaming: () => {
+            throw new Error("nothing is spawned");
+          },
+        },
+        service: {
+          manager: serviceManager,
+          platform: "darwin",
+          home,
+          user: () => "me",
+          root,
+          nodePath,
+          mainPath,
+        },
+      });
+      const argv = [...(role === "gateway" ? ["--gateway"] : []), "daemon", "uninstall"];
+      const exitCode = await runCli(argv, output.environmentWith());
+      outcomes.push({ exitCode, uninstalls: serviceManager.uninstalls.length });
+    }
+    expect(outcomes).toEqual([
+      { exitCode: 1, uninstalls: 0 },
+      { exitCode: 0, uninstalls: 1 },
+      { exitCode: 1, uninstalls: 0 },
+    ]);
   });
 
   it("daemon uninstall removes the service", async () => {
