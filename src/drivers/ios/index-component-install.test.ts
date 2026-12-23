@@ -534,5 +534,99 @@ describe("IosSimctlDriver", () => {
         path: "/System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime",
       });
     });
+
+    const sdkVersion = (stdout: string, code = 0) =>
+      xcodebuild(["-version", "-sdk", "iphonesimulator", "SDKVersion"], {
+        result: { code, stderr: code === 0 ? "" : "no developer directory", stdout },
+      });
+    const appleRows = (rows: Parameters<typeof appleList>[0]) => ({
+      match: { args: ["-convert", "json", "-o", "-", "-"], command: "/usr/bin/plutil" },
+      result: { code: 0, stderr: "", stdout: appleList(rows) },
+    });
+    const offerOf = (driver: IosSimctlDriver) =>
+      driver.availableComponents({ signal: new AbortController().signal });
+
+    it("offers the releases Xcode downloads here, newest first, with Apple's size and which are installed, and shows one as installed once its version was installed", async () => {
+      const publishedLists = new FakePublishedListReader();
+      publishAppleList(publishedLists);
+      const gibibyte = 1024 ** 3;
+      const runner = new ScriptedProcessRunner([
+        sdkVersion("26.5\n"),
+        appleRows([
+          { fileSize: 7 * gibibyte, version: "18.4" },
+          { version: "17.5", downloadMethod: "" },
+          { fileSize: 9 * gibibyte, version: "26.5" },
+          { version: "26.4", name: "iOS 26.4 beta 3 Simulator Runtime" },
+          { version: "27.0" },
+          { fileSize: 8 * gibibyte, version: "18.6" },
+        ]),
+        listed(listFixture),
+        listed(listFixture),
+        imagesListed(imagesBefore),
+        xcodebuild(["-downloadPlatform", "iOS", "-buildVersion", "18.6"]),
+        listed(listFixtureAfterDownload),
+        imagesListed(imagesAfter),
+        sdkVersion("26.5\n"),
+        listed(listFixtureAfterDownload),
+      ]);
+      const driver = await driverReading(runner, publishedLists);
+
+      const offer = await offerOf(driver);
+      expect(offer).toEqual({
+        components: [
+          { bytes: 9 * gibibyte, estimated: false, installed: true, version: "26.5" },
+          { bytes: 8 * gibibyte, estimated: false, installed: false, version: "18.6" },
+          { bytes: 7 * gibibyte, estimated: false, installed: true, version: "18.4" },
+        ],
+        notices: [
+          "iOS versions older than 18.4 come from Apple's developer site: download the simulator runtime from https://developer.apple.com/download/all/ and add it with `xcrun simctl runtime add <file>`.",
+        ],
+        path: IOS_RUNTIME_ASSET_ROOT,
+      });
+
+      await install(driver, "18.6");
+      expect(await offerOf(driver)).toMatchObject({
+        components: [
+          { version: "26.5" },
+          { installed: true, version: "18.6" },
+          { version: "18.4" },
+        ],
+      });
+    });
+
+    it("offers only the newest version, with an estimate and why, when Apple's list cannot be read: latest until it is installed, then its own version", async () => {
+      for (const [sdk, row] of [
+        ["26.6", { installed: false, version: "latest" }],
+        ["26.5", { installed: true, version: "26.5" }],
+      ] as const) {
+        const driver = await driverReading(
+          new ScriptedProcessRunner([sdkVersion(`${sdk}\n`), listed(listFixture)]),
+          new FakePublishedListReader(),
+        );
+
+        expect(await offerOf(driver)).toMatchObject({
+          components: [{ ...row, bytes: 10 * 1024 ** 3, estimated: true }],
+          notices: [
+            expect.stringMatching(/^Apple's list could not be read \(no answer scripted/),
+            expect.stringContaining("xcrun simctl runtime add <file>"),
+          ],
+        });
+      }
+    });
+
+    it("offers nothing and says why when Xcode names no iOS version, or Apple lists none for this Mac", async () => {
+      const publishedLists = new FakePublishedListReader();
+      publishAppleList(publishedLists);
+      for (const [expectations, code] of [
+        [[sdkVersion("", 1), appleRows([{ version: "26.5" }])], "tools-missing"],
+        [[sdkVersion("26.5\n"), appleRows([{ version: "27.0" }])], "nothing-listed"],
+      ] as const) {
+        const driver = await driverReading(
+          new ScriptedProcessRunner([...expectations]),
+          publishedLists,
+        );
+        expect(await offerOf(driver)).toMatchObject({ unavailable: { code } });
+      }
+    });
   });
 });

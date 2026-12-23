@@ -29,7 +29,13 @@ import type { SqliteDatabase } from "../ports/storage/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
-import { memorySourceDatabase, plantReadySeed, plantSource } from "../drivers/ios/testing.js";
+import {
+  appleList,
+  memorySourceDatabase,
+  plantReadySeed,
+  plantSource,
+  publishAppleList,
+} from "../drivers/ios/testing.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { deviceModeWiring, modelPreferenceWiring, processRunnerFor } from "./worker-composition.js";
 import {
@@ -1736,6 +1742,58 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     ]);
   });
 
+  it("starts an iOS driver that offers no runtime for another CPU than this machine's", async () => {
+    const publishedLists = new FakePublishedListReader();
+    publishAppleList(publishedLists);
+    for (const [hostArch, code] of [
+      ["arm64", undefined],
+      ["x64", "nothing-listed"],
+    ] as const) {
+      const { drivers } = await discoverIos({
+        hostArch,
+        processRunner: new ScriptedProcessRunner([
+          {
+            match: {
+              args: ["-version", "-sdk", "iphonesimulator", "SDKVersion"],
+              command: "xcodebuild",
+            },
+            result: { code: 0, stderr: "", stdout: "26.5\n" },
+          },
+          {
+            match: { args: ["-convert", "json", "-o", "-", "-"], command: "/usr/bin/plutil" },
+            result: {
+              code: 0,
+              stderr: "",
+              stdout: appleList([{ architectures: ["arm64"], version: "26.5" }]),
+            },
+          },
+          {
+            match: {
+              args: ["simctl", "--set", IOS_ROOT, "list", "-j", "devicetypes", "runtimes"],
+              command: "xcrun",
+            },
+            result: {
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({
+                devicetypes: [{ identifier: "iPhone-16", name: "iPhone 16" }],
+                runtimes: [],
+              }),
+            },
+          },
+        ]),
+        publishedLists,
+      });
+      const offer = await drivers
+        .find(({ platform }) => platform === "ios")
+        ?.availableComponents({ signal: new AbortController().signal });
+
+      expect(offer, hostArch).toMatchObject(
+        code === undefined ? { components: [{ version: "26.5" }] } : { unavailable: { code } },
+      );
+    }
+  });
+
   it("tells the daemon once, through the bus and the sink, that a listed backend which could not start has started, and nothing more at its next check", async () => {
     const clock = new FakeClock();
     const eventBus = new EventBus(clock);
@@ -1956,6 +2014,7 @@ async function discoverIos(
     readonly clock?: FakeClock;
     readonly database?: SqliteDatabase;
     readonly filesystem?: MemoryFilesystem;
+    readonly hostArch?: string;
     readonly hostPlatform?: NodeJS.Platform;
     readonly idGenerator?: IdGenerator;
     readonly iosConfig?: DriverDiscoveryContext["iosConfig"];
@@ -1965,7 +2024,11 @@ async function discoverIos(
     readonly sink?: MemoryLogSink;
   } = {},
 ) {
-  const { publishedLists } = { publishedLists: new FakePublishedListReader(), ...overrides };
+  const { hostArch, publishedLists } = {
+    hostArch: "arm64",
+    publishedLists: new FakePublishedListReader(),
+    ...overrides,
+  };
   return discoverDrivers({
     database: await databaseOf(overrides),
     clock: overrides.clock ?? new FakeClock(),
@@ -1973,7 +2036,7 @@ async function discoverIos(
     driversConfig: overrides.driversConfig ?? {},
     eventBus: new EventBus(new FakeClock()),
     filesystem: overrides.filesystem ?? new MemoryFilesystem(),
-    hostArch: "arm64",
+    hostArch,
     hostPlatform: overrides.hostPlatform ?? "darwin",
     idGenerator: overrides.idGenerator ?? new CryptoIdGenerator(),
     instanceId: INSTANCE_ID,

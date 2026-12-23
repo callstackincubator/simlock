@@ -257,6 +257,11 @@ class AndroidPlatformDriver implements Driver {
     return isRedroidComponent(args[0]) ? undefined : this.#phones.componentFootprint(...args);
   }
 
+  /** why: SDK images only: Redroid's list and sizes belong to the container engine's own images (ADR 0102). */
+  async availableComponents(...args: Parameters<Driver["availableComponents"]>) {
+    return this.#phones.availableComponents(...args);
+  }
+
   async listComponents(options: Parameters<Driver["listComponents"]>[0] = {}) {
     const { component, partial } = options;
     return component === undefined

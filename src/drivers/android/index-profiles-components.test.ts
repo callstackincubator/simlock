@@ -21,7 +21,8 @@ import {
   createDriver,
 } from "./testing.js";
 import { FakePublishedListReader } from "../../ports/http/index.js";
-import { gibibyte, publishImage } from "./test-published-images.js";
+import { ANDROID_IMAGE_LIST_URL } from "./published-images.js";
+import { gibibyte, googleList, listedImage, publishImage } from "./test-published-images.js";
 import { sdk, home, buildDriver, libraryHarness } from "./test-index.js";
 
 const fitHarness = (
@@ -469,6 +470,110 @@ describe("AndroidDriver", () => {
       await expect(
         driver.componentFootprint("33", { signal: new AbortController().signal }),
       ).resolves.toEqual({ bytes: 4 * gibibyte, estimated: false, path: sdk });
+    });
+
+    const canRun = processResult(binaries.sdkmanager, ["--version"], "20.0\n");
+    const offerOf = (driver: AndroidDriver) =>
+      driver.availableComponents({ signal: new AbortController().signal });
+    async function licensed(...accepted: string[]) {
+      const filesystem = await androidFilesystem();
+      await filesystem.mkdirp(`${sdk}/licenses`);
+      for (const name of accepted) {
+        await filesystem.writeFileAtomic(`${sdk}/licenses/${name}`, "hash");
+      }
+      return filesystem;
+    }
+
+    it("offers each released level under the name an install of it takes, 37.0 where Google has no plain 37, and shows it as installed after that install", async () => {
+      const publishedLists = new FakePublishedListReader();
+      for (const level of ["34", "37.0"]) {
+        publishImage(publishedLists, { archiveBytes: gibibyte, files: [2 * gibibyte], level });
+      }
+      const filesystem = await licensed("android-sdk-arm-dbt-license");
+      const runner = new InstallReflectingProcessRunner(
+        [
+          canRun,
+          processResult(binaries.sdkmanager, [
+            "--install",
+            "system-images;android-37.0;google_apis;arm64-v8a",
+          ]),
+          canRun,
+        ],
+        filesystem,
+      );
+      const driver = await createDriver(filesystem, runner, { publishedLists });
+      const size = { bytes: 3 * gibibyte, estimated: false };
+
+      expect(await offerOf(driver)).toEqual({
+        components: [
+          { ...size, installed: false, version: "37.0" },
+          { ...size, installed: true, version: "34" },
+        ],
+        notices: [],
+        path: sdk,
+      });
+      await installFor(driver, "37.0");
+      expect(await offerOf(driver)).toMatchObject({
+        components: [
+          { installed: true, version: "37.0" },
+          { installed: true, version: "34" },
+        ],
+      });
+    });
+
+    it("leaves out a level whose license is not accepted and names it, and offers it when the config accepts them", async () => {
+      const publishedLists = new FakePublishedListReader();
+      publishedLists.lists.set(ANDROID_IMAGE_LIST_URL, {
+        body: googleList([
+          listedImage({ level: "35", licence: "android-sdk-license" }),
+          listedImage({ level: "36", licence: "android-sdk-preview-license" }),
+        ]),
+      });
+      const offerWith = async (acceptAndroidLicenses: boolean) =>
+        offerOf(
+          await createDriver(
+            await licensed("android-sdk-license"),
+            new EmulatorExitingRunner([canRun]),
+            { acceptAndroidLicenses, publishedLists },
+          ),
+        );
+
+      expect(await offerWith(false)).toMatchObject({
+        components: [{ version: "35" }],
+        notices: [expect.stringMatching(/not accepted: 36\. .*sdkmanager --licenses/)],
+      });
+      expect(await offerWith(true)).toMatchObject({
+        components: [{ version: "36" }, { version: "35" }],
+        notices: [],
+      });
+    });
+
+    it("offers nothing and says why: no license accepted, a JDK missing, or Google's list unreadable", async () => {
+      const noJdk = {
+        match: { args: ["--version"], command: binaries.sdkmanager },
+        result: { code: 1, stderr: "Unable to locate a Java Runtime.\n", stdout: "" },
+      };
+      for (const [code, reason, filesystem, version] of [
+        ["license-not-accepted", /sdkmanager --licenses/, await licensed(), canRun],
+        ["license-not-accepted", /sdkmanager --licenses/, await androidFilesystem(), canRun],
+        ["tools-missing", /Install a JDK/, await licensed("android-sdk-license"), noJdk],
+        [
+          "list-unreadable",
+          /component install android <API level>/,
+          await licensed("android-sdk-license"),
+          canRun,
+        ],
+      ] as const) {
+        const publishedLists = new FakePublishedListReader();
+        const driver = await createDriver(filesystem, new EmulatorExitingRunner([version]), {
+          publishedLists,
+        });
+
+        expect(await offerOf(driver)).toEqual({
+          unavailable: { code, reason: expect.stringMatching(reason) },
+        });
+        expect(publishedLists.requests).toHaveLength(code === "list-unreadable" ? 1 : 0);
+      }
     });
   });
 });

@@ -373,6 +373,7 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlD
     database: options.database,
     driverConfig: options.driversConfig["ios"] ?? {},
     filesystem: options.filesystem,
+    hostArch: options.hostArch,
     idGenerator: options.idGenerator,
     instanceId: options.instanceId,
     logger: logger.child("ios"),

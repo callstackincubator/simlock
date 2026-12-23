@@ -312,9 +312,11 @@ export async function composeWorker(
   const components = new ComponentInstaller({
     clock,
     decisions,
+    driverRejections: rejections,
     drivers: new DriverCatalog(drivers),
     eventBus,
     filesystem,
+    prerequisiteChecks,
     keepFreeBytes: () => config.diskPressure.freeBytesThreshold,
     logger: logger.child("components"),
     registry,

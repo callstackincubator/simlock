@@ -8,6 +8,8 @@ import {
   type SourceRecord,
 } from "./source-data.js";
 
+export { appleList, publishAppleList } from "./test-published-runtimes.js";
+
 export async function memorySourceDatabase(): Promise<SqliteDatabase> {
   const database = await new NodeSqliteOpener().open(":memory:", { readOnly: false });
   for (const migration of iosSourceDataOwner.migrations) database.exec(migration);

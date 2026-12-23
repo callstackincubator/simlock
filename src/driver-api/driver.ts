@@ -301,6 +301,37 @@ export interface ComponentFootprint {
   readonly estimated: boolean;
 }
 
+/** why: one version an install could fetch now. `version` is the text `installComponent` takes and `listComponents` shows, `bytes` what the install needs at its most, `estimated` when its real size is not known. */
+export interface OfferedComponent {
+  readonly version: string;
+  readonly bytes: number;
+  readonly estimated: boolean;
+  readonly installed: boolean;
+}
+
+/** why: `list-unreadable` alone leaves an install by name possible; the others stop every install of the platform. */
+export type NoComponentsCode =
+  | "downloads-disabled"
+  | "failed"
+  | "license-not-accepted"
+  | "list-unreadable"
+  | "nothing-listed"
+  | "tools-missing";
+
+export interface NoComponents {
+  readonly code: NoComponentsCode;
+  readonly reason: string;
+}
+
+/** why: ADR 0148 §1: what a driver could install now, newest first, and the disk (`path`) it would land on; or why it can offer nothing. `notices` are sentences for the reader of the list. */
+export type ComponentOffer =
+  | {
+      readonly path: string;
+      readonly components: readonly OfferedComponent[];
+      readonly notices: readonly string[];
+    }
+  | { readonly unavailable: NoComponents };
+
 export interface Driver {
   /** why: ADR 0119 §1: a driver whose background settle skips the quiet rule and starts after the seed's first lease; core names no platform for it. */
   readonly settlesSeedsEarly?: boolean;
@@ -349,6 +380,8 @@ export interface Driver {
     component: string,
     options: { readonly signal: AbortSignal },
   ): Promise<ComponentFootprint | undefined>;
+  /** why: ADR 0148 §1 and §4: the versions the vendor publishes that this machine's tools and CPU run. It reads the vendor's list, so it is asked only when somebody wants the list; `signal` ends the read. */
+  availableComponents(options: { readonly signal: AbortSignal }): Promise<ComponentOffer>;
   /**
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).

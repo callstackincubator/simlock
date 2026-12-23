@@ -5,6 +5,8 @@ export const gibibyte = 1024 ** 3;
 
 export interface ListedImage {
   readonly abi?: string;
+  readonly channel?: string;
+  readonly codename?: string;
   readonly level?: string;
   readonly licence?: string;
   readonly size?: number | string;
@@ -16,13 +18,13 @@ export function listedImage(image: ListedImage = {}): string {
   const { abi = "arm64-v8a", level = "33", licence = "android-sdk-arm-dbt-license" } = image;
   return `  <remotePackage path="system-images;android-${level};google_apis;${abi}">
     <type-details xsi:type="sys-img:sysImgDetailsType">
-      <api-level>33</api-level>
+      <api-level>33</api-level>${image.codename === undefined ? "" : `\n      <codename>${image.codename}</codename>`}
       <tag><id>google_apis</id><display>Google APIs</display></tag>
       <abi>${abi}</abi>
     </type-details>
     <revision><major>17</major></revision>
     <uses-license ref="${licence}"/>
-    <channelRef ref="channel-0"/>
+    <channelRef ref="${image.channel ?? "channel-0"}"/>
     <archives>
       <archive>
         <complete>
@@ -47,25 +49,26 @@ export function publishImage(
     readonly abi?: string;
     readonly archiveBytes: number;
     readonly files: readonly number[];
+    readonly level?: string;
   },
 ): void {
-  const { abi = "arm64-v8a", archiveBytes, files } = image;
+  const { abi = "arm64-v8a", archiveBytes, files, level = "33" } = image;
   const listed = reader.lists.get(ANDROID_IMAGE_LIST_URL);
-  const row = listedImage({ abi, size: archiveBytes });
+  const row = listedImage({ abi, level, size: archiveBytes });
   reader.lists.set(ANDROID_IMAGE_LIST_URL, {
     body:
       listed === undefined || listed === "silent"
         ? googleList([row])
         : listed.body.replace("</sys-img:sdk-sys-img>", `${row}</sys-img:sdk-sys-img>`),
   });
-  reader.files.set(archiveUrl(abi), {
+  reader.files.set(archiveUrl(abi, level), {
     tail: archiveEnd(archiveBytes, files),
     totalBytes: archiveBytes,
   });
 }
 
-export function archiveUrl(abi = "arm64-v8a"): string {
-  return `https://dl.google.com/android/repository/sys-img/google_apis/${abi}-33_r17.zip`;
+export function archiveUrl(abi = "arm64-v8a", level = "33"): string {
+  return `https://dl.google.com/android/repository/sys-img/google_apis/${abi}-${level}_r17.zip`;
 }
 
 /** why: the list of files and the end record of a zip of `archiveBytes`; a file of 4 GiB or more, and `zip64`, are written the wide way, as `sdkmanager`'s archives are. */

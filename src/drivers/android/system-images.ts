@@ -144,6 +144,25 @@ export class SystemImages {
     return image === undefined ? undefined : this.#installedComponent(image);
   }
 
+  /** why: which of these levels an install would find there already, by the same match `findComponent` makes, with the SDK folder read once. */
+  async installedAmong(levels: readonly string[]): Promise<ReadonlySet<string>> {
+    const images = await this.installedImages();
+    return new Set(
+      levels.filter((level) => this.#matchingImage(images, level, undefined) !== undefined),
+    );
+  }
+
+  /** why: `sdkmanager` keeps one file per accepted license; whether its text is still the current one is `sdkmanager`'s to say. `all` under `downloads.acceptAndroidLicenses`, where an install accepts them itself. */
+  async acceptedLicences(): Promise<readonly string[] | "all"> {
+    if (this.#acceptAndroidLicenses) return "all";
+    try {
+      return await this.#filesystem.readdir(`${this.#sdk.root}/licenses`);
+    } catch (error: unknown) {
+      if (isMissingPathError(error)) return [];
+      throw error;
+    }
+  }
+
   async installComponent(
     component: string,
     options: {

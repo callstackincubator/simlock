@@ -139,6 +139,64 @@ export const componentList = defineOperation({
   }),
 });
 
+/**
+ * why: The iOS versions and Android API levels an install could fetch on this machine now, newest
+ * first, as the vendors publish them (ADR 0148). Admin, as `component.install` is, because asking
+ * makes the worker read the vendors' lists. `version` is the text `component.install` takes.
+ * `installBytes` is what an install needs at its most, `estimated` when its real size is not known,
+ * and `fits` whether it would leave `disk.keepFreeBytes` free. `disk.freeBytes` is less what the
+ * running installs still need; two platforms with one `disk.id` share that space. `unavailable`
+ * stands in place of `versions` and its `code` `list-unreadable` alone leaves an install by name
+ * possible. Every text can hold a vendor's or a tool's own words: a reader escapes it.
+ */
+export const componentAvailable = defineOperation({
+  name: "component.available",
+  role: "admin",
+  effect: "read",
+  input: z.object({ platform: platformSchema.optional() }),
+  output: z.object({
+    platforms: z
+      .array(
+        z.object({
+          platform: platformSchema,
+          versions: z
+            .array(
+              z.object({
+                version: z.string().max(64),
+                installBytes: z.number().int().nonnegative(),
+                estimated: z.boolean(),
+                installed: z.boolean(),
+                fits: z.boolean(),
+              }),
+            )
+            .max(100),
+          disk: z
+            .object({
+              id: z.string().max(64),
+              freeBytes: z.number().int().nonnegative(),
+              keepFreeBytes: z.number().int().nonnegative(),
+            })
+            .optional(),
+          notices: z.array(z.string().max(2_000)).max(8),
+          unavailable: z
+            .object({
+              code: z.enum([
+                "downloads-disabled",
+                "failed",
+                "license-not-accepted",
+                "list-unreadable",
+                "nothing-listed",
+                "tools-missing",
+              ]),
+              reason: z.string().max(2_000),
+            })
+            .optional(),
+        }),
+      )
+      .max(2),
+  }),
+});
+
 const WORKER_ID_MAX_LENGTH = 128;
 
 /** why: The longest error message a relayed result carries. A worker's message is a claim, cut to

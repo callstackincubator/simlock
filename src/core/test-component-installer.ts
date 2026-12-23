@@ -2,7 +2,11 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock, type TimerHandle } from "../ports/clock/index.js";
 import { type Filesystem, MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import { ComponentInstaller, type ComponentInstallRequest } from "./component-installer.js";
+import {
+  ComponentInstaller,
+  type ComponentInstallerOptions,
+  type ComponentInstallRequest,
+} from "./component-installer.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
@@ -39,6 +43,7 @@ export async function createHarness(
     readonly decisions?: Pick<SerializedDecision, "run">;
     readonly filesystem?: (clock: FakeClock) => Pick<Filesystem, "diskAt">;
     readonly freeDiskBytes?: number;
+    readonly installer?: Partial<ComponentInstallerOptions>;
     readonly keepFreeBytes?: number;
     readonly logger?: Logger;
   } = {},
@@ -73,6 +78,7 @@ export async function createHarness(
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     registry,
     timeoutMs,
+    ...options.installer,
   });
   const ios = drivers.find((driver) => driver.platform === "ios") as FakeDriver;
   return {

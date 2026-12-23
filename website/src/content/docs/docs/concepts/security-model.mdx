@@ -39,12 +39,12 @@ A worker that joins a gateway gives that gateway admin over itself: the gateway 
 
 ## What a worker asks Apple and Google
 
-To know how much disk a runtime or image needs, a worker reads the lists Apple and Google publish. It does so only when an install is about to start: from `simlock component install`, from a lease that may download, or from a gateway. It never does at startup, on a timer, with `downloads.policy` set to `never`, or for something already installed. The one exception is an iOS version with no minor number, such as `26`: if a 26 release is installed, the worker reads the list to learn whether it is the newest.
+To know how much disk a runtime or image needs, a worker reads the lists Apple and Google publish. It does so only when you run `simlock component list --available`, or when an install is about to start: from `simlock component install`, from a lease that may download, or from a gateway. It never does at startup, on a timer, with `downloads.policy` set to `never`, or for something already installed. The one exception is an iOS version with no minor number, such as `26`: if a 26 release is installed, the worker reads the list to learn whether it is the newest.
 
 | Installing | The worker contacts | It asks for |
 | --- | --- | --- |
 | An iOS runtime | `devimages-cdn.apple.com` | The list of simulator runtimes, under 1 MB. |
-| An Android image | `dl.google.com` | The list of system images, under 1 MB, then about 70 KB from the end of the image it installs. |
+| An Android image | `dl.google.com` | The list of system images, under 1 MB, then about 70 KB from the end of the image it installs, or of each image it lists. |
 
 - These are plain HTTPS downloads. They carry no token, name, machine ID or Simlock version. As with any download, the server sees the worker's IP address, and Google sees which image is asked for.
 - A list is kept in memory for 24 hours, then asked for again.

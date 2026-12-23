@@ -10,6 +10,7 @@ import {
   type DriverAdvisory,
   type ComponentInstallProgress,
   type ComponentFootprint,
+  type ComponentOffer,
   type ComponentInstallResult,
   type ComponentReceipt,
   type ComponentRemoval,
@@ -91,6 +92,7 @@ import {
   type DeviceProfileSourceDiagnostic,
 } from "./device-profile-source.js";
 import { SystemImages, systemImagePackage } from "./system-images.js";
+import { offeredImages } from "./offered-images.js";
 import { PublishedImages } from "./published-images.js";
 import { createAndroidDeviceInput } from "./input/index.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
@@ -968,6 +970,16 @@ export class AndroidDriver implements Driver {
       ...(await this.#publishedImages.installBytes(component, options.signal)),
       path: this.#sdk.root,
     };
+  }
+
+  availableComponents({ signal }: { readonly signal: AbortSignal }): Promise<ComponentOffer> {
+    return offeredImages({
+      processRunner: this.#processRunner,
+      published: this.#publishedImages,
+      sdk: this.#sdk,
+      signal,
+      systemImages: this.#systemImages,
+    });
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {

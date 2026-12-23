@@ -105,6 +105,16 @@ describe("CLI: commands in remote mode", () => {
     expect(definition).not.toHaveBeenCalled();
   });
 
+  it("tells the caller to update the worker's own machine when a worker reached with a URL is too old for component list --available", async () => {
+    const { code, output } = await remote(["component", "list", "--available"], {
+      answers: { "component.available": () => fault("UNKNOWN_REQUEST", "Unknown request type") },
+      role: "admin",
+    });
+
+    expect(code).toBe(2);
+    expect(output.stderr).toContain("Update Simlock on that machine with npm i -g simlock");
+  });
+
   it("runs each daemon command on the farm with the token's role, refuses the commands that act on this machine, replays events from the farm, runs simctl and adb as device.exec on the lease of this requester, and notices a lease whose requester is the process", async () => {
     const daemonCommands: [string[], string, string][] = [
       [["status", "--json"], "status.get", "cliVersion"],

@@ -7,6 +7,9 @@ export interface ListedRuntime {
   readonly name?: string;
   readonly downloadMethod?: string;
   readonly platform?: string;
+  /** why: `undefined` is a row that names none, as the real iOS 18 rows. */
+  readonly architectures?: readonly string[] | undefined;
+  readonly hostRequirements?: Readonly<Record<string, string>>;
 }
 
 /** why: Apple's list as `plutil` prints it, cut to the fields a row of the real list had on 2026-12-23. */

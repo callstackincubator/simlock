@@ -56,7 +56,10 @@ export interface DaemonServerEngineOptions {
   readonly deviceModes: DeviceModeReader;
   readonly catalog: CatalogReader;
   readonly backendIds?: DispatcherOptions["backendIds"];
-  readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
+  readonly components: Pick<
+    ComponentInstaller,
+    "available" | "install" | "inProgress" | "list" | "remove"
+  >;
   readonly doctor?: Doctor;
   readonly eventHistory: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
   readonly historyPath?: string;

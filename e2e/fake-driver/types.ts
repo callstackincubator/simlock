@@ -8,6 +8,7 @@ type DeviceClass = "phone" | "tablet" | "watch" | "tv" | "vision" | "auto" | "de
 export type FakeDriverOperation =
   | "resolveSpec"
   | "findComponent"
+  | "availableComponents"
   | "componentFootprint"
   | "installComponent"
   | "provision"
@@ -122,6 +123,13 @@ export interface FakeDriverPlatformScript {
   readonly installProgress?: readonly number[];
   /** why: what an install says it needs on the disk of the temporary folder; absent: it reserves nothing. */
   readonly componentBytes?: number;
+  /** why: what the vendor lists, on the disk of the temporary folder; the fake says which are installed. Absent: it lists nothing. */
+  readonly offeredComponents?: readonly {
+    readonly version: string;
+    readonly bytes: number;
+    readonly estimated: boolean;
+  }[];
+  readonly offerNotices?: readonly string[];
   readonly componentSizes?: Readonly<Record<string, number>>;
   readonly foreignDevices?: Readonly<Record<string, number>>;
   readonly removalResidue?: string;

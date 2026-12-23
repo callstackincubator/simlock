@@ -182,6 +182,7 @@ describe("Dispatcher: android backends", () => {
       const installs: unknown[] = [];
       const { dispatcher } = await buildDispatcher({
         components: {
+          available: async () => [],
           claimProvision: () => () => undefined,
           inProgress: () => [],
           install: async (call) => {

@@ -164,7 +164,7 @@ async function outdatedEmulator(
  * why: `sdkmanager` is a Java program, so a failing `--version` is how a missing or unusable JDK
  * shows. A run the timeout ended (`null` exit code) says nothing about the JDK and rejects.
  */
-async function missingJdk(
+export async function missingJdk(
   processRunner: ProcessRunner,
   sdkmanager: string,
 ): Promise<MissingPrerequisite | undefined> {

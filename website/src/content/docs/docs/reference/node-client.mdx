@@ -37,7 +37,7 @@ Agent client (`simlock/client`):
 
 Admin client (`simlock/admin`) has every agent call and adds:
 
-- `makeSeed` makes and settles a kind's seed, and `onProgress` hears each stage. `installComponent`, `installComponentOnWorkers` and `removeComponent` manage components.
+- `makeSeed` makes and settles a kind's seed, and `onProgress` hears each stage. `listAvailableComponents` answers what a worker can install, and `installComponent`, `installComponentOnWorkers` and `removeComponent` manage components.
 - `list`, `releaseAllLeases`, `runCleanup` and `runNuke` manage fleet devices and leases; `forgetWarmKind` makes the warm pool forget a learned kind; `saveBaseline`, `listBaselines` and `removeBaseline` manage baselines; `addDevice`, `listAttachedPhones`, `removeDevice` and `tagDevice` manage devices.
 - `getConfig`, `getSettings`, `setSettings`, `stopDaemon`, `restartDaemon`, `updateDaemon`, `replayEvents`, `usage` and `subscribeEvents` cover configuration, the daemon and events.
 - `createToken`, `listTokens`, `revokeToken`, `listWorkers`, `drainWorker`, `undrainWorker`, `removeWorker`, `updateWorker` and `testAlertDestination` cover tokens, workers and alerts.

@@ -6,8 +6,11 @@ import {
   type ComponentBytes,
   isPlausibleSize,
   LIST_READ_TIMEOUT_MS,
+  MAX_OFFERED,
   PublishedList,
+  withinReadTime,
 } from "../published-list.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 import { unpackedBytes } from "./archive-size.js";
 
 // why: `google_apis` is the tag an install of an API level fetches (`SystemImages.installComponent`).
@@ -17,13 +20,22 @@ export const ANDROID_IMAGE_LIST_URL = `${FOLDER_URL}sys-img2-3.xml`;
 // why: the largest need measured on 2026-12-23 (Android 37.2: 10.4 GiB, the image and its archive), rounded up.
 const ANDROID_IMAGE_ESTIMATE_BYTES = 11 * 1024 ** 3;
 
+// why: about 20 levels are offered, each with an archive to read; eight at a time answer in a second or two.
+const ARCHIVES_AT_ONCE = 8;
+const API_LEVEL = /^\d+(?:\.\d+)?$/;
+const ORDER = new Intl.Collator("en", { numeric: true });
+
 const PACKAGE =
   /^system-images;android-(\d{1,3}(?:\.\d{1,2})?(?:-ext\d{1,3})?);google_apis;(arm64-v8a|armeabi-v7a|x86|x86_64)$/;
 const LICENCE = /^android-sdk(?:-[a-z]{1,20}){0,4}-license$/;
 const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.zip$/;
 
-interface PublishedImage {
+export interface PublishedImage {
   readonly level: string;
+  /** why: the SDK license an install of the image needs accepted. */
+  readonly licence: string;
+  /** why: on Google's stable channel, under no preview's code name. */
+  readonly stable: boolean;
   readonly abi: string;
   readonly archiveBytes: number;
   readonly archiveUrl: string;
@@ -40,6 +52,8 @@ export interface PublishedImagesOptions {
 /** why: the part of AndroidDriver (ADR 0063) that reads what Google publishes about its system images (ADR 0148). */
 export class PublishedImages {
   readonly #list: PublishedList<readonly PublishedImage[]> | undefined;
+  /** why: an archive never changes under its row, so what it needs is read once for as long as the list is kept. */
+  readonly #needs = new WeakMap<PublishedImage, number>();
 
   constructor(private readonly options: PublishedImagesOptions) {
     const { clock, reader } = options;
@@ -63,13 +77,74 @@ export class PublishedImages {
     });
   }
 
-  async #listedBytes(level: string, signal: AbortSignal): Promise<number | undefined> {
-    const { hostAbi, reader } = this.options;
-    if (this.#list === undefined || reader === undefined) return undefined;
-    const image = (await this.#list.rows(signal))
-      .filter((candidate) => candidate.level === level && candidate.abi === hostAbi)
+  /** why: the released API levels an install could fetch for this CPU, newest first. An extension level (`36-ext19`) is no API level. Rejects when the list cannot be read. */
+  async releases(signal: AbortSignal): Promise<readonly PublishedImage[]> {
+    const { clock } = this.options;
+    const list = this.#list;
+    if (list === undefined) throw new Error("this worker reads no published list");
+    const rows = await withinReadTime({ clock, read: (bounded) => list.rows(bounded), signal });
+    const released = rows.filter(({ level, stable }) => stable && API_LEVEL.test(level));
+    return [...new Set(released.map(({ level }) => level))]
+      .toSorted((left, right) => ORDER.compare(right, left))
+      .map((level) => this.#imageOf(released, level))
+      .filter((image) => image !== undefined)
+      .slice(0, MAX_OFFERED);
+  }
+
+  /** why: what an install of each image needs, in their order. All reads together end after 10 seconds, and an image not read by then has the estimate. */
+  async installSizes(
+    images: readonly PublishedImage[],
+    signal: AbortSignal,
+  ): Promise<readonly ComponentBytes[]> {
+    const { clock, logger } = this.options;
+    const waiting = [...images];
+    const readNext = async (bounded: AbortSignal): Promise<void> => {
+      for (let image = waiting.shift(); image !== undefined; image = waiting.shift()) {
+        if (bounded.aborted) return;
+        await this.#neededBytes(image, bounded).catch((error: unknown) => {
+          logger?.warn("The size of a component could not be read; it is an estimate", {
+            component: `android ${image?.level ?? ""}`,
+            reason: errorMessage(error),
+          });
+        });
+      }
+    };
+    await withinReadTime({
+      clock,
+      read: (bounded) =>
+        Promise.all(Array.from({ length: ARCHIVES_AT_ONCE }, () => readNext(bounded))),
+      signal,
+    }).catch((error: unknown) => {
+      logger?.warn("Not every component's size could be read in time", {
+        reason: errorMessage(error),
+      });
+    });
+    return images.map((image) => {
+      const bytes = this.#needs.get(image);
+      return bytes === undefined
+        ? { bytes: ANDROID_IMAGE_ESTIMATE_BYTES, estimated: true }
+        : { bytes, estimated: false };
+    });
+  }
+
+  /** why: a level listed twice for one CPU counts as the larger. */
+  #imageOf(rows: readonly PublishedImage[], level: string): PublishedImage | undefined {
+    return rows
+      .filter((candidate) => candidate.level === level && candidate.abi === this.options.hostAbi)
       .toSorted((left, right) => right.archiveBytes - left.archiveBytes)[0];
-    if (image === undefined) return undefined;
+  }
+
+  async #listedBytes(level: string, signal: AbortSignal): Promise<number | undefined> {
+    if (this.#list === undefined) return undefined;
+    const image = this.#imageOf(await this.#list.rows(signal), level);
+    return image === undefined ? undefined : this.#neededBytes(image, signal);
+  }
+
+  async #neededBytes(image: PublishedImage, signal: AbortSignal): Promise<number> {
+    const { reader } = this.options;
+    const known = this.#needs.get(image);
+    if (known !== undefined) return known;
+    if (reader === undefined) throw new Error("this worker reads no published list");
     const { archiveBytes, archiveUrl } = image;
     const imageBytes = await unpackedBytes(archiveBytes, (start, end) =>
       reader.readRange({
@@ -85,6 +160,7 @@ export class PublishedImages {
       throw new Error("The archive says it unpacks to less than its own size, or to too much");
     }
     // why: `sdkmanager` keeps the archive in the SDK folder while it unpacks it, so both are counted.
+    this.#needs.set(image, archiveBytes + imageBytes);
     return archiveBytes + imageBytes;
   }
 }
@@ -104,19 +180,22 @@ function publishedImages(xml: string): readonly PublishedImage[] {
 }
 
 function publishedImage(row: string): PublishedImage | undefined {
-  const named = PACKAGE.exec(only(row, /^path="([^"]*)"/g) ?? "");
-  const licence = only(row, /<uses-license ref="([^"]*)"/g);
-  const archive = onlyBetween(row, "<complete>", "</complete>");
-  if (named === null || archive === undefined || !LICENCE.test(licence ?? "")) return undefined;
-  const [, level, abi] = named;
-  const download = publishedArchive(archive);
+  const [, level, abi] = PACKAGE.exec(only(row, /^path="([^"]*)"/g) ?? "") ?? [];
+  const licence = only(row, /<uses-license ref="([^"]*)"/g) ?? "";
+  const download = publishedArchive(row);
   if (level === undefined || abi === undefined || download === undefined) return undefined;
-  return { ...download, abi, level };
+  if (!LICENCE.test(licence)) return undefined;
+  return { ...download, abi, level, licence, stable: isStable(row) };
+}
+
+function isStable(row: string): boolean {
+  return only(row, /<channelRef ref="([^"]*)"/g) === "channel-0" && !row.includes("<codename>");
 }
 
 function publishedArchive(
-  archive: string,
+  row: string,
 ): Pick<PublishedImage, "archiveBytes" | "archiveUrl"> | undefined {
+  const archive = onlyBetween(row, "<complete>", "</complete>") ?? "";
   const archiveBytes = Number(only(archive, /<size>(\d{1,15})<\/size>/g));
   const file = only(archive, /<url>([^<]*)<\/url>/g);
   if (file === undefined || !FILE_NAME.test(file)) return undefined;

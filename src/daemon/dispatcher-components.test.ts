@@ -63,6 +63,7 @@ describe("Dispatcher: image tags", () => {
     const asked: unknown[] = [];
     const { dispatcher } = await buildDispatcher({
       components: {
+        available: async () => [],
         claimProvision: () => () => undefined,
         inProgress: () => [],
         install: async (call) => {
@@ -210,6 +211,7 @@ describe("Dispatcher: component.install", () => {
       Promise.resolve({ outcome: "installed" as const, version: "unreachable" }),
     );
     return {
+      available: async () => [],
       claimProvision: () => () => undefined,
       inProgress: () => [],
       install,
@@ -858,5 +860,65 @@ describe("Dispatcher: component.remove", () => {
     expect(driverCalls(driver, "provision")).toBe(0);
     driver.releaseRemovals();
     await expect(removal).resolves.toMatchObject({ outcome: "removed" });
+  });
+});
+
+describe("Dispatcher: component.available", () => {
+  const admin = session({ principal: "tok_operator", role: "admin" });
+  const offer = {
+    components: [{ bytes: 8 * 1024 ** 3, estimated: true, version: "27.0" }],
+    notices: ["Older versions come from Apple"],
+  };
+
+  it("answers in the contract's shape the versions with size, state and room, and shows one as installed after an install of it", async () => {
+    const { dispatcher } = await buildDispatcher({ driverOptions: { offer } });
+
+    const before = await dispatcher.dispatch("component.available", { platform: "ios" }, admin);
+    expect(OPERATIONS["component.available"].output.parse(before)).toEqual(before);
+    expect(before.platforms).toMatchObject([
+      {
+        disk: { freeBytes: expect.any(Number), id: expect.any(String) },
+        notices: offer.notices,
+        platform: "ios",
+        versions: [
+          { estimated: true, installBytes: 8 * 1024 ** 3, installed: false, version: "27.0" },
+        ],
+      },
+    ]);
+
+    await dispatcher.dispatch("component.install", { platform: "ios", version: "27.0" }, admin);
+    const after = await dispatcher.dispatch("component.available", {}, admin);
+    expect(after.platforms[0]?.versions).toMatchObject([{ installed: true, version: "27.0" }]);
+  });
+
+  it("says that downloads are off under downloads.policy 'never', and asks no driver", async () => {
+    const { dispatcher, driver } = await buildDispatcher({
+      downloadsPolicy: "never",
+      driverOptions: { offer },
+    });
+
+    await expect(dispatcher.dispatch("component.available", {}, admin)).resolves.toEqual({
+      platforms: [
+        {
+          notices: [],
+          platform: "ios",
+          unavailable: {
+            code: "downloads-disabled",
+            reason: 'Downloads are disabled by configuration: downloads.policy is "never".',
+          },
+          versions: [],
+        },
+      ],
+    });
+    expect(driver.calls).toEqual([]);
+  });
+
+  it("refuses an agent session with FORBIDDEN and asks no driver", async () => {
+    const { dispatcher, driver } = await buildDispatcher({ driverOptions: { offer } });
+
+    await expect(dispatcher.dispatch("component.available", {}, session())).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(driver.calls).toEqual([]);
   });
 });

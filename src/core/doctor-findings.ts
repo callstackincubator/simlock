@@ -134,7 +134,7 @@ export function stalledTransitionFinding(
  * looked at the root since. The finding therefore has to name the step that actually
  * retries the platform, or it reads as a repair that did not work.
  */
-const DRIVER_RETRY_REMEDY =
+export const DRIVER_RETRY_REMEDY =
   "Driver discovery runs once, at daemon startup: restart the daemon (`simlock daemon stop`, then any command relaunches it) once this is fixed, or the platform stays unavailable.";
 
 export function driverUnavailableFindings(rejections: readonly DriverRejection[]): DoctorFinding[] {

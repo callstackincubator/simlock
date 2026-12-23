@@ -94,6 +94,68 @@ describe("PublishedImages", () => {
     expect(await withArchive(archiveEnd(ARCHIVE_BYTES, files(88), longNames))).toEqual(ESTIMATE);
   });
 
+  it("lists the released API levels for its CPU, newest first by number, and no preview, code name, extension level or other channel", async () => {
+    const { published, reader } = images();
+    reader.lists.set(ANDROID_IMAGE_LIST_URL, {
+      body: googleList(
+        [
+          { level: "9" },
+          { level: "36.1" },
+          { level: "37.0" },
+          { level: "36" },
+          { level: "36-ext19" },
+          { channel: "channel-2", level: "38" },
+          { codename: "CinnamonBun", level: "39" },
+          { abi: "x86_64", level: "40" },
+        ].map(listedImage),
+      ),
+    });
+
+    expect((await published.releases(never)).map(({ level }) => level)).toEqual([
+      "37.0",
+      "36.1",
+      "36",
+      "9",
+    ]);
+  });
+
+  it("sizes each image, with the estimate for one whose archive cannot be read, and reads an archive once for as long as the list is kept", async () => {
+    const { published, reader } = images();
+    for (const level of ["34", "35"]) {
+      publishImage(reader, { archiveBytes: gibibyte, files: [2 * gibibyte], level });
+    }
+    reader.files.delete(archiveUrl("arm64-v8a", "35"));
+    const releases = await published.releases(never);
+
+    const sizes = [ESTIMATE, { bytes: 3 * gibibyte, estimated: false }];
+    expect(await published.installSizes(releases, never)).toEqual(sizes);
+    const read = reader.requests.length;
+    expect(await published.installSizes(await published.releases(never), never)).toEqual(sizes);
+    expect(
+      reader.requests
+        .slice(read)
+        .filter(({ range }) => range !== undefined)
+        .map(({ url }) => url),
+    ).toEqual([archiveUrl("arm64-v8a", "35")]);
+  });
+
+  it("answers the sizes it has after ten seconds, and the estimate for an archive still being read", async () => {
+    const { clock, published, reader } = images();
+    for (const level of ["34", "35"]) {
+      publishImage(reader, { archiveBytes: gibibyte, files: [2 * gibibyte], level });
+    }
+    const releases = await published.releases(never);
+    const readRange = reader.readRange.bind(reader);
+    reader.readRange = (request) =>
+      request.url.includes("-35_") ? new Promise(() => undefined) : readRange(request);
+
+    const sizes = published.installSizes(releases, never);
+    await turn();
+    clock.advance(10_000);
+
+    expect(await sizes).toEqual([ESTIMATE, { bytes: 3 * gibibyte, estimated: false }]);
+  });
+
   it("answers the estimate for a list over 5 MiB, and reads one just under it", async () => {
     for (const [length, estimated] of [
       [5 * 1024 ** 2, false],

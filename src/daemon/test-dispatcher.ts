@@ -231,7 +231,7 @@ export async function buildDispatcher(
     readonly seedVerbs?: Required<Pick<Driver, "ensureSeed" | "settleSeed">>;
     readonly components?: Pick<
       ComponentInstaller,
-      "claimProvision" | "inProgress" | "install" | "list" | "remove"
+      "available" | "claimProvision" | "inProgress" | "install" | "list" | "remove"
     >;
     /** why: what a worker with a gateway says of it; absent, the worker has none. */
     readonly gatewayState?: DispatcherOptions["gatewayState"];
