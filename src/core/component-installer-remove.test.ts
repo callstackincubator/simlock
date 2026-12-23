@@ -6,7 +6,6 @@ import { ComponentBeingRemovedError, ComponentInstallerClosedError } from "./err
 import {
   ComponentInUseError,
   ComponentNotOwnedError,
-  DiskSpaceGuard,
   DriverCrashError,
   type DeviceRecord,
 } from "../driver-api/index.js";
@@ -173,7 +172,7 @@ describe("ComponentInstaller.remove", () => {
       const installer = new ComponentInstaller({
         clock: harness.clock,
         decisions: new SerializedDecision(),
-        diskSpace: new DiskSpaceGuard(),
+        keepFreeBytes: () => 0,
         drivers: new DriverCatalog(harness.drivers),
         eventBus: harness.bus,
         filesystem: new MemoryFilesystem(),
@@ -218,7 +217,7 @@ describe("ComponentInstaller.remove", () => {
     const installer = new ComponentInstaller({
       clock: harness.clock,
       decisions: new SerializedDecision(),
-      diskSpace: new DiskSpaceGuard(),
+      keepFreeBytes: () => 0,
       drivers: new DriverCatalog(harness.drivers),
       eventBus: harness.bus,
       filesystem: new MemoryFilesystem(),
@@ -333,8 +332,6 @@ describe("ComponentInstaller.remove", () => {
     android.releaseRemovals();
     await flush();
     expect(removal.settled()).toBe(true);
-
-    expect(during.reservations).toHaveLength(1);
   });
 
   it("refuses with ComponentInUseError while a device is being provisioned on it and has no record yet", async () => {
