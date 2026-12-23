@@ -339,6 +339,7 @@ describe.skipIf(process.platform === "win32")(
     function check(
       defect: Defect = {},
       broken: string = PROGRAMS[0] ?? "",
+      migrated: readonly string[] = CATEGORIES,
     ): { status: number | null; errors: string } {
       root = mkdtempSync(join(tmpdir(), "simlock-check-simslim-"));
       const repo = join(root, "repo");
@@ -363,7 +364,7 @@ describe.skipIf(process.platform === "win32")(
       );
       built(
         "drivers/ios/backends/simctl/definition",
-        `const section = { slim: { except: ${JSON.stringify(CATEGORIES)} } };
+        `const section = { slim: { except: ${JSON.stringify(migrated)} } };
          export const simctlDriverConfig = { migrations: [{ migrate: () => ({ section }) }] };\n`,
       );
       const shipped = join(root, "stage/package/dist/vendor/simslim");
@@ -391,6 +392,16 @@ describe.skipIf(process.platform === "win32")(
       });
       return { status: run.status, errors: run.stderr };
     }
+
+    it("fails when the migration writes a category name the programs do not have", () => {
+      expect(check({}, "", [...CATEGORIES, "gone"])).toEqual({
+        status: 1,
+        errors: PROGRAMS.map(
+          (program) =>
+            `::error::${program} has no category [gone], which the ios.slim.categories migration writes\n`,
+        ).join(""),
+      });
+    });
 
     it("passes a package whose both programs run, and fails one that holds a program it cannot run, a licence it lacks or names that differ from Simlock's, whichever program is at fault", () => {
       expect(stepRun).toContain("scripts/check-packed-simslim.mjs");

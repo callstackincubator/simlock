@@ -226,6 +226,19 @@ describe("a config.json with the old names ios.slim.categories and ios.slim.incl
       off: labelsOf(["siri"]),
     },
     {
+      name: "a long name no category has, cut in the log",
+      file: { categories: ["siri", "x".repeat(300)] },
+      slim: { except: allBut("siri") },
+      renamed: [categoriesRenamed],
+      dropped: [
+        {
+          key: `ios.slim.categories.${"x".repeat(64)}`,
+          reason: "no slim category has this name",
+        },
+      ],
+      off: labelsOf(["siri"]),
+    },
+    {
       name: "both names of both settings",
       file: { categories: ["siri"], except: allBut("mdm"), include: [apsd], keep: [] },
       slim: { except: allBut("mdm"), keep: [] },
