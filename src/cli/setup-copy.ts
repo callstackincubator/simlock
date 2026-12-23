@@ -362,6 +362,18 @@ async function askAndPut(setup: Setup, found: Copy, prompts: Prompts): Promise<b
   return true;
 }
 
+/** why: work that was stopped says itself what it left; a question that was not answered changed nothing. */
+async function wordsFor(
+  { cause }: InterruptedError,
+  setup: Setup,
+  found: Exclude<Found, { readonly state: "this" }>,
+): Promise<string> {
+  if (cause !== undefined) return errorMessage(cause);
+  return found.state !== "blocked" && (await isPut(setup, found))
+    ? `Simlock is installed, and nothing was set up. ${GO_ON}`
+    : "Nothing was changed.";
+}
+
 /** why: the first question of the wizard. `undefined` is a yes that was carried out; a number ends the command. */
 async function visit(
   setup: Setup,
@@ -379,12 +391,7 @@ async function visit(
       return failure(prompts, withStop(error.message), isUpdate);
     }
     if (!(error instanceof InterruptedError)) throw error;
-    const isThere = found.state !== "blocked" && (await isPut(setup, found));
-    const words = isThere
-      ? `Simlock is installed, and nothing was set up. ${GO_ON}`
-      : "Nothing was changed.";
-    const said = error.cause === undefined ? words : errorMessage(error.cause);
-    prompts.say("", `Stopped. ${esc(said)}`, "");
+    prompts.say("", `Stopped. ${esc(await wordsFor(error, setup, found))}`, "");
     return INTERRUPTED_EXIT_CODE;
   } finally {
     prompts.close();

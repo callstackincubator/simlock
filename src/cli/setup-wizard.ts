@@ -610,6 +610,13 @@ function hasFailed({ failed, lost }: Visit): boolean {
   return failed || lost !== undefined;
 }
 
+/** why: npx runs the installed copy when there is one, so its command holds here and on a machine without Simlock. */
+function setupCommand({ environment: { copy } }: CommandContext, use: Use, local: string): string {
+  const command = `${AS[use] === "worker" ? local : "simlock"} setup --as ${AS[use]}`;
+  const byNpx = copy?.viaNpx === true || copy?.continued !== undefined;
+  return byNpx ? `npx ${command} --install-cli` : command;
+}
+
 function finish(visit: Visit, use: Use, leases: boolean): void {
   const { context, flags, prompts, summary } = visit;
   const local =
@@ -618,10 +625,6 @@ function finish(visit: Visit, use: Use, leases: boolean): void {
       : context.daemonFlag === "local"
         ? "simlock --local"
         : "simlock";
-  // why: npx runs the installed copy when there is one, so the command holds here and on a machine without Simlock.
-  const { copy } = context.environment;
-  const byNpx = copy?.viaNpx === true || copy?.continued !== undefined;
-  const program = `${byNpx ? "npx " : ""}${AS[use] === "worker" ? local : "simlock"}`;
   prompts.say(
     hasFailed(visit)
       ? `${prompts.dim("○")} ${prompts.bold("Simlock is set up, but not every step worked.")}`
@@ -633,10 +636,9 @@ function finish(visit: Visit, use: Use, leases: boolean): void {
     ...nextCommands(visit, use, local, leases).map((command) => `    ${prompts.accent(command)}`),
     "",
     `  ${prompts.dim("The same setup in a script")}`,
-    ...commandRows([
-      `${program} setup --as ${AS[use]}${byNpx ? " --install-cli" : ""}`,
-      ...flags,
-    ]).map((row) => prompts.dim(`    ${row}`)),
+    ...commandRows([setupCommand(context, use, local), ...flags]).map((row) =>
+      prompts.dim(`    ${row}`),
+    ),
   );
   commandNote(visit, [local, ...(use === "own-gateway-and-worker" ? ["simlock --gateway"] : [])]);
   tokenNote(visit);

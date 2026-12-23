@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 
 import type { Filesystem } from "../filesystem/index.js";
-import type { ProcessRunner } from "../process/index.js";
+import type { ProcessResult, ProcessRunner } from "../process/index.js";
 
 export type NpmOutcome =
   | { readonly ok: true; readonly output: string }
@@ -108,12 +108,12 @@ export class NodeNpmCli implements NpmCli {
       ...(stop === undefined ? {} : { stop }),
     });
     if (stop?.aborted === true && result.code !== 0) return { ok: false, message: "npm was ended" };
-    if (result.code === null) {
-      return { ok: false, message: `npm did not finish within ${limit}` };
-    }
-    if (result.code !== 0) {
-      return { ok: false, message: result.stderr.trim().slice(-MESSAGE_CHARACTERS) };
-    }
-    return { ok: true, output: result.stdout.trim() };
+    return outcomeOf(result, limit);
   }
+}
+
+function outcomeOf({ code, stderr, stdout }: ProcessResult, limit: string): NpmOutcome {
+  if (code === null) return { ok: false, message: `npm did not finish within ${limit}` };
+  if (code !== 0) return { ok: false, message: stderr.trim().slice(-MESSAGE_CHARACTERS) };
+  return { ok: true, output: stdout.trim() };
 }
