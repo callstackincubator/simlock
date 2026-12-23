@@ -55,7 +55,10 @@ async function resolvePick(
   if (!tag.ok) return unresolved(policy, tag.message);
   if (!versions.ok) return unresolved(policy, versions.message);
   if (!times.ok) return unresolved(policy, times.message);
-  const published = z.record(z.string(), z.string()).safeParse(times.value);
+  // why: npm 12 prints `npm view simlock time --json` as a one-element array holding the record; npm 10 prints the record itself.
+  const timesValue =
+    Array.isArray(times.value) && times.value.length === 1 ? times.value[0] : times.value;
+  const published = z.record(z.string(), z.string()).safeParse(timesValue);
   const list = z.array(z.string()).safeParse(versions.value);
   if (!published.success || !list.success) return unresolved(policy, "npm's answer was unreadable");
   const [runningMajor, runningMinor] = running.split(".");
@@ -147,6 +150,8 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   let timer: TimerHandle | undefined;
   let disposed = false;
   let attempting = false;
+  // why: a lease end that arrives while an attempt runs may follow its hold check, so the attempt runs once more when it ends.
+  let again = false;
   // why: a repeat of the same skip changes nothing a reader sees, so it emits nothing.
   const skip = (to: string | null, reason: SkipReason, message: string): void => {
     if (lastSkip?.reason === reason && lastSkip.to === to) return;
@@ -243,13 +248,21 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     return launch(to);
   };
   const attempt = async (): Promise<void> => {
-    if (attempting) return;
+    if (attempting) {
+      again = true;
+      return;
+    }
     attempting = true;
     try {
-      note(await run());
-    } catch (error: unknown) {
-      note("other");
-      logger.warn("The automatic update failed to start", { message: errorMessage(error) });
+      do {
+        again = false;
+        try {
+          note(await run());
+        } catch (error: unknown) {
+          note("other");
+          logger.warn("The automatic update failed to start", { message: errorMessage(error) });
+        }
+      } while (again && !disposed);
     } finally {
       attempting = false;
     }

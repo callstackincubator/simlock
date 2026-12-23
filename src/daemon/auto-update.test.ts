@@ -69,6 +69,22 @@ const rows: readonly Row[] = [
     picks: null,
   },
   {
+    name: "nothing, never a downgrade, from an old enough release older than the running one under latest",
+    running: "0.12.0",
+    policy: "latest",
+    published: { "0.11.0": agoDays(9) },
+    latest: "0.12.0",
+    picks: null,
+  },
+  {
+    name: "nothing, never a downgrade, from an old enough release older than the running one under patch",
+    running: "0.11.2",
+    policy: "patch",
+    published: { "0.11.1": agoDays(9) },
+    latest: "0.12.0",
+    picks: null,
+  },
+  {
     name: "a patch release of the running minor under patch",
     running: "0.11.0",
     policy: "patch",
@@ -156,6 +172,23 @@ describe("pickAutoUpdate (ADR 0125 §2)", () => {
     if (row.lookups !== undefined) {
       expect(npm.calls.filter((call) => call.method === "field")).toHaveLength(row.lookups);
     }
+  });
+
+  it.each([
+    ["npm 10's bare record", { "0.12.0": agoDays(5) }],
+    ["npm 12's one-element array holding the record", [{ "0.12.0": agoDays(5) }]],
+  ] as const)("reads the publish times from %s", async (_name, value) => {
+    const npm = new FakeNpmCli({
+      view: [{ ok: true, output: "0.12.0" }],
+      versions: [{ ok: true, value: ["0.11.0", "0.12.0"] }],
+      times: [{ ok: true, value }],
+      field: [none],
+    });
+
+    expect(await pickAutoUpdate("latest", "0.11.0", 3 * DAY_MS, NOW, npm)).toEqual({
+      ok: true,
+      to: "0.12.0",
+    });
   });
 
   it.each([
@@ -336,6 +369,47 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
       update.dispose();
     },
   );
+
+  it("launches once a lease ends during an attempt whose hold check answered busy, without waiting for the next tick", async () => {
+    let answerFirst = (_idle: boolean): void => undefined;
+    const holds: Promise<boolean>[] = [
+      new Promise<boolean>((resolve) => {
+        answerFirst = resolve;
+      }),
+      Promise.resolve(true),
+    ];
+    const eventBus = new EventBus(new FakeClock(NOW));
+    const started: string[] = [];
+    const update = startAutoUpdate({
+      clock: new FakeClock(NOW),
+      config: testConfig({ update: { auto: "latest", minAgeMs: 0 } }),
+      eventBus,
+      localMinuteOfDay: () => 0,
+      logger: new NoopLogger(),
+      pick: () => ({ ok: true, to: "0.12.0" }),
+      leasing: {
+        holdForUpdateIfIdle: () => holds.shift() ?? Promise.resolve(false),
+        releaseUpdateHold: async () => undefined,
+      },
+      coordinator: {
+        requireInstall: async () => undefined,
+        autoState: () => ({}),
+        automaticReady: () => true,
+        startAutomatic: async (to) => {
+          started.push(to);
+          return "started";
+        },
+      },
+    });
+    eventBus.emit("lease.released", eventPayload("lease.released"), "test");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(holds, "the first attempt waits on its hold check").toHaveLength(1);
+
+    eventBus.emit("lease.released", eventPayload("lease.released"), "test");
+    answerFirst(false);
+    await expect.poll(() => started).toEqual(["0.12.0"]);
+    update.dispose();
+  });
 
   it.each([
     ["lease.released", ["0.12.0"]],
