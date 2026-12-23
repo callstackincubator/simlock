@@ -14,7 +14,7 @@ import type {
   ServiceManager,
 } from "../ports/service/index.js";
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
-import type { StdinLine } from "../ports/host/index.js";
+import type { StdinLine, Terminal } from "../ports/host/index.js";
 import type { HttpJsonClient, HttpStreamClient } from "../ports/http/index.js";
 import type { TcpListenerFactory, TcpStreamConnector } from "../ports/tcp/index.js";
 import type { WebSocketClientConnector } from "../ports/websocket/index.js";
@@ -25,12 +25,14 @@ import type { SystemStats } from "../ports/stats/index.js";
 import type { RestartRecord } from "../updater/index.js";
 
 export interface Signals {
-  on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
-  off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  on(signal: "SIGHUP" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  off(signal: "SIGHUP" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
 }
 
 export interface Output {
   write(value: string): unknown;
+  /** why: a stream says so of a terminal that is gone, and ends the process when nobody listens. */
+  on?(event: "error", listener: () => void): unknown;
 }
 
 /** why: the CLI's own shape for "start the stdio MCP server and run until it closes";
@@ -77,6 +79,8 @@ export interface CliServiceAccess {
   readonly restart?: () => Promise<RestartRecord | undefined>;
   /** why: #2788: the Node this command runs; absent, `process.versions.node`. */
   readonly nodeVersion?: string | undefined;
+  /** why: a copy in npm's npx cache goes away with it, and a service would record its path. */
+  readonly fromNpx?: boolean;
 }
 
 /** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is what `--token` or `--token-file` gave, else `SIMLOCK_TOKEN`, and may be missing. */
@@ -162,6 +166,8 @@ export interface CliEnvironment {
   /** why: a remote `simlock adb` writes the command's stderr as the bytes it wrote, as a local passthrough does. */
   readonly stderrBytes: (bytes: Uint8Array) => unknown;
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
+  /** why: `simlock setup` asks its questions here, key by key; absent, nobody can answer. */
+  readonly terminal?: Terminal | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   /** why: `simlock tunnel` reaches a worker or gateway over HTTP and WebSocket, not the daemon's socket; each port loads its adapter on first use. */
   readonly webSocket: WebSocketClientConnector;
@@ -205,6 +211,8 @@ export interface CliEnvironmentPorts {
   readonly stderr?: Output;
   readonly stdout?: Output;
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
+  /** why: `simlock setup` asks its questions here, key by key; absent, nobody can answer. */
+  readonly terminal?: Terminal | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   readonly readStdin?: () => Promise<string>;
   readonly stdinLine?: StdinLine;

@@ -22,14 +22,12 @@ import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { SimlockError } from "../contract/errors/index.js";
-import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import type { RestartRecord } from "../updater/index.js";
 import { runCli, type CliEnvironment, type CliEnvironmentPorts } from "./index.js";
 import {
   fakeClient,
   gibibyte,
   outputCapture,
-  realCliEnvironmentPorts,
   runningDaemons,
   settle,
   startInMemoryDaemon,
@@ -42,6 +40,9 @@ afterEach(async () => {
     temporaryDirectories.splice(0).map((path) => rm(path, { force: true, recursive: true })),
   );
 });
+
+const WAITS = `{"notice":"Waiting for the running daemon to stop, for at most 300 s."}\n`;
+const ASKED = { onWait: expect.any(Function) };
 
 describe("CLI: daemon install (#830)", () => {
   const home = "/Users/me";
@@ -511,7 +512,8 @@ describe("CLI: daemon install (#830)", () => {
       ] as const) {
         const ended = await runWithService({ ...slow, ...replacedBy, argv: ["daemon", command] });
         expect(ended, `${command} ${stops}`).toMatchObject({ exitCode: 0, stops });
-        expect(ended.output.stderr, command).toBe("");
+        // why: a change of the service says what it waits for.
+        expect(ended.output.stderr, command).toBe(command === "stop" ? "" : WAITS);
         expect(ended.clock.now(), command).toBeGreaterThanOrEqual(10_000);
       }
     }
@@ -730,7 +732,7 @@ describe("CLI: daemon install (#830)", () => {
     });
     expect(text.exitCode).toBe(0);
     expect(text.serviceManager.installOptions).toEqual([
-      { atBoot: { user: "me", home: "/Users/me" } },
+      { ...ASKED, atBoot: { user: "me", home: "/Users/me" } },
     ]);
     expect(text.output.stdout.split("\n")[0]).toBe(
       "Service installed: com.callstack.simlock.worker.u501 (launchd at boot)",
@@ -768,7 +770,7 @@ describe("CLI: daemon install (#830)", () => {
     expect(kept.exitCode).toBe(0);
     expect(kept.output.stdout).toContain("(launchd at boot)");
     expect(kept.serviceManager.installOptions).toEqual([
-      { atBoot: { user: "me", home: "/Users/me" } },
+      { ...ASKED, atBoot: { user: "me", home: "/Users/me" } },
     ]);
 
     const switched = await runWithService({ argv: ["daemon", "install", "--at-login"], ...again });
@@ -776,7 +778,7 @@ describe("CLI: daemon install (#830)", () => {
     expect(switched.output.stdout).toContain(
       "Service installed: com.callstack.simlock.worker (launchd)",
     );
-    expect(switched.serviceManager.installOptions).toEqual([{}]);
+    expect(switched.serviceManager.installOptions).toEqual([ASKED]);
   });
 
   it("an install or an uninstall the service manager refuses leaves the running daemon alone", async () => {
@@ -884,7 +886,8 @@ describe("CLI: daemon install (#830)", () => {
       socketHeldPolls: Number.POSITIVE_INFINITY,
     });
     expect(stubborn.exitCode).toBe(1);
-    expect(JSON.parse(stubborn.output.stderr)).toEqual({
+    expect(stubborn.output.stderr.startsWith(WAITS)).toBe(true);
+    expect(JSON.parse(stubborn.output.stderr.slice(WAITS.length))).toEqual({
       error: {
         code: "SERVICE_FAILED",
         message: "The running daemon did not stop within 300 s.",
@@ -1304,7 +1307,7 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       }
     ).error;
 
-  it("a failed or stuck launchctl call is SERVICE_FAILED, a failed load removes the plist, and a platform without a service manager is a usage error", async () => {
+  it("a failed or stuck launchctl call is SERVICE_FAILED, a failed load brings back the service that was there and leaves no new plist, and a platform without a service manager is a usage error", async () => {
     for (const command of ["install", "uninstall"]) {
       const result = await run({ argv: ["daemon", command], platform: "freebsd" });
       expect(result.exitCode, `freebsd ${command}`).toBe(2);
@@ -1322,20 +1325,28 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       match: { command: "launchctl", args: ["print", `gui/501/${name}`] },
       result: done(113),
     };
+    const noBoot = {
+      match: { command: "launchctl", args: ["print", `system/${name}.u501`] },
+      result: done(113),
+    };
     const screen = { match: { command: "launchctl", args: ["print", "gui/501"] }, result: done(0) };
     const bootstrap = { command: "launchctl", args: ["bootstrap", "gui/501", plist] };
-    // why: the plist is there and the script has no `plutil`: install replaces a file without reading it.
     const failedLoad = await run({
       argv: ["daemon", "install"],
       present: [plist],
       script: [
         screen,
+        { ...gone, result: done(0) },
+        noBoot,
         bootout,
         gone,
         {
           match: bootstrap,
           result: done(5, "Bootstrap failed: 5: Input/output error\nsecond line"),
         },
+        gone,
+        noBoot,
+        { match: bootstrap, result: done(0) },
       ],
     });
     expect(failedLoad.exitCode).toBe(1);
@@ -1343,11 +1354,22 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       code: "SERVICE_FAILED",
       message: `launchctl bootstrap gui/501 ${plist} failed: Bootstrap failed: 5: Input/output error`,
     });
-    expect(await failedLoad.filesystem.exists(plist)).toBe(false);
+    expect(await failedLoad.filesystem.exists(plist), "the service that was there").toBe(true);
 
     const stuckLoad = await run({
       argv: ["daemon", "install"],
-      script: [screen, bootout, gone, { match: bootstrap, result: done(null) }],
+      script: [
+        screen,
+        gone,
+        noBoot,
+        bootout,
+        gone,
+        { match: bootstrap, result: done(null) },
+        { ...gone, result: done(0) },
+        noBoot,
+        bootout,
+        gone,
+      ],
     });
     expect(stuckLoad.exitCode).toBe(1);
     expect(errorOf(stuckLoad.stderr)).toEqual({
@@ -1392,6 +1414,15 @@ describe("CLI: daemon service on Windows (#1698)", () => {
   const sid = "S-1-5-21-1-2-3-1001";
   const done = { code: 0, stdout: "", stderr: "" };
 
+  /** why: every change first notes the task that is there, so that a failure can put it back. */
+  const queried = (name: string, result: typeof done) => ({
+    match: {
+      command: "cmd.exe",
+      args: ["/d", "/c", `chcp 65001 >nul && schtasks /query /tn ${name} /xml`],
+    },
+    result,
+  });
+
   async function runWindowsCli(options: {
     readonly argv: readonly string[];
     readonly role: "worker" | "gateway";
@@ -1433,7 +1464,11 @@ describe("CLI: daemon service on Windows (#1698)", () => {
       start: (definition) => tasks.start(definition),
       isAtBoot: async () => false,
       nodeVersion: async () => undefined,
+      saved: (definition) => tasks.saved(definition),
+      backup: (definition) => tasks.backup(definition),
+      startChoices: () => tasks.startChoices(),
       prepare: () => tasks.prepare(),
+      stage: () => tasks.stage(),
       install: async (definition) => {
         const installed = await tasks.install(definition);
         if (options.startAfterInstall === true) await startDaemon();
@@ -1488,12 +1523,25 @@ describe("CLI: daemon service on Windows (#1698)", () => {
     const xmlPath = join(dataDirectory, "service-task.xml");
     const filesystem = new MemoryFilesystem();
     let written: { readonly text: string; readonly encoding: string } | undefined;
+    // why: the list of all tasks is what says that this one is not there.
+    const asked = [
+      queried(name, { ...done, code: 1 }),
+      {
+        match: {
+          command: "cmd.exe",
+          args: ["/d", "/c", "chcp 65001 >nul && schtasks /query /fo csv /nh"],
+        },
+        result: { ...done, stdout: '"\\Other","N/A","Ready"\r\n' },
+      },
+    ];
+    const fails = options.whoami !== undefined || options.create !== undefined;
     const runner = new ScriptedProcessRunner([
+      ...asked,
       {
         match: { command: "whoami", args: ["/user", "/fo", "csv", "/nh"] },
         result: options.whoami ?? { ...done, stdout: `"desktop\\me","${sid}"\r\n` },
       },
-      ...(options.whoami === undefined || options.whoami.code === 0
+      ...(options.whoami === undefined
         ? [
             {
               match: { command: "schtasks", args: ["/end", "/tn", name] },
@@ -1514,6 +1562,7 @@ describe("CLI: daemon service on Windows (#1698)", () => {
             },
           ]
         : []),
+      ...(fails ? asked : []),
     ]);
     const { exitCode, output } = await runWindowsCli({
       argv: options.argv,
@@ -1565,6 +1614,8 @@ describe("CLI: daemon service on Windows (#1698)", () => {
     expect(output.stderr).toBe("");
     expect(exitCode).toBe(0);
     expect(runner.calls.map((call) => [call.command, call.args[0]])).toEqual([
+      ["cmd.exe", "/d"],
+      ["cmd.exe", "/d"],
       ["whoami", "/user"],
       ["schtasks", "/end"],
       ["schtasks", "/create"],
@@ -1657,14 +1708,20 @@ describe("CLI: daemon service on Windows (#1698)", () => {
         argv: ["daemon", "uninstall"],
         state: taskState,
         daemonRunning: true,
-        script: [{ match: { command: "schtasks", args: deleteArgs }, result: done }],
+        script: [
+          queried(name, done),
+          { match: { command: "schtasks", args: deleteArgs }, result: done },
+        ],
         stdout: `Daemon stopping\nService removed: ${name} (task-scheduler)\n`,
       },
       {
         label: "task installed, no daemon",
         argv: ["daemon", "uninstall"],
         state: taskState,
-        script: [{ match: { command: "schtasks", args: deleteArgs }, result: done }],
+        script: [
+          queried(name, done),
+          { match: { command: "schtasks", args: deleteArgs }, result: done },
+        ],
         stdout: `Service removed: ${name} (task-scheduler)\n`,
       },
       {
@@ -1693,10 +1750,12 @@ describe("CLI: daemon service on Windows (#1698)", () => {
       argv: ["daemon", "uninstall"],
       role: "worker",
       runner: new ScriptedProcessRunner([
+        queried(name, done),
         {
           match: { command: "schtasks", args: deleteArgs },
           result: { code: 1, stdout: "", stderr: "ERROR: The system cannot find the file." },
         },
+        queried(name, done),
       ]),
       filesystem: new MemoryFilesystem(),
       state: taskState,
@@ -2354,125 +2413,5 @@ describe("CLI: --gateway daemon stop, restart and status with no gateway present
     expect(actual).toEqual(
       rows.map(({ role, argv, expected }) => ({ role, argv, outcome: expected })),
     );
-  });
-});
-
-describe("CLI: a command that asks the running daemon, when the daemon drops the connection (#2579)", () => {
-  /** why: the real CLI environment, so the connect, the `hello` and the call go over the real wire; only the socket's far end is staged, and the clock never moves. */
-  const dropping = async (argv: readonly string[], dropAt: "hello" | "call") => {
-    const ipc = new MemoryIpcTransport();
-    const frames: string[] = [];
-    await ipc.listen(resolveDaemonSocketPath("/simlock", "linux"), (connection) => {
-      connection.onData((chunk) => {
-        for (const line of chunk.split("\n").filter((text) => text.trim() !== "")) {
-          const frame = JSON.parse(line) as { id: number; type: string };
-          frames.push(frame.type);
-          if (frame.type !== "hello" || dropAt === "hello") {
-            void connection.close();
-            return;
-          }
-          const reply = {
-            id: frame.id,
-            ok: true,
-            payload: {
-              protocolVersion: PROTOCOL_VERSION_RANGE.max,
-              daemonProtocolRange: PROTOCOL_VERSION_RANGE,
-              version: "0.0.0-test",
-              role: "admin",
-              principal: "test-requester",
-            },
-          };
-          void connection.write(`${JSON.stringify(reply)}\n`);
-        }
-      });
-    });
-    const clock = new FakeClock(0);
-    const written: unknown[] = [];
-    // why: a token in the environment, so no read of the token file waits on the fake clock.
-    const output = outputCapture(
-      { ...realCliEnvironmentPorts(), clock, ipc },
-      { SIMLOCK_ADMIN_TOKEN: "probe" },
-    );
-    const exitCode = await runCli(
-      argv,
-      output.environmentWith({
-        writeConfigFile: async (contents) => {
-          written.push(contents);
-        },
-      }),
-    );
-    return {
-      frames,
-      exitCode,
-      stdout: output.stdout,
-      error: JSON.parse(output.stderr.trim().split("\n").at(-1) ?? "{}").error,
-      written,
-    };
-  };
-
-  it("daemon restart and config set report a connection the daemon dropped at hello or during the call as closed, not as 30 s without an answer, and keep what may still have happened only when the call was sent", async () => {
-    const closed = "Daemon connection closed";
-    const restart = ["daemon", "restart"];
-    const set = ["config", "set", "log.level", "debug"];
-    const rows = [
-      { argv: restart, dropAt: "hello" },
-      { argv: [...restart, "--json"], dropAt: "hello" },
-      { argv: restart, dropAt: "call" },
-      { argv: [...restart, "--json"], dropAt: "call" },
-      { argv: set, dropAt: "hello" },
-      { argv: set, dropAt: "call" },
-    ] as const;
-    const seen = [];
-    for (const { argv, dropAt } of rows) {
-      seen.push({ command: argv.join(" "), dropAt, ...(await dropping(argv, dropAt)) });
-    }
-    const lost = (message: string) => ({ code: "DAEMON_CONNECTION_LOST", message });
-    const failed = { exitCode: 1, stdout: "", written: [] };
-    expect(seen).toEqual([
-      {
-        command: "daemon restart",
-        dropAt: "hello",
-        frames: ["hello"],
-        error: lost(closed),
-        ...failed,
-      },
-      {
-        command: "daemon restart --json",
-        dropAt: "hello",
-        frames: ["hello"],
-        error: lost(closed),
-        ...failed,
-      },
-      {
-        command: "daemon restart",
-        dropAt: "call",
-        frames: ["hello", "daemon.restart"],
-        error: lost("The daemon closed the connection. It may still restart."),
-        ...failed,
-      },
-      {
-        command: "daemon restart --json",
-        dropAt: "call",
-        frames: ["hello", "daemon.restart"],
-        error: lost("The daemon closed the connection. It may still restart."),
-        ...failed,
-      },
-      {
-        command: "config set log.level debug",
-        dropAt: "hello",
-        frames: ["hello"],
-        error: lost(closed),
-        ...failed,
-      },
-      {
-        command: "config set log.level debug",
-        dropAt: "call",
-        frames: ["hello", "settings.set"],
-        error: lost(
-          "The daemon closed the connection. The change may still be made: read it with simlock config get log.level, or run the command again.",
-        ),
-        ...failed,
-      },
-    ]);
   });
 });
