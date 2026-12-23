@@ -48,7 +48,7 @@ the status is stale.
 | [0007](0007-a-lease-request-chooses-the-device-mode.md) | A lease request chooses the device mode | Accepted; §8 narrowed by 0105 |
 | [0008](0008-the-catalog-pairs-models-with-runtimes-and-status-carries-host-facts.md) | The catalog pairs models with runtimes, and status carries host facts | Accepted; §3 narrowed by 0025 on Android, §9 by 0078 |
 | [0009](0009-gateway-routing-is-a-list-of-stages.md) | Gateway routing is a list of stages, and a request that cannot be served fails at once | Accepted — partly implemented: §6's `defaultRuntime` rule; §3's download line, §4's row 4 and the walk that rejects there, and its Consequence narrowed by 0115; §2 narrowed by 0121; §5 narrowed by 0126 |
-| [0010](0010-components-have-one-owner-in-the-core.md) | Components are installed, recorded and removed through one owner in the core | Accepted; §7's "a gateway has no download policy of its own" and "a gateway never asks for a download" superseded by 0115; §3, §6 and §9 narrowed by 0115; §1, §2, §3 and §8 narrowed by 0102 |
+| [0010](0010-components-have-one-owner-in-the-core.md) | Components are installed, recorded and removed through one owner in the core | Accepted; §7's "a gateway has no download policy of its own" and "a gateway never asks for a download" superseded by 0115; §3, §6 and §9 narrowed by 0115; §1, §2, §3 and §8 narrowed by 0102; §2 narrowed by 0148 |
 | [0011](0011-the-console-is-a-built-app-the-daemon-serves.md) | The console is a built app the daemon serves at `/` | Accepted; §6 narrowed by 0110 |
 | [0012](0012-a-worker-answers-the-fleet-operations-as-a-fleet-of-one.md) | A worker answers the fleet operations as a fleet of one | Accepted |
 | [0013](0013-the-console-reads-routes-and-follows-the-event-stream.md) | The console reads the routes and follows the event stream | Accepted; §3 superseded by 0044 |
@@ -165,3 +165,4 @@ the status is stale.
 | [0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md) | A macOS service runs a signed Simlock launcher that starts the installed Node | Accepted; supersedes 0112; narrows 0041 §3 and §9 on macOS |
 | [0139](0139-a-command-run-through-device-exec-ends-with-its-lease.md) | A command run through device.exec ends with its lease | Accepted; narrows 0047 §6 |
 | [0140](0140-doctor-on-a-gateway-checks-the-gateway-itself.md) | Doctor on a gateway checks the gateway itself | Accepted; narrows 0005 §34 |
+| [0148](0148-a-worker-reads-what-apple-and-google-publish-to-know-a-components-size-and-what-can-be-installed.md) | A worker reads what Apple and Google publish to know a component's size and what can be installed | Accepted — not yet implemented; narrows 0010 §2 |
