@@ -35,7 +35,6 @@ import {
   type Driver,
   type PrerequisiteCheck,
   type VirtualDevice,
-  DiskSpaceGuard,
   toDriverDevice,
 } from "../driver-api/index.js";
 import { createLeasing, type LeaseUse } from "../leasing/index.js";
@@ -67,6 +66,7 @@ import {
   NodeWorkerLock,
   type WorkerLockHandle,
 } from "../ports/host/index.js";
+import { FetchPublishedListReader } from "../ports/http/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { IpcConnector, IpcListenerFactory, UplinkConnector } from "../ports/link/index.js";
 import type { Logger, LogLevel } from "../ports/logging/index.js";
@@ -287,6 +287,7 @@ export async function composeWorker(
           processRunner,
           processSupervisor,
           processTable: new NodeProcessTable({ platform: process.platform, processRunner }),
+          publishedLists: new FetchPublishedListReader(),
           registry,
           simlockHome: dataDirectory,
           iosConfig: { ...driverConfig(config, iosDriverConfig) },
@@ -333,10 +334,10 @@ export async function composeWorker(
   const components = new ComponentInstaller({
     clock,
     decisions,
-    diskSpace: new DiskSpaceGuard(),
     drivers: new DriverCatalog(drivers),
     eventBus,
     filesystem,
+    keepFreeBytes: () => config.diskPressure.freeBytesThreshold,
     logger: logger.child("components"),
     registry,
     timeoutMs: config.downloads.timeoutMs,
@@ -573,7 +574,7 @@ export async function composeWorker(
     config.gateway.url === undefined || config.gateway.token === undefined
       ? undefined
       : new GatewayUplink({
-          accept: (connection) => daemon.acceptUplink(connection),
+          accept: (connection, report) => daemon.acceptUplink(connection, report),
           clock,
           connector: uplinkConnector(),
           logger: logger.child("uplink"),
@@ -707,6 +708,7 @@ export async function composeWorker(
     autoEnrollment: core.autoEnrollment,
     hostFacts: () => fitHostFacts(hostFacts.current()),
     ...(hostLoad === undefined ? {} : { hostLoad, load: () => fitHostLoad(hostLoad.current()) }),
+    ...(gatewayUplink === undefined ? {} : { gatewayState: () => gatewayUplink.state.current() }),
     ...(memoryPressure === undefined
       ? {}
       : {
@@ -777,6 +779,7 @@ export async function composeWorker(
         filesystem,
         ipc,
         npm,
+        processSupervisor,
         role,
         settings,
         version,

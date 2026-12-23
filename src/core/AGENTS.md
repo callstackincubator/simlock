@@ -50,7 +50,7 @@ Reclaim and quarantine:
 
 Components:
 
-- `ComponentInstaller` alone calls `installComponent` and `removeComponent`: one queue per platform, first come, a call for the same component joining. One `DiskSpaceGuard` serves both platforms.
+- `ComponentInstaller` alone calls `installComponent` and `removeComponent`: one queue per platform, first come, a call for the same component joining. One `InstallSpace` counts per disk, not folder (ADR 0148).
 - A removal marks the component under the lock: `claimProvision` throws `ComponentBeingRemovedError` until it ends.
 
 Baselines (ADR 0061 §4):

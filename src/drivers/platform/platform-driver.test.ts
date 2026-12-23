@@ -483,6 +483,49 @@ describe("the components and the stop of a platform driver", () => {
     expect(ensured).toEqual(["main"]);
   });
 
+  it("hands a component's lookup and its size question to the owning backend with the caller's signal, so a slow read of a vendor's list can be ended", async () => {
+    const seen: unknown[] = [];
+    const main = backend("ios", { default: true, id: "main" });
+    const spied: TestBackendModule = {
+      ...main,
+      open: (services) => {
+        const opened = main.open(services);
+        const spy = async () => {
+          const started = await opened.start();
+          const components = started.virtual!.components!;
+          return {
+            ...started,
+            virtual: {
+              ...started.virtual!,
+              components: {
+                ...components,
+                find: async (...args: Parameters<typeof components.find>) => {
+                  seen.push(["find", ...args]);
+                  return components.find(...args);
+                },
+                footprint: async (...args: Parameters<typeof components.footprint>) => {
+                  seen.push(["footprint", ...args]);
+                  return components.footprint(...args);
+                },
+              },
+            },
+          };
+        };
+        return { ...opened, start: spy };
+      },
+    };
+    const { driver } = await build("ios", [spied], ["main"]);
+    const options = { signal: new AbortController().signal };
+
+    await driver.findComponent("18.0", options);
+    await driver.componentFootprint("18.0", options);
+
+    expect(seen).toEqual([
+      ["find", "18.0", options],
+      ["footprint", "18.0", options],
+    ]);
+  });
+
   it("disposes every backend it started, the default one started drained beside its listed twin too", async () => {
     const main = backend("android", { default: true, id: "main" });
     const engine = backend("android", { id: "engine" });
