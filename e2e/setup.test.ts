@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { constants } from "node:fs";
+import { chmod, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -7,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { renderSkill } from "../src/instructions/index.js";
 import {
   mintJoinToken,
+  pidsHoldingSocket,
   REPO_ROOT,
   setGatewayPort,
   startOnFreePort,
@@ -43,10 +45,15 @@ const VISIT_LIMIT_MS = 60_000;
 /** why: types `keys` once `question` is on the screen, as a person would. A visit that never gets there ends at the limit: a group of its own takes the wrapper, and the terminal that goes away with it takes the wizard. */
 function inTerminal(
   env: NodeJS.ProcessEnv,
-  { cwd, keys, question }: { cwd: string; keys: string; question: string },
+  {
+    argv = [join(REPO_ROOT, "dist/cli/main.js"), "setup"],
+    cwd,
+    keys,
+    question,
+  }: { argv?: readonly string[]; cwd: string; keys: string; question: string },
 ): Promise<{ code: number | null; screen: string }> {
   return new Promise((resolve, reject) => {
-    const cli = [process.execPath, join(REPO_ROOT, "dist/cli/main.js"), "setup"];
+    const cli = [process.execPath, ...argv];
     const child = spawn("python3", ["-c", IN_A_TERMINAL, ...cli], { cwd, env, detached: true });
     let screen = "";
     let typed = false;
@@ -69,6 +76,35 @@ function inTerminal(
       resolve({ code, screen });
     });
   });
+}
+
+/** why: the two copies an `npx simlock` run meets, laid out as npm does, with no registry: the one in npm's cache that runs, and the global one of the same version. */
+async function npxCopies(
+  env: TestEnv,
+): Promise<{ npx: string; installed: string; npm: NodeJS.ProcessEnv }> {
+  const prefix = join(env.home, "npm");
+  const npx = join(env.home, "npm-cache/_npx/1/node_modules/simlock");
+  const installed = join(prefix, "lib/node_modules/simlock");
+  await Promise.all(
+    [npx, installed].map(async (copy) => {
+      await mkdir(copy, { recursive: true });
+      await cp(join(REPO_ROOT, "package.json"), join(copy, "package.json"));
+      await cp(join(REPO_ROOT, "dist"), join(copy, "dist"), {
+        recursive: true,
+        mode: constants.COPYFILE_FICLONE,
+      });
+      await symlink(join(REPO_ROOT, "node_modules"), join(copy, "node_modules"));
+    }),
+  );
+  const npm = {
+    npm_command: "exec",
+    npm_lifecycle_event: "npx",
+    npm_lifecycle_script: "simlock",
+    npm_node_execpath: process.execPath,
+    npm_config_prefix: prefix,
+    npm_config_cache: join(env.home, "npm-cache"),
+  };
+  return { npx, installed, npm };
 }
 
 /** why: a gateway of its own on a free port, as a worker on another machine dials it. */
@@ -215,6 +251,62 @@ describe("simlock setup", () => {
         visit.screen.lastIndexOf("\u001b[?25l"),
       );
       expect(await readdir(home)).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "bare simlock run by npx opens the wizard once, in the installed copy, and Ctrl-C there ends npx's command with 130",
+    async () => {
+      const env = await withDaemon({ mode: "auto" });
+      const { home, project } = await operatorDirectories(env);
+      const { npm, npx } = await npxCopies(env);
+      const visit = await inTerminal(
+        { ...env.env, ...npm, HOME: home, TERM: "xterm-256color" },
+        {
+          argv: [join(npx, "dist/cli/main.js")],
+          cwd: project,
+          keys: "\u0003",
+          question: "How will you use Simlock here?",
+        },
+      );
+      expect(visit.code, visit.screen).toBe(130);
+      expect(visit.screen.split("Stopped. Nothing more was changed.")).toHaveLength(2);
+      expect(visit.screen).not.toContain("Install simlock");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "setup --install-cli run by npx starts the worker from the installed copy, and the worker starts again once npx's cache is gone",
+    async () => {
+      const env = await withDaemon({ mode: "auto" });
+      const { home, project } = await operatorDirectories(env);
+      const { installed, npm, npx } = await npxCopies(env);
+      const options = { cwd: project, env: { ...npm, HOME: home } };
+      const workerCommands = async () =>
+        (await pidsHoldingSocket(env.socketPath)).map((pid) =>
+          execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }),
+        );
+
+      const done = await env.cli(["setup", "--install-cli", "--as", "worker", "--json"], {
+        ...options,
+        entry: join(npx, "dist/cli/main.js"),
+      });
+      expect(done.code, done.stdout + done.stderr).toBe(0);
+      expect(outcomes(done)).toMatchObject({ "install-cli": "unchanged", machine: "done" });
+      expect(await workerCommands()).toEqual([
+        expect.stringContaining(join(installed, "dist/daemon/main.js")),
+      ]);
+
+      await rm(join(env.home, "npm-cache"), { recursive: true });
+      const again = await env.cli(["daemon", "restart"], {
+        cwd: project,
+        env: { HOME: home },
+        entry: join(installed, "dist/cli/main.js"),
+      });
+      expect(again.code, again.stderr).toBe(0);
+      expect(await workerCommands()).toEqual([
+        expect.stringContaining(join(installed, "dist/daemon/main.js")),
+      ]);
     },
   );
 

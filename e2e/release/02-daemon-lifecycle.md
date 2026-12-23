@@ -15,6 +15,9 @@ Fast tests (do not widen): `e2e/daemon-restart.test.ts`, `src/daemon/server.test
    set log.level info`, then `stat -f %Lp $RUN/home3`; remove it.
 7. In a terminal, `$SL setup`: keep use 1, choose "When you log in", then the defaults. Run its closing command with
    `--json`. Log out and in, then `$SL daemon status`. Last, `$SL daemon uninstall`.
+8. Set `HOME`, `SIMLOCK_HOME`, `npm_config_prefix` and `npm_config_cache` to new folders under `$RUN`, and put
+   the prefix's `bin` on PATH. `npm i -g <tarball>`, then in a terminal `npx --package <tarball> simlock`. Choose
+   "Only when an agent needs it", then Ctrl-C. Delete `$npm_config_cache/_npx`, then `simlock daemon restart`.
 
 ## Must see
 
@@ -28,6 +31,8 @@ Fast tests (do not widen): `e2e/daemon-restart.test.ts`, `src/daemon/server.test
 - Step 7: The wizard ends with `Simlock is ready.`, and each step of its closing command is `unchanged`
   (`agents` is `skipped` on a machine with no coding agent).
   After the login, `daemon status` says the worker runs, and `Service: installed (launchd, ...)`.
+- Step 8: "How will you use Simlock here?" is asked once. The restart after the delete works, and `ps` shows the
+  worker running from the prefix, not from `_npx`.
 
 ## Failure
 
