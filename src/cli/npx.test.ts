@@ -79,7 +79,7 @@ describe.skipIf(process.platform === "win32")("the environment without npm's run
       npm_node_execpath: NODE,
       npm_package_json: "/work/app/package.json",
     };
-    expect(withoutNpm(env, NODE)).toEqual({
+    expect(withoutNpm(env)).toEqual({
       HOME: "/Users/me",
       PATH: "/work/tools:/opt/node/bin:/work/mine/node_modules/.bin:/usr/bin",
       npm_config_prefix: "/Users/me/.npm-global",
@@ -87,18 +87,34 @@ describe.skipIf(process.platform === "win32")("the environment without npm's run
     });
   });
 
-  it("drops the global folder of an npm that belongs to another Node, since simlock update asks this one", () => {
-    const env = {
-      npm_config_cache: "/cache",
-      npm_config_globalconfig: "/other/etc/npmrc",
-      npm_config_prefix: "/other",
+  it("drops the folders and files npm worked out for itself, and keeps those of the person, also when npm belongs to another Node", () => {
+    const run = {
+      HOME: "/Users/me",
+      npm_config_cache: "/Users/me/.npm",
+      npm_config_noproxy: "",
+      npm_config_userconfig: "/Users/me/.npmrc",
       npm_node_execpath: "/other/bin/node",
     };
-    expect(withoutNpm(env, NODE)).toEqual({ npm_config_cache: "/cache" });
+    const prefix = (folder: string) => ({
+      npm_config_global_prefix: folder,
+      npm_config_globalconfig: `${folder}/etc/npmrc`,
+      npm_config_prefix: folder,
+    });
+    expect(withoutNpm({ ...run, ...prefix("/other") })).toEqual({ HOME: "/Users/me" });
+    expect(withoutNpm({ ...run, ...prefix("/Users/me/.npm-global") })).toEqual({
+      HOME: "/Users/me",
+      npm_config_prefix: "/Users/me/.npm-global",
+    });
+    const own = {
+      npm_config_cache: "/cache",
+      npm_config_noproxy: "intra.example.com",
+      npm_config_userconfig: "/work/npmrc",
+    };
+    expect(withoutNpm({ ...run, ...own })).toEqual({ HOME: "/Users/me", ...own });
   });
 
   it("changes nothing outside of npm", () => {
     const env = { NODE: "/x", PATH: "/work/node_modules/.bin:/usr/bin", SIMLOCK_HOME: "/s" };
-    expect(withoutNpm(env, NODE)).toEqual(env);
+    expect(withoutNpm(env)).toEqual(env);
   });
 });

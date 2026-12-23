@@ -194,7 +194,7 @@ function extractGlobalFlags(argv: readonly string[]): {
 function copyAccess(packageRoot: string, homeDirectory: string): CopyAccess {
   // why: taken before the environment is copied, so nothing this command starts has it.
   const continued = takeContinued(process.env);
-  const env = withoutNpm(process.env, process.execPath);
+  const env = withoutNpm(process.env);
   return {
     packageRoot,
     version: async () => (await import("../ports/host/index.js")).readPackageVersion(),
@@ -265,6 +265,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     uid: process.getuid?.() ?? 0,
     clock: new SystemClock(),
   });
+  const copy = copyAccess(join(here, "../.."), homedir());
   const environment = buildCliEnvironment(
     {
       filesystem,
@@ -278,9 +279,11 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
         mainPath,
         serviceManager,
         notify: (line) => process.stderr.write(`${line}\n`),
+        // why: a worker outlives the npx run that starts it, so nothing of that run may stay in it.
+        ...(copy.viaNpx ? { env: withoutNpm(process.env) } : {}),
       }),
       daemonHome,
-      copy: copyAccess(join(here, "../.."), homedir()),
+      copy,
       homeDirectory: homedir(),
       workingDirectory: process.cwd(),
       codexHome: process.env.CODEX_HOME,

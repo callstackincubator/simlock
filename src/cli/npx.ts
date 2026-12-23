@@ -1,5 +1,7 @@
 // why: npm starts a command with variables and `PATH` entries of its own. They tell an `npx simlock`
 // from every other start, and none of them may reach what setup leaves behind.
+import { posix, win32 } from "node:path";
+
 import type { CopyAccess } from "./types.js";
 
 const CONTINUED = "SIMLOCK_SETUP_CONTINUED";
@@ -8,11 +10,9 @@ const CONTINUED_AFTER = ["installed", "updated", "present"] as const;
 const RUNS_SIMLOCK = /^(["']?)simlock\1(?:\s|$)/;
 const NPM_BIN = /[\\/]node_modules[\\/]\.bin[\\/]?$/;
 const NODE_GYP_BIN = /[\\/]run-script[\\/]lib[\\/]node-gyp-bin[\\/]?$/;
-/** why: what npm says of the run under way. Its other `npm_config_` variables are the person's own settings, which an install must follow. */
+/** why: what npm says of the run under way. */
 const OF_THIS_RUN =
-  /^(?:npm_(?!config_).*|npm_config_(?:call|global_prefix|include_workspace_root|init_module|local_prefix|node_gyp|npm_version|package|user_agent|workspaces?|yes)|INIT_CWD)$/i;
-/** why: these name the folders of the Node whose npm ran, which is not always the Node that runs setup. */
-const OF_THAT_NODE = /^npm_config_(?:global_ignore_file|globalconfig|prefix)$/i;
+  /^(?:npm_(?!config_).*|npm_config_(?:call|global_prefix|include_workspace_root|init_module|local_prefix|node_gyp|npm_version|package|user_agent|workspaces?|yes)|INIT_CWD|COLOR)$/i;
 
 export function isInNpxCache(path: string): boolean {
   return path.split(/[\\/]/).includes("_npx");
@@ -38,17 +38,41 @@ function withoutNpmFolders(path: string): string {
     .join(separator);
 }
 
+/**
+ * why: npm also hands down the folders and files it worked out for itself, as if they were settings.
+ * They belong to the Node that ran it, which is not always the one that runs setup. A person's own
+ * value differs from them, and stays: an install must follow it.
+ */
+function workedOut(env: NodeJS.ProcessEnv): Readonly<Record<string, (value: string) => boolean>> {
+  const { DESTDIR = "", npm_config_global_prefix: prefix, npm_node_execpath: node = "" } = env;
+  const windows = process.platform === "win32";
+  const { dirname, join } = windows ? win32 : posix;
+  const home = env.HOME ?? env.USERPROFILE ?? "";
+  const beside = windows ? dirname(node) : join(DESTDIR, dirname(dirname(node)));
+  const isInEtc = (value: string) => prefix !== undefined && dirname(value) === join(prefix, "etc");
+  return {
+    npm_config_prefix: (value) => value === beside,
+    npm_config_globalconfig: isInEtc,
+    npm_config_global_ignore_file: isInEtc,
+    npm_config_userconfig: (value) => value === join(home, ".npmrc"),
+    npm_config_cache: (value) =>
+      value === (windows ? join(env.LOCALAPPDATA ?? "", "npm-cache") : join(home, ".npm")),
+    npm_config_noproxy: (value) => ["", env.NO_PROXY, env.no_proxy].includes(value),
+  };
+}
+
 /** why: the environment the person has without npm's run around it. Outside of npm nothing changes. */
-export function withoutNpm(env: NodeJS.ProcessEnv, nodePath: string): NodeJS.ProcessEnv {
-  const { npm_node_execpath: npmNode } = env;
-  const isOtherNode = npmNode !== undefined && npmNode !== nodePath;
+export function withoutNpm(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { npm_node_execpath: node } = env;
+  if (node === undefined) return { ...env };
+  const own = workedOut(env);
   return Object.fromEntries(
     Object.entries(env)
       .filter(
-        ([name, value]) =>
+        ([name, value = ""]) =>
           !OF_THIS_RUN.test(name) &&
-          !(isOtherNode && OF_THAT_NODE.test(name)) &&
-          !(name === "NODE" && value === npmNode),
+          own[name.toLowerCase()]?.(value) !== true &&
+          !(name === "NODE" && value === node),
       )
       .map(([name, value]) => [
         name,

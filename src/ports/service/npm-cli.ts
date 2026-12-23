@@ -9,7 +9,8 @@ export type NpmOutcome =
 
 export interface NpmCli {
   view(spec: string, signal?: AbortSignal): Promise<NpmOutcome>;
-  install(spec: string): Promise<NpmOutcome>;
+  /** why: `stop` asks npm to end, and the answer comes when it has: npm then takes back what it had put there, unless it was done. */
+  install(spec: string, stop?: AbortSignal): Promise<NpmOutcome>;
   globalRoot(): Promise<NpmOutcome>;
 }
 
@@ -70,11 +71,11 @@ export class NodeNpmCli implements NpmCli {
   constructor(private readonly options: NodeNpmCliOptions) {}
 
   async view(spec: string, signal?: AbortSignal): Promise<NpmOutcome> {
-    return this.#run(["view", spec, "version"], SHORT_LIMIT_MS, "30 seconds", signal);
+    return this.#run(["view", spec, "version"], SHORT_LIMIT_MS, "30 seconds", { signal });
   }
 
-  async install(spec: string): Promise<NpmOutcome> {
-    return this.#run(["i", "-g", spec], INSTALL_LIMIT_MS, "10 minutes");
+  async install(spec: string, stop?: AbortSignal): Promise<NpmOutcome> {
+    return this.#run(["i", "-g", spec], INSTALL_LIMIT_MS, "10 minutes", { stop });
   }
 
   async globalRoot(): Promise<NpmOutcome> {
@@ -92,7 +93,10 @@ export class NodeNpmCli implements NpmCli {
     args: readonly string[],
     timeoutMs: number,
     limit: string,
-    signal?: AbortSignal,
+    {
+      signal,
+      stop,
+    }: { readonly signal?: AbortSignal | undefined; readonly stop?: AbortSignal | undefined } = {},
   ): Promise<NpmOutcome> {
     const node = this.options.execPath ?? process.execPath;
     const script = await this.#script(node);
@@ -101,7 +105,9 @@ export class NodeNpmCli implements NpmCli {
       timeoutMs,
       ...(this.options.env === undefined ? {} : { env: this.options.env }),
       ...(signal === undefined ? {} : { signal }),
+      ...(stop === undefined ? {} : { stop }),
     });
+    if (stop?.aborted === true && result.code !== 0) return { ok: false, message: "npm was ended" };
     if (result.code === null) {
       return { ok: false, message: `npm did not finish within ${limit}` };
     }

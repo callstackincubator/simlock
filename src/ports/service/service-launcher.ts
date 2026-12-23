@@ -33,6 +33,7 @@ export function launcherFor(options: LauncherForOptions): DaemonLauncher {
       command: options.nodePath ?? process.execPath,
       logPath: join(options.dataDirectory, "daemon.log"),
       simlockHome: options.root,
+      ...(options.env === undefined ? {} : { env: options.env }),
     });
   const { serviceManager } = options;
   if (serviceManager === undefined) return spawner;

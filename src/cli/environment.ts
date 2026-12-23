@@ -548,7 +548,7 @@ export function buildCliEnvironment(
                 home: service.home,
                 nodePath: service.nodePath,
                 mainPath: service.mainPath,
-                env: withoutNpm(env, service.nodePath),
+                env: withoutNpm(env),
               });
             },
           },

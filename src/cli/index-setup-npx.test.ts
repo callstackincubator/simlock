@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FakeStdinLine, FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
+import { ownFolder } from "./setup-copy.js";
 import { GLOBAL, NpxMac, type NpxOptions } from "./test-setup-copy.js";
 import { LOGIN_PLIST, USE } from "./test-setup.js";
 import { TestOwnGateway } from "./test-setup-gateway.js";
@@ -43,6 +44,7 @@ describe.skipIf(process.platform === "win32")("npx simlock", () => {
     expect(npx.runs).toEqual(["setup"]);
     expect(times(terminal.screen, "simlock setup\n")).toBe(1);
     expect(terminal.screen).toContain("Simlock is ready.");
+    expect(terminal.screen).toContain("    npx simlock setup --as worker --install-cli");
     expect(terminal).toMatchObject({ raw: false, cursorShown: true });
 
     const service = await npx.mac.filesystem.readFile(LOGIN_PLIST);
@@ -157,14 +159,53 @@ describe.skipIf(process.platform === "win32")("npx simlock", () => {
     }
   });
 
-  it("says that Simlock is installed for a Ctrl-C while npm works, and does not go on", async () => {
-    const npx = await NpxMac.create();
-    const terminal = new FakeTerminal([[INSTALL, "enter"]]);
-    npx.onInstall = () => terminal.interrupt();
-    expect((await npx.run([], terminal)).code).toBe(130);
-    expect(terminal.screen).toContain("Stopped. Simlock is installed, and nothing was set up.");
-    expect(npx.runs).toEqual([]);
-    expect(await npx.version()).toBe("1.2.3");
+  it("ends npm for a Ctrl-C or a closed terminal while it works, says what is there then, and does not go on", async () => {
+    for (const [leaves, says] of [
+      ["all", "Stopped. Simlock is installed, and nothing was set up."],
+      ["nothing", "Stopped. Simlock was not installed, and nothing was set up."],
+      ["part", `Stopped. npm left a part of Simlock in ${GLOBAL}`],
+    ] as const) {
+      for (const how of ["Ctrl-C", "SIGHUP"]) {
+        const npx = await NpxMac.create();
+        const terminal = new FakeTerminal([[INSTALL, "enter"]]);
+        npx.stopLeaves = leaves;
+        npx.onInstall = () =>
+          how === "Ctrl-C" ? terminal.interrupt() : void npx.mac.signals.emit(how);
+        const { code, stderr } = await npx.run([], terminal);
+        expect({ code, stderr }, `${how} ${leaves}`).toEqual({ code: 130, stderr: "" });
+        expect(terminal.screen, how).toContain(says);
+        expect(npx.runs).toEqual([]);
+      }
+    }
+  });
+
+  it("tells of an older copy that was not updated as such, names simlock update alone, and exits 130 for a Ctrl-C while the update waits", async () => {
+    const failing = await NpxMac.create({ installed: "1.2.0" });
+    failing.update = { code: 1, to: "1.2.0" };
+    const failed = new FakeTerminal([[UPDATE, "enter"]]);
+    expect((await failing.run([], failed)).code).toBe(1);
+    expect(failed.screen).toContain("Simlock was not updated");
+    expect(failed.screen).toContain("To update Simlock yourself: simlock update");
+
+    const declining = new FakeTerminal([[UPDATE, "n"]]);
+    expect((await (await NpxMac.create({ installed: "1.2.0" })).run([], declining)).code).toBe(1);
+    for (const { screen } of [failed, declining]) {
+      expect(screen).not.toContain("npm i -g");
+      expect(screen).not.toContain("not installed");
+    }
+
+    const waiting = await NpxMac.create({ installed: "1.2.0" });
+    waiting.update = { code: 0, to: "1.2.0" };
+    waiting.onUpdate = () => void waiting.mac.signals.emit("SIGINT");
+    const stopped = new FakeTerminal([[UPDATE, "enter"]]);
+    expect((await waiting.run([], stopped)).code).toBe(130);
+    expect(stopped.screen).toContain(
+      "Stopped. Nothing was set up. An update that has begun goes on",
+    );
+    const byFlags = await waiting.run(BY_FLAGS);
+    expect(byFlags.code).toBe(130);
+    expect(byFlags.stderr).toContain("An update that has begun goes on");
+    expect(waiting.runs.filter((run) => run.startsWith("setup"))).toEqual([]);
   });
 });
 
@@ -173,6 +214,15 @@ describe.skipIf(process.platform === "win32")("npx simlock setup --as", () => {
     const npx = await NpxMac.create();
     new TestOwnGateway(npx.mac);
     const before = await npx.mac.files();
+    const project = await NpxMac.create({ from: "/work/project/node_modules/simlock" });
+    const untouched = await project.mac.files();
+    const ofProject = await project.run(["setup", "--as", "worker"]);
+    expect(ofProject.code).toBe(2);
+    expect(errorOf(ofProject.stderr).message).toContain("belongs to a project");
+    expect(await project.mac.files()).toEqual(untouched);
+    const there = await NpxMac.create({ from: GLOBAL, installed: "1.2.3" });
+    expect((await there.run(["setup", "--as", "worker"])).code).toBe(0);
+
     for (const as of ["worker", "gateway"]) {
       const { code, stderr } = await npx.run(["setup", "--as", as], new FakeTerminal());
       expect(code, as).toBe(2);
@@ -211,6 +261,31 @@ describe.skipIf(process.platform === "win32")("npx simlock setup --as", () => {
         steps: [{ step: "install-cli", outcome: "unchanged" }, { outcome: "unchanged" }, {}, {}],
       });
     }
+  });
+
+  it("ends npm for each signal, waits for it, and says on stderr what is there then", async () => {
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      for (const [leaves, says] of [
+        ["nothing", "Stopped. Simlock was not installed, and nothing was set up."],
+        ["all", "Stopped. Simlock is installed, and nothing was set up."],
+      ] as const) {
+        const npx = await NpxMac.create();
+        npx.stopLeaves = leaves;
+        npx.onInstall = () => void npx.mac.signals.emit(signal);
+        const { code, stderr, stdout } = await npx.run(BY_FLAGS);
+        expect({ code, stdout }, signal).toEqual({ code: 130, stdout: "" });
+        expect(stderr, signal).toContain("Stopping when the change under way has ended.");
+        expect(stderr, signal).toContain(says);
+        expect(npx.runs, signal).toEqual([]);
+        expect(npx.mac.signals.listenerCount(signal)).toBe(0);
+      }
+    }
+  });
+
+  it("names a folder that holds as it is written on Windows, where npm puts the commands in the prefix", () => {
+    expect(ownFolder({ homeDirectory: "C:\\Users\\me", hostPlatform: "win32" })).toBe(
+      'run npm config set prefix "C:\\Users\\me\\.npm-global", and add C:\\Users\\me\\.npm-global to your PATH.',
+    );
   });
 
   it("installs for a gateway too", async () => {

@@ -58,6 +58,8 @@ export interface NodeDaemonLauncherOptions {
    * device roots somewhere the CLI never looks.
    */
   readonly simlockHome: string;
+  /** why: absent, the daemon gets this process's own. */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -105,7 +107,7 @@ export class NodeDaemonLauncher implements DaemonLauncher {
         // why: Explicit rather than relying on spawn's default: the daemon must inherit
         // overrides like SIMLOCK_DRIVERS_MODULE from whichever frontend (CLI/MCP)
         // auto-launched it, and must be told the home this one already resolved.
-        env: { ...process.env, SIMLOCK_HOME: this.options.simlockHome },
+        env: { ...(this.options.env ?? process.env), SIMLOCK_HOME: this.options.simlockHome },
         stdio: ["ignore", log.fd, log.fd],
         // why: on Windows a detached child gets a console window of its own, and closing it ends the daemon.
         windowsHide: true,

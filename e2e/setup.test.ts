@@ -101,7 +101,11 @@ async function npxCopies(
     npm_lifecycle_event: "npx",
     npm_lifecycle_script: "simlock",
     npm_node_execpath: process.execPath,
+    INIT_CWD: env.home,
     npm_config_prefix: prefix,
+    npm_config_global_prefix: prefix,
+    npm_config_globalconfig: join(prefix, "etc/npmrc"),
+    npm_config_noproxy: "",
     npm_config_cache: join(env.home, "npm-cache"),
   };
   return { npx, installed, npm };
@@ -272,6 +276,32 @@ describe("simlock setup", () => {
       expect(visit.code, visit.screen).toBe(130);
       expect(visit.screen.split("Stopped. Nothing more was changed.")).toHaveLength(2);
       expect(visit.screen).not.toContain("Install simlock");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "a worker that a command run by npx starts has none of npm's variables or folders of that run",
+    async () => {
+      const env = await withDaemon({ mode: "auto" });
+      const { npm, npx } = await npxCopies(env);
+      const bin = join(env.home, "project/node_modules/.bin");
+      const gyp = "/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin";
+      const started = await env.cli(["daemon", "start"], {
+        env: { ...npm, PATH: `${bin}:${gyp}:${process.env.PATH ?? ""}` },
+        entry: join(npx, "dist/cli/main.js"),
+      });
+      expect(started.code, started.stderr).toBe(0);
+      const [pid] = await pidsHoldingSocket(env.socketPath);
+      // why: with `e` ps prints the environment behind the command.
+      const worker = execFileSync("ps", ["eww", "-o", "command=", "-p", String(pid)], {
+        encoding: "utf8",
+      });
+      expect(worker).toContain(`npm_config_prefix=${npm.npm_config_prefix ?? ""}`);
+      expect(worker).not.toMatch(
+        /\s(INIT_CWD|npm_(command|lifecycle_\w+|node_execpath)|npm_config_(global_prefix|globalconfig|noproxy))=/,
+      );
+      expect(worker).not.toContain(bin);
+      expect(worker).not.toContain(gyp);
     },
   );
 

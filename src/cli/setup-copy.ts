@@ -7,7 +7,7 @@ import type { NpmOutcome } from "../ports/service/index.js";
 import type { Terminal } from "../ports/host/index.js";
 import { errorMessage, withStop } from "../shared/error-message/index.js";
 import { checkInstall } from "../updater/index.js";
-import { noticeTo } from "./daemon-service.js";
+import { HELD_SIGNALS, holdingSignals, noticeTo } from "./daemon-service.js";
 import { escapeControl as esc, escapeControlLines } from "./escape.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
 import { Prompts } from "./prompts.js";
@@ -17,6 +17,7 @@ import type { CopyAccess } from "./types.js";
 import { UsageError } from "./usage-error.js";
 
 const BY_HAND = "npm i -g simlock";
+const GO_ON = "To go on: simlock setup";
 
 interface Folders {
   /** why: where npm puts a global `simlock`, whether or not one is there. */
@@ -27,7 +28,12 @@ interface Folders {
 type Found =
   /** why: the copy that runs is the global one, so setup goes on where it is. */
   | { readonly state: "this" }
-  | { readonly state: "blocked"; readonly reason: string }
+  | {
+      readonly state: "blocked";
+      readonly reason: string;
+      /** why: an older copy is there, so there is nothing to install. */
+      readonly isUpdate: boolean;
+    }
   | {
       readonly state: "present" | "older" | "none";
       readonly folders: Folders;
@@ -79,11 +85,23 @@ async function versionAt({ context }: Setup, folder: string): Promise<string | u
   }
 }
 
-function notWritable(folder: string): string {
+/** why: only a shell of a Unix knows `~`, and on Windows npm puts the commands in the prefix itself. */
+export function ownFolder({
+  homeDirectory,
+  hostPlatform,
+}: Pick<CommandContext["environment"], "homeDirectory" | "hostPlatform">): string {
+  if (hostPlatform !== "win32") {
+    return "run npm config set prefix ~/.npm-global, and add ~/.npm-global/bin to your PATH.";
+  }
+  const prefix = win32.join(homeDirectory, ".npm-global");
+  return `run npm config set prefix "${prefix}", and add ${prefix} to your PATH.`;
+}
+
+function notWritable(folder: string, environment: CommandContext["environment"]): string {
   return [
     `You cannot write to npm's global folder ${folder}. Setup never runs npm with sudo, because simlock update could not update that copy. There are two ways out, and then run npx simlock again:`,
     "Use a Node of your own, for example from nvm or fnm.",
-    "Or give npm a folder of your own: run npm config set prefix ~/.npm-global, and add ~/.npm-global/bin to your PATH.",
+    `Or give npm a folder of your own: ${ownFolder(environment)}`,
   ].join("\n");
 }
 
@@ -92,7 +110,11 @@ async function lookAt(setup: Setup): Promise<Found> {
   const { filesystem, hostPlatform } = context.environment;
   const root = await globalRoot(setup);
   if (!root.ok) {
-    return { state: "blocked", reason: `npm did not name its global folder: ${root.message}` };
+    return {
+      state: "blocked",
+      reason: `npm did not name its global folder: ${root.message}`,
+      isUpdate: false,
+    };
   }
   const npm = { globalRoot: async () => root };
   if ((await checkInstall({ npm, filesystem, packageRoot: copy.packageRoot })).ok) {
@@ -104,18 +126,20 @@ async function lookAt(setup: Setup): Promise<Found> {
   if (there === undefined) {
     return {
       state: "blocked",
+      isUpdate: false,
       reason: `${folders.package} is there and is not a Simlock that setup can read. Take it away, or install Simlock over it with ${BY_HAND}, then run npx simlock again`,
     };
   }
   if (there !== "" && !isNewerVersion(here, there)) {
     return { state: "present", folders, there, here };
   }
+  const isUpdate = there !== "";
   for (const folder of [dirname(folders.package), folders.bin]) {
     if (!(await filesystem.isFolderWritable(folder))) {
-      return { state: "blocked", reason: notWritable(folder) };
+      return { state: "blocked", reason: notWritable(folder, context.environment), isUpdate };
     }
   }
-  return { state: there === "" ? "none" : "older", folders, there, here };
+  return { state: isUpdate ? "older" : "none", folders, there, here };
 }
 
 /** why: `simlock update` is the installed copy's own, because it asks the daemon that runs from it. */
@@ -131,25 +155,83 @@ async function makeSure(setup: Setup, { folders, here }: Copy): Promise<void> {
   if (now !== undefined && now !== "" && !isNewerVersion(here, now)) return;
   throw new SetupInstallError(
     now === undefined || now === ""
-      ? `npm ended without an error, and ${folders.package} holds no Simlock`
+      ? `The install ended without an error, and ${folders.package} holds no Simlock`
       : `Simlock ${now} is still installed. Run simlock update, then simlock setup`,
   );
 }
 
-async function install(setup: Setup, copy: Copy): Promise<void> {
+/** why: npm runs in a process group of its own, so it is ended here, and what it left is known only after its end. */
+async function untilStopped<T>(
+  environment: CommandContext["environment"],
+  work: (stop: AbortSignal) => Promise<T>,
+  asked?: AbortSignal,
+): Promise<T> {
+  const controller = new AbortController();
+  const stop = (): void => controller.abort();
+  asked?.addEventListener("abort", stop, { once: true });
+  for (const signal of HELD_SIGNALS) environment.signals.on(signal, stop);
+  try {
+    return await holdingSignals(environment, () => work(controller.signal));
+  } finally {
+    for (const signal of HELD_SIGNALS) environment.signals.off(signal, stop);
+  }
+}
+
+function stoppedWith(words: string): InterruptedError {
+  return new InterruptedError({ cause: new Error(words) });
+}
+
+async function afterStop(setup: Setup, copy: Copy, isDone: boolean): Promise<string> {
+  const { package: folder } = copy.folders;
+  if (isDone) return `Simlock is installed, and nothing was set up. ${GO_ON}`;
+  if (!(await setup.context.environment.filesystem.exists(folder))) {
+    return "Simlock was not installed, and nothing was set up.";
+  }
+  return `npm left a part of Simlock in ${folder}, and nothing was set up. To repair it: ${BY_HAND}`;
+}
+
+/** why: `asked` is a Ctrl-C the wizard read as a key; a signal is seen here. */
+function install(
+  setup: Setup,
+  copy: Copy,
+  environment = setup.context.environment,
+  asked?: AbortSignal,
+): Promise<void> {
   const spec = `simlock@${copy.here}`;
-  const answer = await (
-    await setup.copy.npm()
-  )
-    .install(spec)
-    .catch((error: unknown): NpmOutcome => ({ ok: false, message: errorMessage(error) }));
-  if (!answer.ok) throw new SetupInstallError(`npm i -g ${spec} failed: ${answer.message}`);
-  await makeSure(setup, copy);
+  return untilStopped(
+    environment,
+    async (stop) => {
+      const answer = await (
+        await setup.copy.npm()
+      )
+        .install(spec, stop)
+        .catch((error: unknown): NpmOutcome => ({ ok: false, message: errorMessage(error) }));
+      if (stop.aborted) throw stoppedWith(await afterStop(setup, copy, answer.ok));
+      if (!answer.ok) throw new SetupInstallError(`npm i -g ${spec} failed: ${answer.message}`);
+      await makeSure(setup, copy);
+    },
+    asked,
+  );
 }
 
 async function update(setup: Setup, copy: Copy, stdout?: "stderr"): Promise<void> {
+  const { signals } = setup.context.environment;
   const args = updateArgs(setup.context, copy.here);
-  const code = await setup.copy.run(copy.folders.package, args, stdout && { stdout });
+  let isStopped = false;
+  const stop = (): void => void (isStopped = true);
+  for (const signal of HELD_SIGNALS) signals.on(signal, stop);
+  let code: number;
+  try {
+    code = await setup.copy.run(copy.folders.package, args, stdout && { stdout });
+  } finally {
+    for (const signal of HELD_SIGNALS) signals.off(signal, stop);
+  }
+  if (isStopped) {
+    // why: Ctrl-C ends only the following of an update, which the daemon carries on.
+    throw stoppedWith(
+      `Nothing was set up. An update that has begun goes on: simlock status shows it. When it has ended: simlock setup`,
+    );
+  }
   if (code !== 0) {
     throw new SetupInstallError(
       `simlock update exited with ${String(code)}, and Simlock ${copy.there} was not updated`,
@@ -189,6 +271,17 @@ function goOn(
   return copy.run(folders.package, args, { continued });
 }
 
+/** why: npx prefers the copy of the project it runs in, and else the global one, which stays. */
+async function isOfProject(context: CommandContext): Promise<boolean> {
+  const { copy } = context.environment;
+  if (copy?.viaNpx !== true) return false;
+  const { filesystem } = context.environment;
+  const root = await globalRoot({ context, copy });
+  if (!root.ok) return false;
+  const npm = { globalRoot: async () => root };
+  return !(await checkInstall({ npm, filesystem, packageRoot: copy.packageRoot })).ok;
+}
+
 const HOW = { none: "installed", older: "updated", present: "present" } as const;
 
 /** why: `undefined` lets this copy go on; a number is how the setup in the installed copy ended. */
@@ -198,10 +291,12 @@ export async function setUpFromFlags(
 ): Promise<number | undefined> {
   const { environment } = context;
   if (!installs) {
-    // why: a service records the path of the copy that wrote it, and npm empties the cache an npx copy runs from.
-    if (environment.service?.fromNpx !== true) return undefined;
+    // why: a service records the path of the copy that wrote it; npm empties the cache an npx copy runs from, and a project's copy goes with the project.
+    const inCache = environment.service?.fromNpx === true;
+    if (!inCache && !(await isOfProject(context))) return undefined;
+    const place = inCache ? "is in npm's npx cache" : "belongs to a project";
     throw new UsageError(
-      `This copy of Simlock is in npm's npx cache, and what setup installs needs a copy that stays. Add --install-cli, or run ${BY_HAND}, then simlock setup`,
+      `This copy of Simlock ${place}, and what setup installs needs a copy that stays. Add --install-cli, or run ${BY_HAND}, then simlock setup`,
     );
   }
   const setup = { context, copy: copyOf(context) };
@@ -210,7 +305,7 @@ export async function setUpFromFlags(
   if (found.state === "blocked") throw new SetupInstallError(found.reason);
   const notice = noticeTo(environment);
   if (found.state === "none") {
-    notice(`Installing simlock ${found.here} with npm i -g`);
+    notice(`Installing simlock ${found.here} with npm i -g in ${found.folders.package}`);
     await install(setup, found);
   } else if (found.state === "older") {
     notice(`Updating simlock ${found.there} to ${found.here}`);
@@ -222,11 +317,17 @@ export async function setUpFromFlags(
   return goOn(setup, found, HOW[found.state]);
 }
 
-function failure(prompts: Prompts, reason: string): number {
+function byHand(isUpdate: boolean): string {
+  return isUpdate
+    ? "To update Simlock yourself: simlock update"
+    : `To install Simlock yourself: ${BY_HAND}`;
+}
+
+function failure(prompts: Prompts, reason: string, isUpdate: boolean): number {
   const [first = "", ...rest] = escapeControlLines(reason).split("\n");
-  prompts.failure("Simlock was not installed", first);
+  prompts.failure(`Simlock was not ${isUpdate ? "updated" : "installed"}`, first);
   prompts.info(rest.filter((line) => line !== ""));
-  prompts.say("", `Nothing was set up. To install Simlock yourself: ${BY_HAND}`, "");
+  prompts.say("", `Nothing was set up. ${byHand(isUpdate)}`, "");
   return 1;
 }
 
@@ -241,11 +342,19 @@ async function askAndPut(setup: Setup, found: Copy, prompts: Prompts): Promise<b
     `Setup goes on in the copy in ${esc(folders.package)}.`,
   );
   if (!wanted) {
-    prompts.say(`Nothing was changed. To install Simlock yourself: ${BY_HAND}`, "");
+    prompts.say(`Nothing was changed. ${byHand(isOlder)}`, "");
     return false;
   }
   if (isOlder) await prompts.release(() => update(setup, found));
-  else await prompts.work(`Installing simlock ${here}`, () => install(setup, found));
+  else {
+    // why: a line of a held signal would go into the drawing.
+    const quiet = { ...setup.context.environment, stderr: { write: () => undefined } };
+    await prompts.work(
+      `Installing simlock ${here}`,
+      (stopped) => install(setup, found, quiet, stopped),
+      { yields: true },
+    );
+  }
   const notice = await pathNotice(setup, folders);
   if (notice !== undefined) prompts.info([esc(notice)]);
   prompts.stopIfInterrupted();
@@ -260,21 +369,22 @@ async function visit(
   terminal: Terminal,
 ): Promise<number | undefined> {
   const prompts = new Prompts(terminal, setup.context.environment.clock);
+  const isUpdate = found.state === "blocked" ? found.isUpdate : found.state === "older";
   try {
     prompts.say("", `${prompts.accent("simlock")} ${prompts.bold("setup")}`, "");
-    if (found.state === "blocked") return failure(prompts, withStop(found.reason));
+    if (found.state === "blocked") return failure(prompts, withStop(found.reason), isUpdate);
     return (await askAndPut(setup, found, prompts)) ? undefined : 1;
   } catch (error: unknown) {
-    if (error instanceof SetupInstallError) return failure(prompts, withStop(error.message));
+    if (error instanceof SetupInstallError) {
+      return failure(prompts, withStop(error.message), isUpdate);
+    }
     if (!(error instanceof InterruptedError)) throw error;
     const isThere = found.state !== "blocked" && (await isPut(setup, found));
-    prompts.say(
-      "",
-      isThere
-        ? "Stopped. Simlock is installed, and nothing was set up. To go on: simlock setup"
-        : "Stopped. Nothing was changed.",
-      "",
-    );
+    const words = isThere
+      ? `Simlock is installed, and nothing was set up. ${GO_ON}`
+      : "Nothing was changed.";
+    const said = error.cause === undefined ? words : errorMessage(error.cause);
+    prompts.say("", `Stopped. ${esc(said)}`, "");
     return INTERRUPTED_EXIT_CODE;
   } finally {
     prompts.close();

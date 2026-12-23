@@ -26,6 +26,10 @@ export class NpxMac {
   update = { code: 0, to: VERSION };
   /** why: runs while npm installs. */
   onInstall: () => void = () => undefined;
+  /** why: what an npm that is stopped leaves; `all` is one that was done before. */
+  stopLeaves: "all" | "nothing" | "part" = "all";
+  /** why: runs while `simlock update` does. */
+  onUpdate: () => void = () => undefined;
   readonly npmRuns: string[] = [];
   /** why: each run of the global copy, as its command line. */
   readonly runs: string[] = [];
@@ -76,9 +80,13 @@ export class NpxMac {
       npm: async () => ({
         view: async () => ({ ok: false, message: "no registry" }),
         globalRoot: async () => ({ ok: true, output: dirname(GLOBAL) }),
-        install: async (spec): Promise<NpmOutcome> => {
+        install: async (spec, stop): Promise<NpmOutcome> => {
           this.npmRuns.push(`i -g ${spec}`);
           this.onInstall();
+          if (stop?.aborted === true && this.stopLeaves !== "all") {
+            if (this.stopLeaves === "part") await this.mac.put(join(GLOBAL, "dist/cli/main.js"));
+            return { ok: false, message: "npm was ended" };
+          }
           if (this.installFails !== undefined) return { ok: false, message: this.installFails };
           await this.#put(spec.replace("simlock@", ""));
           return { ok: true, output: "" };
@@ -88,6 +96,7 @@ export class NpxMac {
         this.runs.push([...args, ...(options?.stdout ? [`> ${options.stdout}`] : [])].join(" "));
         if (packageRoot !== GLOBAL) throw new Error(`${packageRoot} is no installed copy`);
         if (args.includes("update")) {
+          this.onUpdate();
           await this.#put(this.update.to);
           return this.update.code;
         }

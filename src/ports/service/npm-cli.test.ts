@@ -1,4 +1,13 @@
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -133,6 +142,28 @@ describe("NodeNpmCli", () => {
     });
     expect(await npm.globalRoot()).toEqual({ ok: true, output: '"/prefix"' });
   });
+
+  // why: Windows ends a process on any signal, so npm takes nothing back there.
+  it.skipIf(process.platform === "win32")(
+    "asks an npm that is stopped to end, and answers when it has taken back what it did",
+    async () => {
+      const { npm, dataDirectory, script } = await stubNpm();
+      const state = join(dataDirectory, "state");
+      await writeFile(
+        script,
+        `const { writeFileSync } = require("node:fs");
+        process.on("SIGTERM", () => setTimeout(() => { writeFileSync(${JSON.stringify(state)}, "taken back"); process.exit(1); }, 100));
+        writeFileSync(${JSON.stringify(state)}, "half");
+        setInterval(() => {}, 1000);`,
+      );
+      const stop = new AbortController();
+      const installing = npm.install("simlock@0.4.0", stop.signal);
+      await expect.poll(() => readFile(state, "utf8").catch(() => "")).toBe("half");
+      stop.abort();
+      expect(await installing).toEqual({ ok: false, message: "npm was ended" });
+      expect(await readFile(state, "utf8")).toBe("taken back");
+    },
+  );
 
   it("keeps the last 2000 characters of npm's stderr when it fails", async () => {
     const { npm } = await stubNpm();
