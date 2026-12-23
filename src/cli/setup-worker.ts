@@ -4,8 +4,10 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import type { StatusGetOutput } from "../admin/index.js";
 import {
+  restoring,
   ServiceFailedError,
   type ServiceDefinition,
+  type SavedDaemon,
   type ServiceInstallOptions,
   type SudoApproval,
 } from "../ports/service/index.js";
@@ -48,11 +50,15 @@ export interface WorkerPlan {
   /** why: whether a worker ever ran here, so that starting only when needed is an answer and not just what a new machine does. */
   readonly used: boolean;
   readonly running: boolean;
+  /** why: why this machine cannot write the login service that is there now: nobody is at its screen. It stays as it is. */
+  readonly unwritable: string | undefined;
   /** why: what a restart would break off; setup then changes neither the worker nor its service. */
   readonly busy: string | undefined;
   readonly changes: readonly FolderChange[];
   /** why: the service to write: what the installed one saved, with the changed folders. */
   readonly definition: ServiceDefinition;
+  /** why: what the installed service had, for a retry after it was lost. */
+  readonly saved: SavedDaemon | undefined;
 }
 
 export function workerAccess({ environment }: CommandContext): ServiceAccess {
@@ -63,13 +69,25 @@ function counted(count: number, one: string): string {
   return `${String(count)} ${one}${count === 1 ? "" : "s"}`;
 }
 
-function busyReason({ daemon, installs, leases, queueDepth }: StatusGetOutput): string | undefined {
+function busyReason({
+  daemon,
+  devices,
+  installs,
+  leases,
+  physicalQueueDepth = 0,
+  queueDepth = 0,
+  waiting,
+}: StatusGetOutput): string | undefined {
   if (daemon.health !== "running" || leases === undefined) return `it is ${daemon.health}`;
   if (leases.length > 0) {
     return `it holds ${counted(leases.length, "lease")}: ${leases.map(({ id }) => id).join(", ")}`;
   }
-  if (queueDepth !== undefined && queueDepth > 0) {
-    return `${counted(queueDepth, "request")} for a device waits in its queue`;
+  // why: `waiting` holds every request with no lease yet, also one whose device is being made or boots, which no depth counts; the depths count what an `agent` session is not shown.
+  const requests = Math.max(waiting?.length ?? 0, queueDepth + physicalQueueDepth);
+  if (requests > 0) return `it still works on ${counted(requests, "request")} for a device`;
+  // why: a baseline save ends its lease first, so only the device's state shows it. A stalled cleanup ends with a restart and not before.
+  if (devices?.some(({ stalled, state }) => state === "reclaiming" && stalled !== true) === true) {
+    return "it cleans up a device or saves one as a baseline";
   }
   if (installs !== undefined && installs.length > 0) return "it installs a runtime or an image";
   return outlivesDaemon(daemon.update) ? `it updates to ${daemon.update.to}` : undefined;
@@ -112,24 +130,39 @@ async function folderChanges(
   return changes;
 }
 
-export async function readPlan(context: CommandContext): Promise<WorkerPlan> {
+export async function readPlan(
+  context: CommandContext,
+  options: {
+    /** why: what a service had that was lost earlier in this run. */
+    readonly lost?: SavedDaemon | undefined;
+    /** why: the person said no to the new folders, so no later write may bring them in. */
+    readonly keepFolders?: boolean;
+  } = {},
+): Promise<WorkerPlan> {
   const { environment } = context;
   const { definition: current, manager } = workerAccess(context);
   const fresh = await current();
   const worker = await readWorker(context);
   const state = await manager.state(fresh);
-  const saved = await manager.saved(fresh);
+  const saved = (await manager.saved(fresh)) ?? options.lost;
   const changes =
     saved === undefined ? [] : await folderChanges(context, fresh.environment, saved.environment);
-  const written = saved === undefined ? {} : Object.fromEntries(changes.map((c) => [c.name, c.to]));
+  const written =
+    options.keepFolders === true ? {} : Object.fromEntries(changes.map((c) => [c.name, c.to]));
+  const start =
+    state.state === "not-installed" ? "never" : (await manager.isAtBoot(fresh)) ? "boot" : "login";
+  const unwritable =
+    start === "login" && (changes.length > 0 || state.state === "not-loaded")
+      ? (await manager.startChoices(fresh)).atLogin.refused
+      : undefined;
   return {
-    start:
-      state.state === "not-installed"
-        ? "never"
-        : (await manager.isAtBoot(fresh))
-          ? "boot"
-          : "login",
-    sound: state.state === "installed" || state.state === "not-installed",
+    start,
+    sound:
+      state.state === "installed" ||
+      state.state === "not-installed" ||
+      (state.state === "not-loaded" && unwritable !== undefined),
+    saved,
+    unwritable,
     used:
       worker.running ||
       (await environment.filesystem.exists(
@@ -202,17 +235,25 @@ export async function changeStart(
   await prepareStart(context, plan, start, approval);
   if (start === "never") await refuseWhileUpdating(context);
   await refuseWhileBusy(context);
-  await stopRunningDaemon(context.environment, context.token);
   try {
-    if (start === "never") await manager.uninstall(definition, options);
-    else await manager.install(definition, options);
+    // why: around the start too, because a new service whose worker does not start is no better than one that did not load.
+    await restoring(manager, definition, approval, async () => {
+      await stopRunningDaemon(context.environment, context.token);
+      if (start === "never") await manager.uninstall(definition, options);
+      else {
+        await manager.install(definition, options);
+        await startDaemon(context);
+      }
+    });
   } catch (error: unknown) {
     // why: the worker ran before this step, and the reason to report is the step's own.
     await startDaemon(context).catch(() => undefined);
     throw error;
   }
-  if (start !== "never") await startDaemon(context);
 }
+
+/** why: a restart shuts the idle devices down, so it is never left unsaid. */
+export const RESTARTED = "The worker was restarted, so it looks for its tools again";
 
 function oldFolders(changes: readonly FolderChange[]): string {
   const named = changes.map(({ from, name, to }) =>
@@ -223,29 +264,43 @@ function oldFolders(changes: readonly FolderChange[]): string {
   return `the service still uses the old folder: ${named.join("; ")}`;
 }
 
-/** why: a worker looks for its tools only when it starts, so it starts again before anyone asks it what this machine has. */
+/** why: what to do for a service that keeps an old folder, by why it keeps it. */
+function howToWrite({ start, unwritable }: WorkerPlan): string {
+  return start === "login" && unwritable !== undefined
+    ? "To write it, log in at the screen and run simlock setup there"
+    : `To write it: simlock ${START_AT_BOOT}`;
+}
+
+function leftAlone(plan: WorkerPlan, busy: string): StepResult {
+  const old = plan.changes.length === 0 ? "" : ` Also, ${oldFolders(plan.changes)}.`;
+  return {
+    outcome: "skipped",
+    reason: `The worker was not restarted, so its answer may be old: ${busy}.${old}`,
+  };
+}
+
+/** why: a worker looks for its tools only when it starts, and no answer of it says what it found then, so it starts again before anyone asks it what this machine has. */
 export async function refreshWorker(
   context: CommandContext,
   plan: WorkerPlan,
   options: { readonly writeFolders: boolean; readonly approval: SudoApproval },
 ): Promise<StepResult> {
-  const { busy, changes } = plan;
-  if (busy !== undefined) {
-    const old = changes.length === 0 ? "" : ` Also, ${oldFolders(changes)}.`;
-    return {
-      outcome: "skipped",
-      reason: `The worker was not restarted, so its answer may be old: ${busy}.${old}`,
-    };
-  }
-  if (changes.length > 0 && options.writeFolders) {
+  const { busy, changes, running, unwritable } = plan;
+  if (busy !== undefined) return leftAlone(plan, busy);
+  const restarted = running ? { reason: RESTARTED } : {};
+  if (changes.length > 0 && options.writeFolders && unwritable === undefined) {
     await changeStart(context, plan, plan.start, options.approval);
-    return { outcome: "done" };
+    return { outcome: "done", ...restarted };
   }
-  if (plan.running) await stopRunningDaemon(context.environment, context.token);
+  // why: the plan may be as old as a question a person thought about.
+  const late = (await readWorker(context)).busy;
+  if (late !== undefined) return leftAlone(plan, late);
+  if (running) await stopRunningDaemon(context.environment, context.token);
   await startDaemon(context);
-  if (changes.length > 0) {
-    const reason = `${oldFolders(changes)}. To write it: simlock ${START_AT_BOOT}`;
-    return { outcome: "skipped", reason: `${reason.charAt(0).toUpperCase()}${reason.slice(1)}` };
-  }
-  return { outcome: plan.running ? "unchanged" : "done" };
+  if (changes.length === 0) return { outcome: running ? "unchanged" : "done", ...restarted };
+  const first = running ? `${RESTARTED}, but ` : "The worker was started, but ";
+  return {
+    outcome: "skipped",
+    reason: `${first}${oldFolders(changes)}. ${howToWrite(plan)}`,
+  };
 }

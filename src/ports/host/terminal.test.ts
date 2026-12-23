@@ -90,6 +90,9 @@ describe("NodeTerminal", () => {
       owner.emit("SIGINT");
     });
     expect(keys).toEqual(["y", "ctrl-c"]);
+    owner.emit("SIGINT");
+    expect(keys, "a signal from another program").toEqual(["y", "ctrl-c", "ctrl-c"]);
+    session.close();
     expect(owner.listenerCount("SIGINT")).toBe(0);
   });
 
@@ -117,6 +120,14 @@ describe("NodeTerminal", () => {
     const { input, keys } = openTerminal();
     input.emit("end");
     expect(keys).toEqual(["ctrl-c"]);
+  });
+
+  it("asks nothing on a dumb terminal, which would show the codes that redraw a question", () => {
+    const asks = (env: NodeJS.ProcessEnv, tty = true) =>
+      new NodeTerminal({ env, isTty: () => tty }).isInteractive();
+    expect(asks({ TERM: "xterm" })).toBe(true);
+    expect(asks({ TERM: "dumb" })).toBe(false);
+    expect(asks({ TERM: "xterm" }, false)).toBe(false);
   });
 
   it("draws without colour for NO_COLOR and a dumb terminal", () => {

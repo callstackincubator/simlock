@@ -8,7 +8,12 @@ import {
   type SetupReport,
   type SetupScope,
 } from "../instructions/index.js";
-import type { SudoApproval } from "../ports/service/index.js";
+import {
+  type SavedDaemon,
+  ServiceFailedError,
+  ServiceLostError,
+  type SudoApproval,
+} from "../ports/service/index.js";
 import type { Terminal } from "../ports/host/index.js";
 import { errorMessage, withStop } from "../shared/error-message/index.js";
 import { writeDoctorFindings } from "./commands/doctor.js";
@@ -27,7 +32,9 @@ import {
   changeStart,
   readPlan,
   refreshWorker,
+  RESTARTED,
   workerAccess,
+  type FolderChange,
   type Start,
   type WorkerPlan,
 } from "./setup-worker.js";
@@ -50,19 +57,48 @@ interface Visit {
   readonly summary: (readonly [name: string, value: string])[];
   readonly flags: string[];
   failed: boolean;
+  /** why: the service this run took away and could not put back, until another one stands. */
+  lost: { readonly start: Start; readonly saved: SavedDaemon | undefined } | undefined;
+  /** why: the person said no to the new folders. */
+  declined: boolean;
+  /** why: new folders the service does not have; the closing command, run here, would write them. */
+  left: readonly FolderChange[];
+  /** why: what a step wrote to stderr since the last look, such as a rejected admin token, each line once. */
+  readonly notices: () => string[];
 }
 
-/** why: a notice or a warning of a step would break the drawing, so it is kept and shown beside the rail. */
+/** why: a notice or a warning of a step would break the drawing, so it is kept and shown beside the rail, each line once. */
 function quietly(context: CommandContext): {
   readonly context: CommandContext;
   readonly lines: () => string[];
 } {
   let text = "";
+  const shown = new Set<string>();
   const stderr = { write: (value: string) => (text += value) };
   return {
     context: { ...context, environment: { ...context.environment, stderr } },
-    lines: () => text.split("\n").filter((line) => line !== ""),
+    lines: () => {
+      const fresh = new Set(text.split("\n").filter((line) => line !== "" && !shown.has(line)));
+      text = "";
+      for (const line of fresh) shown.add(line);
+      return [...fresh];
+    },
   };
+}
+
+/** why: a notice is one JSON line for a program to read; a person gets its words. */
+function wordsOf(line: string): string {
+  try {
+    const { notice } = JSON.parse(line) as { readonly notice?: unknown };
+    return typeof notice === "string" ? notice : line;
+  } catch {
+    return line;
+  }
+}
+
+function showNotices({ notices, prompts }: Visit): void {
+  const lines = notices().map((line) => esc(wordsOf(line)));
+  if (lines.length > 0) prompts.info(lines, prompts.dim);
 }
 
 function approvalOf(prompts: Prompts, reason: string): SudoApproval {
@@ -76,22 +112,59 @@ function approvalOf(prompts: Prompts, reason: string): SudoApproval {
   };
 }
 
-async function look({ context, prompts }: Visit, plan: WorkerPlan): Promise<MachineCheck> {
-  const { changes } = plan;
-  const writeFolders =
-    changes.length > 0 &&
-    plan.busy === undefined &&
-    (plan.start !== "boot" ||
-      (await prompts.confirm(
-        `Write the new ${changes.map(({ name }) => name).join(" and ")} into the service?`,
-        true,
-        `It still uses ${changes.map(({ from, name }) => from ?? `no ${name}`).join(" and ")}. The service starts before login, so your Mac may ask for your password.`,
-      )));
-  const approval = approvalOf(prompts, "Changing this service needs an administrator, once.");
-  const refreshed = await prompts.work("Starting the worker", async () =>
-    refreshWorker(context, await readPlan(context), { approval, writeFolders }),
+const LOST_TITLES: Readonly<Record<ServiceLostError["remains"], string>> = {
+  gone: "The service is gone",
+  "not-loaded": "The service is not running any more",
+  new: "The service is not as it was",
+};
+
+/** why: a service that is lost must not be told as one that was left alone. */
+function serviceFailure(visit: Visit, plan: WorkerPlan, error: unknown): void {
+  const lost = error instanceof ServiceLostError ? error.remains : undefined;
+  if (lost === "new") visit.failed = true;
+  else if (lost !== undefined) visit.lost = { start: plan.start, saved: plan.saved };
+  visit.prompts.failure(
+    lost === undefined ? "The service was not changed" : LOST_TITLES[lost],
+    esc(withStop(errorMessage(error))),
   );
-  if (refreshed.reason !== undefined) prompts.info([esc(refreshed.reason)]);
+}
+
+function askFolders({ prompts }: Visit, { changes }: WorkerPlan): Promise<boolean> {
+  return prompts.confirm(
+    `Write the new ${changes.map(({ name }) => name).join(" and ")} into the service?`,
+    true,
+    `It still uses ${changes.map(({ from, name }) => from ?? `no ${name}`).join(" and ")}. The service starts before login, so your Mac may ask for your password.`,
+  );
+}
+
+function refreshLabel({ busy, running }: WorkerPlan): string {
+  if (busy !== undefined) return "Looking at the worker";
+  return running ? "Restarting the worker" : "Starting the worker";
+}
+
+async function refresh(visit: Visit, plan: WorkerPlan): Promise<void> {
+  const { context, prompts } = visit;
+  const writable = plan.changes.length > 0 && plan.busy === undefined;
+  if (writable && plan.start === "boot") visit.declined = !(await askFolders(visit, plan));
+  const options = {
+    approval: approvalOf(prompts, "Changing this service needs an administrator, once."),
+    writeFolders: writable && !visit.declined,
+  };
+  const { reason } = await prompts.work(refreshLabel(plan), async () =>
+    refreshWorker(context, await readPlan(context), options),
+  );
+  if (reason !== undefined && reason !== RESTARTED) prompts.info([esc(withStop(reason))]);
+}
+
+async function look(visit: Visit, plan: WorkerPlan): Promise<MachineCheck> {
+  const { context, prompts } = visit;
+  try {
+    await refresh(visit, plan);
+  } catch (error: unknown) {
+    if (!(error instanceof ServiceFailedError)) throw error;
+    visit.failed = true;
+    serviceFailure(visit, plan, error);
+  }
   return prompts.work(
     "Checking this machine",
     () => checkMachine(context, { listVersions: true }),
@@ -141,10 +214,12 @@ async function machineStep(visit: Visit, plan: WorkerPlan): Promise<void> {
   } catch (error: unknown) {
     if (error instanceof InterruptedError) throw error;
     prompts.failure("This machine was not checked", esc(errorMessage(error)));
+    showNotices(visit);
     prompts.gap();
     visit.failed = true;
     return;
   }
+  showNotices(visit);
   for (const platform of platformsOf(context)) {
     platformLines(visit, check, platform);
     if (lacksVersion(check, platform)) {
@@ -192,7 +267,8 @@ async function startChoices(
     {
       value: "login",
       label: "When you log in",
-      hint: "no password needed",
+      // why: a login service that is there may stay, but with nobody at the screen it is not the easy one to pick.
+      hint: atLogin.refused ?? "no password needed",
       refused: refused("login", atLogin.refused),
     },
     ...(atBoot === undefined
@@ -244,12 +320,16 @@ async function tookStart(visit: Visit, plan: WorkerPlan, start: Start): Promise<
   try {
     if (start !== plan.start || (!plan.sound && plan.busy === undefined)) {
       await applyStart(visit, plan, start);
-    }
+      visit.lost = undefined;
+      visit.left = visit.declined ? plan.changes : [];
+      // why: where nobody is at the screen the closing command leaves that service alone too.
+    } else visit.left = plan.unwritable === undefined ? plan.changes : [];
     return true;
   } catch (error: unknown) {
     if (error instanceof InterruptedError) throw error;
     const { prompts } = visit;
-    prompts.failure("The service was not changed", esc(withStop(errorMessage(error))));
+    serviceFailure(visit, plan, error);
+    showNotices(visit);
     prompts.info(["Choose another way, or try again."]);
     prompts.gap();
     return false;
@@ -259,8 +339,10 @@ async function tookStart(visit: Visit, plan: WorkerPlan, start: Start): Promise<
 async function startStep(visit: Visit, used: boolean): Promise<void> {
   const { context, flags, prompts, summary } = visit;
   for (;;) {
-    const plan = await readPlan(context);
-    const present = plan.start === "never" && !used ? "login" : plan.start;
+    const { declined, lost } = visit;
+    const plan = await readPlan(context, { lost: lost?.saved, keepFolders: declined });
+    const missing = used ? lost?.start : "login";
+    const present = plan.start === "never" ? (missing ?? "never") : plan.start;
     const start = await prompts.select(
       "When should Simlock start?",
       await startChoices(context, plan),
@@ -387,11 +469,23 @@ function commandRows(parts: readonly string[]): string[] {
   );
 }
 
-function finish({ context, failed, flags, prompts, summary }: Visit): void {
+/** why: the command names the start, and a start named in this shell writes its folders too. */
+function leftNote({ flags, left, prompts }: Visit): void {
+  if (left.length === 0 || !flags.some((flag) => flag.startsWith("--start-at-"))) return;
+  const folders = left.map(({ name, to }) => `${name} ${esc(to)}`).join(" and ");
+  prompts.note(`Run from this shell, it also writes ${folders} into the service.`);
+}
+
+function hasFailed({ failed, lost }: Visit): boolean {
+  return failed || lost !== undefined;
+}
+
+function finish(visit: Visit): void {
+  const { context, flags, prompts, summary } = visit;
   const local = context.daemonFlag === "local" ? "simlock --local" : "simlock";
   const lease = context.environment.hostPlatform === "darwin" ? "ios" : "android";
   prompts.say(
-    failed
+    hasFailed(visit)
       ? `${prompts.dim("○")} ${prompts.bold("Simlock is set up, but not every step worked.")}`
       : `${prompts.accent("●")} ${prompts.bold("Simlock is ready.")}`,
     "",
@@ -405,27 +499,42 @@ function finish({ context, failed, flags, prompts, summary }: Visit): void {
     ...commandRows([`${local} setup --as worker`, ...flags]).map((row) =>
       prompts.dim(`    ${row}`),
     ),
-    "",
   );
+  leftNote(visit);
+  prompts.say("");
 }
 
 export async function runWizard(outer: CommandContext, terminal: Terminal): Promise<number> {
-  const { context } = quietly(outer);
+  const { context, lines } = quietly(outer);
   const prompts = new Prompts(terminal, context.environment.clock);
-  const visit: Visit = { context, prompts, summary: [], flags: [], failed: false };
+  const visit: Visit = {
+    context,
+    prompts,
+    summary: [],
+    flags: [],
+    failed: false,
+    lost: undefined,
+    declined: false,
+    left: [],
+    notices: lines,
+  };
   try {
     prompts.say("", `${prompts.accent("simlock")} ${prompts.bold("setup")}`, "");
     const plan = await readPlan(context);
     await machineStep(visit, plan);
     await startStep(visit, plan.used);
     await agentStep(visit);
+    showNotices(visit);
     finish(visit);
-    return visit.failed ? 1 : 0;
+    return hasFailed(visit) ? 1 : 0;
   } catch (error: unknown) {
     if (!(error instanceof InterruptedError)) throw error;
-    prompts.say("", "Stopped. Nothing more was changed.", "");
-    return INTERRUPTED_EXIT_CODE;
+    const { lost } = visit;
+    const last = lost === undefined ? "Nothing more was changed." : "The service is not back.";
+    prompts.say("", `Stopped. ${last}`, "");
+    return lost === undefined ? INTERRUPTED_EXIT_CODE : 1;
   } finally {
     prompts.close();
+    for (const line of lines()) outer.environment.stderr.write(`${line}\n`);
   }
 }

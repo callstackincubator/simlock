@@ -62,6 +62,7 @@ export interface NodeTerminalOptions {
   /** why: a function, because reading `process.stdin` opens the stream, which only a command that asks may do. */
   readonly input?: () => TerminalInput;
   readonly output?: { readonly columns?: number; write(text: string): unknown };
+  readonly isTty?: () => boolean;
   readonly process?: Pick<NodeJS.Process, "kill" | "off" | "on" | "pid">;
   readonly quietMs?: number;
 }
@@ -76,7 +77,10 @@ export class NodeTerminal implements Terminal {
   }
 
   isInteractive(): boolean {
-    return isatty(STDIN) && isatty(STDOUT);
+    // why: a dumb terminal shows the codes that move the cursor as text, so nothing can be redrawn there.
+    const { TERM } = this.options.env ?? process.env;
+    const isTty = this.options.isTty ?? (() => isatty(STDIN) && isatty(STDOUT));
+    return TERM !== "dumb" && isTty();
   }
 
   columns(): number {
@@ -97,6 +101,8 @@ export class NodeTerminal implements Terminal {
 class NodeTerminalSession implements TerminalSession {
   #receive: ((chunk: string) => void) | undefined;
   #closed = false;
+  #suspended = false;
+  #interrupted = false;
 
   constructor(
     private readonly onKey: (key: string) => void,
@@ -114,6 +120,7 @@ class NodeTerminalSession implements TerminalSession {
     owner.on("exit", this.#onExit);
     // why: a signal that ends the process runs no `finally`, and would leave the cursor hidden.
     for (const signal of ENDING_SIGNALS) owner.on(signal, this.#onSignal);
+    owner.on("SIGINT", this.#onInterrupt);
     this.#listen();
   }
 
@@ -123,6 +130,11 @@ class NodeTerminalSession implements TerminalSession {
   };
   /** why: a terminal that went away answers nothing more, which is a person who left. */
   readonly #onEnd = (): void => this.onKey("ctrl-c");
+  /** why: in raw mode Ctrl-C is a key, so a SIGINT then comes from another program and means the same. While the terminal is given away it waits, so the caller can still say what changed. */
+  readonly #onInterrupt = (): void => {
+    if (this.#suspended) this.#interrupted = true;
+    else this.onKey("ctrl-c");
+  };
   readonly #onExit = (): void => this.close();
   readonly #onSignal = (signal: NodeJS.Signals): void => {
     this.close();
@@ -151,13 +163,8 @@ class NodeTerminalSession implements TerminalSession {
   }
 
   async suspend<T>(work: () => Promise<T>): Promise<T> {
-    const { process: owner } = this.host;
-    let interrupted = false;
-    // why: outside raw mode Ctrl-C is a signal to this process too, which would end it before its caller could say what changed.
-    const onInterrupt = (): void => {
-      interrupted = true;
-    };
-    owner.on("SIGINT", onInterrupt);
+    this.#suspended = true;
+    this.#interrupted = false;
     this.#letGo();
     // why: Node stops reading a terminal one turn after `pause`, and a read under way would take the first keys.
     await new Promise((resolve) => setImmediate(resolve));
@@ -166,10 +173,10 @@ class NodeTerminalSession implements TerminalSession {
     } finally {
       if (!this.#closed) {
         this.#listen();
-        interrupted = (await this.#discard()) || interrupted;
+        this.#interrupted = (await this.#discard()) || this.#interrupted;
       }
-      owner.off("SIGINT", onInterrupt);
-      if (interrupted) this.onKey("ctrl-c");
+      this.#suspended = false;
+      if (this.#interrupted) this.onKey("ctrl-c");
     }
   }
 
@@ -203,6 +210,7 @@ class NodeTerminalSession implements TerminalSession {
     // why: a paused terminal still counts as open work and would keep the command from ending.
     input.unref();
     owner.off("exit", this.#onExit);
+    owner.off("SIGINT", this.#onInterrupt);
     for (const signal of ENDING_SIGNALS) owner.off(signal, this.#onSignal);
   }
 }
@@ -225,6 +233,7 @@ export class FakeTerminal implements Terminal {
   #row = 0;
   #onKey: ((key: string) => void) | undefined;
   #due = false;
+  #interrupted = false;
   raw = false;
   cursorShown = true;
   /** why: a question no answer was scripted for ends the visit as Ctrl-C does, and shows here. */
@@ -266,6 +275,12 @@ export class FakeTerminal implements Terminal {
     for (const key of keys) if (this.raw) this.#onKey?.(key);
   }
 
+  /** why: Ctrl-C, which reaches the command also while another program has the terminal. */
+  interrupt(): void {
+    if (this.raw) this.#onKey?.("ctrl-c");
+    else this.#interrupted = true;
+  }
+
   open(onKey: (key: string) => void): TerminalSession {
     this.#onKey = onKey;
     this.#hold(true);
@@ -277,6 +292,7 @@ export class FakeTerminal implements Terminal {
           return await work();
         } finally {
           this.#hold(true);
+          if (this.#interrupted) this.#onKey?.("ctrl-c");
         }
       },
       close: () => {

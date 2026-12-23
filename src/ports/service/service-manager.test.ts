@@ -16,15 +16,21 @@ import {
   SystemdServiceManager,
   TaskSchedulerServiceManager,
   serviceDefinition,
-  ServiceFailedError,
   type ServiceDefinition,
 } from "./service-manager.js";
+import { ServiceFailedError } from "./service-restore.js";
 import { parsePlist, type PlistValue } from "./test-launchd.js";
 
 /** why: after a bootout the adapter asks launchd until the job is gone. */
 const gone = (target: string | RegExp) => ({
   match: { command: "launchctl", args: ["print", target] },
   result: { code: 113, stdout: "", stderr: "" },
+});
+
+/** why: a change first notes whether launchd has the service that is there, so that a failure can put it back. */
+const noted = (target: string | RegExp, code = 0) => ({
+  match: { command: "launchctl", args: ["print", target] },
+  result: { code, stdout: "", stderr: "" },
 });
 
 const home = "/Users/me";
@@ -211,6 +217,7 @@ describe("LaunchdServiceManager (#830)", () => {
       }
       const second = { ...first, command: testCase.nodePath };
       const runner = new ScriptedProcessRunner([
+        noted(`gui/501/${first.name}`),
         { match: { command: "launchctl", args: ["bootout", `gui/501/${first.name}`] } },
         gone(`gui/501/${first.name}`),
         { match: { command: "launchctl", args: ["bootstrap", "gui/501", first.path] } },
@@ -227,6 +234,7 @@ describe("LaunchdServiceManager (#830)", () => {
         runner.calls.map((call) => call.args.slice(0, 2)),
         testCase.label,
       ).toEqual([
+        ["print", `gui/501/${first.name}`],
         ["bootout", `gui/501/${first.name}`],
         ["print", `gui/501/${first.name}`],
         ["bootstrap", "gui/501"],
@@ -247,6 +255,7 @@ describe("LaunchdServiceManager (#830)", () => {
       const definition = definitionFor("worker");
       await installed(definition, filesystem);
       const runner = new ScriptedProcessRunner([
+        noted(`gui/501/${definition.name}`, bootoutCode),
         {
           match: { command: "launchctl", args: ["bootout", `gui/501/${definition.name}`] },
           result: { code: bootoutCode, stdout: "", stderr: "" },
@@ -847,9 +856,11 @@ describe("SystemdServiceManager (#832)", () => {
   }
 
   async function checkUninstall(): Promise<void> {
+    const enabled = { match: systemctl("is-enabled", unit), result: reply(0, "enabled\n") };
     const removal = new MemoryFilesystem();
     await put(removal, definition.path, "[Service]\n");
     const removeRunner = new ScriptedProcessRunner([
+      enabled,
       { match: systemctl("disable", "--now", unit), result: reply(0) },
       { match: systemctl("daemon-reload"), result: reply(0) },
     ]);
@@ -857,6 +868,7 @@ describe("SystemdServiceManager (#832)", () => {
       definition,
     );
     expect(removeRunner.calls.map((call) => call.args.join(" "))).toEqual([
+      `--user is-enabled ${unit}`,
       `--user disable --now ${unit}`,
       "--user daemon-reload",
     ]);
@@ -866,7 +878,9 @@ describe("SystemdServiceManager (#832)", () => {
     await put(kept, definition.path, "[Service]\n");
     const refusal = new SystemdServiceManager({
       runner: new ScriptedProcessRunner([
+        enabled,
         { match: systemctl("disable", "--now", unit), result: reply(1, "", "Nope") },
+        enabled,
       ]),
       filesystem: kept,
     }).uninstall(definition);
@@ -878,8 +892,11 @@ describe("SystemdServiceManager (#832)", () => {
     await put(reloadFails, definition.path, "[Service]\nExecStart=a b\n");
     const reload = new SystemdServiceManager({
       runner: new ScriptedProcessRunner([
+        enabled,
         { match: systemctl("disable", "--now", unit), result: reply(0) },
         { match: systemctl("daemon-reload"), result: reply(1, "", "Reload refused") },
+        { match: systemctl("daemon-reload"), result: reply(0) },
+        { match: systemctl("enable", "--now", unit), result: reply(0) },
       ]),
       filesystem: reloadFails,
     }).uninstall(definition);
@@ -890,10 +907,12 @@ describe("SystemdServiceManager (#832)", () => {
     await put(stuck, definition.path, "[Service]\n");
     const timeout = new SystemdServiceManager({
       runner: new ScriptedProcessRunner([
+        enabled,
         {
           match: systemctl("disable", "--now", unit),
           result: { code: null, stdout: "", stderr: "" },
         },
+        enabled,
       ]),
       filesystem: stuck,
     }).uninstall(definition);
@@ -964,6 +983,7 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       await filesystem.mkdirp(dirname(definition.path));
       await filesystem.writeFileAtomic(definition.path, "<plist/>");
       const runner = new ScriptedProcessRunner([
+        noted(`gui/501/${definition.name}`),
         { match: { command: "id", args: ["-gn", "me"] }, result: ok("staff\n") },
         ...approved,
         {
@@ -986,7 +1006,7 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
         atBoot: account,
       });
 
-      expect(runner.calls.map((call) => [call.command, ...call.args].join(" "))).toHaveLength(10);
+      expect(runner.calls.map((call) => [call.command, ...call.args].join(" "))).toHaveLength(11);
       const sudoCalls = runner.calls.filter((call) => call.command === "sudo");
       expect(sudoCalls[0]?.options.timeoutMs, "the password prompt gets time").toBe(120_000);
       expect(
@@ -1128,6 +1148,7 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
     const again = new ScriptedProcessRunner([
       id,
       printed,
+      printed,
       id,
       printed,
       agent,
@@ -1239,6 +1260,7 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
     const definition = definitionFor("worker");
     const { bootName, bootPath } = bootOf(definition);
     const removal = [
+      noted(`system/${bootName}`),
       ...approved,
       { match: sudo("/bin/launchctl", "bootout", `system/${bootName}`), result: ok() },
       gone(`system/${bootName}`),
@@ -1272,7 +1294,7 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       });
       await (action === "install" ? manager.install(definition) : manager.uninstall(definition));
       const commands = runner.calls.map((call) => [call.command, ...call.args].join(" "));
-      expect(commands.slice(0, 5), action).toEqual([
+      expect(commands.slice(1, 6), action).toEqual([
         "sudo -v",
         "sudo -n /usr/bin/true",
         `sudo -n /bin/launchctl bootout system/${bootName}`,

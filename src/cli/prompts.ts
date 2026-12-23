@@ -67,6 +67,15 @@ function wrap(text: string, width: number): string[] {
   return [...lines, line];
 }
 
+/** why: a live line is never cut by the terminal itself, so a word that is wider than the line, such as a path, goes on in the next. */
+function fold(text: string, width: number): string[] {
+  return wrap(text, width).flatMap((line) => {
+    const rows = [line.slice(0, width)];
+    for (let at = width; at < line.length; at += width) rows.push(line.slice(at, at + width));
+    return rows;
+  });
+}
+
 export class Prompts {
   readonly accent: Paint;
   readonly bold: Paint;
@@ -130,6 +139,11 @@ export class Prompts {
     );
   }
 
+  /** why: beside the closing command, which has no rail. */
+  note(line: string): void {
+    this.#draw(wrap(`    ${line}`, this.#width() - 1).map((row) => this.dim(row)));
+  }
+
   gap(): void {
     this.#draw([this.#rail]);
   }
@@ -170,6 +184,31 @@ export class Prompts {
     if (this.#interrupted) throw new InterruptedError();
   }
 
+  /** why: a reason is all a person has to go by, so on a narrow terminal it goes on below its choice and is never cut. */
+  #choice(mark: string, text: string, paint: Paint, note = ""): string[] {
+    const width = this.#width() - RAIL_WIDTH - 3;
+    const rows =
+      `${text}  ${note}`.trimEnd().length <= width
+        ? [`${paint(text)}${note === "" ? "" : this.dim(`  ${note}`)}`]
+        : [
+            ...fold(text, width - 3).map(
+              (line, index) => `${index === 0 ? "" : "   "}${paint(line)}`,
+            ),
+            ...(note === "" ? [] : fold(`   ${note}`, width).map(this.dim)),
+          ];
+    return rows.map((line, index) => `${this.accent("│")} ${index === 0 ? mark : " "} ${line}`);
+  }
+
+  #question(text: string, answers = ""): string[] {
+    return fold(`${text} ${answers}`.trimEnd(), this.#width() - RAIL_WIDTH - 1).map(
+      (line, index) => {
+        const words = line.slice(0, line.length - (line.endsWith(answers) ? answers.length : 0));
+        const rest = this.dim(line.slice(words.length));
+        return `${this.accent(index === 0 ? "◆" : "│")} ${this.bold(words)}${rest}`;
+      },
+    );
+  }
+
   async select<T>(question: string, choices: readonly Choice<T>[], present: T): Promise<T> {
     const open = (at: number): boolean => choices[at] !== undefined && !choices[at].refused;
     const chosen = choices.findIndex(({ value }) => value === present);
@@ -178,20 +217,20 @@ export class Prompts {
       do at = (at + by + choices.length) % choices.length;
       while (!open(at));
     };
-    const row = ({ hint, label, refused }: Choice<T>, index: number): string => {
+    const row = ({ hint, label, refused }: Choice<T>, index: number): string[] => {
       const text = `${String(index + 1)}. ${label}`;
-      const rail = this.accent("│");
-      if (refused) return `${rail}   ${this.dim(`${text}  ${refused}`)}`;
-      const after = hint === undefined ? "" : this.dim(`  ${hint}`);
+      if (refused) return this.#choice(" ", text, this.dim, refused);
       return index === at
-        ? `${rail} ${this.accent("›")} ${this.bold(text)}${after}`
-        : `${rail}   ${text}${after}`;
+        ? this.#choice(this.accent("›"), text, this.bold, hint)
+        : this.#choice(" ", text, (words) => words, hint);
     };
     const picked = await this.#ask(
       () => [
-        `${this.accent("◆")} ${this.bold(question)}`,
-        ...choices.map(row),
-        `${this.accent("└")} ${this.dim("up/down or a number, then Enter")}`,
+        ...this.#question(question),
+        ...choices.flatMap(row),
+        ...fold("up/down or a number, then Enter", this.#width() - RAIL_WIDTH - 1).map(
+          (line, index) => `${index === 0 ? this.accent("└") : " "} ${this.dim(line)}`,
+        ),
       ],
       (key) => {
         if (key === "enter") return { answer: choices[at] as Choice<T> };
@@ -208,10 +247,10 @@ export class Prompts {
   async confirm(question: string, present: boolean, hint?: string): Promise<boolean> {
     const yes = await this.#ask(
       () => [
-        `${this.accent("◆")} ${this.bold(question)} ${this.dim(present ? "[Y/n]" : "[y/N]")}`,
+        ...this.#question(question, present ? "[Y/n]" : "[y/N]"),
         ...(hint === undefined
           ? []
-          : wrap(hint, this.#width() - RAIL_WIDTH - 1).map(
+          : fold(hint, this.#width() - RAIL_WIDTH - 1).map(
               (line) => `${this.accent("│")} ${this.dim(line)}`,
             )),
         this.accent("└"),

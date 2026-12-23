@@ -16,6 +16,7 @@ import {
 } from "./launcher-files.js";
 import { DATA_DIRECTORY_MODE, type DaemonRole, resolveDaemonSocketPath } from "./paths.js";
 import type { ProcessResult, ProcessRunner } from "../process/index.js";
+import { restoring, type ServiceBackup, ServiceFailedError } from "./service-restore.js";
 import { savedInPlist, savedInTask, savedInUnit, type SavedDaemon } from "./saved-daemon.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 export type ServiceManagerName = "launchd" | "systemd" | "task-scheduler";
@@ -173,6 +174,8 @@ export interface ServiceManager {
   nodeVersion(definition: ServiceDefinition): Promise<string | undefined>;
   /** why: what the installed service starts and the variables it gives, so a rewrite keeps what it does not mean to change; `undefined` when none is installed or its file cannot be read. */
   saved(definition: ServiceDefinition): Promise<SavedDaemon | undefined>;
+  /** why: read before a change, so `restoring` can undo one that failed; it asks for no password. */
+  backup(definition: ServiceDefinition): Promise<ServiceBackup>;
   /** why: asked before a person chooses, so it asks for no password and changes nothing. */
   startChoices(definition: ServiceDefinition): Promise<StartChoices>;
   /** why: ADR 0134 §2 and §7: on macOS a declined `sudo` and a missing login session refuse here, before the caller stops the daemon. What a load itself refuses shows only later. */
@@ -201,6 +204,7 @@ export interface FakeServiceManagerOptions {
   ) => Promise<void> | void;
   readonly onInstall?: (definition: ServiceDefinition) => Promise<void> | void;
   readonly onStart?: (definition: ServiceDefinition) => Promise<void> | void;
+  readonly onRestore?: () => Promise<void> | void;
 }
 
 export class FakeServiceManager implements ServiceManager {
@@ -210,9 +214,11 @@ export class FakeServiceManager implements ServiceManager {
   readonly uninstalls: ServiceDefinition[] = [];
   readonly starts: ServiceDefinition[] = [];
   current: ServiceState;
+  #written: SavedDaemon | undefined;
 
   constructor(private readonly options: FakeServiceManagerOptions = {}) {
     this.manager = options.manager ?? "launchd";
+    this.#written = options.saved;
     this.current = options.state ?? { state: "not-installed" };
   }
 
@@ -229,8 +235,19 @@ export class FakeServiceManager implements ServiceManager {
   }
 
   async saved(): Promise<SavedDaemon | undefined> {
-    if (this.current.state === "not-installed") return undefined;
-    return this.installs.at(-1) ?? this.options.saved;
+    return this.current.state === "not-installed" ? undefined : this.#written;
+  }
+
+  async backup(): Promise<ServiceBackup> {
+    const [current, written] = [this.current, this.#written];
+    return {
+      kind: current.state === "not-installed" ? "none" : (await this.isAtBoot()) ? "boot" : "login",
+      restore: async () => {
+        await this.options.onRestore?.();
+        this.current = current;
+        this.#written = written;
+      },
+    };
   }
 
   async startChoices(): Promise<StartChoices> {
@@ -250,6 +267,7 @@ export class FakeServiceManager implements ServiceManager {
     options?: ServiceInstallOptions,
   ): Promise<InstalledService> {
     this.installs.push(definition);
+    this.#written = definition;
     this.installOptions.push(options);
     this.current =
       options?.atBoot === undefined
@@ -270,6 +288,14 @@ export class FakeServiceManager implements ServiceManager {
     this.starts.push(definition);
     await this.options.onStart?.(definition);
   }
+}
+
+interface ServiceJob {
+  readonly domain: string;
+  readonly name: string;
+  readonly path: string;
+  readonly plist: string | undefined;
+  readonly loaded: boolean;
 }
 
 export interface LaunchdServiceManagerOptions {
@@ -418,13 +444,6 @@ const BOOTOUT_IN_PROGRESS = 36;
 const NODE_VERSION_PATTERN = /^v(\d+\.\d+\.\d+)\s*$/;
 const NODE_VERSION_TIMEOUT_MS = 5_000;
 
-export class ServiceFailedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ServiceFailedError";
-  }
-}
-
 function failure(command: string, args: readonly string[], result: ProcessResult): never {
   const commandLine = [command, ...args].join(" ");
   const reason = result.stderr.split("\n")[0] ?? "";
@@ -502,6 +521,8 @@ export class LaunchdServiceManager implements ServiceManager {
         "This change needs sudo, which has no approval now and is not asked here. Run sudo -v first, in the same terminal, then run this again",
       );
     }
+    // why: a caller that explains the password and lets go of its terminal does neither for a question that is not asked.
+    if (approval !== undefined && (await this.hasApproval())) return;
     const ask = async (): Promise<void> => {
       const result = await this.run("sudo", ["-v"], {
         timeoutMs: SUDO_PROMPT_TIMEOUT_MS,
@@ -676,6 +697,13 @@ export class LaunchdServiceManager implements ServiceManager {
     definition: ServiceDefinition,
     options?: ServiceInstallOptions,
   ): Promise<InstalledService> {
+    return restoring(this, definition, options?.approval, () => this.replace(definition, options));
+  }
+
+  private async replace(
+    definition: ServiceDefinition,
+    options?: ServiceInstallOptions,
+  ): Promise<InstalledService> {
     if (options?.atBoot !== undefined) {
       await this.installAtBoot(definition, options.atBoot, options.approval);
       return this.atBoot(definition);
@@ -688,7 +716,6 @@ export class LaunchdServiceManager implements ServiceManager {
     // why: ADR 0134 §3: one service per role and home, so the LaunchDaemon goes before the agent comes.
     if (await this.isAtBoot(definition)) await this.removeAtBoot(definition, options?.approval);
     await this.unload(this.domain(), definition.name);
-    if (!(await this.hasLauncher(definition))) await this.removeLauncher(definition);
     await filesystem.mkdirp(dirname(definition.path));
     await filesystem.writeFileAtomic(definition.path, plistFor(definition, program));
     const bootstrapArgs = ["bootstrap", this.domain(), definition.path];
@@ -696,12 +723,11 @@ export class LaunchdServiceManager implements ServiceManager {
     try {
       loaded = await this.launchctl(bootstrapArgs);
     } finally {
-      if (loaded?.code !== 0) {
-        await filesystem.rm(definition.path);
-        await this.removeUnusedLauncher(definition, this.domain(), definition.name);
-      }
+      if (loaded?.code !== 0) await filesystem.rm(definition.path);
     }
     if (loaded.code !== 0) failure("launchctl", bootstrapArgs, loaded);
+    // why: only now, because a load that failed brings back the service that may need it.
+    if (!(await this.hasLauncher(definition))) await this.removeLauncher(definition);
     return { name: definition.name, path: definition.path };
   }
 
@@ -807,24 +833,25 @@ export class LaunchdServiceManager implements ServiceManager {
     // why: ADR 0134 §3: the agent would start a second daemon at the next login.
     await this.removeAgent(definition);
     await this.unload(SYSTEM_DOMAIN, boot.name);
-    if (!(await this.hasLauncher(definition))) await this.removeLauncher(definition);
-    const { install, launchctl, rm, tee } = ROOT_PROGRAMS;
+    const { launchctl, rm } = ROOT_PROGRAMS;
     const bootstrapArgs = [launchctl, "bootstrap", SYSTEM_DOMAIN, boot.path];
     let loaded: ProcessResult | undefined;
     try {
-      // why: the text goes to root through a pipe. A file staged where the user can write could be changed before root copies it, and a plist without `UserName` runs as root.
-      const owner = ["-o", "root", "-g", "wheel", "-m", "644"];
-      await this.checkedSudo([install, ...owner, "/dev/null", boot.path]);
-      await this.checkedSudo([tee, boot.path], plist);
+      await this.writeAsRoot(boot.path, plist);
       loaded = await this.sudo(bootstrapArgs);
     } finally {
       // why: a load that failed or hung leaves no file behind, which would start a worker at the next boot.
-      if (loaded?.code !== 0) {
-        await this.sudo([rm, "-f", boot.path]);
-        await this.removeUnusedLauncher(definition, SYSTEM_DOMAIN, boot.name);
-      }
+      if (loaded?.code !== 0) await this.sudo([rm, "-f", boot.path]);
     }
     if (loaded.code !== 0) failure("sudo", ["-n", ...bootstrapArgs], loaded);
+    if (!(await this.hasLauncher(definition))) await this.removeLauncher(definition);
+  }
+
+  /** why: the text goes to root through a pipe. A file staged where the user can write could be changed before root copies it, and a plist without `UserName` runs as root. */
+  private async writeAsRoot(path: string, plist: string): Promise<void> {
+    const owner = ["-o", "root", "-g", "wheel", "-m", "644"];
+    await this.checkedSudo([ROOT_PROGRAMS.install, ...owner, "/dev/null", path]);
+    await this.checkedSudo([ROOT_PROGRAMS.tee, path], plist);
   }
 
   private async removeAgent(definition: ServiceDefinition): Promise<void> {
@@ -844,9 +871,117 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   async uninstall(definition: ServiceDefinition, options?: SudoOptions): Promise<void> {
-    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition, options?.approval);
-    await this.removeAgent(definition);
-    await this.removeLauncher(definition);
+    await restoring(this, definition, options?.approval, async () => {
+      if (await this.isAtBoot(definition)) await this.removeAtBoot(definition, options?.approval);
+      await this.removeAgent(definition);
+      await this.removeLauncher(definition);
+    });
+  }
+
+  private async read(path: string): Promise<string | undefined> {
+    const { filesystem } = this.options;
+    return (await filesystem.exists(path)) ? filesystem.readFile(path) : undefined;
+  }
+
+  /** why: the job of one domain: its plist, and whether launchd has it, which a file alone does not say. */
+  private async jobIn(domain: string, name: string, path: string): Promise<ServiceJob> {
+    const plist = await this.read(path);
+    return {
+      domain,
+      name,
+      path,
+      plist,
+      loaded: plist !== undefined && (await this.loaded(domain, name)),
+    };
+  }
+
+  private async jobs(definition: ServiceDefinition): Promise<readonly ServiceJob[]> {
+    const { name, path } = this.atBoot(definition);
+    const agent = await this.jobIn(this.domain(), definition.name, definition.path);
+    // why: a gateway has no service that starts at boot (ADR 0134 §1).
+    return definition.role === "worker"
+      ? [await this.jobIn(SYSTEM_DOMAIN, name, path), agent]
+      : [agent];
+  }
+
+  async backup(definition: ServiceDefinition): Promise<ServiceBackup> {
+    const jobs = await this.jobs(definition);
+    const file = await this.read(this.launcherOf(definition).serviceFile);
+    const kindOf = ({ domain }: ServiceJob) => (domain === SYSTEM_DOMAIN ? "boot" : "login");
+    const [installed] = jobs.filter(({ plist }) => plist !== undefined);
+    return {
+      kind: installed === undefined ? "none" : kindOf(installed),
+      restore: async (approval) => {
+        const now = await this.jobs(definition);
+        const rewritten = (await this.read(this.launcherOf(definition).serviceFile)) !== file;
+        const held = await this.hasApprovalFor(jobs);
+        const changed = jobs.filter(({ domain, loaded, plist }, index) => {
+          if (now[index]?.plist !== plist) return true;
+          if (!loaded) return false;
+          // why: under the launcher the plist never changes, and a worker that hangs with the new values would go on. launchd starts one that ended again by itself, so that alone is worth no password.
+          return now[index]?.loaded !== true || (rewritten && (held || domain !== SYSTEM_DOMAIN));
+        });
+        const asRoot = changed.some(({ domain }) => domain === SYSTEM_DOMAIN);
+        if (asRoot && !held) await this.authorize(approval);
+        for (const { domain, name } of changed) await this.unload(domain, name);
+        await this.restoreLauncher(definition, file, installed);
+        for (const job of changed) await this.restoreJob(job);
+      },
+    };
+  }
+
+  private async hasApprovalFor(jobs: readonly ServiceJob[]): Promise<boolean> {
+    const now = await Promise.all(jobs.map(({ path }) => this.read(path)));
+    const system = jobs.some(
+      ({ domain, plist }, index) =>
+        domain === SYSTEM_DOMAIN && (plist !== undefined || now[index] !== undefined),
+    );
+    return system && (await this.hasApproval());
+  }
+
+  private async restoreJob({ domain, loaded, path, plist }: ServiceJob): Promise<void> {
+    const { filesystem } = this.options;
+    const system = domain === SYSTEM_DOMAIN;
+    if (plist === undefined) {
+      if (system) await this.checkedSudo([ROOT_PROGRAMS.rm, "-f", path]);
+      else await filesystem.rm(path);
+      return;
+    }
+    if (system) await this.writeAsRoot(path, plist);
+    else {
+      await filesystem.mkdirp(dirname(path));
+      await filesystem.writeFileAtomic(path, plist);
+    }
+    if (!loaded) return;
+    const args = ["bootstrap", domain, path];
+    if (system) await this.checkedSudo([ROOT_PROGRAMS.launchctl, ...args]);
+    else {
+      const result = await this.launchctl(args);
+      if (result.code !== 0) failure("launchctl", args, result);
+    }
+  }
+
+  /** why: `text` is what `service.json` held; `undefined` when the service had no launcher, or there was none. */
+  private async restoreLauncher(
+    definition: ServiceDefinition,
+    text: string | undefined,
+    installed: ServiceJob | undefined,
+  ): Promise<void> {
+    const { filesystem } = this.options;
+    const paths = this.launcherOf(definition);
+    if (text === undefined || installed === undefined) {
+      await this.removeUnusedLauncher(definition);
+      return;
+    }
+    await filesystem.mkdirp(paths.folder, { mode: DATA_DIRECTORY_MODE });
+    if ((await this.read(paths.serviceFile)) !== text) {
+      await filesystem.writeFileAtomic(paths.serviceFile, text, { mode: 0o600 });
+    }
+    // why: the change may have brought the app of another copy of Simlock.
+    await this.refreshLauncher(definition);
+    if (installed.plist?.includes(paths.program) && !(await filesystem.exists(paths.program))) {
+      throw new ServiceFailedError(`${paths.program} is gone`);
+    }
   }
 
   /** why: only after `unload`: the folder holds the record a launcher that runs has locked, which is what keeps a second one from starting beside it. */
@@ -858,13 +993,12 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   /** why: a load that failed leaves no service, and `daemon uninstall` then has nothing to remove. A load that hung may still have loaded the job, whose launcher needs the folder. The load's own error is the one to report. */
-  private async removeUnusedLauncher(
-    definition: ServiceDefinition,
-    domain: string,
-    name: string,
-  ): Promise<void> {
+  private async removeUnusedLauncher(definition: ServiceDefinition): Promise<void> {
+    if (!(await this.options.filesystem.exists(this.launcherOf(definition).folder))) return;
     try {
-      if (!(await this.loaded(domain, name))) await this.removeLauncher(definition);
+      if (await this.loaded(this.domain(), definition.name)) return;
+      if (await this.loaded(SYSTEM_DOMAIN, this.atBoot(definition).name)) return;
+      await this.removeLauncher(definition);
     } catch {
       return;
     }
@@ -877,7 +1011,8 @@ export class LaunchdServiceManager implements ServiceManager {
     try {
       const service = await readServiceFile(filesystem, paths.serviceFile);
       if (service === undefined || !(await packageHasLauncher(filesystem, service.main))) return;
-      if (await isPackagedApp(filesystem, service.main, paths)) return;
+      const there = await filesystem.exists(paths.program);
+      if (there && (await isPackagedApp(filesystem, service.main, paths))) return;
       await copyApp(filesystem, service.main, paths);
       await this.register(["-f", paths.app]);
     } catch {
@@ -1003,10 +1138,7 @@ export class SystemdServiceManager implements ServiceManager {
     const missing: string[] = [];
     for (const path of saved) if (!(await filesystem.exists(path))) missing.push(path);
     if (missing.length > 0) return { state: "broken", path: definition.path, missing };
-    const enabled = await this.systemctl(["is-enabled", `${definition.name}.service`]).catch(
-      () => undefined,
-    );
-    const loaded = enabled?.code === 0 && enabled.stdout.trim() === "enabled";
+    const loaded = await this.enabled(definition);
     return { state: loaded ? "installed" : "not-loaded", path: definition.path };
   }
 
@@ -1033,32 +1165,63 @@ export class SystemdServiceManager implements ServiceManager {
     // why: nothing here can refuse before the change itself.
   }
 
+  private async enabled({ name }: ServiceDefinition): Promise<boolean> {
+    const asked = await this.systemctl(["is-enabled", `${name}.service`]).catch(() => undefined);
+    return asked?.code === 0 && asked.stdout.trim() === "enabled";
+  }
+
+  private async unit({ path }: ServiceDefinition): Promise<string | undefined> {
+    const { filesystem } = this.options;
+    return (await filesystem.exists(path)) ? filesystem.readFile(path) : undefined;
+  }
+
+  async backup(definition: ServiceDefinition): Promise<ServiceBackup> {
+    const { filesystem } = this.options;
+    const { name, path } = definition;
+    const text = await this.unit(definition);
+    if (text === undefined) {
+      return {
+        kind: "none",
+        restore: async () => {
+          if ((await this.unit(definition)) === undefined) return;
+          // why: the start that failed may have left the unit enabled or not, and only its file must go.
+          await this.systemctl(["disable", "--now", `${name}.service`]).catch(() => undefined);
+          await filesystem.rm(path);
+          await this.systemctl(["daemon-reload"]).catch(() => undefined);
+        },
+      };
+    }
+    const enabled = await this.enabled(definition);
+    return {
+      kind: "login",
+      restore: async () => {
+        const same = (await this.unit(definition)) === text;
+        if (same && (!enabled || (await this.enabled(definition)))) return;
+        await filesystem.writeFileAtomic(path, text);
+        await this.checked(["daemon-reload"]);
+        if (enabled) await this.checked(["enable", "--now", `${name}.service`]);
+      },
+    };
+  }
+
   async install(definition: ServiceDefinition): Promise<InstalledService> {
     const { filesystem } = this.options;
-    await ensureLog(filesystem, definition.logPath);
-    await filesystem.mkdirp(dirname(definition.path));
-    await filesystem.writeFileAtomic(definition.path, unitFor(definition));
-    try {
+    return restoring(this, definition, undefined, async () => {
+      await ensureLog(filesystem, definition.logPath);
+      await filesystem.mkdirp(dirname(definition.path));
+      await filesystem.writeFileAtomic(definition.path, unitFor(definition));
       await this.checked(["daemon-reload"]);
       await this.checked(["enable", "--now", `${definition.name}.service`]);
-    } catch (error: unknown) {
-      await filesystem.rm(definition.path);
-      throw error;
-    }
-    return { name: definition.name, path: definition.path };
+      return { name: definition.name, path: definition.path };
+    });
   }
 
   async uninstall(definition: ServiceDefinition): Promise<void> {
-    await this.checked(["disable", "--now", `${definition.name}.service`]);
-    const { filesystem } = this.options;
-    const text = await filesystem.readFile(definition.path);
-    await filesystem.rm(definition.path);
-    try {
+    await restoring(this, definition, undefined, async () => {
+      await this.checked(["disable", "--now", `${definition.name}.service`]);
+      await this.options.filesystem.rm(definition.path);
       await this.checked(["daemon-reload"]);
-    } catch (error: unknown) {
-      await filesystem.writeFileAtomic(definition.path, text);
-      throw error;
-    }
+    });
   }
 
   async start(definition: ServiceDefinition): Promise<void> {
@@ -1235,21 +1398,42 @@ export class TaskSchedulerServiceManager implements ServiceManager {
     const user = await this.checked("whoami", WHOAMI_ARGS);
     const sid = /^"[^"]*","([^"]*)"/.exec(user.stdout.trim())?.[1];
     if (sid === undefined) throw new ServiceFailedError("whoami /user printed no SID");
-    const xmlPath = join(dirname(definition.logPath), "service-task.xml");
     const xml = taskXml({
       definition,
       sid,
       installId: randomUUID(),
       systemRoot: this.options.systemRoot ?? process.env.SystemRoot ?? "C:\\Windows",
     });
+    await this.register(definition, xml);
+    return { name: definition.name, path: definition.path };
+  }
+
+  /** why: `/create /f` replaces the task or leaves the old one, so a registration that fails loses nothing. */
+  private async register({ logPath, name }: ServiceDefinition, xml: string): Promise<void> {
+    const { filesystem } = this.options;
+    const xmlPath = join(dirname(logPath), "service-task.xml");
     await filesystem.writeFileAtomic(xmlPath, `\uFEFF${xml}`, { encoding: "utf16le" });
     try {
-      await this.run("schtasks", ["/end", "/tn", definition.name]);
-      await this.checked("schtasks", ["/create", "/tn", definition.name, "/xml", xmlPath, "/f"]);
+      await this.run("schtasks", ["/end", "/tn", name]);
+      await this.checked("schtasks", ["/create", "/tn", name, "/xml", xmlPath, "/f"]);
     } finally {
       await filesystem.rm(xmlPath);
     }
-    return { name: definition.name, path: definition.path };
+  }
+
+  async backup(definition: ServiceDefinition): Promise<ServiceBackup> {
+    const before = await this.query(definition);
+    return {
+      kind: before.code === 0 ? "login" : "none",
+      restore: async () => {
+        const now = await this.query(definition);
+        if (before.code !== 0) {
+          if (now.code === 0) await this.uninstall(definition);
+        } else if (now.code !== 0 || now.stdout !== before.stdout) {
+          await this.register(definition, before.stdout.replace(/^\uFEFF/, "").trimStart());
+        }
+      },
+    };
   }
 
   async uninstall(definition: ServiceDefinition): Promise<void> {

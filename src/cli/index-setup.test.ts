@@ -11,6 +11,7 @@ const START = "When should Simlock start?";
 const SCOPE = "Where should your agents find Simlock?";
 const MCP = "Also connect Simlock's MCP server to Claude Code?";
 const WRITE = "Write the new ANDROID_HOME into the service?";
+const RESTARTED = "The worker was restarted, so it looks for its tools again";
 const AGENTS: readonly ScriptedAnswer[] = [
   [SCOPE, "enter"],
   [MCP, "enter"],
@@ -24,7 +25,7 @@ const steps = (stdout: string): Record<string, string> =>
       JSON.parse(stdout) as { steps: { step: string; outcome: string; reason?: string }[] }
     ).steps.map(({ outcome, reason, step }) => [
       step,
-      reason === undefined ? outcome : `${outcome}: ${reason}`,
+      reason === undefined ? outcome : `${outcome}: ${reason}`.replace(RESTARTED, "restarted"),
     ]),
   );
 
@@ -79,7 +80,7 @@ describe.skipIf(process.platform === "win32")("simlock setup in a terminal", () 
     const again = await mac.run([...command, "--json"]);
     expect(steps(again.stdout)).toEqual({
       service: "unchanged",
-      machine: "unchanged",
+      machine: "unchanged: restarted",
       agents: "unchanged",
     });
     expect(await mac.files()).toEqual(before);
@@ -335,7 +336,7 @@ describe.skipIf(process.platform === "win32")("simlock setup without its questio
     const text = await both.run([...AS_WORKER, "--start-at-login"]);
     expect(text.stdout).toBe(
       "service      unchanged\n" +
-        "machine      unchanged  ios ok, android missing: android-sdk\n" +
+        "machine      unchanged  ios ok, android missing: android-sdk. The worker was restarted, so it looks for its tools again\n" +
         "agents       skipped\n" +
         "No ios version is installed: simlock component install ios latest\n",
     );
@@ -359,7 +360,7 @@ describe.skipIf(process.platform === "win32")("simlock setup without its questio
     const changed = await service.run([...AS_WORKER, "--json"]);
     expect(steps(changed.stdout)).toEqual({
       service: "skipped",
-      machine: "done",
+      machine: "done: restarted",
       agents: "skipped",
     });
     expect(new Set(service.startedWith.slice(starts))).toEqual(new Set(["/sdk/new"]));
@@ -383,7 +384,10 @@ describe.skipIf(process.platform === "win32")("simlock setup without its questio
       mac.shell = shell;
       const { code, stdout } = await mac.run([...AS_WORKER, "--start-at-login", "--json"]);
       expect(code).toBe(0);
-      expect(steps(stdout)).toMatchObject({ service: "unchanged", machine: "unchanged" });
+      expect(steps(stdout)).toMatchObject({
+        service: "unchanged",
+        machine: "unchanged: restarted",
+      });
       expect(await mac.files()).toEqual(before);
     }
     mac.shell = { PATH: "/other/bin" };
@@ -435,7 +439,7 @@ describe.skipIf(process.platform === "win32")("simlock setup without its questio
 
       mac.launchd.approved = true;
       const written = await mac.run([...AS_WORKER, "--start-at-boot", "--json"]);
-      expect(steps(written.stdout)).toMatchObject({ service: "done", machine: "done" });
+      expect(steps(written.stdout)).toMatchObject({ service: "done: restarted", machine: "done" });
       expect(await mac.savedVariables()).toMatchObject({ ANDROID_HOME: "/sdk/new" });
       expect(mac.startedWith.at(-1)).toBe("/sdk/new");
     }

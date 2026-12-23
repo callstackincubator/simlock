@@ -1171,7 +1171,7 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       }
     ).error;
 
-  it("a failed or stuck launchctl call is SERVICE_FAILED, a failed load removes the plist, and a platform without a service manager is a usage error", async () => {
+  it("a failed or stuck launchctl call is SERVICE_FAILED, a failed load brings back the service that was there and leaves no new plist, and a platform without a service manager is a usage error", async () => {
     for (const command of ["install", "uninstall"]) {
       const result = await run({ argv: ["daemon", command], platform: "freebsd" });
       expect(result.exitCode, `freebsd ${command}`).toBe(2);
@@ -1191,18 +1191,21 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
     };
     const screen = { match: { command: "launchctl", args: ["print", "gui/501"] }, result: done(0) };
     const bootstrap = { command: "launchctl", args: ["bootstrap", "gui/501", plist] };
-    // why: the plist is there and the script has no `plutil`: install replaces a file without reading it.
     const failedLoad = await run({
       argv: ["daemon", "install"],
       present: [plist],
       script: [
         screen,
+        { ...gone, result: done(0) },
         bootout,
         gone,
         {
           match: bootstrap,
           result: done(5, "Bootstrap failed: 5: Input/output error\nsecond line"),
         },
+        bootout,
+        gone,
+        { match: bootstrap, result: done(0) },
       ],
     });
     expect(failedLoad.exitCode).toBe(1);
@@ -1210,7 +1213,7 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       code: "SERVICE_FAILED",
       message: `launchctl bootstrap gui/501 ${plist} failed: Bootstrap failed: 5: Input/output error`,
     });
-    expect(await failedLoad.filesystem.exists(plist)).toBe(false);
+    expect(await failedLoad.filesystem.exists(plist), "the service that was there").toBe(true);
 
     const stuckLoad = await run({
       argv: ["daemon", "install"],
@@ -1301,6 +1304,7 @@ describe("CLI: daemon service on Windows (#1698)", () => {
       isAtBoot: async () => false,
       nodeVersion: async () => undefined,
       saved: (definition) => tasks.saved(definition),
+      backup: (definition) => tasks.backup(definition),
       startChoices: () => tasks.startChoices(),
       prepare: () => tasks.prepare(),
       install: async (definition) => {

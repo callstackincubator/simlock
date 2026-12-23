@@ -1,10 +1,11 @@
+import { spawn } from "node:child_process";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { renderSkill } from "../src/instructions/index.js";
-import { withDaemon, type TestEnv } from "./helpers/index.js";
+import { REPO_ROOT, withDaemon, type TestEnv } from "./helpers/index.js";
 
 async function operatorDirectories(env: TestEnv): Promise<{ home: string; project: string }> {
   const home = join(env.home, "operator-home");
@@ -21,6 +22,31 @@ async function fakeClaude(env: TestEnv): Promise<{ bin: string; record: string }
   await writeFile(join(bin, "claude"), `#!/bin/sh\nprintf '%s ' "$@" > '${record}'\nexit 0\n`);
   await chmod(join(bin, "claude"), 0o755);
   return { bin, record };
+}
+
+// why: Node cannot open a pseudo-terminal, and Python's `pty` is on every POSIX host that runs these tests.
+const IN_A_TERMINAL =
+  "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))";
+
+/** why: types `keys` once `question` is on the screen, as a person would. */
+function inTerminal(
+  env: NodeJS.ProcessEnv,
+  { cwd, keys, question }: { cwd: string; keys: string; question: string },
+): Promise<{ code: number | null; screen: string }> {
+  return new Promise((resolve, reject) => {
+    const cli = [process.execPath, join(REPO_ROOT, "dist/cli/main.js"), "setup"];
+    const child = spawn("python3", ["-c", IN_A_TERMINAL, ...cli], { cwd, env });
+    let screen = "";
+    let typed = false;
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      screen += text;
+      if (typed || !screen.includes(question)) return;
+      typed = true;
+      child.stdin.write(keys);
+    });
+    child.once("error", reject);
+    child.once("close", (code) => resolve({ code, screen }));
+  });
 }
 
 describe("simlock setup", () => {
@@ -109,4 +135,22 @@ describe("simlock setup", () => {
     expect(wrong.code).toBe(2);
     expect(wrong.stderr).toContain("--as takes worker");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "opens the wizard in a real terminal, and Ctrl-C at its first question gives the terminal back and leaves no service or skill",
+    async () => {
+      const env = await withDaemon({ mode: "auto" });
+      const { home, project } = await operatorDirectories(env);
+      const visit = await inTerminal(
+        { ...env.env, HOME: home, TERM: "xterm-256color" },
+        { cwd: project, keys: "\u0003", question: "When should Simlock start?" },
+      );
+      expect(visit.code, visit.screen).toBe(130);
+      expect(visit.screen).toContain("Stopped. Nothing more was changed.");
+      expect(visit.screen.lastIndexOf("\u001b[?25h")).toBeGreaterThan(
+        visit.screen.lastIndexOf("\u001b[?25l"),
+      );
+      expect(await readdir(home)).toEqual([]);
+    },
+  );
 });

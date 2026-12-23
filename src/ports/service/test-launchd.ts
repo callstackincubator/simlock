@@ -97,6 +97,10 @@ export class FakeLaunchd implements ProcessRunner {
   /** why: how many looks a stopped job still runs for before it is gone. */
   stopTakes = 0;
   refusesLoads = false;
+  /** why: runs before a load is answered, so a test can refuse one load and not the next. */
+  onLoad: () => void = () => undefined;
+  /** why: false is a daemon that ends or hangs before it has a socket. */
+  answers: () => Promise<boolean> = async () => true;
   /** why: what `sudo` does with a password: takes it, refuses it, is stopped at its limit with none typed, or takes it and remembers nothing. */
   sudo: "accepts" | "refuses" | "times-out" | "forgets" = "accepts";
   /** why: whether an approval holds now, which is all `sudo -n` goes by. */
@@ -146,6 +150,16 @@ export class FakeLaunchd implements ProcessRunner {
 
   isRunning(target: string): boolean {
     return this.#jobs.get(target)?.pid !== undefined;
+  }
+
+  /** why: launchd ends every job of a login session with it, and answers for none of them after. */
+  async logOut(): Promise<void> {
+    for (const target of this.#jobs.keys()) {
+      if (!target.startsWith("gui/")) continue;
+      await this.stopJob(target);
+      this.#jobs.delete(target);
+    }
+    this.atScreen = false;
   }
 
   /** why: what `daemon stop` does to the job: the daemon gives up its socket, then its process ends. */
@@ -207,7 +221,13 @@ export class FakeLaunchd implements ProcessRunner {
   async #bootstrap(domain: string, plist: string, refused: boolean): Promise<ProcessResult> {
     const { Label } = parsePlist(await this.filesystem.readFile(plist)) as { Label: string };
     const name = `${domain}/${Label}`;
-    if (refused || this.refusesLoads || this.#jobs.has(name)) {
+    this.onLoad();
+    if (
+      refused ||
+      (!this.atScreen && domain.startsWith("gui")) ||
+      this.refusesLoads ||
+      this.#jobs.has(name)
+    ) {
       return answer(5, "", "Bootstrap failed: 5: Input/output error");
     }
     const job = { plist, socket: undefined, pid: undefined, ending: undefined, bootedOut: false };
@@ -258,6 +278,7 @@ export class FakeLaunchd implements ProcessRunner {
     await this.onStart();
     job.pid = this.#nextPid;
     this.#nextPid += 1;
+    if (!(await this.answers())) return answer(0);
     job.socket = `${dirname(plist.StandardOutPath)}/daemon.sock`;
     await this.filesystem.writeFileAtomic(job.socket, "");
     return answer(0);

@@ -460,6 +460,7 @@ describe("startDaemon", () => {
       isAtBoot: async () => false,
       nodeVersion: async () => undefined,
       saved: async () => undefined,
+      backup: async () => ({ kind: "none", restore: async () => undefined }),
       startChoices: async () => ({ atLogin: {} }),
       prepare: async () => undefined,
       install: async ({ name, path }) => ({ name, path }),

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import type { DoctorReport, StatusGetOutput } from "../admin/index.js";
 import type { ToolOutcome } from "../instructions/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
 import { IpcError } from "../ports/link/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
@@ -27,8 +28,8 @@ export const LOGIN_PLIST = join(
   "com.callstack.simlock.worker.plist",
 );
 export const BOOT_PLIST = "/Library/LaunchDaemons/com.callstack.simlock.worker.u501.plist";
-const NODE = "/opt/node/bin/node";
-const MAIN = "/opt/simlock/dist/daemon/main.js";
+export const NODE = "/opt/node/bin/node";
+export const MAIN = "/opt/simlock/dist/daemon/main.js";
 
 export interface MacOptions {
   /** why: false is a checkout with no launcher built, whose plist holds the variables itself, so a changed folder changes a file of root. */
@@ -36,6 +37,7 @@ export interface MacOptions {
   readonly shell?: Record<string, string>;
   readonly manager?: ServiceManager;
   readonly fromNpx?: boolean;
+  readonly gatewayOnly?: boolean;
   readonly runtimes?: readonly string[];
 }
 
@@ -52,6 +54,17 @@ export class TestMac {
   readonly manager: ServiceManager;
   shell: Record<string, string>;
   leases: { id: string }[] = [];
+  /** why: what else the worker says of itself. */
+  status: object = {};
+  /** why: the Node and the copy of Simlock that run the command, which need not be the service's. */
+  node = NODE;
+  main = MAIN;
+  /** why: empty is a person with no admin token, whom each command tells so. */
+  adminToken = "admin-token";
+  /** why: a worker that is given this Android folder never answers. */
+  diesWith: string | undefined;
+  updating: { readonly to: string } | undefined;
+  readonly clock = new FakeClock(0);
   toolAnswer: ToolOutcome = { outcome: "exited", code: 0, stderr: "" };
   readonly toolRuns: string[] = [];
   /** why: the Android folder each start of the worker was given, in order. */
@@ -63,6 +76,7 @@ export class TestMac {
 
   private constructor(readonly options: MacOptions) {
     this.launchd.onStart = () => this.#lookForTools();
+    this.launchd.answers = async () => !(await this.#dies());
     this.shell = { PATH: "/usr/bin", ...options.shell };
     this.manager =
       options.manager ??
@@ -99,8 +113,8 @@ export class TestMac {
       root: ROOT,
       dataDirectory: ROOT,
       home: HOME,
-      nodePath: NODE,
-      mainPath: MAIN,
+      nodePath: this.node,
+      mainPath: this.main,
       env: this.shell,
     });
   }
@@ -115,9 +129,15 @@ export class TestMac {
     return this.#spawned || (await this.filesystem.exists(join(ROOT, "daemon.sock")));
   }
 
+  async #dies(): Promise<boolean> {
+    const { ANDROID_HOME } = (await this.savedVariables()) ?? this.shell;
+    return this.diesWith !== undefined && ANDROID_HOME === this.diesWith;
+  }
+
   async #start(): Promise<void> {
-    if ((await this.manager.saved(this.definition())) !== undefined) {
+    if ((await this.manager.state(this.definition())).state === "installed") {
       await this.manager.start(this.definition());
+      if (await this.#dies()) throw new Error("The worker did not start");
       if (await this.running()) return;
     }
     this.#spawned = true;
@@ -149,7 +169,11 @@ export class TestMac {
   }
 
   #client() {
-    const status = { ...EMPTY_STATUS, leases: this.leases } as unknown as StatusGetOutput;
+    const status = {
+      ...EMPTY_STATUS,
+      leases: this.leases,
+      ...this.status,
+    } as unknown as StatusGetOutput;
     const versions = this.options.runtimes ?? [];
     return fakeClient({
       getStatus: async () => status,
@@ -175,12 +199,15 @@ export class TestMac {
   #environment(terminal: FakeTerminal | undefined): Partial<CliEnvironment> {
     const { manager } = this;
     return {
+      clock: this.clock,
       hostPlatform: manager.manager === "launchd" ? "darwin" : "linux",
       filesystem: this.filesystem,
       homeDirectory: HOME,
       workingDirectory: PROJECT,
-      daemonHome: { role: "worker", dataDirectory: ROOT, gatewayPresent: false },
-      adminTokenFromEnv: "admin-token",
+      daemonHome: this.options.gatewayOnly
+        ? { role: "gateway", dataDirectory: join(ROOT, "gateway"), gatewayPresent: true }
+        : { role: "worker", dataDirectory: ROOT, gatewayPresent: false },
+      adminTokenFromEnv: this.adminToken,
       connectExistingAdmin: async (resolveCredential) => {
         await resolveCredential();
         if (!(await this.running()))
@@ -209,6 +236,7 @@ export class TestMac {
         user: () => this.user,
         checkConfig: async () => undefined,
         windowSettings: async () => this.windowSettings,
+        updater: async () => this.updating,
         fromNpx: this.options.fromNpx ?? false,
         definition: async () => this.definition(),
       },

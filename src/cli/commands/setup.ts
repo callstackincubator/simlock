@@ -25,6 +25,7 @@ import {
   prepareStart,
   readPlan,
   refreshWorker,
+  RESTARTED,
   START_AT_BOOT,
   workerAccess,
   type Start,
@@ -163,8 +164,9 @@ function failed(error: unknown): StepResult {
 }
 
 /** why: a changed folder of a busy worker is the machine step's to report, since the service itself is the one asked for. */
-function isAsAsked({ busy, changes, sound, start }: WorkerPlan, asked: Start): boolean {
-  return start === asked && sound && (changes.length === 0 || busy !== undefined);
+function isAsAsked(plan: WorkerPlan, asked: Start): boolean {
+  const kept = plan.busy !== undefined || plan.unwritable !== undefined;
+  return plan.start === asked && plan.sound && (plan.changes.length === 0 || kept);
 }
 
 /** why: a refusal of `sudo` or a held lease ends the command here, before anything changed; a service that fails later is one failed step. */
@@ -183,7 +185,7 @@ async function serviceStep(
   }
   try {
     await changeStart(context, plan, start, "held");
-    return { outcome: "done" };
+    return plan.running ? { outcome: "done", reason: RESTARTED } : { outcome: "done" };
   } catch (error: unknown) {
     return failed(error);
   }
@@ -193,17 +195,17 @@ async function machineStep(
   context: CommandContext,
   service: StepResult,
 ): Promise<{ readonly result: StepResult; readonly check?: MachineCheck }> {
+  // why: a service step that wrote or tried to has started the worker with what this machine has now, and a failed write is not tried again.
+  const result =
+    service.outcome === "done" || service.outcome === "failed"
+      ? { outcome: "done" as const }
+      : await refreshWithoutAsking(context).catch(failed);
   try {
-    // why: a service that was just written has started the worker with what this machine has now.
-    const result =
-      service.outcome === "done"
-        ? { outcome: "done" as const }
-        : await refreshWithoutAsking(context);
     const check = await checkMachine(context, { listVersions: true });
     writeDoctorFindings(context.environment, check.report);
     return { result, check };
   } catch (error: unknown) {
-    return { result: failed(error) };
+    return { result: result.outcome === "failed" ? result : failed(error) };
   }
 }
 

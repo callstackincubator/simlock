@@ -27,7 +27,6 @@ export {
   FakeServiceManager,
   LaunchdServiceManager,
   productionServiceManager,
-  ServiceFailedError,
   type AtBootAccount,
   type ServiceDefinition,
   type ServiceInstallOptions,
@@ -39,6 +38,12 @@ export {
   type SudoApproval,
   TaskSchedulerServiceManager,
 } from "./service-manager.js";
+export {
+  restoring,
+  type ServiceBackup,
+  ServiceFailedError,
+  ServiceLostError,
+} from "./service-restore.js";
 export { FakeNpmCli, NodeNpmCli, type NpmCli, type NpmOutcome } from "./npm-cli.js";
 export {
   FakeUpdaterLauncher,
@@ -46,3 +51,4 @@ export {
   NodeUpdaterLauncher,
   type UpdaterLauncher,
 } from "./updater-launcher.js";
+export type { SavedDaemon } from "./saved-daemon.js";
