@@ -151,4 +151,54 @@ describe("simlock component install through a gateway", () => {
     // why: Read straight after the command, with no wait: the relay refreshed the catalog first.
     expect(await androidRuntimeWorkers(gateway, "35")).toEqual([open]);
   });
+
+  it("answers a worker's refusal of an install that does not fit its disk, with nothing downloaded there, and installs one that fits", async () => {
+    const { env: gateway, port } = await withHttpDaemon((port) => ({
+      configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
+      role: "gateway",
+      driver: "none",
+    }));
+    const android = { availableOsVersions: ["34"], knownModels: ["Pixel 9"] };
+    const worker = await withDaemon({
+      configOverrides: {
+        diskPressure: { freeBytesThreshold: 1 },
+        gateway: {
+          label: "small",
+          token: await mintJoinToken(gateway),
+          url: `ws://127.0.0.1:${port}`,
+        },
+      },
+      driverScript: { android: { ...android, componentBytes: 1024 ** 5 } },
+    });
+    await waitFor(
+      async () =>
+        (await listWorkers(gateway)).some(
+          (view) => view.connection === "connected" && view.downloads?.timeoutMs !== undefined,
+        ),
+      { label: "the worker joined and its config was read", timeout: 30_000 },
+    );
+    const install = async () => {
+      const result = await gateway.cli(["component", "install", "android", "35", "--all-workers"], {
+        timeout: 30_000,
+      });
+      return (result.json as { results: readonly WorkerResult[] }).results;
+    };
+    const downloads = async () =>
+      (await worker.driverLog.calls()).filter((call) => call.operation === "installComponent");
+
+    expect(await install()).toMatchObject([
+      {
+        error: {
+          code: "INSUFFICIENT_DISK_SPACE",
+          message: expect.stringContaining("diskPressure.freeBytesThreshold") as unknown,
+        },
+        outcome: "failed",
+      },
+    ]);
+    expect(await downloads()).toEqual([]);
+
+    await worker.driverScript.set({ android: { ...android, componentBytes: 1 } });
+    expect(await install()).toMatchObject([{ outcome: "installed", version: "35" }]);
+    expect(await downloads()).toHaveLength(1);
+  });
 });

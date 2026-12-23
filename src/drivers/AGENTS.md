@@ -21,6 +21,7 @@ What both platforms keep:
 - A driver's `DeviceDataTable` is built without a driver instance, so a device loads where its driver is refused; `productionDeviceDataTables` (`daemon/driver-discovery.ts`) passes both tables on every host.
 - A driver imports only `driver-api`, ports, `shared`, `platform/` and its own `device-root/` child, plus the type `DriverConfigEntry` from core's index in a definition file: never the bus, the contract, leasing, the gateway or the daemon.
 - **Facts reach the bus through callbacks.** `daemon/driver-discovery.ts` bridges them to an event or the logger.
+- **Published lists** (ADR 0148) are read only for an install; if unreadable, an estimate.
 - **Prerequisites** (`iosPrerequisites`, `androidPrerequisites`) are no `Driver` method: only `doctor` runs them, driver started or not.
 - **Passthrough.** The driver owns the scoping flags and the refused verbs (`PassthroughRefusedError`). With a device (`device.exec`) it also fills in or checks the operand and refuses another device, through `other-device-refusal.ts` (ADR 0047). `hasTerminal: false` means `device.exec`: refuse what needs a tty.
 

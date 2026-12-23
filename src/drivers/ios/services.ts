@@ -11,6 +11,7 @@ import type {
 } from "../../ports/supervision/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { PublishedListReader } from "../../ports/http/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
@@ -43,6 +44,8 @@ export interface IosDriverOptions {
   readonly processTable?: ProcessTable;
   /** why: a sandboxed worker ends a deleted simulator's leftover processes by pid; with none given it ends none. */
   readonly processSupervisor?: ProcessSupervisor;
+  /** why: reads Apple's list of runtimes (ADR 0148); with none given every install reserves the estimate. */
+  readonly publishedLists?: PublishedListReader;
   readonly simlockHome: string;
   readonly uid?: number;
   /** why: the daemon's pid is named in the staging directory of a new root. */
@@ -110,6 +113,7 @@ export interface IosServices extends Pick<
   | "onWindowFailed"
   | "processRunner"
   | "processSupervisor"
+  | "publishedLists"
   | "processTable"
   | "simlockHome"
   | "slimByDefault"

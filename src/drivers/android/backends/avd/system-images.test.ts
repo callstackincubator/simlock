@@ -191,7 +191,7 @@ describe("SystemImages", () => {
   describe("component install", () => {
     const package35 = "system-images;android-35;google_apis;arm64-v8a";
 
-    it("installs the google_apis image for the host ABI with no timeout of its own, and reports it installed with its package, revision and stamp", async () => {
+    it("installs the google_apis image for the host ABI with no timeout of its own, and reports it installed with its package, revision, stamp and size on disk", async () => {
       const filesystem = await androidFilesystem();
       const runner = new InstallReflectingProcessRunner(
         [processResult(sdkmanager, ["--install", package35])],
@@ -201,7 +201,10 @@ describe("SystemImages", () => {
 
       const result = await installFor(part, "35");
 
+      const [listed] = (await part.listComponents()).filter(({ version }) => version === "35");
+      expect(listed?.sizeBytes).toBeGreaterThan(0);
       expect(result).toEqual({
+        keptBytes: listed?.sizeBytes,
         outcome: "installed",
         receipt: { package: package35, revision: "1", stamp: expect.stringMatching(/^.+@\d+$/) },
         serves: { backend: "avd", osVersion: "35" },

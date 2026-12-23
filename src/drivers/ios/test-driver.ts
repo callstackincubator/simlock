@@ -38,7 +38,7 @@ type DeviceVerbs =
   | "shutdown";
 
 /** why: the platform driver with the verbs the simulator backend always offers, which `Driver` leaves optional for other platforms. */
-export type IosTestDriver = Omit<Driver, DeviceVerbs | "componentFootprint" | "deviceTcp"> &
+export type IosTestDriver = Omit<Driver, DeviceVerbs | "deviceTcp"> &
   Required<
     Pick<
       Driver,
@@ -55,7 +55,6 @@ export type IosTestDriver = Omit<Driver, DeviceVerbs | "componentFootprint" | "d
     >
   > & { readonly [Verb in DeviceVerbs]: Loose<NonNullable<Driver[Verb]>> } & {
     readonly appFiles: NonNullable<Driver["appFiles"]>;
-    readonly componentFootprint: (component?: string) => ReturnType<Driver["componentFootprint"]>;
     readonly deviceTcp: Required<DeviceTcp> | undefined;
     /** why: the sandbox check's own record, which no verb of the driver shows. */
     readonly jailRootPid: (udid: string) => number | undefined;

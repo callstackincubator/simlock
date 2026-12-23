@@ -48,6 +48,7 @@ import {
 } from "../drivers/ios/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
+import type { PublishedListReader } from "../ports/http/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import {
@@ -111,6 +112,8 @@ export interface DriverDiscoveryContext {
   /** why: the drivers' idle check reads the booted tree's CPU from it (ADR 0090). */
   readonly processTable?: ProcessTable;
   readonly processSupervisor: ProcessSupervisor;
+  /** why: how the drivers read what Apple and Google publish about component sizes (ADR 0148). */
+  readonly publishedLists: PublishedListReader;
   /** why: the registry is loaded before the drivers are discovered; a driver's fact names its device by the driver's own id, which the bridge and the log lines translate into the registry's. */
   readonly registry: RegistryDevices;
   readonly simlockHome: string;
@@ -431,6 +434,7 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosDriverO
     onSlimSkipped: logSlimSkipped(logger, options.registry),
     processRunner: options.processRunner,
     processSupervisor: options.processSupervisor,
+    publishedLists: options.publishedLists,
     ...(options.processTable === undefined ? {} : { processTable: options.processTable }),
     simlockHome: options.simlockHome,
     tcpListener: new NodeTcpListenerFactory(),
@@ -507,6 +511,7 @@ async function discoverAndroidDriver(
       processRunner: options.processRunner,
       processTable: options.processTable,
       processSupervisor: options.processSupervisor,
+      publishedLists: options.publishedLists,
       scrcpyServerPath: PACKAGED_SCRCPY_SERVER,
       simlockHome: options.simlockHome,
       tcpListener: new NodeTcpListenerFactory(),

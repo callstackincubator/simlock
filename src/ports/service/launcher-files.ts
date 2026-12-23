@@ -43,7 +43,7 @@ export function packageHasLauncher(filesystem: Filesystem, mainPath: string): Pr
   return filesystem.exists(join(packagedApp(mainPath), PROGRAM));
 }
 
-function isStringRecord(value: unknown): value is Record<string, string> {
+export function isStringRecord(value: unknown): value is Record<string, string> {
   return (
     typeof value === "object" &&
     value !== null &&

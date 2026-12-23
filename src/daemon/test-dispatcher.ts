@@ -233,6 +233,8 @@ export async function buildDispatcher(
       ComponentInstaller,
       "claimProvision" | "inProgress" | "install" | "list" | "remove"
     >;
+    /** why: what a worker with a gateway says of it; absent, the worker has none. */
+    readonly gatewayState?: DispatcherOptions["gatewayState"];
     readonly health?: "starting" | "running" | "failed";
     readonly gatewayLabel?: string;
     /** why: a joined worker's `gateway.url` and `gateway.localLeases`, for a test of a worker that denies local leases. */
@@ -429,6 +431,7 @@ export async function buildDispatcher(
     eventBus,
     eventHistory: resolveEventHistoryOverride(eventBus, overrides.eventHistory),
     ...(overrides.historyPath === undefined ? {} : { historyPath: overrides.historyPath }),
+    ...(overrides.gatewayState === undefined ? {} : { gatewayState: overrides.gatewayState }),
     health: () => overrides.health ?? "running",
     hostFacts: overrides.hostFacts ?? (() => ({ ...HOST_SYSTEM, tools: [] })),
     instanceId: "instance-1",

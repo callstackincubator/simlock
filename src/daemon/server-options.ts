@@ -66,6 +66,7 @@ export interface DaemonServerEngineOptions {
   readonly leases: LeaseCommands;
   readonly hostFacts: () => HostFacts;
   readonly load?: () => StatusLoad | undefined;
+  readonly gatewayState?: DispatcherOptions["gatewayState"];
   readonly instanceId: string;
   readonly queue: QueueControl;
   readonly presence?: DispatcherOptions["presence"];
@@ -239,6 +240,7 @@ export function buildDispatcher(
     health: hooks.health,
     hostFacts: options.hostFacts,
     ...(options.load === undefined ? {} : { load: options.load }),
+    ...(options.gatewayState === undefined ? {} : { gatewayState: options.gatewayState }),
     ...(options.memoryPressure === undefined
       ? {}
       : { memoryPressure: () => options.memoryPressure?.current() }),

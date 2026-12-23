@@ -139,9 +139,43 @@ describe("simlock component install", () => {
     const calls = await env.driverLog.calls();
     expect(
       calls.filter(
-        (call) => call.operation === "findComponent" || call.operation === "installComponent",
+        (call) =>
+          call.operation === "findComponent" ||
+          call.operation === "componentFootprint" ||
+          call.operation === "installComponent",
       ),
     ).toEqual([]);
+  });
+});
+
+describe("an install that does not fit on the disk", () => {
+  const PETABYTE = 1024 ** 5;
+
+  it("is refused for component install and for a lease with --allow-download before anything is downloaded, and starts once diskPressure.freeBytesThreshold is lowered", async () => {
+    const env = await withDaemon({
+      configOverrides: { diskPressure: { freeBytesThreshold: PETABYTE } },
+    });
+    await env.driverScript.set({
+      ios: { availableOsVersions: ["18.4"], componentBytes: 1024 ** 3, knownModels: ["iPhone 16"] },
+    });
+    await env.driverLog.clear();
+    const lease = [...MISSING, "--allow-download", "--detach"];
+
+    for (const command of [["component", "install", "ios", "19.0"], lease]) {
+      const refused = await env.cli(command, { timeout: 30_000 });
+      expect(refused.code, refused.stderr).toBe(12);
+      expect(refused.error?.code).toBe("INSUFFICIENT_DISK_SPACE");
+      expect(refused.error?.message).toMatch(
+        /^Not enough free disk space to install ios 19\.0: it needs 1\.0 GiB, and 1048576\.0 GiB must stay free \(diskPressure\.freeBytesThreshold\), but only \d+\.\d GiB is free$/,
+      );
+    }
+    expect(await installCalls(env)).toEqual([]);
+
+    const lowered = await env.cli(["config", "set", "diskPressure.freeBytesThreshold", "1"]);
+    expect(lowered.code, lowered.stderr).toBe(0);
+    const granted = await env.cli(lease, { timeout: 30_000 });
+    expect(granted.code, granted.stderr).toBe(0);
+    expect(await installCalls(env)).toEqual([["19.0"]]);
   });
 });
 
