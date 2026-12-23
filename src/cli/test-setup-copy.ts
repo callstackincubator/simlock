@@ -35,7 +35,11 @@ export class NpxMac {
 
   private constructor(readonly mac: TestMac) {}
 
-  static async create({ from = CACHED, installed, viaNpx = true }: NpxOptions = {}) {
+  static async create({
+    from = CACHED,
+    installed,
+    viaNpx = true,
+  }: NpxOptions = {}): Promise<NpxMac> {
     const mac = await TestMac.create({ launcher: false, fromNpx: from.includes("_npx") });
     const npx = new NpxMac(mac);
     await mac.put(

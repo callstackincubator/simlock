@@ -253,6 +253,14 @@ function stdinReader(argv: readonly string[]): string | undefined {
   return reads ? "simlock setup --join-token-file -" : undefined;
 }
 
+function parseInstallCli(value: unknown, as: SetupFlags["as"]): boolean {
+  if (value !== true) return false;
+  if (as === undefined) {
+    throw new UsageError("--install-cli needs --as <worker|gateway|gateway+worker>");
+  }
+  return true;
+}
+
 function parseSetupFlags(argv: readonly string[]): SetupFlags {
   const values = commandArgs(argv, {
     help: { type: "boolean", short: "h" },
@@ -272,9 +280,6 @@ function parseSetupFlags(argv: readonly string[]): SetupFlags {
   exclusive(values.user, values.project, "--user and --project cannot be used together");
   exclusive(values.mcp, values["no-mcp"], "--mcp and --no-mcp cannot be used together");
   const as = parseAs((values.as ?? []) as string[]);
-  if (values["install-cli"] === true && as === undefined) {
-    throw new UsageError("--install-cli needs --as <worker|gateway|gateway+worker>");
-  }
   return {
     help: values.help === true,
     json: values.json === true,
@@ -282,7 +287,7 @@ function parseSetupFlags(argv: readonly string[]): SetupFlags {
     mcp: values.mcp ? true : values["no-mcp"] ? false : undefined,
     tool: parseTool((values.tool ?? []) as string[]),
     as,
-    installCli: values["install-cli"] === true,
+    installCli: parseInstallCli(values["install-cli"], as),
     start: parseStart(values),
     join: parseJoin(values, as),
     label: once(values, "label"),

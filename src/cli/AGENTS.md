@@ -57,5 +57,5 @@ Output:
 - `ledgerCsv` puts a `'` before a leading `=`, `+`, `-` or `@`.
 - `setup`: a missing platform never changes the exit code; without `--as` a check that cannot run is `not checked`.
 - `setup` joins only through `joining`, which undoes a failure.
-- `setup` from an npx copy hands over to the installed one (`setup-copy.ts`) before it asks or changes anything else, with the same command line: no answer and no secret goes through the environment. What setup writes or starts gets the environment through `withoutNpm`.
+- npm's run never reaches what setup writes: `withoutNpm`.
 - `setup` with a flag older than `--as`, or no terminal, keeps its output: agents read it.
