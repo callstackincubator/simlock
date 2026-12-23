@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { GatewayRelay, type GatewayWorkerClient, type WorkerDirectory } from "../gateway/index.js";
 import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import { linkPair, TYPE } from "../link/testing.js";
@@ -215,4 +218,74 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       expect(response.body).toBeNull();
     },
   );
+
+  // why: agent-device is reached with `fetch`, which fails its whole answer when the request body it still sends errors; the caller sends no more until it is answered, so the `fetch` is waiting for the body when the answer comes.
+  it.each([
+    { answer: 0, name: "a 308 with no body", status: 308 },
+    { answer: 3 * MIB, name: "a 308 with a 3 MiB body", status: 308 },
+    { answer: 3 * MIB, name: "a 413 with a 3 MiB body", status: 413 },
+  ])(
+    "$name that an HTTP server behind the worker sends 8 MiB into an unfinished upload reaches the caller whole, and the rest of the upload is no longer read",
+    async ({ answer, status }) => {
+      const port = await serverAnsweringAfter(8 * MIB, status, answer);
+      behavior = (request) =>
+        fetch(`http://127.0.0.1:${String(port)}/`, {
+          body: request.body,
+          duplex: "half",
+          method: "PUT",
+          redirect: "manual",
+          signal: request.signal,
+        } as RequestInit);
+      const { relay } = await startPair();
+      const stopped = gate();
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          cancel: () => stopped.open(),
+          pull: (controller) => {
+            if (sent === 8 * MIB) return new Promise<void>(() => undefined);
+            sent += MIB;
+            controller.enqueue(new Uint8Array(MIB));
+            return undefined;
+          },
+        },
+        { highWaterMark: 0 },
+      );
+
+      const response = await relay.relay(WORKER_ID, {
+        ...buildCall({ body, method: "PUT" }),
+        expects: "upload-chunk",
+      });
+      const read = await settleWithin(response.arrayBuffer());
+      const end = await settleWithin(stopped.promise);
+
+      expect(response.status).toBe(status);
+      expect(response.headers.get("x-upload-offset")).toBe("7");
+      expect(read.state === "fulfilled" ? read.value.byteLength : read).toBe(answer);
+      expect(end.state).toBe("fulfilled");
+    },
+  );
+
+  async function serverAnsweringAfter(
+    received: number,
+    status: number,
+    answer: number,
+  ): Promise<number> {
+    const server = createServer((request, response) => {
+      let bytes = 0;
+      request.on("data", (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes < received || response.headersSent) return;
+        response.writeHead(status, { "x-upload-offset": "7" });
+        response.end(Buffer.alloc(answer));
+      });
+      request.on("error", () => undefined);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+      server.close();
+      server.closeAllConnections();
+    });
+    return (server.address() as AddressInfo).port;
+  }
 });
