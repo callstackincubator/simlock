@@ -7,7 +7,7 @@ Flows: [device selection](../../../docs/internal/flows/device-selection.md), [dr
 
 The device set:
 
-- Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except `findLegacy`, `destroyLegacy`, the read-only `simctl list -j devices` of `listComponents`, and ADR 0128's nuke-only cleanup driver.
+- Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except `findLegacy`, `destroyLegacy`, the read-only `simctl list -j devices` of `listComponents`, ADR 0128's nuke-only cleanup driver, and simslim's read-only listing of Xcode's sets.
 - Under `default` (ADR 0048) the set is Xcode's own: never `--set`, no owned root, never act on a device whose durable mark does not name this instance. `listManaged` lists only those; `findLegacy` answers `undefined`.
 - `ios.simulator.headless: false` needs `default`: the `simlock` set has no DeviceHub, so iOS is refused (`invalid-device-set`). Simulators left in the set given up refuse iOS too (`device-set-changed`).
 

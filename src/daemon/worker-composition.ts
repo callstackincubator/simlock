@@ -42,8 +42,13 @@ import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig, type AndroidServices } from "../drivers/android/index.js";
-import type { IosServices } from "../drivers/ios/index.js";
-import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
+import type { Simslim } from "../simslim/index.js";
+import {
+  IOS_DOWNLOAD_FLOOR_VERSION,
+  iosDriverConfig,
+  type IosServices,
+  iosSlimSettings,
+} from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createTokenConnections } from "../http/token-connections.js";
@@ -91,6 +96,7 @@ import { execBaseEnvironment } from "./exec-env.js";
 import { ExecRuns } from "./exec-runs.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
+import { iosSlimming, startIosSlimming } from "./ios-slimming.js";
 import { discoverDrivers, listedBackends, type WorkerBackendModule } from "./driver-discovery.js";
 import { backendDefinitionsOf, driversWithDefaults } from "../driver-registry/index.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
@@ -119,6 +125,8 @@ export interface WorkerOptions {
     readonly otherRoleRunning: () => Promise<boolean>;
     readonly packageRoot: string;
   };
+  /** why: test-only, simslim over a fake program, beside `drivers` or a scripted `processRunner`; the worker then starts none of its own. */
+  readonly simslim?: Simslim;
   /** why: test-only, moves the worker lock (never decides whether it is taken). */
   readonly workerLockPath?: string;
 }
@@ -220,7 +228,9 @@ export async function composeWorker(
   });
   // why: only a worker whose drivers are discovered touches the machine's adb server, console ports and runtimes; substituted drivers touch none (ADR 0059 §1).
   let workerLock: WorkerLockHandle | undefined;
-  if (options.drivers === undefined && process.env.SIMLOCK_DRIVERS_MODULE === undefined) {
+  const ownDrivers =
+    options.drivers === undefined && process.env.SIMLOCK_DRIVERS_MODULE === undefined;
+  if (ownDrivers) {
     workerLock = await new NodeWorkerLock({
       filesystem,
       path:
@@ -254,6 +264,25 @@ export async function composeWorker(
     ]),
   );
   const backendStartSink = createBackendStartSink();
+  // why: started before the drivers and not waited for here: a hung simslim is given up after 20 s, and `convergeStartup` waits for that before the first request is served (ADR 0133 §4). Substituted drivers slim nothing.
+  const slim = iosSlimming(
+    config.ios.modes,
+    options.simslim ??
+      (ownDrivers
+        ? startIosSlimming(
+            config.ios,
+            { arch: hostSystem.arch, platform: options.hostPlatform ?? process.platform },
+            {
+              clock,
+              environment: process.env,
+              filesystem,
+              logger: logger.child("simslim"),
+              processRunner,
+              settings: iosSlimSettings(driverConfig(config, iosDriverConfig)),
+            },
+          )
+        : undefined),
+  );
   const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
@@ -291,6 +320,7 @@ export async function composeWorker(
           simlockHome: dataDirectory,
           iosConfig: { ...driverConfig(config, iosDriverConfig) },
           slimByDefault: deviceModeWiring(config).slimByDefault,
+          slimming: slim.slimming,
           androidConfig: { ...driverConfig(config, androidDriverConfig) },
           tcpProbe,
         })
@@ -394,7 +424,9 @@ export async function composeWorker(
     eventBus,
     filesystem,
     logger,
+    iosModes: slim.modes,
     modelPreferences,
+    platformAdvisories: slim.advisories,
     optionalModules: () => moduleHost.findings(),
     prerequisiteChecks,
     ...(options.serviceCheck === undefined ? {} : { serviceCheck: options.serviceCheck }),
@@ -529,7 +561,12 @@ export async function composeWorker(
     core,
     defaultImageTags: deviceModeWiring(config).defaultImageTags,
     defaultModes: deviceModeWiring(config).defaultModes,
-    servedModes: deviceModeWiring(config).servedModes,
+    servedModes: {
+      get ios() {
+        return slim.modes.served;
+      },
+    },
+    slimUnavailable: () => slim.modes.slimUnavailable,
     describeFailure: describeLeaseRequestFailure,
     eventBus,
     idGenerator,
@@ -619,6 +656,7 @@ export async function composeWorker(
   // on a daemon whose disposal has already run, and nothing would cancel them.
   let stopping = false;
   const convergeStartup = async (): Promise<void> => {
+    await slim.ready;
     await sweepWriteLeftovers({
       deviceRoots: deviceRoots(drivers),
       directories: [dataDirectory],
@@ -673,6 +711,7 @@ export async function composeWorker(
     closeConnectionsForToken: (tokenId) => tokenConnections.closeForToken(tokenId),
     // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop.
     beginStop: () => {
+      slim.beginStop();
       core.closeWarmPool();
       core.seedSettler.beginStop();
     },
@@ -689,6 +728,7 @@ export async function composeWorker(
     catalog: core.catalog,
     backendIds: tagBackends(definitions).map((backend) => backend.id),
     deviceModes: leasing,
+    iosModes: slim.modes,
     clock,
     components,
     // why: the server only shows `drivers` (`config.get`, `daemon.started`), so it shows the values in use; the drivers above read config.json's own keys.
@@ -810,6 +850,8 @@ export async function composeWorker(
       await components.close();
       // why: a running settle boots a device through the driver, so it ends first, as a running install does.
       await core.seedSettler.stop();
+      // why: ends a check that hangs, which the wait below would sit out.
+      slim.stop();
       // why: a lease request still booting a device would otherwise fail against a disposed driver and leave its adb server and device behind (#1200).
       await leasing.settleAcquisitions();
       await moduleHost.beforeDriversDispose();
@@ -978,7 +1020,6 @@ export async function composeWorker(
 export function deviceModeWiring(config: Pick<Config, "android" | "ios">): {
   readonly defaultImageTags: Readonly<Partial<Record<"android", string>>>;
   readonly defaultModes: Readonly<Partial<Record<"ios" | "android", DeviceMode>>>;
-  readonly servedModes: Readonly<Partial<Record<"ios", readonly DeviceMode[]>>>;
   readonly slimByDefault: boolean;
 } {
   return {
@@ -987,7 +1028,6 @@ export function deviceModeWiring(config: Pick<Config, "android" | "ios">): {
         ? {}
         : { android: config.android.defaultImageTag },
     defaultModes: { ios: config.ios.defaultMode },
-    servedModes: { ios: config.ios.modes },
     slimByDefault: config.ios.defaultMode === "slim",
   };
 }

@@ -447,7 +447,11 @@ export class Doctor {
         }
       }),
     );
-    return perDriver.flat();
+    const ofPlatforms = (this.options.platformAdvisories?.() ?? []).map((advisory) => ({
+      ...advisory,
+      kind: "driver-advisory" as const,
+    }));
+    return [...ofPlatforms, ...perDriver.flat()];
   }
 
   /**
@@ -595,7 +599,9 @@ export class Doctor {
     for (const target of figures) {
       const virtualDevices = this.options.config[target.platform].virtualDevices !== false;
       findings.push(
-        ...unreachableTarget(target, catalogs.get(target.platform), virtualDevices, ios.modes, {
+        ...unreachableTarget(target, catalogs.get(target.platform), virtualDevices, {
+          configuredModes: ios.modes,
+          slimUnavailable: this.options.iosModes?.slimUnavailable,
           component:
             virtualDevices && policy !== "never" ? await this.#componentFor(target) : undefined,
           policy,

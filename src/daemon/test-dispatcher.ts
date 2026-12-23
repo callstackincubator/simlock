@@ -361,7 +361,7 @@ export async function buildDispatcher(
       ? {}
       : {
           defaultModes: deviceModeWiring(config).defaultModes,
-          servedModes: deviceModeWiring(config).servedModes,
+          servedModes: { ios: config.ios.modes },
         }),
     ...overrides.engine,
     drivers: [driver, ...(overrides.extraDrivers ?? [])],

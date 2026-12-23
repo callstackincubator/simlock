@@ -18,8 +18,7 @@ export {
   IosVersionOutOfRangeError,
 } from "./runtime-versions.js";
 export type { SlimmedFact, SlimSkippedFact } from "./slim-boot.js";
-export { SLIM_FEATURES } from "./slim-features.js";
-export { labelsFor, SLIM_CATEGORIES } from "./slim-labels.js";
+export type { SimulatorSlimming } from "./slimming.js";
 export {
   iosSourceDataOwner,
   IosSourceTable,

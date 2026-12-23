@@ -60,6 +60,7 @@ import { createSeedSettler, type SeedSettler } from "./seed-settle/index.js";
 import type { ProcessTable } from "../ports/supervision/index.js";
 import { WarmPool } from "./warm-pool/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
+import type { IosModes } from "./ios-modes.js";
 
 export type CoreConfig = DoctorConfig &
   Pick<Config, "capacity" | "devices" | "diskPressure" | "health" | "idle">;
@@ -98,6 +99,10 @@ interface CoreOptions {
    * registry state.
    */
   readonly logger?: Logger | undefined;
+  /** why: the iOS modes in effect; absent, those of `ios.modes`. */
+  readonly iosModes?: IosModes | undefined;
+  /** why: what the worker found about a platform outside its driver, which doctor reports as it reports a driver's advisories. */
+  readonly platformAdvisories?: DoctorOptions["platformAdvisories"];
   readonly modelPreferences?: ModelPreferences | undefined;
   readonly optionalModules?:
     | (() => readonly OptionalModuleFinding[] | Promise<readonly OptionalModuleFinding[]>)
@@ -377,6 +382,10 @@ export function createCore(options: CoreOptions): Core {
     notifyAvailability,
     registry,
   });
+  const iosModes = options.iosModes ?? {
+    served: options.config.ios.modes,
+    slimUnavailable: undefined,
+  };
   const warmPool = new WarmPool({
     baselines,
     acquisition: {
@@ -396,7 +405,7 @@ export function createCore(options: CoreOptions): Core {
     decisions,
     eventBus: options.eventBus,
     hasDriver: (platform) => drivers.select(platform).length > 0,
-    servedModes: options.config.ios.modes,
+    servedModes: () => iosModes.served,
     idle: options.config.idle,
     lifecycle: deviceLifecycle,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
@@ -460,6 +469,10 @@ export function createCore(options: CoreOptions): Core {
     driverRejections: options.driverRejections ?? [],
     eventBus: options.eventBus,
     leaseExpirer: { expire: async (leaseId) => port("leaseExpirer").expire(leaseId) },
+    iosModes,
+    ...(options.platformAdvisories === undefined
+      ? {}
+      : { platformAdvisories: options.platformAdvisories }),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     ...(options.optionalModules === undefined ? {} : { optionalModules: options.optionalModules }),
     prerequisiteChecks: options.prerequisiteChecks ?? [],

@@ -2089,7 +2089,7 @@ async function discoverIos(
 
 describe("deviceModeWiring", () => {
   it.each(["slim", "full"] as const)(
-    "maps ios.defaultMode %s to the default-mode map and to whether the iOS default is slim, and ios.modes to the served-mode map",
+    "maps ios.defaultMode %s to the default-mode map and to whether the iOS default is slim",
     (defaultMode) => {
       expect(
         deviceModeWiring({
@@ -2104,7 +2104,6 @@ describe("deviceModeWiring", () => {
         }),
       ).toMatchObject({
         defaultModes: { ios: defaultMode },
-        servedModes: { ios: ["slim", "full"] },
         slimByDefault: defaultMode === "slim",
       });
     },
@@ -2224,9 +2223,7 @@ describe("slim diagnostic bridging", () => {
       categories: ["siri", "spotlight"],
       deviceId: "22CC76C9-90EC-480F-B94F-B1522949F549",
       durationMs: 12_000,
-      labelCount: 170,
-      signature: "sig-abc123",
-      unknownLabels: ["com.apple.unknown-daemon"],
+      simslimVersion: "0.18.0-simlock.1",
     });
 
     expect(seen).toEqual([
@@ -2238,10 +2235,8 @@ describe("slim diagnostic bridging", () => {
           categories: ["siri", "spotlight"],
           deviceId: "dev_slimmed-simulator",
           durationMs: 12_000,
-          labelCount: 170,
           platform: "ios",
-          signature: "sig-abc123",
-          unknownLabels: ["com.apple.unknown-daemon"],
+          simslimVersion: "0.18.0-simlock.1",
         },
       }),
     ]);
@@ -2251,9 +2246,7 @@ describe("slim diagnostic bridging", () => {
       categories: [],
       deviceId: "FFFFFFFF-0000-4000-8000-000000000009",
       durationMs: 1,
-      labelCount: 0,
-      signature: "sig-unregistered",
-      unknownLabels: [],
+      simslimVersion: "0.18.0-simlock.1",
     });
 
     expect(seen).toHaveLength(1);

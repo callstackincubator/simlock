@@ -6,7 +6,9 @@ import type {
 } from "../../driver-api/index.js";
 import type { DeviceTcp } from "../../driver-api/io/tcp/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
+import { startFakeSimslim } from "../../simslim/testing.js";
 import { createPlatformDriver, type PlatformDriverShared } from "../platform/index.js";
+import { simctlConfigOf } from "./backends/simctl/definition.js";
 import { SimctlBackend, simctlModule, simctlModuleOver } from "./backends/simctl/index.js";
 import {
   createIosServices,
@@ -70,7 +72,7 @@ export async function iosDriverOver(
     readonly modules?: readonly BackendModule<IosServices>[];
   } = {},
 ): Promise<IosTestDriver> {
-  const { services, shared } = await createIosServices(options);
+  const { services, shared } = await createIosServices(await withSlimming(options));
   let simulators: SimctlBackend | undefined;
   // why: the module the build registers, with its backend held for `jailRootPid`.
   const watched = simctlModuleOver((lent) => {
@@ -95,4 +97,13 @@ export async function iosDriverOver(
     services,
     shared,
   }) as unknown as IosTestDriver;
+}
+
+/** why: the daemon hands over simslim wherever `ios.slim` is in use, so a test that sets it and hands none gets simslim over the fake program, which reads and writes the test's filesystem. */
+async function withSlimming(options: IosDriverOptions): Promise<IosDriverOptions> {
+  const settings = simctlConfigOf(options.config).slim;
+  if (settings === undefined || options.slimming !== undefined) return options;
+  const { clock, filesystem } = options;
+  const { simslim } = await startFakeSimslim({ clock, filesystem, settings });
+  return { ...options, slimming: simslim };
 }

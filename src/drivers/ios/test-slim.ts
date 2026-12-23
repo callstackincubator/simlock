@@ -1,17 +1,18 @@
 import { iosDriverOver, type IosTestDriver } from "./test-driver.js";
 import { join, resolve } from "node:path";
 
-import { expect, vi, type Mock } from "vitest";
+import { expect, vi } from "vitest";
 
 import { OWNED_ROOT_MARKER_FILE, type OwnedRootMarker } from "../device-root/index.js";
-import { type DriverDevice } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { SimctlDriverConfig } from "./backends/simctl/definition.js";
-import { SLIM_CATEGORIES, type SlimmedFact, type SlimSkippedFact } from "./index.js";
+import type { SimulatorSlimming, SlimmedFact, SlimSkippedFact } from "./index.js";
 import { memorySourceDatabase } from "./test-sources.js";
+
+export { exceptAllBut } from "../../simslim/testing.js";
 
 // why: the slim boot's fixtures, shared by the driver's two test files (index.test.ts is at its size limit).
 
@@ -37,11 +38,6 @@ export const driverData = {
   runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
   udid: "00000000-0000-0000-0000-000000000001",
 } as const;
-
-/** why: the `ios.slim.except` list of a worker that slims these categories only. */
-export function exceptAllBut(...slimmed: readonly string[]): readonly string[] {
-  return SLIM_CATEGORIES.map((category) => category.name).filter((name) => !slimmed.includes(name));
-}
 
 export const dataPath = `${deviceRoot}/${driverData.udid}/data`;
 
@@ -107,6 +103,7 @@ export async function createSlimDriver(
   slimByDefault = false,
   clock = new FakeClock(),
   logger?: Logger,
+  slimming?: SimulatorSlimming,
 ): Promise<IosTestDriver> {
   return await iosDriverOver({
     database: await memorySourceDatabase(),
@@ -122,6 +119,7 @@ export async function createSlimDriver(
     launchdOverridesRoot: overridesRoot,
     processRunner: runner,
     ...(slim === undefined ? {} : { config: { slim } }),
+    ...(slimming === undefined ? {} : { slimming }),
     slimByDefault,
   });
 }
@@ -136,11 +134,6 @@ export function overridesPath(udid: string): string {
   return join(overridesFolder(udid), "disabled.plist");
 }
 
-/** why: ADR 0083 S2: the record of named services sits beside the overrides file. */
-export function recordPath(udid: string): string {
-  return join(overridesFolder(udid), "simlock-managed.json");
-}
-
 export function overridesPlist(entries: Readonly<Record<string, boolean>>): string {
   const lines = Object.entries(entries).map(
     ([label, off]) => `<key>${label}</key><${String(off)}/>`,
@@ -148,15 +141,10 @@ export function overridesPlist(entries: Readonly<Record<string, boolean>>): stri
   return `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>${lines.join("")}</dict></plist>\n`;
 }
 
-/** why: Records what is written and fails the one operation a test names, as a full or unwritable store would. */
+/** why: Records what is written and fails a removal when a test asks, as an unwritable store would. */
 export class FaultyFilesystem extends MemoryFilesystem {
   readonly writes: string[] = [];
-  readonly modes: {
-    folder?: number | undefined;
-    file?: number | undefined;
-    record?: number | undefined;
-  } = {};
-  failing: "writeFileAtomic" | "writeRecord" | "mkdirp" | "rm" | "copyFile" | undefined;
+  failing: "rm" | undefined;
   failureMessage = "disk full";
 
   override async writeFileAtomic(
@@ -164,29 +152,8 @@ export class FaultyFilesystem extends MemoryFilesystem {
     contents: string,
     options?: Parameters<MemoryFilesystem["writeFileAtomic"]>[2],
   ): Promise<void> {
-    if (this.failing === "writeFileAtomic" && path.endsWith("disabled.plist")) {
-      throw new Error(this.failureMessage);
-    }
-    if (this.failing === "writeRecord" && path.endsWith("simlock-managed.json")) {
-      throw new Error(this.failureMessage);
-    }
     await super.writeFileAtomic(path, contents, options);
     this.writes.push(path);
-    if (path.endsWith("disabled.plist")) this.modes.file = options?.mode;
-    if (path.endsWith("simlock-managed.json")) this.modes.record = options?.mode;
-  }
-
-  override async mkdirp(path: string, options?: Parameters<MemoryFilesystem["mkdirp"]>[1]) {
-    if (this.failing === "mkdirp" && path.includes("CoreSimulator.SimDevice")) {
-      throw new Error(this.failureMessage);
-    }
-    await super.mkdirp(path, options);
-    if (path.includes("CoreSimulator.SimDevice")) this.modes.folder = options?.mode;
-  }
-
-  override async copyFile(from: string, to: string): Promise<void> {
-    if (this.failing === "copyFile") throw new Error(this.failureMessage);
-    await super.copyFile(from, to);
   }
 
   override async rm(path: string): Promise<void> {
@@ -195,84 +162,14 @@ export class FaultyFilesystem extends MemoryFilesystem {
   }
 }
 
-export function parseOverrides(plist: string): Record<string, boolean> {
-  const entries: Record<string, boolean> = {};
-  for (const match of plist.matchAll(/<key>([^<]*)<\/key>\s*<(true|false)\/>/g)) {
-    entries[match[1] ?? ""] = match[2] === "true";
-  }
-  return entries;
-}
-
-/** why: `launchctl print-disabled system` as launchd prints it: one `"label" => state` line per entry. */
-export function printDisabled(entries: Readonly<Record<string, string>>): string {
-  const lines = Object.entries(entries).map(([label, state]) => `\t"${label}" => ${state}`);
-  return ["disabled services = {", ...lines, "}", ""].join("\n");
-}
-
-/** why: The calls of one slim boot: the boot, its wait, the installer poll, then the readback. */
-export function slimBootCalls(udid: string, readback: string) {
+/** why: The simctl calls of one slim boot: simslim writes and checks through a runner of its own. */
+export function slimBootCalls(udid: string) {
   return [
     { match: simctl("rename", udid, driverData.name) },
     { match: simctl("boot", udid) },
     { match: simctl("bootstatus", udid, "-b") },
     { match: simctl("listapps", udid) },
-    {
-      match: simctl("spawn", udid, "launchctl", "print-disabled", "system"),
-      result: { code: 0, stderr: "", stdout: readback },
-    },
   ];
-}
-
-export type ReadbackScript =
-  | { readonly stdout: string }
-  | { readonly code: number; readonly stderr: string }
-  | "hangs";
-
-/** why: One slim `prepare` of the 18.5 device, with the readback scripted; the 120 s limit runs on a fake clock. */
-export async function prepareSlimWith(
-  filesystem: FaultyFilesystem,
-  readback: ReadbackScript,
-  slimOptions: { readonly except?: readonly string[]; readonly bootTimeoutMs: number },
-): Promise<{
-  readonly onSlimSkipped: Mock<(fact: SlimSkippedFact) => void>;
-  readonly onSlimmed: Mock<(fact: SlimmedFact) => void>;
-  readonly result: DriverDevice;
-  readonly runner: ScriptedProcessRunner;
-}> {
-  const udid = "00000000-0000-0000-0000-000000000001";
-  const runtimeId = "com.apple.CoreSimulator.SimRuntime.iOS-18-5";
-  const calls = slimBootCalls(udid, "");
-  const readbackCall =
-    readback === "hangs"
-      ? { hangs: true, match: calls[4]!.match }
-      : "stdout" in readback
-        ? { match: calls[4]!.match, result: { code: 0, stderr: "", stdout: readback.stdout } }
-        : {
-            match: calls[4]!.match,
-            result: { code: readback.code, stderr: readback.stderr, stdout: "" },
-          };
-  const runner = new ScriptedProcessRunner([...calls.slice(0, 4), readbackCall]);
-  const clock = new FakeClock();
-  const onSlimmed = vi.fn<(fact: SlimmedFact) => void>();
-  const onSlimSkipped = vi.fn<(fact: SlimSkippedFact) => void>();
-  const driver = await createSlimDriver(
-    runner,
-    filesystem,
-    slimOptions,
-    onSlimmed,
-    onSlimSkipped,
-    false,
-    clock,
-  );
-  const ready = driver.makeReady(
-    { address: udid, deviceId: udid, driverData: { ...driverData, runtimeId } },
-    prepareSlim,
-  );
-  if (readback === "hangs") {
-    await waitForCalls(runner, 5);
-    clock.advance(120_000);
-  }
-  return { onSlimSkipped, onSlimmed, result: await ready, runner };
 }
 
 export const prepareSlim = { mode: "slim", purpose: "prepare" } as const;

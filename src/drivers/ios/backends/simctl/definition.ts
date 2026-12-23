@@ -31,9 +31,9 @@ export interface SimctlDriverConfig {
   readonly slim: {
     /** why: the categories a slim device leaves on (ADR 0133 §6); undefined leaves none on, and a category the list does not name is off, one added later included. */
     readonly except?: readonly string[];
-    /** why: services a slim device keeps running whatever the categories turn off (ADR 0083 §2). */
+    /** why: services a slim device keeps running whatever the categories turn off (ADR 0133 §6). */
     readonly keep?: readonly string[];
-    /** why: services a slim device turns off beside the categories (ADR 0083 §2). */
+    /** why: services a slim device turns off that simslim does not manage (ADR 0133 §5). */
     readonly exclude?: readonly string[];
     /** why: a slim device gets its own boot deadline, because CI runners are slow. */
     readonly bootTimeoutMs: number;

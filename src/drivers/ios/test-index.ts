@@ -11,7 +11,7 @@ import type { SqliteDatabase } from "../../ports/storage/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
-import { type IosDriverOptions, SLIM_CATEGORIES } from "./index.js";
+import type { IosDriverOptions } from "./index.js";
 import { plantReadySeed, memorySourceDatabase, type PlantedSource } from "./test-sources.js";
 import {
   simctl,
@@ -21,7 +21,6 @@ import {
   dataPath,
   instanceId,
   exceptAllBut,
-  printDisabled,
   inPosixForm,
 } from "./test-slim.js";
 
@@ -317,38 +316,6 @@ export class RecordingLogger implements Logger {
   child(): Logger {
     return this;
   }
-}
-
-// why: spelled out here, not imported: the labels simslim v0.13.0 never disables (ADR 0060 §1).
-export const neverDisabled = ["com.apple.assistantd", "com.apple.gamed", "com.apple.sharingd"];
-
-/** why: What the driver must write when only `widgets` is slimmed: its labels on, every other managed label off. */
-export function wantedOverrides(): Record<string, boolean> {
-  const wanted: Record<string, boolean> = {};
-  for (const category of SLIM_CATEGORIES) {
-    for (const label of category.labels) wanted[label] = false;
-  }
-  for (const label of neverDisabled) wanted[label] = false;
-  for (const label of widgetsLabelList()) {
-    if (!neverDisabled.includes(label)) wanted[label] = true;
-  }
-  return wanted;
-}
-
-export function widgetsLabelList(): readonly string[] {
-  return SLIM_CATEGORIES.find((category) => category.name === "widgets")?.labels ?? [];
-}
-
-/** why: The readback of a boot that honoured every label as written. */
-export function wantedReadback(): string {
-  return printDisabled(
-    Object.fromEntries(
-      Object.entries(wantedOverrides()).map(([label, off]) => [
-        label,
-        off ? "disabled" : "enabled",
-      ]),
-    ),
-  );
 }
 
 export function scriptedListRunner(): ScriptedProcessRunner {

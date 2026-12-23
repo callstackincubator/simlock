@@ -224,6 +224,9 @@ function handInstallRemedy(platform: Platform, runtime: string, policy: Download
 export interface RemedyAdvice {
   readonly component: string | undefined;
   readonly policy: DownloadPolicy;
+  /** why: `ios.modes` as the operator wrote it. */
+  readonly configuredModes: readonly DeviceMode[];
+  readonly slimUnavailable: string | undefined;
 }
 
 function runtimeMissingRemedy(
@@ -249,7 +252,6 @@ export function unreachableTarget(
   target: WarmTargetFigures,
   catalog: DriverCatalogEntry | undefined,
   virtualDevices: boolean,
-  servedModes: readonly DeviceMode[],
   advice: RemedyAdvice,
 ): DoctorFinding[] {
   const { model, osVersion, platform, short } = target;
@@ -340,13 +342,26 @@ export function unreachableTarget(
     ];
   }
   if (short === "mode-unavailable") {
+    const { configuredModes, slimUnavailable } = advice;
+    if (slimUnavailable !== undefined && target.mode !== "full") {
+      return [
+        {
+          kind: "warm-pool-target-unreachable",
+          message: `${named} cannot be met: this worker cannot serve slim iOS simulators, because ${slimUnavailable}`,
+          platform,
+          reason: short,
+          remedy: "allow or reinstall simslim, then restart the daemon",
+          target: named,
+        },
+      ];
+    }
     // why: the resolver refuses the asked mode if unserved, else the full spec a slim ask falls back to (iOS below 18.5); name the one it refused.
     const mode =
-      target.mode !== undefined && !servedModes.includes(target.mode) ? target.mode : "full";
+      target.mode !== undefined && !configuredModes.includes(target.mode) ? target.mode : "full";
     return [
       {
         kind: "warm-pool-target-unreachable",
-        message: `${named} cannot be met: this worker does not serve ${mode} iOS simulators (ios.modes is ${JSON.stringify(servedModes)})`,
+        message: `${named} cannot be met: this worker does not serve ${mode} iOS simulators (ios.modes is ${JSON.stringify(configuredModes)})`,
         platform,
         reason: short,
         remedy: `remove the target from warmPool.targets, or add ${mode} to ios.modes`,

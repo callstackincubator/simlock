@@ -17,6 +17,7 @@ import type { CapacityReader, LeaseExpirer, WarmPoolReader } from "./core-ports.
 import type { Registry } from "./registry.js";
 import type { SerializedDecision } from "./domain/index.js";
 import type { StartupRead } from "./startup-read.js";
+import type { IosModes } from "./ios-modes.js";
 
 export type DoctorFinding =
   | {
@@ -176,6 +177,14 @@ export interface DoctorOptions {
   readonly claims?: Pick<DeviceOperationClaims, "isClaimed">;
   readonly driverRejections?: readonly DriverRejection[];
   readonly logger?: Logger;
+  /** why: absent, `ios.modes` is what the worker serves. */
+  readonly iosModes?: IosModes;
+  /** why: reported even when the platform's driver was refused, since these come from outside it. */
+  readonly platformAdvisories?: () => readonly {
+    readonly platform: Platform;
+    readonly code: string;
+    readonly message: string;
+  }[];
   readonly optionalModules?: () =>
     | readonly OptionalModuleFinding[]
     | Promise<readonly OptionalModuleFinding[]>;

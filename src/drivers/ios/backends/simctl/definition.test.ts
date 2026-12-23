@@ -9,14 +9,7 @@ import {
 } from "../../../../core/config/index.js";
 import { FakeSystemStats } from "../../../../ports/stats/index.js";
 import { MemoryFilesystem } from "../../../../ports/filesystem/index.js";
-import { SLIM_CATEGORIES } from "../../index.js";
-import {
-  FaultyFilesystem,
-  driverData,
-  overridesPath,
-  parseOverrides,
-  prepareSlimWith,
-} from "../../test-slim.js";
+import { FakeSimslim, slimServicesOf, startFakeSimslim } from "../../../../simslim/testing.js";
 import { simctlDriverConfig } from "./definition.js";
 
 const configPath = "/home/agent/.simlock/config.json";
@@ -188,10 +181,11 @@ describe("a config.json with the old names ios.slim.categories and ios.slim.incl
   const categoriesRenamed = { from: "ios.slim.categories", to: "ios.slim.except" };
   const includeRenamed = { from: "ios.slim.include", to: "ios.slim.keep" };
 
-  const labelsOf = (names: readonly string[]) =>
-    SLIM_CATEGORIES.filter((category) => names.includes(category.name)).flatMap(
-      (category) => category.labels,
-    );
+  /** why: a category left on keeps a service it shares with a slimmed one, which the old `categories` turned off (ADR 0133). */
+  const labelsOf = (names: readonly string[]) => {
+    const kept = new Set(allBut(...names).flatMap(slimServicesOf));
+    return names.flatMap(slimServicesOf).filter((label) => !kept.has(label));
+  };
 
   const rows: readonly {
     readonly name: string;
@@ -199,7 +193,7 @@ describe("a config.json with the old names ios.slim.categories and ios.slim.incl
     readonly slim: Readonly<Record<string, unknown>>;
     readonly renamed?: readonly ConfigRename[];
     readonly dropped?: readonly ConfigDrop[];
-    /** why: the services a slim boot turned off with this file before the update. */
+    /** why: the services a slim boot turns off with this file. */
     readonly off: readonly string[];
   }[] = [
     { name: "no list", file: {}, slim: {}, off: labelsOf(all) },
@@ -265,7 +259,7 @@ describe("a config.json with the old names ios.slim.categories and ios.slim.incl
   ];
 
   it.each(rows)(
-    "gives the new settings and a slim boot turns off the same services as before the update: $name",
+    "gives the new settings and a slim boot turns off the services the file asked for: $name",
     async ({ file, slim, renamed = [], dropped = [], off }) => {
       const files = new MemoryFilesystem();
       await files.mkdirp("/home/agent/.simlock");
@@ -284,12 +278,11 @@ describe("a config.json with the old names ios.slim.categories and ios.slim.incl
       expect({ renamed: loaded.renamed, dropped: loaded.dropped }).toEqual({ renamed, dropped });
       expect(warn).not.toHaveBeenCalled();
 
-      const devices = new FaultyFilesystem();
-      await prepareSlimWith(devices, { code: 1, stderr: "not read" }, section.slim);
-      const path = overridesPath(driverData.udid);
-      const written = (await devices.exists(path))
-        ? parseOverrides(await devices.readFile(path))
-        : {};
+      const { program, simslim } = await startFakeSimslim({ settings: section.slim });
+      const udid = "00000000-0000-0000-0000-000000000001";
+      const settingsFile = FakeSimslim.settingsFile(udid);
+      await simslim.write({ deviceSet: undefined, except: [], needs: [], settingsFile, udid });
+      const written = Object.fromEntries(await program.services(udid));
       const turnedOff = Object.keys(written).filter((label) => written[label] === true);
       expect(turnedOff.sort()).toEqual([...new Set(off)].sort());
     },

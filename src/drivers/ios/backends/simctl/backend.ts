@@ -39,7 +39,7 @@ import { COMMAND_TIMEOUT_MS, Simctl } from "./simctl.js";
 import { DeviceMarks } from "./marks.js";
 import { SimulatorBoot } from "./simulator-boot.js";
 import { DeviceHubPreferences } from "./devicehub.js";
-import { DEFAULT_OVERRIDES_ROOT, SlimBoot, type SlimOptions } from "./slim-boot.js";
+import { DEFAULT_OVERRIDES_ROOT, SlimBoot } from "./slim-boot.js";
 import { RuntimeComponents } from "./components.js";
 import { SimulatorCatalog } from "./catalog.js";
 import { Seeds } from "./seeds.js";
@@ -102,7 +102,6 @@ export class SimctlBackend {
   readonly #deviceRoot: string;
   readonly #cleanupOnly: boolean;
   readonly #rootOptions: EnsureOwnedRootOptions | undefined;
-  readonly #slim: SlimOptions | undefined;
   readonly #fullBootTimeoutMs: number;
   readonly #sandboxed: boolean;
   readonly #afterBoot: AfterBoot;
@@ -171,7 +170,6 @@ export class SimctlBackend {
       logger: options.logger,
     });
     this.#rootOptions = rootOptions;
-    this.#slim = config.slim;
     this.#fullBootTimeoutMs = config.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
     this.#sandboxed = config.sandbox?.enabled === true;
     this.#jailBoot = this.#jailBootFor(options, deviceRoot);
@@ -182,19 +180,19 @@ export class SimctlBackend {
     this.#catalog = new SimulatorCatalog({
       clock: options.clock,
       simctl: this.#simctl,
-      slim: this.#slim,
       slimByDefault: this.#slimByDefault,
+      slimming: options.slimming,
     });
     this.#slimBoot = new SlimBoot({
-      clock: options.clock,
+      deviceSet: rootOptions === undefined ? undefined : deviceRoot,
       filesystem: options.filesystem,
       fullBootTimeoutMs: this.#fullBootTimeoutMs,
       logger: options.logger,
       onSlimmed: options.onSlimmed,
       onSlimSkipped: options.onSlimSkipped,
       overridesRoot: options.launchdOverridesRoot ?? DEFAULT_OVERRIDES_ROOT,
-      simctl: this.#simctl,
-      slim: this.#slim,
+      slimBootTimeoutMs: config.slim?.bootTimeoutMs ?? this.#fullBootTimeoutMs,
+      slimming: options.slimming,
     });
     this.#seeds = new Seeds({
       boot: this.#boot,
@@ -412,10 +410,7 @@ export class SimctlBackend {
     }
     if (this.#rootOptions === undefined) await this.#deviceHub.disablePasteboardSync(data.udid);
     const { plan, bootstatusTimeoutMs } = this.#slimBoot.plan(data, options);
-    const write =
-      plan.kind === "apply"
-        ? await this.#slimBoot.writeOverrides(data.udid, plan.slim, options.except, options.needs)
-        : undefined;
+    const write = await this.#slimBoot.write(data.udid, plan, options);
 
     const jailed = await this.#jailBoot?.prepare(data.udid, data.runtimeId);
     const databases =

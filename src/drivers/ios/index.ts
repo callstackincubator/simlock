@@ -4,6 +4,7 @@ import { type DeviceClass, type Driver, PassthroughRefusedError } from "../../dr
 import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../device-root/index.js";
 import { createPlatformDriver, type PlatformDriverShared } from "../platform/index.js";
 import {
+  type SimctlDriverConfig,
   simctlBackendDefinition,
   simctlCleanupSection,
   simctlConfigOf,
@@ -27,6 +28,7 @@ import {
   type IosServices,
   xcodeDeviceSetPath,
 } from "./services.js";
+import type { IosSection } from "./definition.js";
 import { iosToolVersions } from "./tool-versions.js";
 
 export {
@@ -35,13 +37,11 @@ export {
   CALLER_SUPPLIED_SCOPE_FLAGS,
   IOS_DOWNLOAD_FLOOR_VERSION,
   iosSourceDataOwner,
-  labelsFor,
   REFUSED_RUNTIME_OPERATION,
   REFUSED_SIMCTL_VERBS,
   SHUTDOWN_ALL_TARGET,
   type SilenceFailedFact,
-  SLIM_CATEGORIES,
-  SLIM_FEATURES,
+  type SimulatorSlimming,
   type SlimmedFact,
   type SlimSkippedFact,
   type WindowFailedFact,
@@ -52,6 +52,11 @@ export { iosBackendModules, iosDeviceDataTable } from "./modules.js";
 export { IOS_PASSTHROUGH_TOOLS } from "./passthrough-refusals.js";
 export { iosPrerequisites } from "./prerequisites.js";
 export type { IosDriverOptions, IosServices } from "./services.js";
+
+/** why: the worker starts simslim with them, before this driver exists (ADR 0133 §1). */
+export function iosSlimSettings(section: IosSection): Partial<SimctlDriverConfig["slim"]> {
+  return simctlConfigOf(section).slim ?? {};
+}
 
 const IOS_DEFAULT_MODELS: Readonly<Partial<Record<DeviceClass, readonly string[]>>> = {
   phone: ["iPhone 17", "iPhone 16", "iPhone 15", "iPhone 14", "iPhone 13"],
