@@ -89,6 +89,9 @@ export class TestMac {
   /** why: the Node and the copy of Simlock that run the command, which need not be the service's. */
   node = NODE;
   main = MAIN;
+  /** why: whether the copy that runs is in npm's npx cache, and the copies it can go on in. */
+  fromNpx: boolean;
+  copy: CliEnvironment["copy"];
   /** why: empty is a person with no admin token, whom each command tells so. */
   adminToken = "admin-token";
   /** why: a worker that is given this Android folder never answers. */
@@ -137,6 +140,7 @@ export class TestMac {
   #android = false;
 
   private constructor(readonly options: MacOptions) {
+    this.fromNpx = options.fromNpx ?? false;
     this.launchd.onStart = (environment) => this.#lookForTools(environment);
     this.launchd.answers = async ({ ANDROID_HOME }) =>
       this.diesWith === undefined || ANDROID_HOME !== this.diesWith;
@@ -347,6 +351,7 @@ export class TestMac {
     return {
       clock: this.clock,
       ...(this.output === undefined ? {} : { stderr: this.output, stdout: this.output }),
+      copy: this.copy,
       signals: this.signals as unknown as CliEnvironment["signals"],
       hostPlatform: manager.manager === "launchd" ? "darwin" : "linux",
       filesystem: this.filesystem,
@@ -400,7 +405,7 @@ export class TestMac {
         windowSettings: async () => this.windowSettings,
         updater: async () => this.updating,
         restart: async () => (this.restarts() ? { pid: 7, live: true } : undefined),
-        fromNpx: this.options.fromNpx ?? false,
+        fromNpx: this.fromNpx,
         definition: async () => this.definition(),
       },
     };

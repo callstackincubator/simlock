@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+
+import { startedByNpx, withoutNpm } from "./npx.js";
+
+const NODE = "/opt/node/bin/node";
+const CACHED = "/Users/me/.npm/_npx/3f9c/node_modules/simlock/dist/cli/main.js";
+const GLOBAL = "/opt/node/lib/node_modules/simlock/dist/cli/main.js";
+const PROJECT = "/work/app/node_modules/simlock/dist/cli/main.js";
+const GYP = "/opt/node/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin";
+
+// why: pure logic over what npm, pnpm and nested programs leave in the environment. The variables are
+// as npm 10.9.9, 11.21.3 and 12.2.3 set them, and a journey reaches one of these rows at a time.
+describe("an npx run", () => {
+  it("is npm asked to run simlock itself, not any start below npm", () => {
+    const rows: [boolean, string, NodeJS.ProcessEnv, string][] = [
+      [true, "npx, npm 10", { npm_command: "exec", npm_lifecycle_script: "simlock" }, CACHED],
+      [true, "npx, npm 11", { npm_command: "exec", npm_lifecycle_script: "'simlock'" }, CACHED],
+      [
+        true,
+        "npx, npm on Windows",
+        { npm_command: "exec", npm_lifecycle_script: '"simlock"' },
+        CACHED,
+      ],
+      [
+        true,
+        "npx that found the global copy",
+        { npm_command: "exec", npm_lifecycle_script: "simlock" },
+        GLOBAL,
+      ],
+      [
+        true,
+        "npx that found the project's copy",
+        { npm_command: "exec", npm_lifecycle_script: "simlock" },
+        PROJECT,
+      ],
+      [true, "an npx that names no script", { npm_command: "exec" }, CACHED],
+      [false, "a shell", {}, GLOBAL],
+      [
+        false,
+        "an npm script",
+        { npm_command: "run-script", npm_lifecycle_script: "simlock" },
+        GLOBAL,
+      ],
+      [
+        false,
+        "an agent that npx started",
+        { npm_command: "exec", npm_lifecycle_script: "claude" },
+        GLOBAL,
+      ],
+      [
+        false,
+        "a tool with a longer name",
+        { npm_command: "exec", npm_lifecycle_script: "simlock-tools" },
+        CACHED,
+      ],
+      [false, "pnpm dlx", { npm_command: "run-script" }, "/cache/pnpm/dlx/1/node_modules/simlock"],
+    ];
+    for (const [expected, name, env, path] of rows) {
+      expect(startedByNpx(env, path), name).toBe(expected);
+    }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the environment without npm's run", () => {
+  it("drops what npm says of the run and its folders on PATH, and keeps the person's own settings and folders", () => {
+    const env = {
+      HOME: "/Users/me",
+      INIT_CWD: "/work/app",
+      NODE,
+      PATH: `/Users/me/.npm/_npx/3f9c/node_modules/.bin:/work/app/node_modules/.bin:/node_modules/.bin:${GYP}:/work/tools:/work/node_modules/.bin:${GYP}:/opt/node/bin:/work/mine/node_modules/.bin:/usr/bin`,
+      npm_command: "exec",
+      npm_config_local_prefix: "/work/app",
+      npm_config_package: "simlock",
+      npm_config_prefix: "/Users/me/.npm-global",
+      npm_config_registry: "https://npm.example.com",
+      npm_config_user_agent: "npm/10.9.9",
+      npm_execpath: "/opt/node/lib/node_modules/npm/bin/npm-cli.js",
+      npm_lifecycle_event: "npx",
+      npm_node_execpath: NODE,
+      npm_package_json: "/work/app/package.json",
+    };
+    expect(withoutNpm(env, NODE)).toEqual({
+      HOME: "/Users/me",
+      PATH: "/work/tools:/opt/node/bin:/work/mine/node_modules/.bin:/usr/bin",
+      npm_config_prefix: "/Users/me/.npm-global",
+      npm_config_registry: "https://npm.example.com",
+    });
+  });
+
+  it("drops the global folder of an npm that belongs to another Node, since simlock update asks this one", () => {
+    const env = {
+      npm_config_cache: "/cache",
+      npm_config_globalconfig: "/other/etc/npmrc",
+      npm_config_prefix: "/other",
+      npm_node_execpath: "/other/bin/node",
+    };
+    expect(withoutNpm(env, NODE)).toEqual({ npm_config_cache: "/cache" });
+  });
+
+  it("changes nothing outside of npm", () => {
+    const env = { NODE: "/x", PATH: "/work/node_modules/.bin:/usr/bin", SIMLOCK_HOME: "/s" };
+    expect(withoutNpm(env, NODE)).toEqual(env);
+  });
+});

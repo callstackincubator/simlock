@@ -58,6 +58,8 @@ export interface NodeNpmCliOptions {
   readonly filesystem: Filesystem;
   readonly dataDirectory: string;
   readonly execPath?: string;
+  /** why: absent, npm gets this process's own. */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 const SHORT_LIMIT_MS = 30_000;
@@ -97,6 +99,7 @@ export class NodeNpmCli implements NpmCli {
     const result = await this.options.runner.run(node, [script, ...args], {
       cwd: this.options.dataDirectory,
       timeoutMs,
+      ...(this.options.env === undefined ? {} : { env: this.options.env }),
       ...(signal === undefined ? {} : { signal }),
     });
     if (result.code === null) {

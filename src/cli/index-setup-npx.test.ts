@@ -1,0 +1,279 @@
+import { describe, expect, it } from "vitest";
+
+import { FakeStdinLine, FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
+import { GLOBAL, NpxMac, type NpxOptions } from "./test-setup-copy.js";
+import { LOGIN_PLIST, USE } from "./test-setup.js";
+import { TestOwnGateway } from "./test-setup-gateway.js";
+
+const INSTALL = "Simlock is not installed on this machine. Install simlock 1.2.3 with npm i -g?";
+const UPDATE =
+  "Simlock 1.2.0 is installed on this machine. Update it to 1.2.3 with simlock update?";
+const REST: readonly ScriptedAnswer[] = [
+  [USE, "enter"],
+  ["When should Simlock start?", "enter"],
+  ["Where should your agents find Simlock?", "enter"],
+  ["Also connect Simlock's MCP server to Claude Code?", "y"],
+];
+const BY_FLAGS = ["setup", "--install-cli", "--as", "worker", "--start-at-login", "--json"];
+
+const errorOf = (stderr: string): { code: string; message: string } =>
+  (
+    JSON.parse(stderr.trim().split("\n").at(-1) ?? "{}") as {
+      error: { code: string; message: string };
+    }
+  ).error;
+/** why: the words of a screen, whatever rows and rails they were wrapped over. */
+const wordsOf = (screen: string): string => screen.replaceAll(/\n│?/g, " ").replaceAll(/\s+/g, " ");
+const times = (text: string, part: string): number => text.split(part).length - 1;
+
+// why: these are launchd's paths, which a Windows host joins with `\`.
+describe.skipIf(process.platform === "win32")("npx simlock", () => {
+  it("in a terminal installs the version npx ran and goes on in the installed copy: no question twice, one title, and a service and an MCP entry that do not name the npx cache", async () => {
+    const npx = await NpxMac.create();
+    const terminal = new FakeTerminal([[INSTALL, "enter"], ...REST]);
+    const { code, stderr } = await npx.run([], terminal);
+
+    expect({ code, stderr, unexpected: terminal.unexpected }).toEqual({
+      code: 0,
+      stderr: "",
+      unexpected: undefined,
+    });
+    expect(terminal.unanswered).toEqual([]);
+    expect(npx.npmRuns).toEqual(["i -g simlock@1.2.3"]);
+    expect(npx.runs).toEqual(["setup"]);
+    expect(times(terminal.screen, "simlock setup\n")).toBe(1);
+    expect(terminal.screen).toContain("Simlock is ready.");
+    expect(terminal).toMatchObject({ raw: false, cursorShown: true });
+
+    const service = await npx.mac.filesystem.readFile(LOGIN_PLIST);
+    expect(service).toContain(`${GLOBAL}/dist/daemon/main.js`);
+    expect(service).not.toContain("_npx");
+    expect(npx.mac.toolRuns).toEqual(["claude mcp add -s user simlock -- simlock mcp"]);
+  });
+
+  it("prints the usage text without a terminal, and so does a bare simlock that npx did not start", async () => {
+    for (const [options, terminal] of [
+      [{}, new FakeTerminal([], { interactive: false })],
+      [{ from: GLOBAL, installed: "1.2.3", viaNpx: false }, new FakeTerminal()],
+    ] as const) {
+      const npx = await NpxMac.create(options);
+      const { code, stdout } = await npx.run([], terminal);
+      expect(code).toBe(0);
+      expect(stdout).toMatch(/^Usage: simlock <command>/);
+      expect(terminal.screen).toBe("");
+      expect(npx.runs).toEqual([]);
+    }
+  });
+
+  it("opens setup where it is when npx found the global copy, and installs one when npx found a project's own", async () => {
+    const there = await NpxMac.create({ from: GLOBAL, installed: "1.2.3" });
+    const first = new FakeTerminal(REST);
+    expect((await there.run([], first)).code, first.screen).toBe(0);
+    expect({ npm: there.npmRuns, runs: there.runs }).toEqual({ npm: [], runs: [] });
+    expect(times(first.screen, "simlock setup\n")).toBe(1);
+
+    const project = await NpxMac.create({ from: "/work/project/node_modules/simlock" });
+    const second = new FakeTerminal([[INSTALL, "enter"], ...REST]);
+    expect((await project.run([], second)).code, second.screen).toBe(0);
+    expect(await project.mac.filesystem.readFile(LOGIN_PLIST)).toContain(GLOBAL);
+  });
+
+  it("uses a global copy of the same version or a newer one as it is, and updates an older one through simlock update after a yes", async () => {
+    const rows = [
+      { installed: "1.2.3", answers: REST, runs: ["setup"], after: "1.2.3" },
+      { installed: "1.3.0", answers: REST, runs: ["setup"], after: "1.3.0" },
+      {
+        installed: "1.2.0",
+        answers: [[UPDATE, "enter"], ...REST] as readonly ScriptedAnswer[],
+        runs: ["update --version 1.2.3", "setup"],
+        after: "1.2.3",
+      },
+    ];
+    for (const { after, answers, installed, runs } of rows) {
+      const npx = await NpxMac.create({ installed });
+      const terminal = new FakeTerminal(answers);
+      const { code, stdout } = await npx.run(["setup"], terminal);
+      expect({ code, unexpected: terminal.unexpected }, installed).toEqual({
+        code: 0,
+        unexpected: undefined,
+      });
+      expect(npx.npmRuns, installed).toEqual([]);
+      expect(npx.runs, installed).toEqual(runs);
+      expect(await npx.version(), installed).toBe(after);
+      expect(times(terminal.screen, "simlock setup\n"), installed).toBe(1);
+      expect(stdout.includes("Simlock 1.3.0 is installed, which is newer than 1.2.3")).toBe(
+        installed === "1.3.0",
+      );
+    }
+  });
+
+  it("changes nothing when the install is declined, stopped or fails, or npm's global folder is not the person's, which is told before any question", async () => {
+    const rows: {
+      name: string;
+      keys?: string;
+      code: number;
+      says: string;
+      options?: NpxOptions;
+      change?: (npx: NpxMac) => Promise<void> | void;
+    }[] = [
+      { name: "declined", keys: "n", code: 1, says: "Nothing was changed. To install Simlock" },
+      { name: "stopped", keys: "ctrl-c", code: 130, says: "Stopped. Nothing was changed." },
+      {
+        name: "failed",
+        keys: "enter",
+        code: 1,
+        says: "npm error code E404 npm error 404 Not Found",
+        change: (npx) => void (npx.installFails = "npm error code E404\nnpm error 404 Not Found"),
+      },
+      {
+        name: "not writable",
+        code: 1,
+        says: "npm config set prefix ~/.npm-global",
+        change: (npx) => npx.mac.filesystem.chmod("/opt/node/lib", 0o555),
+      },
+      {
+        name: "commands not writable",
+        code: 1,
+        says: "global folder /opt/node/bin. Setup never runs npm with sudo",
+        change: (npx) => npx.mac.filesystem.chmod("/opt/node/bin", 0o555),
+      },
+    ];
+    for (const { change, code, keys, name, says } of rows) {
+      const npx = await NpxMac.create();
+      await npx.mac.filesystem.mkdirp("/opt/node/lib");
+      await change?.(npx);
+      const before = await npx.mac.files();
+      const terminal = new FakeTerminal(keys === undefined ? [] : [[INSTALL, keys]]);
+      const visit = await npx.run([], terminal);
+      expect({ code: visit.code, unexpected: terminal.unexpected }, name).toEqual({
+        code,
+        unexpected: undefined,
+      });
+      expect(wordsOf(terminal.screen), name).toContain(says);
+      expect(terminal.asked, name).toHaveLength(keys === undefined ? 0 : 1);
+      expect(await npx.mac.files(), name).toEqual(before);
+      expect(npx.runs, name).toEqual([]);
+      expect(terminal, name).toMatchObject({ raw: false, cursorShown: true });
+    }
+  });
+
+  it("says that Simlock is installed for a Ctrl-C while npm works, and does not go on", async () => {
+    const npx = await NpxMac.create();
+    const terminal = new FakeTerminal([[INSTALL, "enter"]]);
+    npx.onInstall = () => terminal.interrupt();
+    expect((await npx.run([], terminal)).code).toBe(130);
+    expect(terminal.screen).toContain("Stopped. Simlock is installed, and nothing was set up.");
+    expect(npx.runs).toEqual([]);
+    expect(await npx.version()).toBe("1.2.3");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("npx simlock setup --as", () => {
+  it("needs --install-cli, names npm i -g simlock without it, and installs the agent skill as an npx copy always did", async () => {
+    const npx = await NpxMac.create();
+    new TestOwnGateway(npx.mac);
+    const before = await npx.mac.files();
+    for (const as of ["worker", "gateway"]) {
+      const { code, stderr } = await npx.run(["setup", "--as", as], new FakeTerminal());
+      expect(code, as).toBe(2);
+      expect(errorOf(stderr).message, as).toContain("npm i -g simlock");
+      expect(await npx.mac.files(), as).toEqual(before);
+    }
+    expect((await npx.run(["setup", "--install-cli"])).code).toBe(2);
+    expect((await npx.run(["setup", "--user", "--no-mcp"])).code).toBe(0);
+    expect(npx.npmRuns).toEqual([]);
+  });
+
+  it("with --install-cli goes on in the installed copy with the same flags, and its report on stdout is alone and says what became of the copy", async () => {
+    for (const [installed, outcome, runs] of [
+      [undefined, "done", []],
+      ["1.2.3", "unchanged", []],
+      ["1.2.0", "done", ["update --version 1.2.3 > stderr"]],
+    ] as const) {
+      const npx = await NpxMac.create(installed === undefined ? {} : { installed });
+      const { code, stdout } = await npx.run(BY_FLAGS);
+      expect({ code, stdout }, installed).toEqual({ code: 0, stdout: "" });
+      expect(npx.runs).toEqual([...runs, "setup --as worker --start-at-login --json"]);
+      expect(JSON.parse(npx.installed?.stdout ?? "")).toMatchObject({
+        as: "worker",
+        steps: [
+          { step: "install-cli", outcome },
+          { step: "service", outcome: "done" },
+          { step: "machine" },
+          { step: "agents" },
+        ],
+      });
+      expect(await npx.mac.filesystem.readFile(LOGIN_PLIST)).toContain(GLOBAL);
+
+      npx.newShell();
+      const again = await npx.mac.run(BY_FLAGS);
+      expect(JSON.parse(again.stdout)).toMatchObject({
+        steps: [{ step: "install-cli", outcome: "unchanged" }, { outcome: "unchanged" }, {}, {}],
+      });
+    }
+  });
+
+  it("installs for a gateway too", async () => {
+    const npx = await NpxMac.create();
+    new TestOwnGateway(npx.mac);
+    expect((await npx.run(["setup", "--install-cli", "--as", "gateway", "--json"])).code).toBe(0);
+    expect(npx.runs).toEqual(["setup --as gateway --json"]);
+    expect(JSON.parse(npx.installed?.stdout ?? "")).toMatchObject({
+      as: "gateway",
+      steps: expect.arrayContaining([{ step: "install-cli", outcome: "done" }]),
+    });
+  });
+
+  it("exits 1 with npm's reason or the folder's, and an update that leaves the old version does not go on", async () => {
+    const failing = await NpxMac.create();
+    failing.installFails = "npm error code EACCES";
+    const closed = await NpxMac.create();
+    await closed.mac.filesystem.chmod("/opt/node/bin", 0o555);
+    const waiting = await NpxMac.create({ installed: "1.2.0" });
+    waiting.update = { code: 0, to: "1.2.0" };
+    for (const [npx, says] of [
+      [failing, "npm i -g simlock@1.2.3 failed: npm error code EACCES"],
+      [closed, "Setup never runs npm with sudo"],
+      [waiting, "Simlock 1.2.0 is still installed. Run simlock update"],
+    ] as const) {
+      const before = await npx.mac.files();
+      const { code, stderr, stdout } = await npx.run(BY_FLAGS);
+      expect({ code, stdout }, says).toEqual({ code: 1, stdout: "" });
+      expect(errorOf(stderr).code, says).toBe("SETUP_INSTALL_FAILED");
+      expect(errorOf(stderr).message).toContain(says);
+      expect(await npx.mac.files(), says).toEqual(before);
+      expect(
+        npx.runs.filter((run) => run.includes("setup")),
+        says,
+      ).toEqual([]);
+    }
+  });
+
+  it("leaves the join token on stdin for the installed copy, and refuses --token - there", async () => {
+    const npx = await NpxMac.create();
+    npx.mac.stdin = new FakeStdinLine("slk_join\n");
+    npx.mac.gateways.set("wss://gateway.example.com", (token) => ({
+      state: token === "slk_join" ? "connected" : "refused",
+    }));
+    const join = ["--join", "wss://gateway.example.com", "--join-token-file", "-"];
+    const joined = await npx.run([...BY_FLAGS, ...join]);
+    expect(joined.code, npx.installed?.stdout).toBe(0);
+    expect(npx.mac.gatewayNow()).toBe("connected");
+    expect(npx.runs.join(" ")).not.toContain("slk_join");
+
+    const other = await NpxMac.create();
+    other.mac.stdin = new FakeStdinLine("slk_admin\n");
+    const refused = await other.run(["--token", "-", ...BY_FLAGS]);
+    expect(refused.code, refused.stderr).toBe(2);
+    expect(errorOf(refused.stderr).message).toContain("reads stdin itself");
+    expect(other.npmRuns).toEqual([]);
+  });
+
+  it("tells when the folder of npm's commands is not on PATH", async () => {
+    const npx = await NpxMac.create();
+    const { copy } = npx.mac;
+    if (copy === undefined) throw new Error("No copy");
+    npx.mac.copy = { ...copy, path: "/usr/bin:/bin" };
+    expect((await npx.run(BY_FLAGS)).stderr).toContain("/opt/node/bin is not on your PATH");
+  });
+});

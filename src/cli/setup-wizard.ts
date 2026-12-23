@@ -716,7 +716,12 @@ function endedBy(visit: Visit, error: unknown): number {
   return lost === undefined ? INTERRUPTED_EXIT_CODE : 1;
 }
 
-export async function runWizard(outer: CommandContext, terminal: Terminal): Promise<number> {
+/** why: `opening: false` is a setup that goes on from one in another copy, which has shown the first lines. */
+export async function runWizard(
+  outer: CommandContext,
+  terminal: Terminal,
+  { opening }: { readonly opening: boolean },
+): Promise<number> {
   const { context, lines } = quietly(outer);
   const prompts = new Prompts(terminal, context.environment.clock);
   const visit: Visit = {
@@ -731,7 +736,7 @@ export async function runWizard(outer: CommandContext, terminal: Terminal): Prom
     notices: lines,
   };
   try {
-    prompts.say("", `${prompts.accent("simlock")} ${prompts.bold("setup")}`, "");
+    if (opening) prompts.say("", `${prompts.accent("simlock")} ${prompts.bold("setup")}`, "");
     const present = await readJoin(context);
     const use = await askUse(visit, await presentUse(context, present));
     if (use === "agents" || use === "gateway") await workerSteps(visit, use, present);

@@ -572,18 +572,6 @@ describe.skipIf(process.platform === "win32")("simlock setup without its questio
     expect(await mac.running()).toBe(true);
   });
 
-  it("refuses a copy in npm's npx cache for the wizard and --as, and still installs the skill from one", async () => {
-    const npx = await TestMac.create({ fromNpx: true });
-    const before = await npx.files();
-    for (const argv of [["setup"], AS_WORKER]) {
-      const { code, stderr } = await npx.run(argv, new FakeTerminal());
-      expect(code, argv.join(" ")).toBe(2);
-      expect(messageOf(stderr), argv.join(" ")).toContain("npm i -g simlock");
-      expect(await npx.files(), argv.join(" ")).toEqual(before);
-    }
-    expect((await npx.run(["setup", "--user", "--no-mcp"], new FakeTerminal())).code).toBe(0);
-  });
-
   it("prints the linger command on Linux and does not run it", async () => {
     const filesystem = new MemoryFilesystem();
     const ok = { code: 0, stdout: "", stderr: "" };

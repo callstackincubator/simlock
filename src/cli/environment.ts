@@ -24,6 +24,7 @@ import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
+import { isInNpxCache, withoutNpm } from "./npx.js";
 import { readPipedStdin } from "./stdio.js";
 import type { CliEnvironment, CliEnvironmentPorts, CliServiceAccess, Output } from "./types.js";
 import { ConfigError } from "../shared/validation/index.js";
@@ -521,7 +522,7 @@ export function buildCliEnvironment(
             checkConfig,
             home: service.home,
             nodeVersion: service.nodeVersion,
-            fromNpx: service.mainPath.split(/[\\/]/).includes("_npx"),
+            fromNpx: isInNpxCache(service.mainPath),
             windowSettings: async () => {
               const [{ loadConfig }, { windowSettings }] = await Promise.all([
                 import("../core/config/index.js"),
@@ -547,11 +548,12 @@ export function buildCliEnvironment(
                 home: service.home,
                 nodePath: service.nodePath,
                 mainPath: service.mainPath,
-                env,
+                env: withoutNpm(env, service.nodePath),
               });
             },
           },
         }),
+    copy: ports.copy,
     requesterId,
     mcpRequesterId: resolveRequesterId(env, `mcp:${process.pid}`),
     requesterIsProcess: resolveRequesterId(env, "") === "",

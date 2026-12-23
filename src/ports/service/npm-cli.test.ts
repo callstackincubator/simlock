@@ -120,6 +120,20 @@ describe("NodeNpmCli", () => {
     );
   });
 
+  it("gives npm the environment it is told, in place of this process's own", async () => {
+    const { dataDirectory, script } = await stubNpm();
+    await writeFile(script, "process.stdout.write(JSON.stringify(process.env.npm_config_prefix))");
+    const node = join(dataDirectory, "..", "bin", NODE);
+    const npm = new NodeNpmCli({
+      runner: new NodeProcessRunner(),
+      filesystem: new NodeFilesystem(),
+      dataDirectory,
+      execPath: node,
+      env: { npm_config_prefix: "/prefix" },
+    });
+    expect(await npm.globalRoot()).toEqual({ ok: true, output: '"/prefix"' });
+  });
+
   it("keeps the last 2000 characters of npm's stderr when it fails", async () => {
     const { npm } = await stubNpm();
 

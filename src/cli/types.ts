@@ -10,6 +10,7 @@ import type {
   DaemonFlag,
   DaemonHome,
   DaemonLauncher,
+  NpmCli,
   ServiceDefinition,
   ServiceManager,
 } from "../ports/service/index.js";
@@ -83,6 +84,30 @@ export interface CliServiceAccess {
   readonly fromNpx?: boolean;
 }
 
+/** why: the copies of Simlock `setup` chooses between: the one that runs, and the one npm installed globally, which stays. */
+export interface CopyAccess {
+  readonly packageRoot: string;
+  readonly version: () => Promise<string>;
+  /** why: the npm of the Node that runs this command, the one `simlock update` checks an install against. */
+  readonly npm: () => Promise<NpmCli>;
+  /** why: npm was asked to run `simlock`, whichever copy it chose. */
+  readonly viaNpx: boolean;
+  /** why: this setup goes on from one in another copy, which has asked and shown what comes first; the value is how it got this copy. */
+  readonly continued: "installed" | "updated" | "present" | undefined;
+  /** why: `PATH` as the person's shell has it, without the folders npm adds. */
+  readonly path: string;
+  /** why: runs another copy in this terminal until it ends, without npm's variables, and answers its exit code. */
+  readonly run: (
+    packageRoot: string,
+    args: readonly string[],
+    options?: {
+      readonly continued?: CopyAccess["continued"];
+      /** why: with `--json` stdout is the report alone. */
+      readonly stdout?: "stderr";
+    },
+  ) => Promise<number>;
+}
+
 /** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is what `--token` or `--token-file` gave, else `SIMLOCK_TOKEN`, and may be missing. */
 export interface RemoteFarm {
   readonly url: string;
@@ -151,6 +176,7 @@ export interface CliEnvironment {
     readonly modules: readonly ModuleConfigEntry[];
   }>;
   readonly service?: CliServiceAccess;
+  readonly copy?: CopyAccess | undefined;
   /** why: `setup` alone sets up both daemons of a machine, and each has its folder, its service and its admin token. */
   readonly daemonOf?: (role: DaemonHome["role"]) => Promise<CliEnvironment>;
   readonly readLogFile?: () => Promise<string>;
@@ -208,6 +234,7 @@ export interface CliEnvironmentPorts {
   readonly hostPlatform?: NodeJS.Platform | undefined;
   readonly runTool: RunTool;
   readonly service?: ServiceSetup;
+  readonly copy?: CopyAccess;
   readonly parentWatch?: ParentWatch;
   readonly signals?: Signals;
   readonly stderr?: Output;
