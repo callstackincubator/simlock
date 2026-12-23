@@ -433,12 +433,16 @@ export class FakeTerminal implements Terminal {
       if (command === "K") this.#lines[this.#row] = "";
       if (line === "\n") this.#row += 1;
       if (line !== undefined) this.#column = 0;
-      const shown = this.#lines[this.#row] ?? "";
-      const before = shown.slice(0, this.#column).padEnd(words === "" ? 0 : this.#column);
-      this.#lines[this.#row] = `${before}${words}${shown.slice(before.length + words.length)}`;
-      this.#column += words.length;
+      this.#put(words);
     }
     this.#expectAnswer();
+  }
+
+  #put(words: string): void {
+    const shown = this.#lines[this.#row] ?? "";
+    const before = shown.slice(0, this.#column).padEnd(words === "" ? 0 : this.#column);
+    this.#lines[this.#row] = `${before}${words}${shown.slice(before.length + words.length)}`;
+    this.#column += words.length;
   }
 
   #expectAnswer(): void {

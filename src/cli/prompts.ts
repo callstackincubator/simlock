@@ -469,11 +469,7 @@ export class Prompts {
         ? this.#untilStopped(task(stop.signal), stop)
         : task(stop.signal));
       this.clock.cancel(timer);
-      const result = options.result?.(value) ?? "";
-      const settled = `${this.dim("◇")} ${label}${result === "" ? "" : this.dim(`  ${result}`)}`;
-      const after = this.#interrupted ? undefined : options.picture?.after(value);
-      if (after === undefined) this.#draw([settled]);
-      else await this.#close(`${this.accent("●")} ${label}  ${this.bold(result)}`, after, settled);
+      await this.#finish(label, options.result?.(value) ?? "", options.picture?.after(value));
       return value;
     } finally {
       this.clock.cancel(timer);
@@ -488,7 +484,13 @@ export class Prompts {
   }
 
   /** why: the work has its result, so whatever ends the picture, the line that says so stays. */
-  async #close(head: string, after: Picture, settled: string): Promise<void> {
+  async #finish(label: string, result: string, after: Picture | undefined): Promise<void> {
+    const settled = `${this.dim("◇")} ${label}${result === "" ? "" : this.dim(`  ${result}`)}`;
+    if (after === undefined || this.#interrupted) {
+      this.#draw([settled]);
+      return;
+    }
+    const head = `${this.accent("●")} ${label}  ${this.bold(result)}`;
     this.#pressed = false;
     try {
       await this.#frames((elapsed) => {

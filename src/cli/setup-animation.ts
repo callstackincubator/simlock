@@ -106,30 +106,39 @@ function leasedPixel(phone: Phone, x: number, y: number): Tone {
   return isBright && bayer(phone.left + x, y) < light ? "accent" : "low";
 }
 
-function phonePixel(phone: Phone, x: number, y: number, age: number): Tone | undefined {
-  const side = x === 0 || x === PHONE_WIDTH - 1;
-  const cap = y === 0 || y === PHONE_HEIGHT - 1;
-  if (side && cap) return undefined;
-  if (age < 0.17) return bayer(x, y) < 0.5 ? "low" : undefined;
-  if (age < 0.34) return "accent";
+const isSide = (x: number): boolean => x === 0 || x === PHONE_WIDTH - 1;
+const isCap = (y: number): boolean => y === 0 || y === PHONE_HEIGHT - 1;
+
+function bootedPixel(phone: Phone, x: number, y: number): Tone | undefined {
   if (phone.state === "leased") return leasedPixel(phone, x, y);
-  return phone.state === "ready" || side || cap ? "low" : undefined;
+  return phone.state === "ready" || isSide(x) || isCap(y) ? "low" : undefined;
+}
+
+/** why: a phone boots hatched, and flashes as it comes up. */
+function phonePixel(phone: Phone, x: number, y: number, age: number): Tone | undefined {
+  if (age < 0 || (isSide(x) && isCap(y))) return undefined;
+  if (age < 0.17) return bayer(x, y) < 0.5 ? "low" : undefined;
+  return age < 0.34 ? "accent" : bootedPixel(phone, x, y);
+}
+
+const topOf = ({ row }: Phone): number => PITCH_Y + row * PITCH_Y;
+
+function phoneUnder(x: number, y: number): Phone | undefined {
+  return PHONES.find((phone) => {
+    const inX = x - phone.left;
+    const inY = y - topOf(phone);
+    return inX >= 0 && inX < PHONE_WIDTH && inY >= 0 && inY < PHONE_HEIGHT;
+  });
 }
 
 function fleet(seconds: number): Pixels {
   const up = Math.round(clamp((seconds - CLEAR_AT) / 0.5) * 7) * 2;
   const cleared = clamp((seconds - CLEAR_AT) / 0.6);
   return (x, y) => {
-    for (const phone of PHONES) {
-      const inX = x - phone.left;
-      const inY = y - (PITCH_Y + phone.row * PITCH_Y - up);
-      const isInside = inX >= 0 && inX < PHONE_WIDTH && inY >= 0 && inY < PHONE_HEIGHT;
-      if (!isInside) continue;
-      const age = seconds - phone.bootsAt;
-      const isGone = phone.row !== 0 && (cleared === 1 || bayer(x, y) < cleared);
-      return age < 0 || isGone ? undefined : phonePixel(phone, inX, inY, age);
-    }
-    return undefined;
+    const phone = phoneUnder(x, y + up);
+    // why: no threshold reaches 1, so by then every pixel of the other rows is gone.
+    if (phone === undefined || (phone.row !== 0 && bayer(x, y) < cleared)) return undefined;
+    return phonePixel(phone, x - phone.left, y + up - topOf(phone), seconds - phone.bootsAt);
   };
 }
 
