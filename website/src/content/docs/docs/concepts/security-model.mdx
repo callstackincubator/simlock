@@ -44,7 +44,7 @@ To know how much disk a runtime or image needs, a worker reads the lists Apple a
 | Installing or listing | The worker contacts | It asks for |
 | --- | --- | --- |
 | An iOS runtime | `devimages-cdn.apple.com` | The list of simulator runtimes, under 1 MB. |
-| An Android image | `dl.google.com` | The list of system images, under 1 MB, then a few KB from the end of the image it installs. `--available` reads that of every image it lists, installed ones too, and at most 128 KB in all. |
+| An Android image | `dl.google.com` | The list of system images, under 1 MB, then the file list at the end of the image it installs: usually a few KB, never over about 5 MB. `--available` reads that of every image it lists, installed ones too, and at most 128 KB in all. |
 
 - These are plain HTTPS downloads. They carry no token, name, machine ID or Simlock version. As with any download, the server sees the worker's IP address, and Google sees which images are asked for.
 - A list is kept in memory for 24 hours, then asked for again.

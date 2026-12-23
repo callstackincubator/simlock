@@ -140,18 +140,19 @@ export class SystemImages {
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
-    const image = this.#matchingImage(await this.#hostImages(), component, undefined);
+    const image = this.#matchingImage(await this.#runnableImages(), component, undefined);
     return image === undefined ? undefined : this.#installedComponent(image);
   }
 
-  /** why: an install fetches an image for this CPU, so one for another does not stand in for it. */
-  async #hostImages(): Promise<readonly SystemImage[]> {
-    return this.builtForHost(await this.installedImages());
+  /** why: an image this machine cannot run does not stand in for the one an install fetches. An x86_64 machine also runs a 32-bit `x86` image, and for some levels (27) Google has no other. */
+  async #runnableImages(): Promise<readonly SystemImage[]> {
+    const abis = this.#hostAbi === "x86_64" ? ["x86_64", "x86"] : [this.#hostAbi];
+    return (await this.installedImages()).filter((image) => abis.includes(image.abi));
   }
 
   /** why: which of these levels an install would find there already, by the same match `findComponent` makes, with the SDK folder read once. */
   async installedAmong(levels: readonly string[]): Promise<ReadonlySet<string>> {
-    const images = await this.#hostImages();
+    const images = await this.#runnableImages();
     return new Set(
       levels.filter((level) => this.#matchingImage(images, level, undefined) !== undefined),
     );

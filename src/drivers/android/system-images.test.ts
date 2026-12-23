@@ -39,6 +39,7 @@ function createPart(
     readonly acceptAndroidLicenses?: boolean;
     /** why: `ANDROID_AVD_HOME` in the environment the daemon started with; the user's home by default. */
     readonly avdHome?: string;
+    readonly hostAbi?: string;
     readonly sdkmanager?: string;
   } = {},
 ): SystemImages {
@@ -47,7 +48,7 @@ function createPart(
     clock: new FakeClock(),
     deviceRoot: avdDirectory,
     filesystem,
-    hostAbi: "arm64-v8a",
+    hostAbi: options.hostAbi ?? "arm64-v8a",
     legacyAvdHome: options.avdHome ?? `${home}/.android/avd`,
     processRunner,
     sdk: {
@@ -510,6 +511,17 @@ describe("SystemImages", () => {
 
       await expect(part.findComponent("35")).resolves.toBeUndefined();
       await expect(part.installedAmong(["35", "36"])).resolves.toEqual(new Set(["36"]));
+    });
+
+    it("finds a 32-bit x86 image on an x86_64 host, which runs it, and counts it as installed, but not on an arm64 host", async () => {
+      const filesystem = await androidFilesystem({ images: [["27", "google_apis", "x86"]] });
+      const on = (hostAbi: string) =>
+        createPart(filesystem, new ScriptedProcessRunner([]), { hostAbi });
+
+      await expect(on("x86_64").findComponent("27")).resolves.toMatchObject({ version: "27" });
+      await expect(on("x86_64").installedAmong(["27"])).resolves.toEqual(new Set(["27"]));
+      await expect(on("arm64-v8a").findComponent("27")).resolves.toBeUndefined();
+      await expect(on("arm64-v8a").installedAmong(["27"])).resolves.toEqual(new Set());
     });
 
     it("finds no component for a level whose only images are automated test device images, and the other image beside them", async () => {

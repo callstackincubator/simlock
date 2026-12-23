@@ -467,6 +467,10 @@ describe.skipIf(process.platform === "win32")("simlock setup --join", () => {
     const { stderr } = await mac.run(list);
     expect(messageOf(stderr)).toContain("run simlock daemon install, and run this command again");
     expect(messageOf(stderr)).not.toContain("daemon stop");
+    mac.definition = () => {
+      throw new Error("this copy cannot be a service");
+    };
+    expect(messageOf((await mac.run(list)).stderr)).toContain("run simlock daemon stop, then");
   });
 
   it("reads the token from stdin for -, and exits 2, names the flag and changes nothing for a missing or wrong value", async () => {

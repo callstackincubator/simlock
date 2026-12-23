@@ -573,7 +573,12 @@ describe("AndroidDriver", () => {
         ["tools-missing", /lacks its emulator or its command-line tools/, noEmulator, canRun],
         ["license-not-accepted", /sdkmanager --licenses/, await licensed(), canRun],
         ["license-not-accepted", /sdkmanager --licenses/, await androidFilesystem(), canRun],
-        ["tools-missing", /Install a JDK/, await licensed("android-sdk-license"), noJdk],
+        [
+          "tools-missing",
+          /Unable to locate a Java Runtime\. Install a JDK/,
+          await licensed("android-sdk-license"),
+          noJdk,
+        ],
         [
           "list-unreadable",
           /component install android <API level>/,

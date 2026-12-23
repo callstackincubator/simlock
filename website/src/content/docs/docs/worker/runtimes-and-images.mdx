@@ -76,7 +76,7 @@ Add `--json` for the structured form, and `--platform` for one platform.
 
 ### Add an older iOS version by hand
 
-Xcode does not download versions older than the list shows. From iOS 16.0 on, [Apple's developer site](https://developer.apple.com/download/all/) has the runtime as a disk image, though some need an older Xcode or macOS. Download it, then add the file by its path:
+Xcode does not download versions older than the list shows. If the list has only the newest version because Apple's list could not be read, try `simlock component install ios <version>` first. From iOS 16.0 on, [Apple's developer site](https://developer.apple.com/download/all/) has the runtime as a disk image, though some need an older Xcode or macOS. Download it, then add the file by its path:
 
 ```sh
 xcrun simctl runtime add "$HOME/Downloads/iOS_17.5_Simulator_Runtime.dmg"
