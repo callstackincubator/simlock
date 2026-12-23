@@ -1,10 +1,11 @@
 import { cp, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { hostAbiFor, PublishedImages } from "../src/drivers/android/index.js";
+import type { AndroidSdkPaths } from "../src/drivers/android/testing.js";
 import { SystemClock } from "../src/ports/clock/index.js";
 import { isMissingPathError, NodeFilesystem } from "../src/ports/filesystem/index.js";
 import { FetchPublishedListReader } from "../src/ports/http/index.js";
@@ -22,13 +23,15 @@ const filesystem = new NodeFilesystem();
  * why: an SDK folder of its own, so the install and its removal touch nothing in the real one. The
  * command-line tools are copied, not linked: `sdkmanager` installs into the SDK its own files are in.
  */
-async function emptySdk(realRoot: string): Promise<string> {
+async function emptySdk({ root: realRoot, sdkmanager }: AndroidSdkPaths): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "simlock-empty-sdk-"));
   for (const tool of ["emulator", "platform-tools"]) {
     await symlink(join(realRoot, tool), join(root, tool));
   }
   await mkdir(join(root, "cmdline-tools"));
-  await cp(join(realRoot, "cmdline-tools", "latest"), join(root, "cmdline-tools", "latest"), {
+  // why: the folder is `latest` or a version, as the SDK was installed.
+  const tools = dirname(dirname(sdkmanager));
+  await cp(tools, join(root, "cmdline-tools", basename(tools)), {
     dereference: true,
     recursive: true,
   });
@@ -78,7 +81,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
     it(
       "takes no more disk at any moment than the driver said it needs, and leaves nothing once it is removed",
       async () => {
-        const root = await emptySdk(requireAndroidSdk().root);
+        const root = await emptySdk(requireAndroidSdk());
         try {
           const env = await withDaemon({
             configOverrides: { downloads: { timeoutMs: INSTALL_MS } },
