@@ -7,7 +7,7 @@
   with a valid token may be refused for the number of open ones); [0040][40] §2 (two more error codes in
   the base set of every route).
 - **Leaves as they are:** ADR 0005 §4 (one port for callers and workers), 0011, 0035 §3 (which webhook URLs are
-  accepted), 0039, 0099, 0132 and 0140; and the proposed 0142 (PR #2815), 0144 and 0145 (PR #2817).
+  accepted), 0039, 0099, 0132 and 0140; and 0142 (PR #2815), 0144 and 0145 (PR #2817).
 
 ## Context
 
@@ -60,7 +60,9 @@ session. A CI fleet with 200 devices at once on one token, each with a stream an
      limit resets a connection without a word, so it is only the last stop, at twice the number.
    - A worker's uplink and `/v1/healthz` are served above the limit, so that workers stay in the fleet.
    - If half the files the process may open is less, that is the limit, and a quarter of it a caller's: 512
-     and 128 under a hard limit of 1,024. The daemon logs that at start, and a reached limit once a minute.
+     and 128 under a hard limit of 1,024. A higher `http.maxConnections` or `http.maxOpenPerCaller` does
+     not lift that, since the process would run out of files; a higher file limit does, and the 503 and 429
+     then name it instead of the setting. The daemon logs that at start, and a reached limit once a minute.
 5. **An event stream whose writes have been stuck for 60 seconds is closed**, as is one with more than 32 MB
    waiting. A client that reads slowly is not stuck.
    - After a reconnect a worker's missed events come at once, at most 20,000. At 400 bytes each (390 measured
@@ -92,7 +94,8 @@ session. A CI fleet with 200 devices at once on one token, each with a stream an
 | Daemons on `127.0.0.1` | The limits below | Yes, defaults |
 | Daemons on another address, with HTTP on | They start as before. One more line from `config set` and `daemon start`, on stderr, in the console's Settings and in the log | Yes. A script that takes any stderr output as failure must allow it |
 | Callers with more than 1,000 requests open on one token | A 429 that names the setting | No: more tokens, or the setting |
-| Gateways with more than 4,096 connections, or fewer under a small file limit | New callers get a 503; workers do not | No: the setting, or a higher file limit |
+| Gateways with more than 4,096 connections | New callers get a 503 that names the setting; workers do not | No: the setting |
+| Daemons with a hard file limit under 8,192, as in some containers | The 429 and the 503 come sooner: at 128 and 512 with a limit of 1,024, so the CI fleet above would get a 429 | No: a higher file limit; for the 429 also more tokens |
 | A client on a very slow link | Its headers must arrive in 15 seconds, not 60 | No |
 | A client that stops reading a busy event stream | Its stream ends a minute after its writes got stuck. The console connects again by itself; a script must do so | No |
 | CI, agents and console users below the limits; gateways with webhooks | Nothing | |
@@ -110,7 +113,7 @@ First decisions 1, 2 and 5, which change no contract. Then 3 and 4, in one proto
 
 - **Refuse to start without `http.exposure: "behind-tls-proxy"` or `"insecure"`.** Reaches everyone, but Simlock
   cannot check the answer, so it becomes a line people copy. Existing setups could keep starting through
-  the *pinned default* of ADR 0141 (Proposed, PR #2814) §7, but a container that keeps no `state.db` has
+  the *pinned default* of ADR 0141 (PR #2814) §7, but a container that keeps no `state.db` has
   no pin and would stop at an update.
 - **Private webhook addresses only with `allowPrivate: true`.** It can be done without breaking anyone:
   existing destinations get the key as a pinned default, names included. New ones, set only on the

@@ -8,7 +8,7 @@
   at its start that it cannot read the database); [0099][99] §5 (one more key set only on the machine).
 - **Extends:** [0126][126] §3 (what a release says about itself in `package.json`) and [0140][140] §1 (one more
   finding for both roles).
-- **Leaves as they are:** ADR 0032 (`engines`), 0036 §5, 0041, 0132 and 0138 §9; and the proposed 0125 (PR #2432),
+- **Leaves as they are:** ADR 0032 (`engines`), 0036 §5, 0041, 0132 and 0138 §9; and 0125 (PR #2432),
   whose rollout only sends newer releases, and 0142 (PR #2815) §8, the worker's own say over its gateway.
 
 ## Context
@@ -53,7 +53,7 @@ back: safe, but the daemon is down meanwhile.
 5. **No registry setting.** npm's own settings decide, as today, and a mirror is fine because the hash is
    signed. The statement never comes from the mirror, so the check needs no mirror login.
    Every npm call reads the user's npm settings, and no longer an `.npmrc` in Simlock's data folder. The
-   library reads only the environment. So the updater starts the check through `npm run`, which hands over
+   library reads only the environment. So the daemon starts the check through `npm run`, which hands over
    `https-proxy`, `noproxy` and `cafile` there (tried on the three npm versions), and renames them for the
    library and Node. A proxy's login stays in the environment, never on a command line or in a log.
 6. **`update.verify: false` turns the check off**, for a machine that cannot reach both servers. It is set only
