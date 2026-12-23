@@ -1,8 +1,8 @@
 # 0147. An update installs only a release it has checked, and an older one only when asked
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-23
-- **Issue:** none yet. Messages, limits and test cases belong to the feature that follows.
+- **Issue:** [#2843](https://github.com/callstackincubator/simlock/issues/2843). Messages, limits and test cases belong to that feature.
 - **Narrows:** [ADR 0042][42] §5 (what the call checks before it answers), §7 (one `npm i -g`, and an `.npmrc` in
   the data folder), §8 (how the rollback installs) and §10 (any version by name; an older release finds out
   at its start that it cannot read the database); [0099][99] §5 (one more key set only on the machine).
@@ -44,23 +44,24 @@ back: safe, but the daemon is down meanwhile.
    stopped before that.
 3. **No install scripts**: `--ignore-scripts` on every install. npm 12 already skips them for a global
    install. A repository test fails when a production dependency gains one.
-4. **A failed check says which kind it is.**
-   - *The statement is wrong or missing:* `UPDATE_NOT_VERIFIED`. The old daemon goes on and takes leases.
+4. **A release that cannot be checked is refused**, and the old daemon goes on and takes leases. The error
+   says which kind it is.
+   - *The statement is wrong or missing:* `UPDATE_NOT_VERIFIED`.
    - *It could not be fetched:* `UPDATE_RESOLVE_FAILED`, as for an npm that does not answer. That includes
      sigstore's server, which the library asks each time, even with its keys kept from before. A 0125
      rollout skips such a worker, and halts on the first kind.
 5. **No registry setting.** npm's own settings decide, as today, and a mirror is fine because the hash is
    signed. The statement never comes from the mirror, so the check needs no mirror login.
-   Every npm call reads the user's npm settings; the library reads only the environment. So the updater
-   starts the check through `npm run`, which hands over `https-proxy`, `noproxy` and `cafile` there (tried on
-   the three npm versions), and renames them for the library and Node. A proxy's login stays in the
-   environment, never on a command line or in a log.
+   Every npm call reads the user's npm settings, and no longer an `.npmrc` in Simlock's data folder. The
+   library reads only the environment. So the updater starts the check through `npm run`, which hands over
+   `https-proxy`, `noproxy` and `cafile` there (tried on the three npm versions), and renames them for the
+   library and Node. A proxy's login stays in the environment, never on a command line or in a log.
 6. **`update.verify: false` turns the check off**, for a machine that cannot reach both servers. It is set only
    on the machine itself, like a key that names a program. `doctor` names it.
 7. **An older version needs `--allow-downgrade`**, on `simlock update` and `worker update`, and `allowDowngrade`
    over HTTP. `daemon.update` keeps its frozen shape: the command asks it for the running version and compares.
-   - A worker behind a gateway also needs its own `gateway.allowDowngrade`, if 0142 §8 is accepted. The
-     refusal names the one that is missing.
+   - An update that a gateway sends to a worker also needs the worker's own `gateway.allowDowngrade`, as
+     ADR 0142 §8 says. The refusal names the one that is missing.
    - It guards against a slip, not against an operator. `updateDaemon()` in `simlock/admin` and an older CLI
      call the frozen operation directly and are not asked. Older than 0.5.0 is by hand only: no statement.
 8. **A release publishes its database versions** beside `oldestWorker`. An update to one that cannot read
@@ -92,7 +93,7 @@ as a security release, so a person keeps the list, and a weekly check reminds th
 | Machines that reach only a mirror | Updates are refused, with the setting in the message. The daemon runs on | No: `update.verify: false` on each |
 | Who has an `.npmrc` in Simlock's data folder | It is no longer read | No: move it to the user's own |
 | Who runs a fork or a rebuilt package | Its updates are refused | No: the same setting |
-| Who goes back with `--version` | The flag, in scripts too; behind a gateway also the worker's setting (0142) | No: the refusal names it |
+| Who goes back with `--version` | The flag, in scripts too; from a gateway also the worker's setting (0142 §8) | No: the refusal names it |
 | Daemons on an older Node | A `doctor` warning. Everything runs | No: Node is the user's |
 | Agents and CI | Nothing | |
 

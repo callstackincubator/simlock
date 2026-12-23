@@ -1,8 +1,8 @@
 # 0146. The HTTP listener has limits, and an address other machines reach is a warning, not a refusal
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-23
-- **Issue:** none yet. Messages, limits and test cases belong to the feature that follows.
+- **Issue:** [#2841](https://github.com/callstackincubator/simlock/issues/2841). Messages, limits and test cases belong to that feature.
 - **Narrows:** [ADR 0033][33] §6 (a follow stream now has two more ends); [0081][81] §1 and §2 (a session
   with a valid token may be refused for the number of open ones); [0040][40] §2 (two more error codes in
   the base set of every route).
@@ -74,6 +74,7 @@ session. A CI fleet with 200 devices at once on one token, each with a stream an
      rules or the proxy see the real address. The HTTPS page gets an example for Caddy.
 7. **Webhook destinations keep today's rule**: `https://`, or `http://` to this machine. Over `https://` the
    certificate must match before anything is sent; a redirect is not followed and the answer is dropped.
+   A private address is allowed, and `doctor` goes on naming those written as a number.
    Chat servers often have private addresses, so a refusal would stop real alerts for little gain.
 
 ### What it does not protect
