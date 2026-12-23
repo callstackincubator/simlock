@@ -376,23 +376,30 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     releaseUnsent();
     return result;
   };
+  // why: the install check awaited a worker-side call, so the window, the fleet, the updater, the joined worker and the step (a worker may have joined that the chosen release serves no more) are read again before the launch.
+  const reread = (joined: WorkerView | undefined): { readonly to: string } | OwnUpdate => {
+    const unchanged = live() && isOpen() && !anyBehind() && joinedView()?.id === joined?.id;
+    return unchanged ? ownStep() : "waiting";
+  };
+  // why: "idle" is the joined worker's wait for its leases to end, which keeps its hold; any other end of the attempt releases it.
+  const attempt = async (
+    to: string,
+    joined: WorkerView | undefined,
+  ): Promise<OwnUpdate | "idle"> => {
+    if (!(await installAllowed(to, joined))) return "skipped";
+    const again = reread(joined);
+    if (typeof again === "string") return again;
+    if (joined !== undefined && !joinedIdle(joined, again.to)) {
+      return skipped.get(joined.id) === "busy" ? "skipped" : "idle";
+    }
+    return launchOwn(again.to, joined);
+  };
   const updateSelf = async (): Promise<OwnUpdate> => {
     const step = ownStep();
     if (typeof step === "string") return updaterRunning() ? step : endAttempt(step);
-    const joined = joinedView();
-    if (!(await installAllowed(step.to, joined))) return endAttempt("skipped");
-    // why: the install check awaited a worker-side call, so the window, the fleet, the updater, the joined worker and the step (a worker may have joined that the chosen release serves no more) are read again before the launch.
-    if (!live() || !isOpen() || anyBehind() || joinedView()?.id !== joined?.id) {
-      return endAttempt("waiting");
-    }
-    const again = ownStep();
-    if (typeof again === "string") return endAttempt(again);
-    // why: the joined worker stays held only while it waits for its leases to end; any other end of the attempt releases it.
-    if (joined !== undefined && !joinedIdle(joined, again.to)) {
-      return skipped.get(joined.id) === "busy" ? endAttempt("skipped") : "waiting";
-    }
-    const launched = launchOwn(again.to, joined);
-    return launched === "started" ? launched : endAttempt(launched);
+    const result = await attempt(step.to, joinedView());
+    if (result === "idle") return "waiting";
+    return result === "started" ? result : endAttempt(result);
   };
   const releaseJoined = (): void => {
     const id = joinedView()?.id;
@@ -603,6 +610,12 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const soaking = back.length > 0 && clock.now() - (firstBackAt ?? 0) < SOAK_MS;
     return Math.max(0, soaking ? 0 : (back.length === 0 ? 1 : maxUnavailable) - inFlight);
   };
+  // why: until the soak ends a fleet still reconnecting can look complete, or show no canary, so nothing is held, announced or started for the gateway; a worker already back counts as back since the start.
+  const soaking = (counted: readonly WorkerView[]): boolean => {
+    if (clock.now() - options.startedAt >= SOAK_MS) return false;
+    if (counted.some(isBack)) firstBackAt = options.startedAt;
+    return true;
+  };
   const holdNext = async (candidates: readonly WorkerView[], room: number): Promise<void> => {
     for (const view of [...candidates].sort(byLeasesThenId).slice(0, room)) {
       if (!live()) return;
@@ -663,11 +676,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       await catchUpIncompatible();
       if (await checkHealth()) return;
       const counted = workers.views().filter(isCounted);
-      // why: until then a fleet still reconnecting can look complete, or show no canary, so nothing is held, announced or started for the gateway; a worker already back counts as back since the start.
-      if (clock.now() - options.startedAt < SOAK_MS) {
-        if (counted.some(isBack)) firstBackAt = options.startedAt;
-        return;
-      }
+      if (soaking(counted)) return;
       const lagging = counted.filter(isBehind);
       const behind = [...lagging, ...unsettledSent(lagging)];
       releaseSettled(behind);
