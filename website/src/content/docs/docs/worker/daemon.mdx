@@ -92,7 +92,7 @@ Without a service, the daemon keeps running after you close the terminal, but it
 </Steps>
 
 <Aside type="caution">
-macOS offers no automatic login while FileVault is on. On such a Mac, after every reboot the daemon stays down until someone logs in at the screen. A `simlock` command run over SSH in the meantime starts the daemon without the service and says so; that daemon does not come back after a crash.
+macOS offers no automatic login while FileVault is on. On such a Mac this service starts only after someone logs in at the screen. To start without a login, [install it to start at boot](#start-at-boot-without-a-login).
 </Aside>
 
 The service is a LaunchAgent at `~/Library/LaunchAgents/com.callstack.simlock.worker.plist`.
