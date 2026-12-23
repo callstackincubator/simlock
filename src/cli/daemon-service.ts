@@ -19,7 +19,7 @@ const UPDATE_ANSWER_LIMIT_MS = 1_000;
 const RESTART_POLL_MS = 100;
 const QUIET_STOP_MS = 2_000;
 /** why: SIGHUP is a connection or a window that closed. */
-const HELD_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
+export const HELD_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
 /** why: a daemon mostly frees its socket in the moment after it has closed its connections, so only one held longer is worth asking who holds it. */
 const FREED_LIMIT_MS = 1_000;
 /** why: one stop, and one for each daemon that a restart or another command started beside it; more than a few means something keeps starting them. */

@@ -6,7 +6,7 @@ Fast tests (do not widen): `e2e/gateway-smoke.test.ts`, `e2e/gateway-fleet.test.
 ## Setup
 
 1. Gateway home `$GATEWAY`, `mode` gateway, `http.port 4720`, `http.host` this Mac's LAN IP (`ipconfig getifaddr en0`). Start it.
-2. Make a worker token as the guide says. Stop the worker, set its `gateway.url`, token and `tags: ["rc-tag"]`, start it.
+2. Make a worker token as the guide says. Set the worker's `tags: ["rc-tag"]`. First `$SL setup --as worker --join <url> --join-token-file <a file with a wrong token>`, then in a terminal `$SL setup`, use 2, with the right token.
 3. Leave a baseline on the worker: lease iOS, `baseline save rc-gw --lease <id>`.
 
 ## Steps
@@ -20,6 +20,7 @@ Fast tests (do not widen): `e2e/gateway-smoke.test.ts`, `e2e/gateway-fleet.test.
 
 ## Must see
 
+- Setup: The wrong token exits 1 with `refused` and leaves no `gateway` in `config.json`; the wizard says `connected`.
 - Step 1: The worker connected with its memory step and agent-device; the baseline listed; the lease granted from it at once, not `UNKNOWN_BASELINE`.
 - Step 2: The new lease is listed.
 - Step 3: Granted on the worker; `CAPABILITY_MISSING` at once.
