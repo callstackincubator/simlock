@@ -9,6 +9,8 @@
   [0023][23] §3 (the daemon's environment) and §4 (what the front refuses);
   [0047][47] §1 (no-device subcommands) and §2 ("an accident boundary");
   [0067][67] §4 (no limit on the number of files) and §5 (other paths);
+  [0099][99] §1 (the daemon also writes the pinned default's copy) and §5 (one
+  more key is changed only on the machine);
   [0103][103] §1 (without the sandbox, `simctl` passes through as before) and
   §5 (its allow-list is for sandboxed workers only); [0132][132] §1 and §2 (a
   migration only renames or removes); [0139][139] §1 and its line on a crash.
@@ -182,6 +184,7 @@ refused to remote callers until it is listed.
 [23]: 0023-agent-device-is-served-by-an-optional-edge-module.md
 [47]: 0047-device-exec-fills-in-the-leases-device.md
 [67]: 0067-a-lease-has-a-file-folder-on-its-worker-that-http-callers-fill-and-read.md
+[99]: 0099-the-daemon-owns-config-json-while-it-runs-and-the-console-edits-settings-through-it.md
 [103]: 0103-a-worker-may-sandbox-each-ios-simulator-it-leases.md
 [132]: 0132-a-renamed-setting-is-carried-over-by-a-registered-migration-and-the-daemon-rewrites-config-json.md
 [139]: 0139-a-command-run-through-device-exec-ends-with-its-lease.md
