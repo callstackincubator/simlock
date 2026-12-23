@@ -97,8 +97,9 @@ class WebSocketUplinkConnection implements UplinkTransportConnection {
     });
   }
 
+  // why: a socket whose peer has begun to close drops every write from then on, some time before its `close` event; what looks sent on it is not.
   get closed(): boolean {
-    return this.#closed;
+    return this.#closed || this.#socket.readyState !== WebSocket.OPEN;
   }
 
   onData(listener: (chunk: string) => void): () => void {

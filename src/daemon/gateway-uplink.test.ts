@@ -252,7 +252,7 @@ describe("GatewayUplink", () => {
 
 // why: the retries run on the uplink's own clock, and the token is in an error no real dial here gives.
 describe("GatewayUplink state", () => {
-  it("keeps when a state began over retries that end the same way, and takes the newest reason", async () => {
+  it("keeps when a state began over retries that end the same way, and takes the newest reason, until a dial is accepted", async () => {
     const connector = new ScriptedConnector();
     connector.script(
       new UplinkError("unreachable", "first"),
@@ -269,6 +269,11 @@ describe("GatewayUplink state", () => {
     clock.advance(2_000);
     await expect.poll(() => link.state.current().state).toBe("refused");
     expect(link.state.current().since).toBe(4_000);
+
+    // why: the next dial is accepted and the gateway then says nothing, so the refusal must not stay.
+    clock.advance(4_000);
+    await expect.poll(() => connector.connections.length).toBe(1);
+    await expect.poll(() => link.state.current()).toEqual({ since: 8_000, state: "connecting" });
     await link.stop();
   });
 

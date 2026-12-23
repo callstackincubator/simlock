@@ -689,7 +689,8 @@ export class DaemonServer {
     try {
       const payload = await this.#requests.handle(connection, frame, relayChannel);
       await writeFrame(connection.socket, { id: frame.id, ok: true, payload });
-      connection.gatewayReport?.answered();
+      // why: a write to a closing link is dropped without an error, so only an answer on an open one was given.
+      if (!connection.socket.closed) connection.gatewayReport?.answered();
     } catch (error: unknown) {
       relayChannel?.abort();
       const code = errorCode(error);

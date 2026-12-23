@@ -130,7 +130,7 @@ describe("status.get on a worker with a gateway", () => {
       },
       {
         state: "incompatible",
-        says: `${String(AHEAD.min)}-${String(AHEAD.max)}`,
+        says: `the gateway speaks protocol ${String(AHEAD.min)}-${String(AHEAD.max)} and`,
         url: incompatible.url,
       },
     ] as const;
@@ -165,11 +165,36 @@ describe("status.get on a worker with a gateway", () => {
     await expect(link.hello(PROTOCOL_VERSION_RANGE)).resolves.toMatchObject({ ok: true });
     expect(await gatewayOf(daemon)).toMatchObject({ state: "connecting" });
 
+    await expect(link.call("no.such.call", {})).resolves.toMatchObject({ ok: false });
+    expect(await gatewayOf(daemon)).toMatchObject({ state: "connecting" });
+
     await expect(link.call("status.get", {})).resolves.toMatchObject({ ok: true });
     await expect.poll(() => gatewayOf(daemon)).toEqual({ since: 1_000, state: "connected" });
 
     link.socket.close();
     await expect.poll(() => gatewayOf(daemon)).toEqual({ since: 1_000, state: "connecting" });
+  });
+
+  it("never reads connected when the gateway closes the link before its first call is answered", async () => {
+    const gateway = await stubGateway();
+    const { daemon } = await joinedTo(gateway.url);
+    const link = await openedLink(gateway);
+    await expect(link.hello(PROTOCOL_VERSION_RANGE)).resolves.toMatchObject({ ok: true });
+
+    let closed = false;
+    link.socket.once("close", () => {
+      closed = true;
+    });
+    void link.call("status.get", {});
+    link.socket.close();
+
+    // why: the false state lasted 2 to 3 ms, so every turn of the loop is read until the link is gone and a little after.
+    const seen = new Set<string | undefined>();
+    for (let after = 0; after < 50; after += closed ? 1 : 0) {
+      seen.add((await gatewayOf(daemon))?.state);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    expect([...seen]).toEqual(["connecting"]);
   });
 
   it("is on the answer of a worker that is still starting, with the reason for an admin session and none for an agent's or a viewer's", async () => {
@@ -226,7 +251,8 @@ describe("status.get on a worker with a gateway", () => {
 
     expect(forAdmin.daemon.health).toBe("starting");
     expect(forAdmin.gateway).toEqual({
-      reason: "the gateway does not know this token (HTTP 401)",
+      reason:
+        "the gateway does not know this token (HTTP 401); a sign-in proxy in front of the gateway can answer this too",
       since: 1_000,
       state: "refused",
     });

@@ -357,7 +357,8 @@ describe("gateway fleet", () => {
         timeout: 40_000,
       });
 
-    const refused = "\nGateway: refused: the gateway does not know this token (HTTP 401)\n";
+    const refused =
+      "\nGateway: refused: the gateway does not know this token (HTTP 401); a sign-in proxy in front of the gateway can answer this too\n";
     await waitForLine(refused);
     expect(await printed(["daemon", "status"])).toContain(refused);
 

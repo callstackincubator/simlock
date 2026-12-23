@@ -88,7 +88,7 @@ function rangeText({ min, max }: ProtocolRange): string {
 function refusedReason(error: UplinkError): string {
   switch (error.httpStatus) {
     case 401:
-      return "the gateway does not know this token (HTTP 401)";
+      return "the gateway does not know this token (HTTP 401); a sign-in proxy in front of the gateway can answer this too";
     case 403:
       // why: the worker cannot tell the causes of a 403 apart, so it names each.
       return "the token is not a worker token, or another worker uses it (HTTP 403); a sign-in proxy in front of the gateway can answer this too";
