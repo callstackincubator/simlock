@@ -47,6 +47,24 @@ describe("Dispatcher: status.get history", () => {
   );
 });
 
+describe("Dispatcher: status.get gateway", () => {
+  it("answers whatever text the reason is, cut to 500 characters and without control characters", async () => {
+    for (const [reason, sent] of [
+      ["a host said \u001b[31m\nno", "a host said  [31m no"],
+      ["x".repeat(2_000), "x".repeat(500)],
+      ["", "unknown"],
+    ] as const) {
+      const { dispatcher } = await buildDispatcher({
+        gatewayState: () => ({ reason, since: 1_000, state: "unreachable" }),
+      });
+
+      const status = await dispatcher.dispatch("status.get", {}, session({ role: "admin" }));
+
+      expect(status.gateway).toEqual({ reason: sent, since: 1_000, state: "unreachable" });
+    }
+  });
+});
+
 describe("Dispatcher: status.get installs in progress", () => {
   const installTimeoutMs = 60_000;
 

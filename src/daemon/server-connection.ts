@@ -5,6 +5,7 @@ import { type RequestId, serializeFrame } from "../daemon-protocol/index.js";
 import type { LinkConnection } from "../link/index.js";
 import type { IpcConnection } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
+import type { GatewayLinkReport } from "./gateway-state.js";
 import type { RelayConnection } from "./relay.js";
 
 // why: what a session connection (ADR 0081) takes from its token's identity beyond the role and principal the connection holds: `identity.get` says them.
@@ -60,6 +61,8 @@ export interface Connection {
   readonly isGatewayUplink: boolean;
   // why: set with `isGatewayUplink`; the link accepts the byte channels a relay names (ADR 0028).
   readonly link: LinkConnection | undefined;
+  // why: set with `isGatewayUplink`; tells the worker's gateway state what this link's `hello` and first call came to.
+  readonly gatewayReport: GatewayLinkReport | undefined;
   // why: set only by `acceptSession`: the identity the upgrade's token gave this connection, which `hello` keeps.
   readonly session: SessionIdentity | undefined;
   /**
