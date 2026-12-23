@@ -42,6 +42,14 @@ export class Ownership {
     }
   }
 
+  /** why: a save powers the emulator off by its serial, so one that is not the device's own stops the save. */
+  async refuseSaveOfAnother(data: AndroidDriverData, deviceId: string): Promise<void> {
+    if (await this.serialIsOwn(data)) return;
+    throw new DriverCrashError(
+      `Android device ${deviceId} cannot be saved: ${data.serial} is not its emulator`,
+    );
+  }
+
   /**
    * why: Proves the emulator that answered the readiness wait on `data.serial` runs this device's
    * AVD, by the AVD directory it reports: only this device's own directory in the device root

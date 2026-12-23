@@ -638,6 +638,69 @@ describe("Dispatcher: the fleet operations on a worker", () => {
 });
 
 describe("Dispatcher: token.create | token.list | token.revoke", () => {
+  it("announces each token an operator makes or revokes once, with who did it and never the secret or its hash, and a refused, failed or unknown one not at all", async () => {
+    const { dispatcher, eventBus, tokens } = await buildDispatcher();
+    const admin = session({ principal: "tok_boss", role: "admin" });
+    const announced = () =>
+      eventBus
+        .replay()
+        .filter(({ event }) => event.startsWith("token."))
+        .map(({ event, module, payload }) => ({ event, module, payload }));
+
+    const ci = await dispatcher.dispatch(
+      "token.create",
+      { expiresInMs: 60_000, label: "ci", role: "agent" },
+      admin,
+    );
+    const join = await dispatcher.dispatch("token.create", { role: "worker" }, admin);
+    const { hash } = (await tokens.list())[0] ?? {};
+    await dispatcher.dispatch("token.revoke", { id: ci.token.id }, admin);
+    const expected = [
+      {
+        event: "token.created",
+        module: "daemon",
+        payload: {
+          tokenId: ci.token.id,
+          role: "agent",
+          label: "ci",
+          expiresAt: 61_000,
+          requesterId: "tok_boss",
+        },
+      },
+      {
+        event: "token.created",
+        module: "daemon",
+        payload: { tokenId: join.token.id, role: "worker", requesterId: "tok_boss" },
+      },
+      {
+        event: "token.revoked",
+        module: "daemon",
+        payload: { tokenId: ci.token.id, role: "agent", label: "ci", requesterId: "tok_boss" },
+      },
+    ];
+    expect(announced()).toEqual(expected);
+
+    await dispatcher.dispatch("token.revoke", { id: ci.token.id }, admin);
+    await expect(
+      dispatcher.dispatch("token.create", { role: "agent" }, session({ role: "agent" })),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const diskFull = () => Promise.reject(new Error("disk full"));
+    vi.spyOn(tokens, "create").mockImplementation(diskFull);
+    vi.spyOn(tokens, "revoke").mockImplementation(diskFull);
+    await expect(dispatcher.dispatch("token.create", { role: "agent" }, admin)).rejects.toThrow(
+      "disk full",
+    );
+    await expect(dispatcher.dispatch("token.revoke", { id: join.token.id }, admin)).rejects.toThrow(
+      "disk full",
+    );
+    expect(announced()).toEqual(expected);
+    const everything = JSON.stringify(eventBus.replay());
+    expect(hash).toEqual(expect.stringMatching(/./));
+    for (const secret of [ci.secret, join.secret, hash as string]) {
+      expect(everything).not.toContain(secret);
+    }
+  });
+
   it("creates a token, lists it, then revokes it -- admin only", async () => {
     const { dispatcher, tokens } = await buildDispatcher();
     const admin = session({ role: "admin" });
@@ -790,6 +853,34 @@ describe("Dispatcher: role rejection", () => {
       prerequisites: true,
       purgeOrphans: true,
     });
+  });
+
+  it("doctor.run adds the findings about the worker's own setup to an operator's report alone, beside everything else both roles get", async () => {
+    const { dispatcher, tokens } = await buildDispatcher({
+      driverRejections: [
+        {
+          event: "driver.root-rejected",
+          payload: { platform: "ios", reason: "invalid-device-set", root: "Default" },
+          platform: "ios",
+          reason: "invalid-device-set",
+          summary: "bad",
+        },
+      ],
+      http: { enabled: true, host: "0.0.0.0", port: 4700 },
+    });
+    await tokens.create("operator", "alex");
+    const kindsFor = async (role: "admin" | "agent") =>
+      (await dispatcher.dispatch("doctor.run", {}, session({ role }))).findings.map(
+        ({ kind }) => kind,
+      );
+
+    const forAgent = await kindsFor("agent");
+    expect(forAgent).toContain("driver-unavailable");
+    expect(await kindsFor("admin")).toEqual([
+      ...forAgent,
+      "http-exposed",
+      "operator-token-never-expires",
+    ]);
   });
 
   it("doctor.run answers a driver-unavailable finding with its reason and detail while iOS is refused", async () => {

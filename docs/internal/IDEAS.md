@@ -63,19 +63,21 @@ machine's local load can drain it instead.
 
 ## A fleet-wide doctor, as a new operation
 
-`nuke.run`, `cleanup.run`, and `doctor.run` stay per-worker, and a gateway's
-`UNSUPPORTED_IN_GATEWAY_MODE` for them is permanent rather than a placeholder
-([ADR 0005](adr/0005-gateway-and-worker-modes.md), "Alternatives
-considered"). What is deferred is not those three answering differently one
-day — it is a **new operation** that fans the read-only half out to every
-worker and merges the findings, which is exactly what a multi-worker console
-wants to render. Giving it its own name is the point: `doctor.run` means "one
-machine", a fleet-wide reconnaissance pass means something else, and a caller
-should be able to tell which one it invoked from the name rather than from
-which daemon happened to answer. The destructive half (`--fix`, `cleanup`,
-`nuke`) is deferred harder still: a fleet-wide destructive command from one
-endpoint is not something this tool should offer casually, whatever it is
-called.
+`nuke.run` and `cleanup.run` stay per-worker, and a gateway's
+`UNSUPPORTED_IN_GATEWAY_MODE` for them is permanent rather than a
+placeholder ([ADR 0005](adr/0005-gateway-and-worker-modes.md), "Alternatives
+considered"). `doctor.run` on a gateway checks the gateway alone ([ADR
+0140](adr/0140-doctor-on-a-gateway-checks-the-gateway-itself.md)). What is
+deferred is not those answering differently one day — it is a **new
+operation** that fans the read-only half out to every worker and merges the
+findings, which is exactly what a multi-worker console wants to render.
+Giving it its own name is the point: `doctor.run` means "the daemon that
+answers", a fleet-wide reconnaissance pass means something else, and a
+caller should be able to tell which one it invoked from the name rather than
+from which daemon happened to answer. The destructive half (`--fix`,
+`cleanup`, `nuke`) is deferred harder still: a fleet-wide destructive
+command from one endpoint is not something this tool should offer casually,
+whatever it is called.
 
 ## Richer routing: label selectors and requester affinity
 

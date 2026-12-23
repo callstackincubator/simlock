@@ -34,7 +34,7 @@ export {
   WorkingDirectoryFilesystem,
 } from "./test-sdk-fixtures.js";
 
-export { androidSourceDataOwner } from "./backends/avd/index.js";
+export { androidSourceDataOwner, SAVE_MARKER } from "./backends/avd/index.js";
 
 export type { FitImage, Refusal } from "./test-sdk-fixtures.js";
 
@@ -45,6 +45,7 @@ export {
   defaultWindowFlags,
   bootingAt,
   seedStages,
+  guestWriteSteps,
   makingTheSeed,
   writeSeedFiles,
   androidFilesystem,

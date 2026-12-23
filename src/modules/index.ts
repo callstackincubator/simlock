@@ -23,6 +23,7 @@ export type {
   ModuleLeaseSocketHandler,
   ModuleMount,
   ModuleRegistryView,
+  ModuleRelayExpects,
   ModuleRelayTarget,
   ModuleRelayTwoWayTarget,
   ModuleTwoWayRelay,

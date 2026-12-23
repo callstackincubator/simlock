@@ -83,6 +83,12 @@ import { errorMessage } from "../shared/error-message/index.js";
 
 export type { HttpAppDisposable, HttpGatewayDeps, HttpLeaseFiles, HttpMount } from "./app-types.js";
 
+// why: an answer under `/v1` is data for a client, never a page, and these tell a browser so.
+const API_BROWSER_HEADERS = {
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
 // fallow-ignore-next-line complexity -- route wiring for one focused resource surface; splitting it would scatter the shared closures (tracker, notices) across files for no clarity gain.
 export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpAppDisposable {
   const app = new OpenAPIHono<Env>({ defaultHook: validationHook });
@@ -118,6 +124,14 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   app.use("*", async (c, next) => {
     c.set("classifyError", deps.classifyError);
     await next();
+  });
+
+  // why: outside the ETag step, whose 304 keeps only a few headers, and outside `onError`, so every answer of the app passes here, a mount's and a relayed one too; a value the answer set itself stays.
+  app.use("*", async (c, next) => {
+    await next();
+    for (const [name, value] of Object.entries(API_BROWSER_HEADERS)) {
+      if (!c.res.headers.has(name)) c.header(name, value);
+    }
   });
 
   app.use("*", async (c, next) => {

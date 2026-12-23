@@ -68,6 +68,15 @@ describe("an event's one-line summary", () => {
     expect(eventSummary(slimmed, [studio])).toBe("Pixel 8 35");
   });
 
+  it("names a token event's maker, role and label, and the worker beside them when a gateway relayed it", () => {
+    const payload = { label: "ci", requesterId: "tok_op", role: "agent", tokenId: "tok_1" };
+
+    expect(eventSummary(event("token.created", payload), [studio])).toBe("tok_op · agent · ci");
+    expect(
+      eventSummary(event("token.revoked", { ...payload, workerId: "wrk_studio" }), [studio]),
+    ).toBe("tok_op · mac-studio-01 · agent · ci");
+  });
+
   it("falls back to the event's name when the payload names nothing it knows", () => {
     expect(eventSummary(event("daemon.started", { pid: 4 }), [studio])).toBe("daemon.started");
     expect(eventSummary(event("daemon.started", "text"), [])).toBe("daemon.started");
