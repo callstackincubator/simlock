@@ -206,6 +206,18 @@ export default {
       { path: "^src/host-load/" },
     ),
     direction(
+      "simslim-imports-ports-only",
+      "simslim reaches its program and a simulator's settings file through ports and imports no other component but shared: the iOS driver declares what it needs, and the daemon hands the module over",
+      "^src/simslim/",
+      { path: "^src/", pathNot: "^src/(simslim|ports|shared)/" },
+    ),
+    direction(
+      "not-simslim",
+      "only the daemon, which hands it to the iOS driver, imports simslim",
+      "^src/(?!simslim/|daemon/)",
+      { path: "^src/simslim/" },
+    ),
+    direction(
       "alerts-imports-bus-ports-core-only",
       "alerts reads the bus, sends through the WebhookPoster port and takes config types from core, and imports no other component",
       "^src/alerts/",

@@ -1,0 +1,150 @@
+[
+  {
+    "id": "push",
+    "name": "Push notifications",
+    "labels": ["com.apple.apsd"]
+  },
+  {
+    "id": "storekit",
+    "name": "StoreKit / in-app purchase",
+    "labels": [
+      "com.apple.storekitd",
+      "com.apple.itunesstored",
+      "com.apple.amsaccountsd",
+      "com.apple.amsengagementd",
+      "com.apple.amsondevicestoraged",
+      "com.apple.passd",
+      "com.apple.financed"
+    ]
+  },
+  {
+    "id": "app-store",
+    "name": "App Store",
+    "labels": ["com.apple.appstored", "com.apple.itunesstored"]
+  },
+  {
+    "id": "universal-links",
+    "name": "Universal links / associated domains",
+    "labels": ["com.apple.swcd"]
+  },
+  {
+    "id": "spotlight",
+    "name": "Spotlight \u0026 Settings search",
+    "labels": ["com.apple.searchd", "com.apple.searchtoold"]
+  },
+  {
+    "id": "files-recents",
+    "name": "Files \u0026 document picker Recents",
+    "labels": ["com.apple.searchd"]
+  },
+  {
+    "id": "siri",
+    "name": "Siri \u0026 speech",
+    "labels": ["com.apple.assistantd", "com.apple.corespeechd"]
+  },
+  {
+    "id": "icloud",
+    "name": "iCloud sync",
+    "labels": ["com.apple.cloudd"]
+  },
+  {
+    "id": "keychain-sync",
+    "name": "iCloud Keychain",
+    "labels": ["com.apple.akd"]
+  },
+  {
+    "id": "contacts",
+    "name": "Contacts",
+    "labels": ["com.apple.contactsd"]
+  },
+  {
+    "id": "calendar",
+    "name": "Calendar",
+    "labels": ["com.apple.calaccessd"]
+  },
+  {
+    "id": "reminders",
+    "name": "Reminders",
+    "labels": ["com.apple.remindd"]
+  },
+  {
+    "id": "mail",
+    "name": "Mail",
+    "labels": ["com.apple.email.maild"]
+  },
+  {
+    "id": "photos",
+    "name": "Photos library \u0026 analysis",
+    "labels": ["com.apple.assetsd", "com.apple.photoanalysisd"]
+  },
+  {
+    "id": "health",
+    "name": "HealthKit",
+    "labels": ["com.apple.healthd"]
+  },
+  {
+    "id": "homekit",
+    "name": "HomeKit",
+    "labels": ["com.apple.homed"]
+  },
+  {
+    "id": "imessage",
+    "name": "iMessage \u0026 FaceTime",
+    "labels": ["com.apple.identityservicesd"]
+  },
+  {
+    "id": "widgets",
+    "name": "Widgets \u0026 Live Activities",
+    "labels": [
+      "com.apple.chronod",
+      "com.apple.liveactivitiesd",
+      "com.apple.navd",
+      "com.apple.linkd"
+    ]
+  },
+  {
+    "id": "wallet",
+    "name": "Wallet \u0026 passes",
+    "labels": ["com.apple.passd"]
+  },
+  {
+    "id": "maps",
+    "name": "Maps background services",
+    "labels": ["com.apple.Maps.mapssyncd"]
+  },
+  {
+    "id": "weather",
+    "name": "Weather",
+    "labels": ["com.apple.weatherd"]
+  },
+  {
+    "id": "news",
+    "name": "News",
+    "labels": ["com.apple.newsd"]
+  },
+  {
+    "id": "game-center",
+    "name": "Game Center",
+    "labels": ["com.apple.gamed"]
+  },
+  {
+    "id": "find-my",
+    "name": "Find My",
+    "labels": ["com.apple.findmy.findmylocated"]
+  },
+  {
+    "id": "mdm",
+    "name": "Declarative device management",
+    "labels": ["com.apple.remotemanagementd", "com.apple.RemoteManagementAgent"]
+  },
+  {
+    "id": "app-clips",
+    "name": "App Clips",
+    "labels": ["com.apple.ClipServices.clipserviced"]
+  },
+  {
+    "id": "screen-time",
+    "name": "Screen Time",
+    "labels": ["com.apple.ScreenTimeAgent"]
+  }
+]
