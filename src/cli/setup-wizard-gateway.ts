@@ -6,7 +6,7 @@ import { userForHint } from "./daemon-service.js";
 import { escapeControl as esc } from "./escape.js";
 import { InterruptedError } from "./interrupted.js";
 import { OtherReleaseError } from "./other-release.js";
-import type { Prompts } from "./prompts.js";
+import type { Choice, Prompts } from "./prompts.js";
 import { shownOnce, workerCommand } from "./setup-as-gateway.js";
 import { joinOwnGateway, readOwnJoin, type OwnJoin } from "./setup-gateway-join.js";
 import {
@@ -248,6 +248,25 @@ async function tookGatewayStart(
   return true;
 }
 
+function gatewayStartChoices(
+  { refused, start }: GatewayPlan,
+  withWorker: boolean,
+): readonly Choice<GatewayStart>[] {
+  return [
+    {
+      value: "login",
+      label: "When you log in",
+      hint: refused ?? "no password needed",
+      refused: start === "login" ? undefined : refused,
+    },
+    {
+      value: "never",
+      label: "Only when you start it",
+      hint: withWorker ? "an agent that needs this worker starts it too" : undefined,
+    },
+  ];
+}
+
 export async function askGatewayStart(
   part: Part,
   gateway: CommandContext,
@@ -259,19 +278,7 @@ export async function askGatewayStart(
     const plan = await readGatewayPlan(gateway);
     const start = await prompts.select<GatewayStart>(
       "When should Simlock start?",
-      [
-        {
-          value: "login",
-          label: "When you log in",
-          hint: plan.refused ?? "no password needed",
-          refused: plan.start === "login" ? undefined : plan.refused,
-        },
-        {
-          value: "never",
-          label: "Only when you start it",
-          hint: worker === undefined ? undefined : "an agent that needs this worker starts it too",
-        },
-      ],
+      gatewayStartChoices(plan, worker !== undefined),
       plan.start === "never" && !used ? "login" : plan.start,
     );
     if (!(await tookGatewayStart(part, gateway, plan, start))) continue;

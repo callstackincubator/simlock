@@ -56,6 +56,5 @@ Output:
 - Every text-printing command passes remote text through `escapeControl`.
 - `ledgerCsv` puts a `'` before a leading `=`, `+`, `-` or `@`.
 - `setup`: a missing platform never changes the exit code; without `--as` a check that cannot run is `not checked`.
-- `setup` joins only through `joining`, which undoes a failure. The token it makes for this machine's own gateway is revoked on every way out but a connected worker, and is never printed.
-- `setup` prints a secret only for `--new-operator-token`, `--new-join-token` or a yes to them, once. By flags the tokens are made last, so no later failure loses one.
+- `setup` joins only through `joining`, which undoes a failure.
 - `setup` with a flag older than `--as`, or no terminal, keeps its output: agents read it.

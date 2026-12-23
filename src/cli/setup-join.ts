@@ -196,6 +196,10 @@ export function joinNotes(present: PresentJoin, answer: JoinAnswer): readonly st
 
 type Look = GatewayStatus | OtherReleaseError | "old-settings" | "says-nothing";
 
+function isRefused(seen: Look | undefined): boolean {
+  return typeof seen === "object" && "state" in seen && seen.state === "refused";
+}
+
 /** why: one connection is one daemon. A daemon another command launched before the settings were written still runs on the old ones, and its `connected` is about the old gateway, so each daemon is asked what it runs on before it is believed. */
 class WorkerWatch {
   #client: SimlockAdminClient | undefined;
@@ -389,8 +393,7 @@ export class JoinChange {
       return { joined: true, changed: !same };
     }
     const reason = withoutToken(await whyNot(this.context, seen), answer);
-    const refused = typeof seen === "object" && "state" in seen && seen.state === "refused";
-    return { joined: false, reason, ...(refused ? { refused } : {}) };
+    return { joined: false, reason, ...(isRefused(seen) ? { refused: true } : {}) };
   }
 
   async #wait(stop: AbortSignal): Promise<Look | undefined> {

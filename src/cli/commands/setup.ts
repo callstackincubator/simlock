@@ -655,37 +655,70 @@ async function gatewaySteps(
   return { steps, url };
 }
 
-async function runAsGateway(flags: SetupFlags, context: CommandContext): Promise<number> {
-  const { stdout } = context.environment;
+/** why: `undefined` for a gateway alone, which leaves the worker beside it as it is. */
+async function ownJoinOf(
+  context: CommandContext,
+  gateway: CommandContext,
+  before: GatewayAddress | undefined,
+  { as, label, start }: SetupFlags,
+): Promise<OwnJoin | undefined> {
+  if (as !== "gateway+worker") return undefined;
+  const worker = await contextOf(context, "worker");
+  await workerAccess(worker).checkConfig();
+  return prepareOwnJoin(await readOwnJoin(worker, gateway, before, label), start);
+}
+
+async function runAsGateway(as: Use, flags: SetupFlags, context: CommandContext): Promise<number> {
   refuseNpxCopy(context);
   const gateway = await contextOf(context, "gateway");
-  const worker = flags.as === "gateway+worker" ? await contextOf(context, "worker") : undefined;
   await gatewayAccess(gateway).checkConfig();
-  // why: also where no worker is set up, so a gateway of another release ends the command before anything changed.
+  // why: before any change, so a gateway of another release ends the command here.
   const before = await lookAtGateway(gateway);
-  let own: OwnJoin | undefined;
-  if (worker !== undefined) {
-    await workerAccess(worker).checkConfig();
-    const join = await readOwnJoin(worker, gateway, before, flags.label);
-    own = await prepareOwnJoin(join, flags.start);
-  }
+  const own = await ownJoinOf(context, gateway, before, flags);
   const { steps: gatewayDone, url } = await gatewaySteps(gateway, before, flags);
-  const workerDone = own && (await ownWorkerSteps(own, flags.start, url));
+  const { check, steps: workerDone } =
+    own === undefined
+      ? { check: undefined, steps: [] }
+      : await ownWorkerSteps(own, flags.start, url);
   const agents = await agentStep(context, flags);
   const tokens = await tokenSteps(gateway, flags.gateway, url);
   const steps: Step[] = [
     ...gatewayDone,
-    ...(workerDone?.steps ?? []),
+    ...workerDone,
     { step: "agents", ...agents.result },
     ...tokens.steps,
   ];
-  const check = workerDone?.check;
-  const report = {
-    ...asReport(worker ?? gateway, flags.as ?? "gateway", steps, { agents, check }),
-    ...tokens.made,
-  };
+  const report = { ...asReport(context, as, steps, { agents, check }), ...tokens.made };
+  printAsGateway(context, { flags, report, check, url });
+  if (!flags.json && didInstall(flags, gatewayDone)) lingerHint(gateway);
+  return exitCodeOf(report);
+}
+
+function didInstall({ start }: SetupFlags, steps: readonly Step[]): boolean {
+  return (
+    start === "login" &&
+    steps.some(({ outcome, step }) => step === "gateway-service" && outcome === "done")
+  );
+}
+
+/** why: with `--json` stdout is the report alone, so the proxy example is a notice. */
+function printAsGateway(
+  context: CommandContext,
+  {
+    check,
+    flags,
+    report,
+    url,
+  }: {
+    readonly flags: SetupFlags;
+    readonly report: AsReport;
+    readonly check: MachineCheck | undefined;
+    readonly url: string | undefined;
+  },
+): void {
+  const { stdout } = context.environment;
   const { publicUrl } = flags.gateway;
-  const unanswered = steps.some(
+  const unanswered = report.steps.some(
     ({ outcome, step }) => step === "public-url" && outcome === "failed",
   );
   const example =
@@ -695,13 +728,11 @@ async function runAsGateway(flags: SetupFlags, context: CommandContext): Promise
   if (flags.json) {
     stdout.write(`${JSON.stringify(report)}\n`);
     if (example !== undefined) noticeTo(context.environment)(example);
-    return exitCodeOf(report);
+    return;
   }
-  stdout.write(renderSteps(worker ?? gateway, report, check));
+  stdout.write(renderSteps(context, report, check));
   stdout.write(renderNewTokens(context, report, { publicUrl, url }));
   if (example !== undefined) stdout.write(`\n${example}\n`);
-  if (flags.start === "login" && steps[0]?.outcome === "done") lingerHint(gateway);
-  return exitCodeOf(report);
 }
 
 function lingerHint(context: CommandContext): void {
@@ -720,7 +751,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (flags.as === "worker") return runAs(flags, context);
-  if (flags.as !== undefined) return runAsGateway(flags, context);
+  if (flags.as !== undefined) return runAsGateway(flags.as, flags, context);
   const { terminal } = environment;
   // why: `--gateway` names one daemon, and the wizard asks which ones there shall be, so with it setup stays what it was.
   if (argv.length === 0 && terminal?.isInteractive() === true && context.daemonFlag !== "gateway") {

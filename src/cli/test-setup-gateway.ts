@@ -35,7 +35,7 @@ export class TestOwnGateway implements SecondDaemon {
   /** why: every token there ever was, since a revoked one is out of `tokens`. */
   readonly made: Token[] = [];
   readonly calls: string[] = [];
-  readonly #http = new FakeHttpJsonClient();
+  readonly http = new FakeHttpJsonClient();
   readonly #manager: LaunchdServiceManager;
   #spawned = false;
   /** why: the address of the gateway that runs, which its settings file may no longer name. */
@@ -69,11 +69,7 @@ export class TestOwnGateway implements SecondDaemon {
     url: string,
     answer: { status: number; body: unknown } = { status: 200, body: { ok: true } },
   ): void {
-    this.#http.answers.set(url, answer);
-  }
-
-  get requests(): FakeHttpJsonClient["requests"] {
-    return this.#http.requests;
+    this.http.answers.set(url, answer);
   }
 
   present(): Promise<boolean> {
@@ -179,8 +175,8 @@ export class TestOwnGateway implements SecondDaemon {
       ...base,
       httpJson: {
         get: async (url, token) => {
-          if (url !== `${this.url}/v1/identity`) return this.#http.get(url, token);
-          this.#http.requests.push({ url, token });
+          if (url !== `${this.url}/v1/identity`) return this.http.get(url, token);
+          this.http.requests.push({ url, token });
           return { status: known(token) ? 403 : 401, body: {} };
         },
       },

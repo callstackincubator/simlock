@@ -201,7 +201,7 @@ describe.skipIf(process.platform === "win32")("simlock setup --as gateway+worker
     const { gateway, mac } = await withWorker(OLD);
     const visit = await mac.run([...BOTH, "--json"]);
     expect(visit.code, visit.stdout).toBe(0);
-    expect(gateway.requests.map(({ token }) => token)).not.toContain("slk_other");
+    expect(gateway.http.requests.map(({ token }) => token)).not.toContain("slk_other");
     expect(gateway.made).toMatchObject([{ label: "mini" }]);
     expect(await mac.config()).toEqual({
       gateway: { url: OWN, token: gateway.made[0]?.secret, label: "mini" },
@@ -252,7 +252,10 @@ describe.skipIf(process.platform === "win32")("simlock setup --as gateway", () =
       gateway.answers(`${PUBLIC}/v1/healthz`);
       const visit = await mac.run([...GATEWAY, ...ASKED, ...(json ? ["--json"] : [])]);
       expect(visit.code, visit.stdout + visit.stderr).toBe(0);
-      expect(gateway.requests).toContainEqual({ url: `${PUBLIC}/v1/healthz`, token: undefined });
+      expect(gateway.http.requests).toContainEqual({
+        url: `${PUBLIC}/v1/healthz`,
+        token: undefined,
+      });
       expect(gateway.made).toMatchObject([
         { role: "operator", label: "alex" },
         { role: "worker", label: "mini-2" },
@@ -503,14 +506,14 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     expect(other.mac.gatewayNow()).toBe("connected");
   });
 
-  it("asks in use 4 whether agents here lease too, and a yes sets them up and is in the closing command", async () => {
+  it("asks in use 4 whether agents here lease too, and a yes sets them up and is in the closing command, which names both services it leaves", async () => {
     const { mac } = await machine();
     const { code, terminal } = await visit(
       mac,
       [USE, "4", "enter"],
       [REACH, "n"],
       ...NO_TOKENS,
-      [START, "enter"],
+      [START, "2", "enter"],
       [AGENTS, "y"],
       ["Where should your agents", "enter"],
       ["Also connect", "n"],
@@ -518,6 +521,9 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     expect(code, terminal.screen).toBe(0);
     expect(Object.keys(await mac.files()).some((path) => path.endsWith("SKILL.md"))).toBe(true);
     expect(closingCommand(terminal.screen)).toEqual(expect.arrayContaining(["--user", "--no-mcp"]));
+    expect(wordsOf(terminal.screen)).toMatch(
+      /simlock daemon uninstall and simlock --gateway daemon uninstall/,
+    );
   });
 
   it("after a failed join in use 4 revokes the token, has the old settings back, goes on to the start, keeps the gateway and exits 1", async () => {

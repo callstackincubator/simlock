@@ -585,16 +585,18 @@ function nextCommands(
   leases: boolean,
 ): readonly string[] {
   if (use === "own-gateway") return ["simlock --gateway status", "simlock --gateway worker list"];
-  if (use === "own-gateway-and-worker") return ["simlock --gateway worker list"];
   const platform = environment.hostPlatform === "darwin" ? "ios" : "android";
-  return [...(leases ? [`${local} lease --platform ${platform}`] : []), `${local} status`];
+  return [
+    ...(leases ? [`${local} lease --platform ${platform}`] : []),
+    use === "own-gateway-and-worker" ? "simlock --gateway worker list" : `${local} status`,
+  ];
 }
 
 /** why: the command names the start, and a start named in this shell writes its folders too. With no start it installs no service and takes none away. */
-function commandNote({ flags, left, prompts }: Visit, program: string): void {
+function commandNote({ flags, left, prompts }: Visit, programs: readonly string[]): void {
   if (!flags.some((flag) => flag.startsWith("--start-at-"))) {
     prompts.note(
-      `It leaves a service that is already there. To take one away: ${program} daemon uninstall`,
+      `It leaves a service that is already there. To take one away: ${programs.map((program) => `${program} daemon uninstall`).join(" and ")}`,
     );
     return;
   }
@@ -629,7 +631,7 @@ function finish(visit: Visit, use: Use, leases: boolean): void {
     `  ${prompts.dim("The same setup in a script")}`,
     ...commandRows([`${setup} --as ${AS[use]}`, ...flags]).map((row) => prompts.dim(`    ${row}`)),
   );
-  commandNote(visit, local);
+  commandNote(visit, [local, ...(use === "own-gateway-and-worker" ? ["simlock --gateway"] : [])]);
   tokenNote(visit);
   prompts.say("");
 }
