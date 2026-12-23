@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import { AppDatabaseWatch } from "./app-database.js";
 import {
   type ComponentInstallProgress,
+  type ComponentFootprint,
   type ComponentInstallResult,
   type ComponentReceipt,
   type ComponentRemoval,
@@ -86,7 +87,8 @@ import { parseManagedDevices } from "./simctl-parse.js";
 
 import { type IosDriverData, iosDriverData, requireIosPlatform } from "./simulator-data.js";
 import { IOS_PASSTHROUGH_TOOLS, passthroughCommand } from "./passthrough-rules.js";
-import { IOS_RUNTIME_MIN_FREE_BYTES } from "./runtime-images.js";
+import { PublishedRuntimes } from "./published-runtimes.js";
+import { IOS_RUNTIME_ASSET_ROOT } from "./runtime-images.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 
 const DEFAULT_FULL_BOOT_TIMEOUT_MS = 300_000;
@@ -156,7 +158,7 @@ export class IosSimctlDriver implements Driver {
   readonly defaultModels = IOS_DEFAULT_MODELS;
   readonly #clock: Clock;
   readonly #logger: Logger | undefined;
-  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #publishedRuntimes: PublishedRuntimes;
   readonly #processRunner: ProcessRunner;
   readonly #cameraAdvisories: () => Promise<readonly DriverAdvisory[]>;
   readonly #physical: IosPhysicalHandler;
@@ -193,10 +195,12 @@ export class IosSimctlDriver implements Driver {
     this.#clock = options.clock;
     this.#cleanupOnly = cleanupOnly;
     this.#logger = options.logger;
-    this.#componentFootprint = {
-      bytes: IOS_RUNTIME_MIN_FREE_BYTES,
-      path: options.coreSimulatorRoot ?? ".",
-    };
+    this.#publishedRuntimes = new PublishedRuntimes({
+      clock: options.clock,
+      logger: options.logger,
+      processRunner: options.processRunner,
+      reader: options.publishedLists,
+    });
     this.#bootLine = new BootLine({
       clock: options.clock,
       limit: options.config?.simulator?.maxConcurrentBoots ?? 1,
@@ -469,8 +473,14 @@ export class IosSimctlDriver implements Driver {
     return this.#catalog.resolveSpec(request);
   }
 
-  componentFootprint(): { readonly path: string; readonly bytes: number } {
-    return this.#componentFootprint;
+  async componentFootprint(
+    component: string,
+    options: { readonly signal: AbortSignal },
+  ): Promise<ComponentFootprint> {
+    return {
+      ...(await this.#publishedRuntimes.installBytes(component, options.signal)),
+      path: IOS_RUNTIME_ASSET_ROOT,
+    };
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {

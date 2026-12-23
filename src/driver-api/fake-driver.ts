@@ -10,6 +10,7 @@ import type {
 } from "./device.js";
 import {
   type ComponentInstallProgress,
+  type ComponentFootprint,
   type ComponentInstallResult,
   type ComponentReceipt,
   type ComponentRemoval,
@@ -53,6 +54,7 @@ import type { ScreenCapture } from "./io/screen/index.js";
 export type FakeDriverOperation =
   | "resolveSpec"
   | "findComponent"
+  | "componentFootprint"
   | "installComponent"
   | "provision"
   | "makeReady"
@@ -107,7 +109,9 @@ export interface FakeDriverOptions {
   /** why: models whose resolve with an image tag is refused as a missing runtime, as a real driver refuses a misfit or an image built for another CPU. */
   readonly taggedRefusals?: readonly string[];
   readonly clock: Clock;
-  readonly componentFootprint?: { readonly path: string; readonly bytes: number };
+  readonly componentFootprint?: Omit<ComponentFootprint, "estimated"> & {
+    readonly estimated?: boolean;
+  };
   /** why: the backend and API level a component serves, by component id; a component not listed serves its own version on this fake's `backend`, and on none when it has none. */
   readonly componentServes?: Readonly<Record<string, { backend?: string; osVersion: string }>>;
   /** why: components whose install reserves no disk space, as a Docker image's does. */
@@ -341,11 +345,15 @@ export class FakeDriver implements Driver {
     return this.#saveRefusal?.(device);
   }
 
-  componentFootprint(
-    component: string,
-  ): { readonly path: string; readonly bytes: number } | undefined {
+  async componentFootprint(component: string): Promise<ComponentFootprint | undefined> {
+    await this.#beforeCall("componentFootprint", component);
     if (this.#install.componentsWithoutFootprint?.includes(component) === true) return undefined;
-    return this.#install.componentFootprint ?? { bytes: 0, path: this.deviceRoot };
+    return {
+      bytes: 0,
+      estimated: false,
+      path: this.deviceRoot,
+      ...this.#install.componentFootprint,
+    };
   }
 
   get calls(): readonly FakeDriverCall[] {

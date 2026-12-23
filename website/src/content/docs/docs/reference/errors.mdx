@@ -61,7 +61,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `DOWNLOAD_FAILED` | 11 | 502 | A download broke part way. | Run it again. |
 | `DOWNLOAD_TIMEOUT` | 10 | 504 | Component install exceeded `downloads.timeoutMs`. | Retry or raise `downloads.timeoutMs`. |
 | `DOWNLOADS_DISABLED` | 12 | 403 | `downloads.policy` is `never`. | Update `downloads.policy` or install manually. |
-| `INSUFFICIENT_DISK_SPACE` | 12 | 422 | Not enough free disk space for the component or file. | Free space or remove unused components. |
+| `INSUFFICIENT_DISK_SPACE` | 12 | 422 | Not enough free disk space for the component or file. A component must also leave `diskPressure.freeBytesThreshold` free. | Free space, remove unused components, or lower `diskPressure.freeBytesThreshold`. |
 | `LICENSE_NOT_ACCEPTED` | 12 | 422 | Android SDK licenses are not accepted. | Run `sdkmanager --licenses` or set `downloads.acceptAndroidLicenses`. |
 | `COMPONENT_NOT_OWNED` | 12 | 409 | Simlock did not install this component. | Remove it with the platform's own tool. |
 | `COMPONENT_IN_USE` | 12 | 409 | A device still uses this component. | Delete those devices first. |

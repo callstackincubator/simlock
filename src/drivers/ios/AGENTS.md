@@ -16,6 +16,7 @@ The device set:
 Resolve and boot:
 
 - A slim spec is returned only for a slim request the driver will slim; only the registry records a device's mode.
+- A footprint's disk is the one `IOS_RUNTIME_ASSET_ROOT` is on, not the user's home. `latest` is sized as the newest listed version the installed SDK runs.
 - `RuntimeMissingError` is only for what a download can fix; an OS outside the type's range, an unpaired runtime and iOS below 16 are refused.
 - A boot is `simctl rename` (prepare only: label, else stored name), `boot`, `bootstatus -b`, then `listapps`, on one deadline: bootstatus can end before the installer does.
 - The boot line (ADR 0117): each simulator boot takes a turn, in arrival order, `ios.simulator.maxConcurrentBoots` at a time. `makeReady` holds its turn to its last readiness step; a seed's throwaway and a settle's boot, for the boot only. A boot's limit starts at its turn.

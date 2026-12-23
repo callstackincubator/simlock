@@ -3,7 +3,9 @@ import { RuntimeMissingError, DriverCrashError } from "../../driver-api/index.js
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { FakePublishedListReader } from "../../ports/http/index.js";
 import { IosSimctlDriver } from "./index.js";
+import { appleList, publishAppleList } from "./test-published-runtimes.js";
 import { memorySourceDatabase } from "./testing.js";
 import { deviceRoot, sourcesSetPath, simctl, instanceId } from "./test-slim.js";
 import {
@@ -397,22 +399,33 @@ describe("IosSimctlDriver", () => {
       expect(runner.calls.map((call) => call.command)).not.toContain("xcodebuild");
     });
 
-    it("states 8 GiB on the configured CoreSimulator volume as the footprint of one install", async () => {
+    it("states the size in Apple's list, on the disk macOS keeps runtimes on, as the footprint of one install", async () => {
+      const publishedLists = new FakePublishedListReader();
+      publishAppleList(publishedLists);
       const driver = await IosSimctlDriver.create({
         database: await memorySourceDatabase(),
         clock: new FakeClock(),
-        coreSimulatorRoot: "/Users/agent/Library/Developer/CoreSimulator",
         driverConfig: { deviceRoot },
         filesystem: new MemoryFilesystem(),
         idGenerator: { generate: () => "device-1" },
         instanceId,
-        processRunner: new ScriptedProcessRunner([]),
+        processRunner: new ScriptedProcessRunner([
+          {
+            match: { args: ["-convert", "json", "-o", "-", "-"], command: "/usr/bin/plutil" },
+            result: { code: 0, stderr: "", stdout: appleList([{ version: "18.5" }]) },
+          },
+        ]),
+        publishedLists,
         simlockHome: "/home/.simlock",
       });
+      expect(publishedLists.requests).toEqual([]);
 
-      expect(driver.componentFootprint()).toEqual({
+      await expect(
+        driver.componentFootprint("18.5", { signal: new AbortController().signal }),
+      ).resolves.toEqual({
         bytes: 8 * 1024 ** 3,
-        path: "/Users/agent/Library/Developer/CoreSimulator",
+        estimated: false,
+        path: "/System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime",
       });
     });
   });

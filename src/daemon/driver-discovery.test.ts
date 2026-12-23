@@ -22,6 +22,7 @@ import { EventBus } from "../bus/index.js";
 import { loadTestRegistry } from "../core/testing.js";
 import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { FakePublishedListReader } from "../ports/http/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { FakeTcpProbe } from "../ports/tcp/index.js";
 import type { SqliteDatabase } from "../ports/storage/index.js";
@@ -87,6 +88,7 @@ describe("discoverDrivers", () => {
       logger,
       processRunner: new ScriptedProcessRunner([]),
       processSupervisor: new FakeProcessSupervisor(),
+      publishedLists: new FakePublishedListReader(),
       registry: await emptyRegistry(),
       simlockHome: "/home/.simlock",
       tcpProbe: new FakeTcpProbe(),
@@ -134,6 +136,7 @@ describe("discoverDrivers", () => {
         }),
         processRunner: runner,
         processSupervisor: new FakeProcessSupervisor(),
+        publishedLists: new FakePublishedListReader(),
         redroidSettings: { bytesPerDevice: 1, context: "colima", host: "tcp://engine:2375" },
         registry: await emptyRegistry(),
         simlockHome: "/home/.simlock",
@@ -253,6 +256,7 @@ describe("discoverDrivers", () => {
           }),
           processRunner: engineAnswers(),
           processSupervisor: new FakeProcessSupervisor(),
+          publishedLists: new FakePublishedListReader(),
           registry: await emptyRegistry(),
           simlockHome: SIMLOCK_HOME,
           tcpProbe: new FakeTcpProbe(),
@@ -1706,6 +1710,32 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     return filesystem;
   }
 
+  it("reads no published list when it starts the drivers, and each platform's own once an install asks what it needs", async () => {
+    const filesystem = await androidSdk();
+    await filesystem.mkdirp(SIMLOCK_HOME);
+    await filesystem.writeFileAtomic(
+      join(SIMLOCK_HOME, "adb-server.json"),
+      JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+    );
+    const publishedLists = new FakePublishedListReader();
+    const android = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
+      publishedLists,
+    });
+    const ios = await discoverIos({ publishedLists });
+    const driverFor = (platform: string) =>
+      [...ios.drivers, ...android.drivers].find((driver) => driver.platform === platform);
+    expect(publishedLists.requests).toEqual([]);
+
+    const options = { signal: new AbortController().signal };
+    await driverFor("ios")?.componentFootprint("18.5", options);
+    await driverFor("android")?.componentFootprint("33", options);
+
+    expect(publishedLists.requests.map(({ url }) => new URL(url).host)).toEqual([
+      "devimages-cdn.apple.com",
+      "dl.google.com",
+    ]);
+  });
+
   it("tells the daemon once, through the bus and the sink, that a listed backend which could not start has started, and nothing more at its next check", async () => {
     const clock = new FakeClock();
     const eventBus = new EventBus(clock);
@@ -1827,6 +1857,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         | "hostArch"
         | "logger"
         | "processRunner"
+        | "publishedLists"
       >
     > = {},
   ) {
@@ -1850,6 +1881,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         }),
       processRunner: overrides.processRunner ?? new ScriptedProcessRunner([]),
       processSupervisor: new FakeProcessSupervisor(livePids),
+      publishedLists: overrides.publishedLists ?? new FakePublishedListReader(),
       registry: await emptyRegistry(),
       simlockHome: SIMLOCK_HOME,
       tcpProbe,
@@ -1929,6 +1961,7 @@ async function discoverIos(
     readonly iosConfig?: DriverDiscoveryContext["iosConfig"];
     readonly driversConfig?: DriverDiscoveryContext["driversConfig"];
     readonly processRunner?: ScriptedProcessRunner;
+    readonly publishedLists?: FakePublishedListReader;
     readonly sink?: MemoryLogSink;
   } = {},
 ) {
@@ -1950,6 +1983,7 @@ async function discoverIos(
     }),
     processRunner: overrides.processRunner ?? new ScriptedProcessRunner([]),
     processSupervisor: new FakeProcessSupervisor(),
+    publishedLists: overrides.publishedLists ?? new FakePublishedListReader(),
     registry: await emptyRegistry(),
     simlockHome: SIMLOCK_HOME,
     tcpProbe: new FakeTcpProbe(),
@@ -2190,6 +2224,7 @@ describe("discoverDrivers with SIMLOCK_DRIVERS_MODULE", () => {
       logger,
       processRunner: new ScriptedProcessRunner([]),
       processSupervisor: new FakeProcessSupervisor(),
+      publishedLists: new FakePublishedListReader(),
       registry: await emptyRegistry(),
       simlockHome: "/home/.simlock",
       tcpProbe: new FakeTcpProbe(),

@@ -30,10 +30,6 @@ import { errorMessage, withStop } from "../../shared/error-message/index.js";
 // loop has already exited and sdkmanager simply never reads them -- so this just needs to be
 // comfortably above the largest real Android SDK license count rather than exact.
 const LICENSE_ACCEPT_ANSWERS = 100;
-// why: Conservative estimate for a system-image download+install -- reserved by `ComponentInstaller`
-// before `sdkmanager --install` ever starts, so a full disk fails fast instead of filling up
-// mid-download.
-export const ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES = 2 * 1024 ** 3;
 
 export class AndroidLicenseNotAcceptedError extends LicenseNotAcceptedError {
   constructor(readonly packageName: string) {
