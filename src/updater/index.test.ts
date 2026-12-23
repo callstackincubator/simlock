@@ -987,6 +987,8 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
   const RESULT = "/home/.simlock/update-result.json";
   const denied = (path: string) =>
     Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: "EACCES" });
+  // why: the updater joins its paths with the host's `join`, so a Windows host has backslashes.
+  const slashed = (path: string) => path.replaceAll("\\", "/");
   const failedLine = (message: string) =>
     `${JSON.stringify({ failed: { stage: "installing", message } })}\n`;
 
@@ -1004,11 +1006,11 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     ]) {
       const filesystem = new (class extends MemoryFilesystem {
         override async writeFileExclusive(path: string, contents: string): Promise<void> {
-          if (unwritable.includes(path)) throw denied(path);
+          if (unwritable.includes(slashed(path))) throw denied(slashed(path));
           await super.writeFileExclusive(path, contents);
         }
         override async writeFileAtomic(path: string, contents: string): Promise<void> {
-          if (unwritable.includes(path)) throw denied(path);
+          if (unwritable.includes(slashed(path))) throw denied(slashed(path));
           await super.writeFileAtomic(path, contents);
         }
       })();
@@ -1028,7 +1030,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       duringInstall: async (filesystem) => filesystem.defineFailure(LOCK, "EPERM"),
       filesystem: new (class extends MemoryFilesystem {
         override exists(path: string): Promise<boolean> {
-          return path === LOCK ? Promise.resolve(true) : super.exists(path);
+          return slashed(path) === LOCK ? Promise.resolve(true) : super.exists(path);
         }
       })(),
     });
@@ -1055,11 +1057,11 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
           await super.writeFileAtomic(LOCK, other);
         }
         override async rename(from: string, to: string): Promise<void> {
-          if (from === LOCK) await this.#race("before the stale file goes");
+          if (slashed(from) === LOCK) await this.#race("before the stale file goes");
           await super.rename(from, to);
         }
         override async rm(path: string): Promise<void> {
-          if (path === LOCK) await this.#race("before the stale file goes");
+          if (slashed(path) === LOCK) await this.#race("before the stale file goes");
           await super.rm(path);
         }
         override async writeFileExclusive(path: string, contents: string): Promise<void> {
