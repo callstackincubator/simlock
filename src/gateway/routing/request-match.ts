@@ -136,6 +136,8 @@ export function deviceFit(
       effective.model === undefined
         ? { class: wantedClass(effective), kind: "class" }
         : { kind: "model", model },
+    // why: ADR 0102 §5: a worker grants only a device of the backend `requires` names, and refuses a request that names two.
+    ...(effective.backend === undefined ? {} : { backend: effective.backend.id }),
     ...(entry === undefined ? {} : { baseline: { name: entry.name, version: entry.version } }),
   };
   return (spec) => fits(requirement, spec, (listed) => modelClass(catalog, listed));
@@ -154,9 +156,8 @@ function withDefaultImageTag(
   request: RoutableRequest,
 ): { readonly request: RoutableRequest; readonly catalog: PlatformEntry } {
   const asCame = { request, catalog };
-  const { defaultImageTag } = catalog;
-  if (request.platform !== "android" || request.imageTag !== undefined) return asCame;
-  if (request.baseline !== undefined || defaultImageTag === undefined) return asCame;
+  const defaultImageTag = appliedDefaultTag(catalog, request);
+  if (defaultImageTag === undefined) return asCame;
   const abi = worker.host === undefined ? undefined : hostAbiOf(worker.host.arch);
   const hostCatalog =
     abi === undefined
@@ -168,7 +169,14 @@ function withDefaultImageTag(
     : { request: tagged, catalog: hostCatalog };
 }
 
-/** why: the worker's `hostAbiFor` (src/drivers/android/index.ts:898), which the gateway cannot import: arm64 runs `arm64-v8a` images, any other CPU `x86_64`. */
+/** why: ADR 0102 §5: the default tag is the default backend's; a named backend gets it only when its devices take an image tag. */
+function appliedDefaultTag(catalog: PlatformEntry, request: RoutableRequest): string | undefined {
+  if (request.platform !== "android" || request.imageTag !== undefined) return undefined;
+  if (request.baseline !== undefined) return undefined;
+  return request.backend?.imageTags === false ? undefined : catalog.defaultImageTag;
+}
+
+/** why: the worker's `hostAbiFor` (src/drivers/android/index.ts), which the gateway cannot import: arm64 runs `arm64-v8a` images, any other CPU `x86_64`. */
 function hostAbiOf(arch: string): string {
   return arch === "arm64" ? "arm64-v8a" : "x86_64";
 }

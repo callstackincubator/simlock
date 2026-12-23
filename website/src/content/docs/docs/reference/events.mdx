@@ -5,7 +5,7 @@ sidebar:
   order: 5
 ---
 
-An event records something that happened. Reading events changes nothing. Payloads may gain new fields over time, so ignore unknown fields.
+An event records something that happened. Reading events changes nothing. New events and new payload fields may be added over time, so ignore names and fields you do not know.
 
 ## Watch events
 
@@ -27,6 +27,7 @@ Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. 
 | `lease.queued` | No device was free; request entered the queue. | `requestId`, `queuePosition` | Own and relayed |
 | `lease.granted` | A device was handed to a request. | `leaseId`, `deviceId`, `requester`, `requestId`, `source` (`warm`, `booted`, `provisioned`), `platform`, `baseline`, `fleetRequestId` | Relayed |
 | `lease.renewed` | A lease was renewed. | `leaseId`, `newDeadline` | Relayed |
+| `lease.handover-created` | A handover credential was made for a lease. | `leaseId`, `handoverId`, `requesterId` (who made it) | Own and relayed |
 | `lease.released` | A lease ended. | `leaseId`, `deviceId`, `reason` (`explicit`, `killed`, `device-lost`, `idle`), `ownerId`, `grantedAt` | Relayed |
 | `lease.expired` | A lease reached its deadline without renewal. | `leaseId`, `deviceId`, `ownerId`, `grantedAt` | Relayed |
 | `lease.rejected` | A request ended without a device. | `requestId`, `requester`, `requestSpec`, `reason`, `message`, `code`, `worker` | Own and relayed |
@@ -105,6 +106,15 @@ Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. 
 | `worker.drain-started` | `simlock worker drain` stopped routing new requests to a worker. | `workerId`, `label` | Own |
 | `worker.drain-ended` | `simlock worker undrain` resumed routing to a worker. | `workerId`, `label` | Own |
 
+## Tokens
+
+| Event | When it fires | Payload | Gateway |
+| --- | --- | --- | --- |
+| `token.created` | A token was created. | `tokenId`, `role` (`agent`, `viewer`, `operator`, `worker`), `label`, `expiresAt`, `requesterId` (who made it) | Own and relayed |
+| `token.revoked` | A token was revoked. | `tokenId`, `role`, `label`, `requesterId` (who revoked it) | Own and relayed |
+
+No event contains a token's secret. A worker's own tokens show `workerId` on the gateway; the gateway's tokens do not. The token a worker keeps for [agent-device on the same machine](/simlock/docs/using-devices/agent-device) is managed by the daemon and records no event unless you revoke it yourself. Revoking a token also ends the handover credentials of its leases, with no separate event.
+
 ## Daemon and maintenance
 
 | Event | When it fires | Payload | Gateway |
@@ -121,7 +131,7 @@ Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. 
 | `driver.root-rejected` | A platform failed to start due to its device folder or device set config. | `platform`, `root`, `reason` | Relayed |
 | `driver.sandbox-rejected` | iOS did not start because `ios.sandbox.enabled` requirements were not met. | `platform`, `reason`, `detail` | Relayed |
 | `driver.adb-server-rejected` | The managed ADB server could not start. | `port`, `reason` | Relayed |
-| `driver.backend-rejected` | An Android backend failed to start or lost its engine. | `platform`, `backend`, `reason`, `message` | Relayed |
-| `driver.backend-started` | A previously down Android backend came up. | `platform`, `backend` | Relayed |
+| `driver.backend-rejected` | A backend failed to start or lost its engine. | `platform`, `backend`, `reason`, `message` | Relayed |
+| `driver.backend-started` | A previously down backend came up. | `platform`, `backend` | Relayed |
 
 For webhook alerts on these events, see [Send alerts](/simlock/docs/gateway/alerts).

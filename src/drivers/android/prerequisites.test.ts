@@ -6,7 +6,12 @@ import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
 } from "../../ports/process/testing.js";
-import { androidPrerequisites } from "./prerequisites.js";
+import type { BackendModule, MissingPrerequisite } from "../../driver-api/index.js";
+import { androidBackendModules } from "./modules.js";
+import { androidPrerequisites as joinedPrerequisites } from "./prerequisites.js";
+import type { AndroidServices } from "./services.js";
+import { testBackendModule } from "../platform/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
 
 const home = "/home/simlock";
 const sdk = "/android-sdk";
@@ -66,6 +71,25 @@ function emulatorHelp(
 
 const EMULATOR_ACCEPTS_EVERYTHING = emulatorHelp(LAUNCH_FLAGS);
 
+/** why: the worker of these cases lists `avd` unless a case says it lists none, and runs over the registry's modules. */
+function androidPrerequisites(options: {
+  readonly emulators?: boolean;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly filesystem: MemoryFilesystem;
+  readonly homeDirectory: string;
+  readonly platform: NodeJS.Platform;
+  readonly processRunner: ScriptedProcessRunner;
+}) {
+  const { emulators, platform, ...rest } = options;
+  return joinedPrerequisites({
+    ...rest,
+    hostPlatform: platform,
+    listed: emulators === false ? [] : ["avd"],
+    modules: androidBackendModules,
+    section: {},
+  });
+}
+
 function check(filesystem: MemoryFilesystem, runner: ScriptedProcessRunner) {
   return androidPrerequisites({
     env: { ANDROID_HOME: sdk },
@@ -76,6 +100,7 @@ function check(filesystem: MemoryFilesystem, runner: ScriptedProcessRunner) {
   });
 }
 
+// why: pure logic with many cases: every tool, flag and root of an SDK is read off a faked filesystem and runner, which no surface above this file can set one by one.
 describe("androidPrerequisites", () => {
   it("reports nothing missing for a complete SDK whose sdkmanager runs, starting only `sdkmanager --version` and `emulator -help`, bounded at 30 seconds", async () => {
     const runner = new ScriptedProcessRunner([SDKMANAGER_RUNS, EMULATOR_ACCEPTS_EVERYTHING]);
@@ -394,5 +419,98 @@ describe("androidPrerequisites on Windows", () => {
       "android-emulator",
       "android-platform-tools",
     ]);
+  });
+});
+
+describe("androidPrerequisites over a worker's own module list", () => {
+  const finding = (prerequisite: string): MissingPrerequisite => ({
+    message: `${prerequisite} is missing`,
+    prerequisite,
+    remedy: "install it",
+  });
+  const moduleChecking = (
+    id: string,
+    prerequisites: NonNullable<BackendModule<AndroidServices>["prerequisites"]>,
+  ): BackendModule<AndroidServices> => ({
+    ...testBackendModule({ clock: new FakeClock(), id, platform: "android" }),
+    prerequisites,
+  });
+  const run = async (options: {
+    readonly listed: readonly string[];
+    readonly modules: readonly BackendModule<AndroidServices>[];
+    readonly section?: Readonly<Record<string, unknown>>;
+  }) =>
+    joinedPrerequisites({
+      env: { ANDROID_HOME: sdk },
+      filesystem: await sdkFilesystem(["emulator"]),
+      homeDirectory: home,
+      hostPlatform: "linux",
+      listed: options.listed,
+      modules: options.modules,
+      processRunner: new ScriptedProcessRunner([]),
+      section: options.section ?? {},
+    }).check();
+
+  it("runs the check of each listed module of the list it is given and no check of a module the worker does not list", async () => {
+    const seen: string[] = [];
+    const one = moduleChecking("one", {
+      check: async () => {
+        seen.push("one");
+        return [finding("one-tool")];
+      },
+    });
+    const two = moduleChecking("two", {
+      check: async () => {
+        seen.push("two");
+        return [finding("two-tool")];
+      },
+    });
+
+    const missing = await run({ listed: ["one"], modules: [one, two] });
+
+    expect(missing.map((found) => found.prerequisite)).toEqual(["one-tool"]);
+    expect(seen).toEqual(["one"]);
+  });
+
+  it("runs the platform's own check unless a listed module covers the platform, and then only the module's", async () => {
+    const plain = moduleChecking("plain", { check: async () => [] });
+    const covering = moduleChecking("covering", {
+      check: async () => [finding("covering-tool")],
+      coversPlatform: true,
+    });
+    const filesystem = new MemoryFilesystem();
+    const withoutAdb = (listed: readonly string[]) =>
+      joinedPrerequisites({
+        env: { ANDROID_HOME: "/nowhere" },
+        filesystem,
+        homeDirectory: home,
+        hostPlatform: "linux",
+        listed,
+        modules: [plain, covering],
+        processRunner: new ScriptedProcessRunner([]),
+        section: {},
+      }).check();
+
+    expect((await withoutAdb(["plain"])).map((found) => found.prerequisite)).toEqual([
+      "android-platform-tools",
+    ]);
+    expect((await withoutAdb(["plain", "covering"])).map((found) => found.prerequisite)).toEqual([
+      "covering-tool",
+    ]);
+  });
+
+  it("hands each module the android section whole, not its own part of it", async () => {
+    let handed: Readonly<Record<string, unknown>> | undefined;
+    const reading = moduleChecking("reading", {
+      check: async (host) => {
+        handed = host.section;
+        return [];
+      },
+    });
+    const section = { reading: { key: 1 }, other: { key: 2 } };
+
+    await run({ listed: ["reading"], modules: [reading], section });
+
+    expect(handed).toBe(section);
   });
 });

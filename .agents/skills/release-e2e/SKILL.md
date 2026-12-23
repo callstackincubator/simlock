@@ -67,7 +67,7 @@ For each, before its brief runs: start an agent as step 5 does, its last line `R
 
 ## 5. Run
 
-One brief at a time, in file order: one Mac, one worker. For each, start a standard worker using `.agents/skills/deliver/references/launch.md`, its prompt the block below with the values filled in, then `Run e2e/release/<file>. Report to $RUN/reports/<file>.`
+One brief at a time, in file order, but `17-nuke.md` after every other, as it removes the homes and the CLI: one Mac, one worker. For each, start a standard worker using `.agents/skills/deliver/references/launch.md`, its prompt the block below with the values filled in, then `Run e2e/release/<file>. Report to $RUN/reports/<file>.`
 Wait for its report. Next brief only when the report's Left running matches what the brief leaves.
 
 ```text

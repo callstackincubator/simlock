@@ -82,22 +82,22 @@ afterEach(() => {
   }
 });
 
-describe("IosSimctlDriver", () => {
+describe("iOS simulators", () => {
   it.each([
     {
       title: "an exact model and requested installed runtime",
       request: { model: "iPhone 16", osVersion: "18.4" },
-      expected: { physical: false, model: "iPhone 16", osVersion: "18.4", platform: "ios" },
+      expected: { ...spec, osVersion: "18.4", backend: "simctl" },
     },
     {
       title: "the newest installed iOS runtime when none is requested",
       request: { model: "iPhone 16" },
-      expected: spec,
+      expected: { ...spec, backend: "simctl" },
     },
     {
       title: "a model name case-insensitively, preserving the simctl name",
       request: { model: "iphone 16", osVersion: "26.5" },
-      expected: spec,
+      expected: { ...spec, backend: "simctl" },
     },
   ])("resolves $title", async ({ request, expected }) => {
     const runner = scriptedListRunner();
@@ -205,6 +205,7 @@ describe("IosSimctlDriver", () => {
 
     // why: iOS 26.5 is newer and installed, but only iOS 18.4 still lists iPhone Xs as supported.
     await expect(driver.resolveSpec({ model: "iPhone Xs", platform: "ios" })).resolves.toEqual({
+      backend: "simctl",
       physical: false,
       model: "iPhone Xs",
       osVersion: "18.4",
@@ -380,6 +381,81 @@ describe("IosSimctlDriver", () => {
     });
   });
 
+  describe("a watch, TV or Vision model at an exact version", () => {
+    it.each(["26.0", "18.0"])(
+      "refuses iOS %s for an Apple Watch with the not-iOS refusal, naming no component to install or download",
+      async (osVersion) => {
+        const driver = await createDriver(
+          new ScriptedProcessRunner(
+            Array.from({ length: 3 }, () => ({
+              match: listInvocation,
+              result: {
+                code: 0,
+                stderr: "",
+                stdout: JSON.stringify({
+                  devicetypes: [
+                    deviceType("Watch-10", "Apple Watch Series 10 (46mm)", 0xffffff, "Apple Watch"),
+                  ],
+                  runtimes: [runtime("26.0", "23A339", true, [])],
+                }),
+              },
+            })),
+          ),
+        );
+
+        const refusal = await driver
+          .resolveSpec({ model: "Apple Watch Series 10 (46mm)", osVersion, platform: "ios" })
+          .catch((error: unknown) => error);
+
+        expect(refusal).toMatchObject({
+          downloadable: false,
+          message: expect.stringContaining("needs another platform's"),
+          name: "RuntimeMissingError",
+          osVersion,
+        });
+        expect((refusal as { component?: string }).component).toBeUndefined();
+      },
+    );
+  });
+
+  describe("the oldest runtime a model's range reaches", () => {
+    it("is the model's own minimum, and nothing for an unknown model or one that pairs with another platform", async () => {
+      const driver = await createDriver(
+        new ScriptedProcessRunner(
+          Array.from({ length: 3 }, () => ({
+            match: listInvocation,
+            result: {
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({
+                devicetypes: [
+                  {
+                    ...deviceType("iPhone-14", "iPhone 14", 0xffffff, "iPhone"),
+                    minRuntimeVersion: 0x100000,
+                  },
+                  {
+                    ...deviceType(
+                      "Watch-10",
+                      "Apple Watch Series 10 (46mm)",
+                      0xffffff,
+                      "Apple Watch",
+                    ),
+                    minRuntimeVersion: 0x0b0000,
+                  },
+                ],
+                runtimes: [runtime("26.0", "23A339", true, [])],
+              }),
+            },
+          })),
+        ),
+      );
+
+      await expect(driver.oldestRuntime("iPhone 14")).resolves.toBe("16.0");
+      await expect(driver.oldestRuntime("Apple Watch Series 10 (46mm)")).resolves.toBeUndefined();
+      await expect(driver.oldestRuntime("iPhone 99")).resolves.toBeUndefined();
+    });
+  });
+
   describe("model and runtime pairing", () => {
     function pairingRunner(calls = 1): ScriptedProcessRunner {
       return new ScriptedProcessRunner(
@@ -470,6 +546,7 @@ describe("IosSimctlDriver", () => {
           });
           if (catalog.modelRuntimes[model]?.includes(osVersion) === true) {
             await expect(resolution).resolves.toEqual({
+              backend: "simctl",
               physical: false,
               model,
               osVersion,
@@ -516,6 +593,7 @@ describe("IosSimctlDriver", () => {
           platform: "ios",
         }),
       ).resolves.toEqual({
+        backend: "simctl",
         physical: false,
         model: "iPhone 16",
         osVersion: "26.0",

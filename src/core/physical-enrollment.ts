@@ -276,6 +276,7 @@ export class PhysicalEnrollment {
       driverDeviceId: inspection.driverDeviceId,
       model: inspection.model,
       osVersion: inspection.osVersion,
+      ...(inspection.backend === undefined ? {} : { backend: inspection.backend }),
       ...(inspection.hardwareSerial === undefined
         ? {}
         : { hardwareSerial: inspection.hardwareSerial }),

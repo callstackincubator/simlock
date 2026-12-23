@@ -23,7 +23,7 @@ import {
 } from "./routing/index.js";
 import type { WorkerView } from "./worker-registry.js";
 
-export { matchRequest, type RoutableRequest } from "./routing/index.js";
+export { matchRequest, type RequiredBackend, type RoutableRequest } from "./routing/index.js";
 
 export type RoutingReason = "warm-hit" | "free-capacity";
 

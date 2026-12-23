@@ -71,6 +71,12 @@ export interface EventMap {
     readonly baseline?: { readonly name: string; readonly version: number };
   };
   "lease.renewed": { readonly leaseId: string; readonly newDeadline: number };
+  /** why: `requesterId` made the credential; it is not always the lease's owner, since an operator can hand over any lease (ADR 0098 §2). */
+  "lease.handover-created": {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly requesterId: string;
+  };
   "lease.released": {
     readonly leaseId: string;
     readonly deviceId: string;
@@ -350,6 +356,20 @@ export interface EventMap {
     readonly applied: "live" | "restart";
     readonly requesterId: string;
   };
+  /** why: never the secret or its hash: every operator and viewer reads the event stream. */
+  "token.created": {
+    readonly tokenId: string;
+    readonly role: "agent" | "viewer" | "operator" | "worker";
+    readonly label?: string;
+    readonly expiresAt?: number;
+    readonly requesterId: string;
+  };
+  "token.revoked": {
+    readonly tokenId: string;
+    readonly role: "agent" | "viewer" | "operator" | "worker";
+    readonly label?: string;
+    readonly requesterId: string;
+  };
   "daemon.started": { readonly version: string; readonly configSnapshot: unknown };
   "daemon.stopping": { readonly reason: string };
   "daemon.update-failed": {
@@ -483,17 +503,16 @@ export interface EventMap {
   };
   "driver.adb-server-rejected": { readonly port: number; readonly reason: string };
   "driver.backend-rejected": {
-    readonly platform: "android";
+    readonly platform: "ios" | "android";
     readonly backend: string;
-    readonly reason:
-      | "sdk-incomplete"
-      | "docker-missing"
-      | "context-missing"
-      | "engine-unreachable"
-      | "engine-not-linux";
+    /** why: a word of the backend's own, `[a-z][a-z-]{0,63}`; the platform driver never reads it. */
+    readonly reason: string;
     readonly message: string;
   };
-  "driver.backend-started": { readonly platform: "android"; readonly backend: string };
+  "driver.backend-started": {
+    readonly platform: "ios" | "android";
+    readonly backend: string;
+  };
 }
 
 export type EventName = keyof EventMap;

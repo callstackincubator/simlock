@@ -292,6 +292,12 @@ Simlock is 0.x; this release is breaking (0.3.0).
 - **`daemon status`** distinguishes socket absent from handshake refused
   using error `kind`, instead of reporting "stopped" on any error.
 
+**Amendment, 2026-12-21 (maintainer-authorized in #2559).** "Socket absent" is
+`isDaemonAbsent`: nothing listens, or there is no socket. A connect failure of
+transport `kind` is not that. `daemon stop`, `status`, `install` and
+`uninstall` report any other connect failure, as `restart` does, and never read
+it as no daemon running.
+
 ### 12. Testing
 
 Full contract coverage at the dispatcher: one suite per operation against a

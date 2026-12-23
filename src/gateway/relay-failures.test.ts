@@ -302,7 +302,7 @@ describe("GatewayRelay against a worker that breaks the protocol", () => {
     expect(await pending).toMatchObject({ code: "WORKER_UNREACHABLE", state: "rejected" });
   });
 
-  it("drops every hop-by-hop and framing header of a worker's relay head, in any case, and keeps an ordinary header, on the response it hands the caller", async () => {
+  it("drops every hop-by-hop and framing header of a worker's relay head, in any case, and keeps `content-type`, on the response it hands the caller", async () => {
     const { connection, relay } = await setup();
     const pending = relay.relay(WORKER_ID, call());
     const request = await sentFrame(connection, "relay.request");
@@ -320,13 +320,138 @@ describe("GatewayRelay against a worker that breaks the protocol", () => {
         ["trailer", "X-Note"],
         ["TRANSFER-ENCODING", "chunked"],
         ["upgrade", "h2c"],
-        ["x-kept", "yes"],
+        ["content-type", "text/plain"],
       ],
       requestId: request.id,
       status: 200,
     });
     const response = await pending;
 
-    expect([...response.headers.entries()]).toEqual([["x-kept", "yes"]]);
+    expect([...response.headers.entries()]).toEqual([["content-type", "text/plain"]]);
+  });
+});
+
+describe("GatewayRelay handing a worker's head to the caller", () => {
+  async function answered(
+    status: number,
+    headers: readonly (readonly [string, string])[],
+    expects?: "upload-chunk" | "artifact",
+  ) {
+    const { connection, relay } = await setup();
+    const pending = relay.relay(WORKER_ID, {
+      ...call(),
+      ...(expects === undefined ? {} : { expects }),
+    });
+    const request = await sentFrame(connection, "relay.request");
+    const channel = await openedChannel(connection);
+    connection.push("relay-head", { headers, requestId: request.id, status });
+    const response = await pending;
+    return { channel, connection, response };
+  }
+
+  it("passes the headers it knows and every `simlock-` one, and drops any other", async () => {
+    const known = [
+      ["accept-ranges", "bytes"],
+      ["cache-control", "no-store"],
+      ["content-encoding", "gzip"],
+      ["content-range", "bytes 0-1/2"],
+      ["content-type", "text/plain"],
+      ["etag", '"a"'],
+      ["last-modified", "Tue, 22 Dec 2026 00:00:00 GMT"],
+      ["range", "bytes=0-1"],
+      ["simlock-content-length", "2"],
+      ["simlock-stream-keyframe-ms", "5000"],
+      ["vary", "accept"],
+      ["x-agent-device-instance-mismatch", "true"],
+      ["x-request-id", "r1"],
+      ["x-upload-offset", "2"],
+    ] as const;
+
+    const { response } = await answered(200, [
+      ...known,
+      ["Set-Cookie", "a=b"],
+      ["Location", "/elsewhere"],
+      ["Refresh", "0"],
+      ["Content-Security-Policy", "default-src *"],
+      ["Content-Security-Policy-Report-Only", "default-src *"],
+      ["Link", "</a.css>; rel=preload"],
+      ["Content-Disposition", 'attachment; filename="a.txt"'],
+      ["x-foo", "bar"],
+      ["x-simlock-foo", "bar"],
+    ]);
+
+    expect([...response.headers.entries()]).toEqual(known);
+  });
+
+  it("answers a worker's 3xx as 502 and ends the relay, unless it is a 308 with a valid offset and no Location on an upload chunk", async () => {
+    const offset = ["x-upload-offset", "5"] as const;
+    const range = ["range", "bytes=0-4"] as const;
+    const resumed = await Promise.all([
+      answered(308, [offset, range], "upload-chunk"),
+      answered(308, [offset], "upload-chunk"),
+      answered(308, [range], "upload-chunk"),
+    ]);
+    const refused = await Promise.all([
+      answered(308, [offset, ["location", "/elsewhere"]], "upload-chunk"),
+      answered(308, [["x-upload-offset", "-5"]], "upload-chunk"),
+      answered(308, [["range", "bytes=4-9"]], "upload-chunk"),
+      answered(308, [], "upload-chunk"),
+      answered(307, [offset], "upload-chunk"),
+      answered(308, [offset], "artifact"),
+      answered(308, [offset]),
+      answered(302, [["location", "/elsewhere"]]),
+      answered(304, []),
+    ]);
+
+    expect(resumed.map(({ response }) => response.status)).toEqual([308, 308, 308]);
+    expect(resumed[0]?.response.headers.get("x-upload-offset")).toBe("5");
+    expect(resumed[0]?.response.headers.get("range")).toBe("bytes=0-4");
+    expect(refused.map(({ response }) => response.status)).toEqual(refused.map(() => 502));
+    for (const { channel, connection, response } of refused) {
+      expect(response.headers.get("location")).toBeNull();
+      expect(await response.json()).toMatchObject({ error: { code: "INTERNAL" } });
+      expect(channel.aborted).toBe(true);
+      expect(connection.lastSentOf("relay.cancel")).toBeDefined();
+    }
+  });
+
+  it("gives an artifact the worker's Content-Disposition when it is an attachment with a safe filename, else a bare attachment, and leaves a JSON answer that names none alone", async () => {
+    const disposition = async (value: string | undefined, type = "image/png") => {
+      const { response } = await answered(
+        200,
+        [
+          ["content-type", type],
+          ...(value === undefined ? [] : [["content-disposition", value] as const]),
+        ],
+        "artifact",
+      );
+      return response.headers.get("content-disposition");
+    };
+    const kept = [
+      'attachment; filename="shot 1.png"',
+      "attachment; filename=\"caf_.png\"; filename*=UTF-8''caf%C3%A9.png",
+      "attachment",
+    ];
+    const replaced = [
+      undefined,
+      "inline",
+      'inline; filename="a.png"',
+      'attachment; filename="../a.png"',
+      'attachment; filename="a\\b.png"',
+      'attachment; filename=".profile"',
+      'attachment; filename="a.png"; foo=bar',
+      `attachment; filename="${"a".repeat(256)}"`,
+      "attachment; filename=\"a.png\"; filename*=UTF-8''..%2Fa.png",
+      "attachment; filename=\"a.png\"; filename*=UTF-8''a%0A.png",
+      "attachment; filename=\"a.png\"; filename*=UTF-8''a%FF.png",
+    ];
+
+    expect(await Promise.all(kept.map((value) => disposition(value)))).toEqual(kept);
+    expect(await Promise.all(replaced.map((value) => disposition(value)))).toEqual(
+      replaced.map(() => "attachment"),
+    );
+    expect(await disposition(undefined, "application/json; charset=utf-8")).toBeNull();
+    expect(await disposition("inline", "application/json")).toBe("attachment");
+    expect(await disposition(undefined, "text/html;application/json")).toBe("attachment");
   });
 });

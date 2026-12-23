@@ -36,6 +36,7 @@ export { createRoutingPolicy } from "./routing.js";
 export type { RoutingPolicy, RoutingPolicyName } from "./routing.js";
 export { GatewayOwnerRoutedFacts } from "./owner-routed-facts.js";
 export { GatewayRelay } from "./relay.js";
+export type { RelayExpects } from "./relay-answer.js";
 export type { TwoWayRelay } from "./relay.js";
 export type { GatewayWorkerClient } from "./worker-client.js";
 export { workerProtocolRange } from "./protocol-window.js";

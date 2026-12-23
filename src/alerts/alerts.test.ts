@@ -12,6 +12,7 @@ import { FakeWebhookPoster } from "../ports/http/testing.js";
 import { createAlerts, type Alerts } from "./index.js";
 import { ALERT_FORMAT_REGISTRY } from "./formats/index.js";
 import { eventPayload } from "../test-support/events.js";
+import { withStop } from "../shared/error-message/index.js";
 
 const URL_TOKEN = "hook-token-xyz";
 
@@ -525,7 +526,7 @@ describe("alerts", () => {
     const h = harness([
       slackDestination({ events: ["component.install-failed", "device.quarantine-stranded"] }),
     ]);
-    // why: stableError of AndroidLicenseNotAcceptedError("system-images;android-36;google_apis;arm64-v8a"), word for word (src/drivers/android/system-images.ts).
+    // why: stableError of AndroidLicenseNotAcceptedError("system-images;android-36;google_apis;arm64-v8a"), word for word (src/drivers/android/backends/avd/system-images.ts).
     const license =
       'AndroidLicenseNotAcceptedError: sdkmanager refused to install system-images;android-36;google_apis;arm64-v8a: an Android SDK license is not accepted. Set "downloads.acceptAndroidLicenses": true in config to accept automatically, or run `sdkmanager --licenses` manually.';
     const install = (error: string) =>
@@ -591,6 +592,21 @@ describe("alerts", () => {
         stranded("Error: is the engine running?"),
         `${strandedText} Error: is the engine running? It needs a person.`,
       ],
+      // why: src/alerts may not import shared in production code, so this test holds its Slack copy of the stop rule to withStop over the cases of src/shared/error-message/with-stop.test.ts.
+      ...[
+        "no stop",
+        "no stop \n",
+        "one stop.",
+        "one stop.  \n",
+        "loud!",
+        "asked?",
+        "inner. stop",
+        "",
+      ].map((text): [string, readonly [EventName, Record<string, unknown>], string] => [
+        `install: withStop agrees on ${JSON.stringify(text)}`,
+        install(text),
+        `${installed} ${withStop(text)}`,
+      ]),
     ];
     for (const [, [event, payload]] of cases) {
       h.emit(event, payload as never);

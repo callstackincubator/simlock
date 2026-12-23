@@ -128,7 +128,7 @@ describe("the handover strategy", () => {
     failing.mockRestore();
     await expect(auth.tokens.verify(owner.secret)).resolves.toBeDefined();
 
-    await expect(auth.tokens.revoke(owner.record.id)).resolves.toBe(true);
+    await expect(auth.tokens.revoke(owner.record.id)).resolves.toEqual(owner.record);
     await expect(auth.tokens.verify(owner.secret)).resolves.toBeUndefined();
     await expect(auth.handovers.verify(handover.secret)).resolves.toBeUndefined();
   });

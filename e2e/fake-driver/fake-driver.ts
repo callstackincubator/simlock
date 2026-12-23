@@ -142,14 +142,14 @@ function refusedAdbVerb(args: readonly string[]): string | undefined {
 }
 
 /**
- * The refusal rules, restated rather than imported: this one driver stands in for both
+ * why: The refusal rules, restated rather than imported: this one driver stands in for both
  * platforms, and the e2e lane is exactly where the published behaviour -- exit 2 with a
  * USAGE line naming what to run instead -- has to be exercised end to end.
  *
  * Because they are restated, these are a *mirror* of the real rules and never evidence
- * for them: deleting the refusal branch from `src/drivers/ios/index.ts` would leave every
+ * for them: deleting the refusal branch from `backends/simctl/passthrough-rules.ts` would leave every
  * e2e case here green. What the shipped drivers refuse is pinned in
- * `src/drivers/ios/index.test.ts` and `src/drivers/android/index.test.ts`; this pair only
+ * each driver's passthrough tests; this pair only
  * has to be refusable, not complete.
  */
 const PASSTHROUGH_REFUSALS: Readonly<
@@ -205,6 +205,8 @@ const PASSTHROUGH_PROGRAM =
   "argv," +
   "cwd: process.cwd()," +
   "...(readFile === undefined ? {} : { fileSize: require('node:fs').readFileSync(readFile).length })," +
+  // why: `--fake-exec-pid` reports the tool's own pid, so a flow can see whether the process is gone.
+  "...(argv.includes('--fake-exec-pid') ? { pid: process.pid } : {})," +
   "platform: process.env.SIMLOCK_FAKE_PASSTHROUGH_PLATFORM ?? null," +
   "...(stdin === undefined ? {} : { stdin })," +
   "}));" +
@@ -678,6 +680,7 @@ export class OutOfProcessFakeDriver implements Driver {
       class: device.class ?? "phone",
       driverDeviceId: canonical ?? id,
       enrollable: true,
+      ...(device.backend === undefined ? {} : { backend: device.backend }),
       model: device.model ?? "Fake Phone",
       osVersion: device.osVersion ?? "1.0",
       ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),

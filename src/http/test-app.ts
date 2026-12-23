@@ -15,6 +15,7 @@ import {
   waitForDispatch,
   noLeaseFiles,
 } from "./test-fakes.js";
+import { createTokenConnections } from "./token-connections.js";
 
 export function buildHarness(
   overrides: {
@@ -70,6 +71,7 @@ export function buildHarness(
     return { lease };
   };
 
+  const tokenConnections = createTokenConnections();
   const app = createHttpApp({
     classifyError,
     clock,
@@ -84,12 +86,13 @@ export function buildHarness(
     ...(overrides.mounts === undefined ? {} : { mounts: overrides.mounts }),
     ...(overrides.leaseRoutes === undefined ? {} : { leaseRoutes: overrides.leaseRoutes }),
     leaseFiles: overrides.leaseFiles?.({ clock, logger }) ?? noLeaseFiles,
+    tokenConnections,
     ...(overrides.answerDownloadsEarly === undefined
       ? {}
       : { answerDownloadsEarly: overrides.answerDownloadsEarly }),
   });
 
-  return { app, clock, dispatcher, eventBus, logSink, registry };
+  return { app, clock, dispatcher, eventBus, logSink, registry, tokenConnections };
 }
 
 export type App = ReturnType<typeof buildHarness>["app"];

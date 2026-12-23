@@ -144,7 +144,11 @@ export function fakeModuleTokens(): ModuleTokens {
       return Promise.resolve(entry);
     },
     list: () => Promise.resolve([...records.values()].map(({ record }) => record)),
-    revoke: (id) => Promise.resolve(records.delete(id)),
+    revoke: (id) => {
+      const removed = records.get(id)?.record;
+      records.delete(id);
+      return Promise.resolve(removed);
+    },
     verify: (secret) =>
       Promise.resolve([...records.values()].find((entry) => entry.secret === secret)?.record),
   };
@@ -194,6 +198,7 @@ export async function fakeWorkerContext<C>(name: string, config: C): Promise<Fak
         reverse: () => Promise.reject(new Error("no device port in a fake context")),
         supports: () => false,
         supportsEmulatorPort: () => false,
+        deviceNoun: () => undefined,
         connectEmulatorPort: () => Promise.reject(new Error("no device port in a fake context")),
       },
       leaseUse: { hold: () => () => undefined, touch: () => undefined },

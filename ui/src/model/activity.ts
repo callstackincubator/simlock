@@ -26,6 +26,17 @@ function deviceName(
   return undefined;
 }
 
+// why: a token event's label names the token, so it stands beside the worker's name, never in its place.
+function placeParts(
+  { event, payload }: ConsoleEvent,
+  worker: WorkerView | undefined,
+): (string | undefined)[] {
+  const label = field(payload, "label");
+  const place = worker === undefined ? undefined : workerName(worker);
+  if (event.startsWith("token.")) return [place, field(payload, "role"), label];
+  return [place ?? label];
+}
+
 // why: a row has one line for an event, so it names who, what and where from whichever payload
 // fields the event carries; the payload itself stays whole on the event's own page.
 export function eventSummary(event: ConsoleEvent, workers: readonly WorkerView[]): string {
@@ -43,7 +54,7 @@ export function summaryParts(event: ConsoleEvent, workers: readonly WorkerView[]
     requesterIn(payload),
     deviceName(field(payload, "deviceId"), workers),
     field(payload, "component"),
-    worker === undefined ? field(payload, "label") : workerName(worker),
+    ...placeParts(event, worker),
     field(payload, "reason"),
     ...(event.event === "lease.rejected" || event.event === "lease.declined"
       ? [field(payload, "code"), field(payload, "message")?.split(/\r?\n/, 1)[0]]

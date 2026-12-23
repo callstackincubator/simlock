@@ -291,7 +291,7 @@ export function createMcpServer(
     {
       title: "Run on device",
       description:
-        "Run one simctl, adb or devicectl command on this session's leased device, on the machine that holds it. Leave the device out: Simlock fills in the lease's UDID or serial, and refuses a command that names another device. File paths are on that machine. Output is text: stdout and stderr each keep their last 32768 characters, and truncated says when any was cut. A non-zero exitCode is the command's own answer, not a tool error. There is no terminal: a bare adb shell is refused, and an interactive command hangs until the time limit (10 minutes by default) stops it.",
+        "Run one simctl, adb or devicectl command on this session's leased device, on the machine that holds it. Simlock fills in the device for common commands such as simctl install. Use the lease's UDID for simctl logverbose, and --udid=<UDID> for simctl diagnose. Commands that target another device are refused. File paths are on that machine. Output is text: stdout and stderr each keep their last 32768 characters, and truncated says when any was cut. A non-zero exitCode is the command's own answer, not a tool error. There is no terminal: a bare adb shell is refused, and an interactive command hangs until the time limit (10 minutes by default) stops it.",
       inputSchema: runOnDeviceInputSchema,
       outputSchema: runOnDeviceOutputSchema,
     },

@@ -16,15 +16,6 @@ export interface LaunchedDaemon {
   readOutput(): Promise<string>;
 }
 
-export function startErrorFrom(exit: DaemonExit, output: string): string {
-  const lines = output.split("\n");
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const message = fatalMessage(lines[index] ?? "");
-    if (message !== undefined) return `The daemon could not start: ${message}`;
-  }
-  return `The daemon exited with code ${String(exit.code ?? exit.signal)} while starting; see \`simlock daemon logs\``;
-}
-
 const DEADLINE_LOG_LINES = 20;
 
 export function startTimeoutMessage(lastError: string, output: string): string {
@@ -42,21 +33,6 @@ export async function logReaderSince(logPath: string): Promise<() => Promise<str
     return async () => (await readFile(logPath)).subarray(-MAX_OUTPUT_BYTES).toString("utf8");
   }
   return () => readLogSince(logPath, before.ino, before.size);
-}
-
-function fatalMessage(line: string): string | undefined {
-  let record: unknown;
-  try {
-    record = JSON.parse(line);
-  } catch {
-    return undefined;
-  }
-  if (typeof record !== "object" || record === null) return undefined;
-  const { message, fields } = record as { message?: unknown; fields?: unknown };
-  if (message !== "Daemon failed to start") return undefined;
-  if (typeof fields !== "object" || fields === null) return undefined;
-  const detail = (fields as { message?: unknown }).message;
-  return typeof detail === "string" ? detail : undefined;
 }
 
 /**

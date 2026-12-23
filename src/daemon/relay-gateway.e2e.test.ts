@@ -68,11 +68,11 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       { ...(execCommand === undefined ? {} : { execCommand }), ...extra },
     );
 
-  it("a GET relayed to the fake target arrives with its URL (origin, path and query), method, headers, tenant and lease id, and its status, headers and body come back unchanged", async () => {
+  it("a GET relayed to the fake target arrives with its URL (origin, path and query), method, headers, tenant and lease id, and its status, body and the headers a gateway passes on come back unchanged", async () => {
     behavior = () =>
       Promise.resolve(
         new Response("hello from the target", {
-          headers: { "content-type": "text/plain", "x-reply": "yes" },
+          headers: { "content-type": "text/plain", "simlock-reply": "yes" },
           status: 201,
         }),
       );
@@ -92,7 +92,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(seen?.tenant).toBe("gw.g1.alice");
     expect(seen?.leaseId).toBe("lease_1");
     expect(response.status).toBe(201);
-    expect(response.headers.get("x-reply")).toBe("yes");
+    expect(response.headers.get("simlock-reply")).toBe("yes");
     expect(response.headers.get("content-type")).toBe("text/plain");
     expect(await response.text()).toBe("hello from the target");
   }, 30_000);
@@ -274,7 +274,9 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
 
   it("a gateway module opening a two-way relay gets the worker's refusal or an error", async () => {
     twoWayBehavior = () =>
-      Promise.resolve(new Response("not for you", { headers: { "x-why": "no" }, status: 403 }));
+      Promise.resolve(
+        new Response("not for you", { headers: { "simlock-why": "no" }, status: 403 }),
+      );
     const { relay, workerId } = await startFleet();
 
     const refused = await relay.relayTwoWay(workerId, buildCall({}));
@@ -285,7 +287,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(refused).toBeInstanceOf(Response);
     const refusal = refused as Response;
     expect(refusal.status).toBe(403);
-    expect(refusal.headers.get("x-why")).toBe("no");
+    expect(refusal.headers.get("simlock-why")).toBe("no");
     expect(await refusal.text()).toBe("not for you");
     expect(missing).toMatchObject({ code: "RELAY_TARGET_MISSING", state: "rejected" });
   }, 30_000);

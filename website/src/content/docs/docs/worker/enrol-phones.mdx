@@ -124,6 +124,7 @@ dev_5b0e7c21-9d4a-4f3e-8a16-c2e47f09d3b8: no tags
 - Names follow the rules of a worker's `tags`: at most 8, each 1 to 32 lowercase letters, digits and hyphens that starts with a letter, none twice, none the name of an optional module. A bad list exits 2.
 - A lease already held keeps its phone. The new tags apply from the next grant.
 - `simlock status` and the console show a phone's tags. A lease with `--physical --requires public-net` gets only a fitting phone that holds the tag, or whose worker has it as a tag of its own. While every such phone is busy it waits; when only untagged phones fit, it fails `CAPABILITY_MISSING`.
+- `simlock status --json` shows which backend serves a phone in its `spec.backend`: `devicectl` for an iPhone or iPad, `adb` for an Android phone. A phone keeps it from the day it was enrolled; a phone enrolled before a worker update gets it at the update. It is no tag, so `--physical --requires devicectl` and `--physical --requires adb` fail `CAPABILITY_MISSING` unless the worker's `tags` or the phone holds a tag of that name.
 - A simulator's or emulator's tags are `ios.virtualTags` and `android.virtualTags` in the worker's configuration; `device tag` refuses their IDs.
 
 ## Enrol an Android phone over the network

@@ -1,15 +1,10 @@
 import { readsEveryLease, requestedDevice } from "../contract/index.js";
 import { effectiveAllowDownload } from "../core/config/index.js";
 import { UnknownLeaseError } from "../core/errors/index.js";
-import {
-  AVD_BACKEND,
-  RuntimeMissingError,
-  type DeviceRequest,
-  type Platform,
-} from "../driver-api/index.js";
+import { RuntimeMissingError, type DeviceRequest, type Platform } from "../driver-api/index.js";
 import { capacityReasonOf } from "../leasing/index.js";
 import { NoCapacityError } from "../leasing/errors/index.js";
-import { DispatchError, principalAsRequester } from "../dispatch/index.js";
+import { CredentialEvents, DispatchError, principalAsRequester } from "../dispatch/index.js";
 import { requireCapabilities, unservedNames, virtualTagsOf } from "./dispatcher-capabilities.js";
 import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
@@ -17,10 +12,18 @@ import { leaseRequestRefusal } from "./lease-request-refusal.js";
 import { localLeasesDenied } from "./local-leases-denied.js";
 import { UnadmittedRequests } from "./unadmitted-requests.js";
 
+function withDownloadsDisabledOnRefusal(error: unknown): void {
+  if (error instanceof RuntimeMissingError) RuntimeMissingError.withDownloadsDisabled(error);
+}
+
 export class LeaseHandlers {
   readonly #unadmitted = new UnadmittedRequests();
 
-  constructor(private readonly options: DispatcherOptions) {}
+  readonly #credentialEvents: CredentialEvents;
+
+  constructor(private readonly options: DispatcherOptions) {
+    this.#credentialEvents = new CredentialEvents(options.eventBus, "daemon");
+  }
 
   readonly leaseRequest: Handler<"lease.request"> = async (input, session) => {
     const request: DeviceRequest = requestedDevice(input);
@@ -85,6 +88,10 @@ export class LeaseHandlers {
           requesterId,
           ...(session.onProgress === undefined ? {} : { onProgress: session.onProgress }),
           onAdmitted: admittedHook(session.onRequestAdmitted),
+          // why: the book stores the refusal as it settles, so the policy wording goes in before that, and a replay under the same key reads it too.
+          ...(downloadsPolicy === "never"
+            ? { rewriteFailure: withDownloadsDisabledOnRefusal }
+            : {}),
           ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
           ...(refusesLocal ? { refuseNew: () => localLeasesDenied(gatewayUrl) } : {}),
           ...(input.leaseId === undefined ? {} : { leaseId: input.leaseId }),
@@ -113,12 +120,8 @@ export class LeaseHandlers {
         }
         // why: The lease path sees only the clamped-to-false permission, so this is the one place that can
         // tell the caller that config, not missing consent, blocked the download.
-        if (
-          downloadsPolicy === "never" &&
-          error instanceof RuntimeMissingError &&
-          error.downloadable
-        ) {
-          error.message = `${error.message} (downloads are disabled by configuration: downloads.policy is "never")`;
+        if (downloadsPolicy === "never" && error instanceof RuntimeMissingError) {
+          RuntimeMissingError.withDownloadsDisabled(error);
         }
         throw error;
       }
@@ -147,7 +150,7 @@ export class LeaseHandlers {
     }
   }
 
-  readonly leaseHandover: Handler<"lease.handover"> = async (input) => {
+  readonly leaseHandover: Handler<"lease.handover"> = async (input, session) => {
     const lease = this.options.registry.snapshot.leases.find(
       (candidate) => candidate.id === input.leaseId,
     );
@@ -160,6 +163,7 @@ export class LeaseHandlers {
       grantedAt: lease.grantedAt,
       ownerId: lease.ownerId,
     });
+    this.#credentialEvents.handoverCreated(record, session);
     return {
       secret,
       handover: { id: record.id, leaseId: record.leaseId, createdAt: record.createdAt },
@@ -259,5 +263,6 @@ function baselineBackendOf(
   ) {
     return undefined;
   }
-  return current.backend ?? (input.platform === "android" ? AVD_BACKEND : undefined);
+  // why: ADR 0131 §4: a baseline that names none was saved on the platform's declared default.
+  return current.backend ?? options.catalog.defaultBackend(input.platform);
 }

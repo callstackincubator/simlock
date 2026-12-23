@@ -1,6 +1,6 @@
 import { boundDriverSummary, DRIVER_DETAIL_MAX } from "../contract/index.js";
-import { parseOsConstraint } from "../contract/grammar/index.js";
-import type { Config } from "./config/index.js";
+import { compareVersions, parseOsConstraint } from "../contract/grammar/index.js";
+import type { Config, DownloadPolicy } from "./config/index.js";
 import {
   type DeviceMode,
   type DeviceRecord,
@@ -16,6 +16,7 @@ import { transitionEnteredAt } from "./domain/index.js";
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
 import { type DoctorFinding, type DoctorOptions, key } from "./doctor-types.js";
 import type { WarmTargetFigures } from "./warm-pool/index.js";
+import { withStop } from "../shared/error-message/index.js";
 
 /**
  * why: A `reclaiming` record does not say which level started it -- every production path
@@ -137,32 +138,51 @@ const DRIVER_RETRY_REMEDY =
   "Driver discovery runs once, at daemon startup: restart the daemon (`simlock daemon stop`, then any command relaunches it) once this is fixed, or the platform stays unavailable.";
 
 export function driverUnavailableFindings(rejections: readonly DriverRejection[]): DoctorFinding[] {
-  return rejections.map((rejection) => ({
+  return rejections.map((rejection) => {
     // why: a driver's summary is an error message of any length; the remedy is kept whole.
-    detail: `${boundDriverSummary(rejection.summary, DRIVER_DETAIL_MAX - DRIVER_RETRY_REMEDY.length - 2)}. ${DRIVER_RETRY_REMEDY}`,
-    kind: "driver-unavailable" as const,
-    platform: rejection.platform,
-    reason: rejection.reason,
-  }));
+    const summary = boundDriverSummary(
+      rejection.summary,
+      DRIVER_DETAIL_MAX - DRIVER_RETRY_REMEDY.length - 2,
+    );
+    return {
+      detail: `${withStop(summary)} ${DRIVER_RETRY_REMEDY}`,
+      kind: "driver-unavailable" as const,
+      platform: rejection.platform,
+      reason: rejection.reason,
+    };
+  });
 }
 
 /** why: ADR 0102 §5: a tag equal to the id of a backend the registry defines names that backend, so one the worker does not run can never be met. */
 export function absentBackendTagFindings(
   tags: NonNullable<DoctorOptions["backendTags"]>,
-  running: readonly string[],
+  running: (platform: Platform) => readonly string[],
 ): DoctorFinding[] {
   return tags.lists.flatMap(({ key, tags: names }) =>
-    names
-      .filter((tag) => tags.backendIds.includes(tag) && !running.includes(tag))
-      .map((tag) => ({
-        key,
-        kind: "tag-names-absent-backend" as const,
-        message: `Tag "${tag}" in ${key} names the ${tag} backend, which this worker does not run`,
-        remedy: `list ${tag} in android.virtualDevices, or remove the tag`,
-        tag,
-      })),
+    names.flatMap((tag) => {
+      const backend = tags.backends.find((entry) => entry.id === tag);
+      if (backend === undefined || running(backend.platform).includes(tag)) return [];
+      return [
+        {
+          key,
+          kind: "tag-names-absent-backend" as const,
+          message: `Tag "${tag}" in ${key} names the ${tag} backend, which this worker does not run`,
+          // why: the iOS platform has one simulator backend today, so its remedy is the switch; Android's operator picks among several, so its remedy names the list.
+          remedy:
+            backend.platform === "ios"
+              ? "turn on ios.virtualDevices, or remove the tag"
+              : `list ${tag} in android.virtualDevices, or remove the tag`,
+          tag,
+        },
+      ];
+    }),
   );
 }
+
+// why: the iOS driver refuses every install below this (IOS_DOWNLOAD_FLOOR in drivers/ios/backends/simctl/runtime-versions.ts), which core may not import; the gateway copies it too (fleet-download-policy.ts).
+const IOS_DOWNLOAD_FLOOR = "16.0";
+
+const FLOOR_NOTE = `, and iOS ${IOS_DOWNLOAD_FLOOR} is the oldest runtime Simlock can install`;
 
 const PLATFORM_NAMES: Readonly<Record<Platform, string>> = { android: "Android", ios: "iOS" };
 
@@ -171,14 +191,69 @@ function isRange(osVersion: string): boolean {
   return parsed.ok && parsed.constraint.kind === "range";
 }
 
+// why: the bounds of a range all hold at once, so one upper bound at or below the floor leaves nothing the iOS driver can install.
+function rangeBelowIosDownloadFloor(osVersion: string): boolean {
+  const parsed = parseOsConstraint(osVersion);
+  return (
+    parsed.ok &&
+    parsed.constraint.kind === "range" &&
+    parsed.constraint.bounds.some(
+      (bound) =>
+        bound.before !== undefined &&
+        compareVersions(bound.before.join("."), IOS_DOWNLOAD_FLOOR) <= 0,
+    )
+  );
+}
+
+const REMOVE_TARGET = "or remove the target from warmPool.targets";
+
+/** why: what the operator can do when Simlock cannot install the runtime: by hand, the way the platform does it. */
+function handInstallRemedy(platform: Platform, runtime: string, policy: DownloadPolicy): string {
+  const install =
+    platform === "ios" ? `install ${runtime} from Xcode` : `install ${runtime} with sdkmanager`;
+  const disabled =
+    policy === "never"
+      ? 'downloads are disabled on this worker (downloads.policy is "never"): '
+      : "";
+  return `${disabled}${install}, ${REMOVE_TARGET}`;
+}
+
+/**
+ * why: what a remedy depends on beyond the target: the worker's `downloads.policy`, and the component the driver's refusal names for a target with no OS (`undefined` when it names none or was not asked).
+ */
+export interface RemedyAdvice {
+  readonly component: string | undefined;
+  readonly policy: DownloadPolicy;
+}
+
+function runtimeMissingRemedy(
+  { osVersion, platform }: WarmTargetFigures,
+  advice: RemedyAdvice,
+): string {
+  const name = PLATFORM_NAMES[platform];
+  if (advice.policy === "never") {
+    return handInstallRemedy(
+      platform,
+      osVersion === undefined ? `an ${name} runtime` : `${name} ${osVersion}`,
+      advice.policy,
+    );
+  }
+  if (osVersion !== undefined) return `run simlock component install ${platform} ${osVersion}`;
+  return advice.component === undefined
+    ? `give the target an osVersion in warmPool.targets, ${REMOVE_TARGET}`
+    : `run simlock component install ${platform} ${advice.component}`;
+}
+
 // fallow-ignore-next-line complexity -- one finding per short reason, each a fixed message.
 export function unreachableTarget(
   target: WarmTargetFigures,
   catalog: DriverCatalogEntry | undefined,
   virtualDevices: boolean,
   servedModes: readonly DeviceMode[],
+  advice: RemedyAdvice,
 ): DoctorFinding[] {
   const { model, osVersion, platform, short } = target;
+  const never = advice.policy === "never";
   const named = [model, osVersion, target.mode].filter((part) => part !== undefined).join(" / ");
   const name = PLATFORM_NAMES[platform];
   if (!virtualDevices) {
@@ -195,13 +270,17 @@ export function unreachableTarget(
   }
   if (short === "runtime-missing") {
     if (osVersion !== undefined && isRange(osVersion)) {
+      const belowFloor = platform === "ios" && rangeBelowIosDownloadFloor(osVersion);
       return [
         {
           kind: "warm-pool-target-unreachable",
-          message: `no installed ${name} runtime satisfies ${osVersion}`,
+          message: `no installed ${name} runtime satisfies ${osVersion}${belowFloor ? FLOOR_NOTE : ""}`,
           platform,
           reason: short,
-          remedy: `run simlock component list --platform ${platform} to see the versions, then simlock component install ${platform} <version> for one inside ${osVersion}`,
+          remedy:
+            never || belowFloor
+              ? handInstallRemedy(platform, `an ${name} runtime inside ${osVersion}`, advice.policy)
+              : `run simlock component list --platform ${platform} to see the versions, then simlock component install ${platform} <version> for one inside ${osVersion}`,
           target: named,
         },
       ];
@@ -224,16 +303,38 @@ export function unreachableTarget(
         },
       ];
     }
+    // why: an Android target with no level can still be met by one that names a level to install, which the last branch says.
+    if (target.unmeetable !== undefined && (platform === "ios" || osVersion !== undefined)) {
+      return [
+        {
+          kind: "warm-pool-target-unreachable",
+          message: target.unmeetable,
+          platform,
+          reason: short,
+          remedy: "change or remove the target in warmPool.targets",
+          target: named,
+        },
+      ];
+    }
+    if (platform === "ios" && osVersion !== undefined && belowIosDownloadFloor(osVersion)) {
+      return [
+        {
+          kind: "warm-pool-target-unreachable",
+          message: `${name} ${osVersion} is not installed${FLOOR_NOTE}`,
+          platform,
+          reason: short,
+          remedy: handInstallRemedy(platform, `${name} ${osVersion}`, advice.policy),
+          target: named,
+        },
+      ];
+    }
     return [
       {
         kind: "warm-pool-target-unreachable",
         message: `${name} ${osVersion ?? "runtime"} is not installed`,
         platform,
         reason: short,
-        remedy:
-          osVersion === undefined
-            ? `run simlock component list --platform ${platform} to see the versions, then simlock component install ${platform} <version>`
-            : `run simlock component install ${platform} ${osVersion}`,
+        remedy: runtimeMissingRemedy(target, advice),
         target: named,
       },
     ];
@@ -358,4 +459,8 @@ export function expiredLeaseFindings(
       kind: "expired-live-lease" as const,
       leaseId: lease.id,
     }));
+}
+
+function belowIosDownloadFloor(version: string): boolean {
+  return compareVersions(version, IOS_DOWNLOAD_FLOOR) < 0;
 }

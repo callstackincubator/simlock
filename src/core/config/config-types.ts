@@ -3,7 +3,13 @@ import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { LogLevel } from "../../ports/logging/index.js";
 import type { SystemStats } from "../../ports/stats/index.js";
 import type { CapacityConfig, CapacityLimits, ResourceStrategyOptions } from "../capacity/index.js";
-import type { DeviceClass, DeviceMode, LeaseIdentity, Platform } from "../../driver-api/index.js";
+import type {
+  BackendDefinition,
+  DeviceClass,
+  DeviceMode,
+  LeaseIdentity,
+  Platform,
+} from "../../driver-api/index.js";
 import type { AlertDestination } from "./config-alerts.js";
 import type { Validator, Warn } from "../../shared/validation/index.js";
 import type { WarmPoolConfig } from "../warm-pool/index.js";
@@ -188,8 +194,8 @@ export interface Config {
     readonly modes: readonly DeviceMode[];
     /** why: ADR 0092 §2: tags every simulator of this worker carries, which a lease's `requires` may name. */
     readonly virtualTags: readonly string[];
-    /** why: false makes this worker serve only enrolled physical iOS devices (ADR 0084 §1). */
-    readonly virtualDevices: boolean;
+    /** why: false makes this worker serve only enrolled physical iOS devices (ADR 0084 §1); a list names the simulator backends it runs in routing order (ADR 0131), and `true` stands for the platform's default backend. */
+    readonly virtualDevices: boolean | readonly string[];
   } & DriverConfigSection;
   readonly android: {
     /** why: the image tag an Android lease that names none gets where an image of it fits (ADR 0078 §1). */
@@ -282,17 +288,38 @@ export interface Config {
   };
 }
 
+/** why: ADR 0132 §1: one registered step that turns old setting names into new ones; a name is dotted inside the section it is handed and never carries a value. */
+export interface ConfigRename {
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface ConfigDrop {
+  readonly key: string;
+  readonly reason: string;
+}
+
+export interface ConfigMigrationResult {
+  readonly section: Record<string, unknown>;
+  readonly renamed: readonly ConfigRename[];
+  readonly dropped: readonly ConfigDrop[];
+}
+
+export interface ConfigMigration {
+  /** why: pure and synchronous; `undefined` when no old name is there, judged by whether the name is there and never by its value. The section is never changed in place. */
+  migrate(section: Record<string, unknown>): ConfigMigrationResult | undefined;
+}
+
 /**
- * why: The pre-`capacity` spelling of the resource strategy's options. Still accepted
- * everywhere the new shape is, and folded into `capacity.config` before anything
- * downstream sees it, so existing config files keep working untouched.
+ * why: the old top-level names of the resource options, which a test may still pass as an
+ * override; core's migration carries them over (ADR 0132) before anything downstream sees them.
  */
-export interface LegacyCapacityOverrides {
+export interface OldNameOverrides {
   readonly limits?: DeepPartial<CapacityLimits>;
   readonly ramBudget?: DeepPartial<ResourceStrategyOptions["ramBudget"]>;
 }
 
-export type ConfigOverrides = DeepPartial<Config> & LegacyCapacityOverrides;
+export type ConfigOverrides = DeepPartial<Config> & OldNameOverrides;
 
 // why: a platform's section also holds its driver's own keys, which the loader carries without reading one.
 type DriverConfigSection = Readonly<Record<string, unknown>>;
@@ -309,16 +336,8 @@ export interface DriverConfigEntry<Section = unknown> {
   ) => Readonly<Record<string, string | number | boolean>>;
   // why: ADR 0083 I4: runs on the merged config, after both layers, where a rule that spans keys of one section can be judged; it throws a `ConfigError`.
   readonly check?: (section: never, config: Config) => void;
-}
-
-// why: ADR 0102 §1: the light half of an Android backend, which loads no driver code, so the loader knows which ids `android.virtualDevices` may list and the leasing path knows which take an image tag.
-export interface BackendDefinition {
-  readonly platform: Platform;
-  readonly id: string;
-  /** why: whether a lease request may name an image tag on this backend (`avd` only). */
-  readonly imageTags: boolean;
-  /** why: ADR 0102 §1: the RAM one device of this backend takes, read from the worker's `android.*` settings, so the resource strategy counts a backend's devices at its own size; a backend that quotes none is counted at the platform's. */
-  readonly bytesPerDevice?: (settings: Readonly<Record<string, unknown>>) => number;
+  // why: ADR 0132 §1: renames and drops inside this driver's section (`file[platform]`), run in list order, a new one last.
+  readonly migrations?: readonly ConfigMigration[];
 }
 
 export interface ModuleConfigEntry {
@@ -328,6 +347,8 @@ export interface ModuleConfigEntry {
   readonly gatewayKeys: readonly string[];
   readonly enabledByDefault?: "standalone-worker" | "macos-worker";
   readonly check?: (section: never, config: Config) => void;
+  // why: ADR 0132 §1: renames and drops inside `capabilities.<name>`, run in list order, a new one last.
+  readonly migrations?: readonly ConfigMigration[];
 }
 
 export interface ConfigLayerOptions {
@@ -353,6 +374,9 @@ export type Layer = Record<string, unknown>;
 export interface LoadedConfig {
   readonly config: Config;
   readonly defaulted: ReadonlySet<string>;
+  // why: what the migrations found in the file (not in the overrides), whole names and no value, for the daemon to log.
+  readonly renamed: readonly ConfigRename[];
+  readonly dropped: readonly ConfigDrop[];
 }
 
 export type DefaultModels = Partial<Record<DeviceClass, readonly string[]>>;

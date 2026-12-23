@@ -36,8 +36,8 @@ Runs the command on the machine that owns the device and streams its output back
    (ADR 0103 §7).
    The first driver whose `passthroughTools` lists the tool answers; none →
    `UNKNOWN_PASSTHROUGH_TOOL`. A refusal → `PASSTHROUGH_REFUSED`.
-   The driver fills the lease's device into the command, and refuses one that names
-   another device (ADR 0047), see "Resolution per platform".
+   The driver resolves or checks the device operand under ADR 0047.
+   See "Resolution per platform".
 5. Env — `execBaseEnvironment(process.env)` (`src/daemon/exec-env.ts`, the allowlisted
    keys, read once at start) + the command's `env`, minus its `unsetEnv`.
 6. Spawn — `ProcessRunner.spawnStreaming`, pipes only, with the lease's folder
@@ -53,13 +53,14 @@ Runs the command on the machine that owns the device and streams its output back
    read again: a slow reader slows the command. Nothing is buffered; no size cap.
 8. Wait, raced against `exec.timeoutMs` (10 min). Exit first → `{ exitCode }`.
    Timeout first → SIGTERM, SIGKILL after 10 s, answer `EXEC_TIMEOUT`.
+   Lease end first → see "When the lease ends".
 
 ### Resolution per platform
 
 | Tool | Device | Command | Refused |
 |---|---|---|---|
-| `simctl` | iOS simulator | `xcrun simctl --set <device root> <args>` (no `--set` under `drivers.ios.deviceSet: default`); the lease's UDID goes first among the operands of a device verb (`src/drivers/ios/simctl-device.ts`) | another UDID or `booted` on a device verb, `simctl` on a non-iOS lease, `create`, `erase`, `delete`, `shutdown all`, `runtime delete`, any flag before the subcommand, a physical device; on a sandboxed worker (`ios.sandbox.enabled`) every verb or option off the allow-list in `src/drivers/ios/sandbox-simctl.ts` (`boot`, `shutdown`, `bootstatus -b`, `spawn -s`, `io`, `launch --stdout`; words after the bundle id or program path pass) |
-| `devicectl` | iOS physical | `xcrun devicectl <cmd> --device <udid> <rest>`; `--device` added unless the args name one; a `--device` / `-d` that is not the lease's UDID is refused | a command not on the allowed list (`src/drivers/ios/devicectl-exec.ts`), an option off it, host-path options (`--json-output`, `--log-output`, `--destination`, `--file`, `--filter`), a simulator |
+| `simctl` | iOS simulator | `xcrun simctl --set <device root> <args>` (no `--set` under `drivers.ios.deviceSet: default`). The fill lists and the explicit device operand rules live in `src/drivers/ios/backends/simctl/simctl-device.ts`. | Device selector refusals in `src/drivers/ios/backends/simctl/simctl-device.ts`, command refusals in `src/drivers/ios/backends/simctl/passthrough-rules.ts`, and the allow-list in `src/drivers/ios/backends/simctl/sandbox-simctl.ts` when `ios.sandbox.enabled` is set. |
+| `devicectl` | iOS physical | `xcrun devicectl <cmd> --device <udid> <rest>`; `--device` added unless the args name one; a `--device` / `-d` that is not the lease's UDID is refused | a command not on the allowed list (`src/drivers/ios/backends/devicectl/devicectl-exec.ts`), an option off it, host-path options (`--json-output`, `--log-output`, `--destination`, `--file`, `--filter`), a simulator |
 | `adb` | Android emulator | `adb -P <simlock port> -s <serial> <args>`, `ANDROID_ADB_SERVER_PORT` set; no `-s` for a no-device subcommand (`devices`, `version`, `forward --list`, …) or an empty address | `-s` other than the lease's serial, `-t` whatever it names, `-e`, `-d`, `adb` on a non-Android lease, bare `adb shell`, `kill-server`, `disconnect`, `emu kill`, `emu avd stop`, every `emu avd snapshot` except `list`, globals other than `-s`/`-t`/`-d`/`-e` |
 | `adb` | Android physical | `adb -P <default port> -s <serial> <args>`; strips `ANDROID_ADB_SERVER_ADDRESS`, `ADB_SERVER_SOCKET`, `ANDROID_SERIAL` | bare `adb shell`, any leading flag, server and transport verbs (`kill-server`, `connect`, `tcpip`, `usb`, …), `reboot bootloader`/`sideload`, a closed default-server gate |
 
@@ -86,14 +87,34 @@ no argument beyond these lists; the driver (not the daemon) fills in and checks 
 ## Detach
 
 A closed connection only stops the pushes (`DaemonServer`). The command runs on
-to its exit or its timeout; the exit code is lost with the connection. A
+to its exit, its timeout or its lease's end; the exit code is lost with the connection. A
 gateway that gives up the same way leaves the worker's command running.
+
+## When the lease ends
+
+ADR 0139. `ExecRuns` (`src/daemon/exec-runs.ts`) holds every command from the read of its
+lease to its answer, and is a lease-end participant ([leasing](../../../src/leasing/AGENTS.md)).
+
+| What ends | Signals | Answer |
+|---|---|---|
+| The lease: release, expiry, `baseline save`, device lost | SIGTERM, SIGKILL after 10 s | `EXEC_LEASE_ENDED`; the reclaim waits, at most 15 s |
+| The lease, by `nuke`, or a daemon stop during the wait | SIGTERM, SIGKILL after 1 s | `EXEC_LEASE_ENDED`; `nuke` does not wait, the stop does |
+| The daemon: stop, restart, update | SIGTERM, SIGKILL after 1 s | By caller, below; the stop waits, at most 6 s |
+
+- A daemon's stop closes HTTP and the uplink before it stops the commands. A caller on the
+  local socket gets `DAEMON_STOPPING`, an HTTP or session caller a dropped connection, and a
+  gateway's caller `WORKER_UNREACHABLE`.
+- A running command is use, so its lease does not go idle under it (ADR 0094).
+- The signal goes to the process group. What is left of a stopped command's group is
+  killed when the command itself exits.
+- A command still being resolved starts no process: a plain `409` over HTTP.
+- An exit before the lease's end keeps its exit code, also while its last output is still on the way; a timeout before it keeps `EXEC_TIMEOUT`.
+- Through a gateway the worker does this; the gateway puts its own lease id in the error.
 
 ## Known gaps
 
-- **Authorized once, at the start.** A command still running when its lease ends
-  keeps running, maybe against a device reclaimed and granted again. Bounded by
-  `exec.timeoutMs` and by `reclaiming` coming first; refused verbs stay refused.
+- **A crashed daemon stops nothing.** Its commands run on to their own end.
+- **On Windows only a batch file's whole tree is killed**, any other command alone.
 - **An `agent` token on a worker is a host-level credential.** Commands run as the
   daemon's uid (`simctl spawn` runs any program on the host); `adb pull <device path>
   <host path>` writes any path the daemon can. Arguments are an accident boundary, not

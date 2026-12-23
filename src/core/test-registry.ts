@@ -47,6 +47,7 @@ export async function seededWorld() {
   const enroll = (
     name: string,
     overrides: Partial<typeof physicalInput> & {
+      backend?: string;
       hardwareSerial?: string;
       tags?: readonly string[];
     } = {},

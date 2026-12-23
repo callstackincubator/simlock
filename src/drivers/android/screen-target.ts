@@ -1,4 +1,3 @@
-import type { VirtualDriverDevice } from "../../driver-api/index.js";
 import { ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
 import type { TcpStreamConnector } from "../../ports/tcp/index.js";
@@ -15,12 +14,10 @@ export function emulatorScreenTarget(
   serverPort: number,
   env: () => NodeJS.ProcessEnv,
   serial: string,
-  device: VirtualDriverDevice,
+  deviceId: string,
 ): ScreenTarget {
   if (serial === "") {
-    throw new ScreenUnavailableError(
-      `${device.deviceId} is not running, so it has no screen to stream`,
-    );
+    throw new ScreenUnavailableError(`${deviceId} is not running, so it has no screen to stream`);
   }
   return {
     connect: async (timeoutMs) => await tcp.connect(serverPort, timeoutMs),

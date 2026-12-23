@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { EventHandler, EventName } from "../bus/index.js";
 import type { Role, grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
 import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
-import type { Config } from "../core/config/index.js";
+import type { Config, ConfigMigration } from "../core/config/index.js";
 import type { LeaseRecord } from "../core/domain/index.js";
 import type { ScreenAvailability } from "../core/index.js";
 import type { DeviceInput, UnavailableDeviceInput } from "../driver-api/io/input/index.js";
@@ -28,6 +28,8 @@ export interface ModuleConfig<C> {
   readonly defaults: C;
   readonly gatewayKeys: readonly string[];
   check?(section: C, config: Config): void;
+  // why: ADR 0132 §1: renames and drops inside `capabilities.<name>`; the loader runs them and hands each that section only.
+  readonly migrations?: readonly ConfigMigration[];
 }
 
 export interface ModuleFinding {
@@ -119,6 +121,8 @@ export interface ModuleIdentity {
     readonly grantedAt: number;
   };
   readonly signOutUrl?: string;
+  // why: a module that answers with a long-lived body ends it when the caller's token is revoked: `end` runs then, and the returned function forgets it.
+  readonly onRevoked?: (end: () => void) => () => void;
 }
 
 export type ModuleHandler = (request: Request, identity: ModuleIdentity) => Promise<Response>;
@@ -246,6 +250,10 @@ export interface ModuleDeviceTcp {
     platform: Platform,
     device: VirtualDriverDevice | PhysicalDriverDevice,
   ): boolean;
+  deviceNoun(
+    platform: Platform,
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+  ): string | undefined;
   connectEmulatorPort(
     platform: Platform,
     device: VirtualDriverDevice | PhysicalDriverDevice,
@@ -319,6 +327,9 @@ export interface GatewayModule {
   readonly hooks?: GatewayHooks;
 }
 
+/** why: the gateway's `RelayExpects` by shape: what the relayed answer may carry beyond a plain one. */
+export type ModuleRelayExpects = "upload-chunk" | "artifact";
+
 export interface GatewayContext<C> {
   readonly name: string;
   readonly config: C;
@@ -333,7 +344,13 @@ export interface GatewayContext<C> {
   serving(): readonly WorkerView[];
   grantedDevices(): readonly FleetGrantedDevice[];
   readonly leases: FleetLeases;
-  relay(workerId: string, request: Request, tenant: string, leaseId?: string): Promise<Response>;
+  relay(
+    workerId: string,
+    request: Request,
+    tenant: string,
+    leaseId?: string,
+    expects?: ModuleRelayExpects,
+  ): Promise<Response>;
   // why: a 2xx head hands back both directions of the channel; a refusal is a `Response`, as `relay` gives it.
   relayTwoWay(
     workerId: string,
@@ -376,7 +393,7 @@ export interface ModuleTokens {
     label?: string,
   ): Promise<{ record: ModuleTokenRecord; secret: string }>;
   list(): Promise<ModuleTokenRecord[]>;
-  revoke(id: string): Promise<boolean>;
+  revoke(id: string): Promise<ModuleTokenRecord | undefined>;
   verify(secret: string): Promise<ModuleTokenRecord | undefined>;
 }
 
@@ -441,6 +458,7 @@ export interface GatewayParts {
       readonly target: string;
       readonly tenant: string;
       readonly leaseId?: string;
+      readonly expects?: ModuleRelayExpects;
     },
   ): Promise<Response>;
   relayTwoWay(

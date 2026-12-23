@@ -1,17 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  runningAfterRestart,
   waitForDeviceState,
   waitForLeaseCount,
   withDaemon,
-  type TestEnv,
 } from "./helpers/index.js";
-
-function runningAfterRestart(env: TestEnv, driverDeviceId: string): Promise<void> {
-  return env.driverScript.merge({
-    ios: { managedReality: { devices: [{ deviceId: driverDeviceId, runState: "running" }] } },
-  });
-}
 
 /**
  * why: Lease liveness end to end under ADR 0004: a lease is TTL-bound, a client-initiated

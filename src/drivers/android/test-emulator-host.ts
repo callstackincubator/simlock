@@ -65,6 +65,8 @@ export class EmulatorHost {
   avdPathAnswer: string | undefined;
   /** why: the error `avdmanager create` prints and exits 1 with; `undefined` leaves it working. */
   avdmanagerCreateError: string | undefined;
+  /** why: what a new AVD's `config.ini` names as its device and image, as the real `avdmanager` writes them; empty for the tests that write their own. */
+  avdIdentity = "";
   /** why: the log files launches write, awaited before an adb answer or an exit is seen, so a log is there when the driver reads it. */
   readonly #logWrites: Promise<unknown>[] = [];
 
@@ -166,7 +168,7 @@ export class EmulatorHost {
     if (this.avdmanagerCreateError !== undefined) {
       return { code: 1, stderr: this.avdmanagerCreateError, stdout: "" };
     }
-    await writeSeedFiles(this.filesystem, home, "hw.ramSize=2048\n", avdName);
+    await writeSeedFiles(this.filesystem, home, `${this.avdIdentity}hw.ramSize=2048\n`, avdName);
     return ok();
   }
 
@@ -198,6 +200,13 @@ export class EmulatorHost {
       return this.jobs === undefined ? { code: 1, stderr: "", stdout: "" } : ok(this.jobs);
     }
     if (rest.startsWith("shell echo ")) return ok();
+    // why: what a save does to make Android write its files (#2749): the guest has written them by the time the event log is read.
+    if (
+      rest === "logcat -b events -c" ||
+      /^shell (?:settings (?:put|delete)|pm (?:enable|default-state)) /.test(rest)
+    )
+      return ok();
+    if (rest === "logcat -b events -d -v raw -s commit_sys_config_file") return ok(committedFiles);
     if (rest.startsWith("shell getprop ro.boot.qemu.avd_name; head -c ")) {
       return ok(`${basename(this.#listening.get(port) ?? "", ".avd")}\n`);
     }
@@ -353,6 +362,11 @@ export class RecordingRunner implements ProcessRunner {
     return this.inner.spawnStreaming(...args);
   }
 }
+
+/** why: the names as emulators of API 30, 34 and 36 logged them (#2749), typed here and not read from the driver, so a name the driver misspells is never reported. */
+const committedFiles = ["settings-0-0", "settings-1-0", "settings-2-0", "package-user-0"]
+  .map((file) => `[${file},1]\n`)
+  .join("");
 
 const ADB_ANSWERS = new Map([
   ["shell getprop sys.boot_completed", "1\n"],

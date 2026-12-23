@@ -176,7 +176,7 @@ export class FleetForwarding {
     };
     // why: the timeout only stops awaiting the worker's `exec`, whose output keeps arriving; this flag stops relaying it once the caller was told the command timed out.
     let detached = false;
-    return this.#forwardToWorker(entry.workerId, async (client) => {
+    const answer = this.#forwardToWorker(entry.workerId, async (client) => {
       return this.#withExecTimeout(
         client.exec(
           {
@@ -206,6 +206,13 @@ export class FleetForwarding {
         },
       );
     });
+    try {
+      return await answer;
+    } catch (error) {
+      // why: the worker names the ended lease by its own id; any other exec error is relayed as it is.
+      if (!(error instanceof DispatchError) || error.code !== "EXEC_LEASE_ENDED") throw error;
+      throw this.#namedForCaller(error, entry);
+    }
   }
 
   /**
@@ -394,10 +401,20 @@ export class FleetForwarding {
   }
 }
 
-// why: a transport failure of the uplink is the worker being unreachable, not the client's own connection-loss code; any other refusal is relayed byte for byte.
+// why: a transport failure of the uplink is the worker being unreachable, not the client's own connection-loss code; a `RUNTIME_MISSING` install command is rewritten to the form a gateway accepts, naming the worker; any other refusal is relayed byte for byte.
 export function classifyRelayedError(error: AnySimlockError, workerId: string): DispatchError {
   if (isUplinkLost(error)) {
     return new DispatchError("WORKER_UNREACHABLE", error.message, { workerId });
+  }
+  if (error.code === "RUNTIME_MISSING") {
+    return new DispatchError(
+      error.code,
+      error.message.replace(
+        /simlock component install (\S+) (\S+)/,
+        `simlock --gateway component install $1 $2 --worker ${workerId}`,
+      ),
+      error.details,
+    );
   }
   return new DispatchError(error.code, error.message, error.details);
 }

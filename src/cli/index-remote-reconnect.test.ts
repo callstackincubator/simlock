@@ -146,7 +146,7 @@ async function reconnectAnswersDecideTheEnd(): Promise<void> {
     [
       "PROTOCOL_VERSION_UNSUPPORTED",
       () => undefined,
-      { "lease.renew": () => fault("PROTOCOL_VERSION_UNSUPPORTED", "too old") },
+      { "lease.renew": () => fault("PROTOCOL_VERSION_UNSUPPORTED", "too old.") },
     ],
   ];
   for (const [name, refuse, answers] of refusals) {
@@ -159,6 +159,7 @@ async function reconnectAnswersDecideTheEnd(): Promise<void> {
     const line = errorLine(held.stderr());
     expect(line.code).toBe(name);
     expect(line.message, name).toContain("lease lse_env is still yours until");
+    expect(line.message, name).not.toContain(".;");
     held.clock.advance(120_000);
     await settle();
     expect(held.attempts, name).toHaveLength(2);
@@ -198,6 +199,17 @@ async function silenceIsADropAndCtrlCWhileDisconnectedReleasesWithinABound(): Pr
   refused.signals.emit("SIGINT");
   expect(await ends(refused)).toBe(0);
   expect(errorLine(refused.stderr()).message).toContain("lease lse_env is still yours until");
+  expect(errorLine(refused.stderr()).message).toContain("`simlock lease renew lse_env`");
+
+  const named = holdRemoteLease(undefined, ["--url", "https://farm.example.com"]);
+  await dropped(named);
+  await vi.waitFor(() => expect(named.stderr()).toContain("lost the connection"));
+  named.farm.failure = new Error("connect ECONNREFUSED");
+  named.signals.emit("SIGINT");
+  expect(await ends(named)).toBe(0);
+  expect(errorLine(named.stderr()).message, "the farm --url named is repeated").toContain(
+    "`simlock --url https://farm.example.com lease renew lse_env`",
+  );
 
   const silentFarm = holdRemoteLease();
   await dropped(silentFarm);

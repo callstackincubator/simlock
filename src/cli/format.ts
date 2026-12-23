@@ -9,7 +9,9 @@ import type {
 } from "../admin/index.js";
 import type { BaselineEntry } from "../contract/index.js";
 import type { ServiceManagerName, ServiceState } from "../ports/service/index.js";
+import { gonePaths } from "../shared/error-message/index.js";
 import { escapeControl as esc } from "./escape.js";
+import type { OutdatedNode } from "./service-node.js";
 import { formatWaitingRequests } from "./waiting-requests.js";
 
 export function formatWorkers(
@@ -224,14 +226,19 @@ export function consoleLines(daemon: StatusGetOutput["daemon"]): string[] {
 export type ServiceReport = ServiceState & {
   readonly manager: ServiceManagerName;
   readonly name: string;
+  /** why: ADR 0138 §9: absent for a service whose Node cannot be read, and on Linux and Windows. */
+  readonly nodeVersion?: string;
+  /** why: #2788: present only when the service runs an older Node of the command's major. */
+  readonly outdatedNode?: OutdatedNode;
 };
 
-export function serviceLine(service: ServiceReport): string {
+export function serviceLine(service: ServiceReport, installCommand: string): string {
   if (service.state === "not-installed") return "Service: not installed";
-  const who = `(${service.manager}, ${service.name})`;
+  const kind = "atBoot" in service && service.atBoot === true ? " at boot" : "";
+  const node = service.nodeVersion === undefined ? "" : `, Node ${esc(service.nodeVersion)}`;
+  const who = `(${service.manager}${kind}, ${service.name}${node})`;
   if (service.state === "broken") {
-    const verb = service.missing.length === 1 ? "is" : "are";
-    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run simlock daemon install`;
+    return `Service: broken ${who}: ${gonePaths(service.missing)}; run ${installCommand}`;
   }
   if (service.state === "installed") return `Service: installed ${who}`;
   return `Service: not loaded ${who}: commands start the daemon without it`;

@@ -24,3 +24,9 @@ export function saidNothing(error: unknown): boolean {
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+// why: a package under packages/ never imports src/ (ADR 0077 §3), so this is `withoutFinalStop` of src/shared written once more.
+export function withoutFinalStop(message: string): string {
+  const trimmed = message.trimEnd();
+  return trimmed.endsWith(".") ? trimmed.slice(0, -1) : trimmed;
+}

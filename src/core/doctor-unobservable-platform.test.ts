@@ -46,6 +46,29 @@ describe("Doctor with a platform it cannot observe", () => {
     expect(registry.snapshot.devices[0]?.state).toBe("ready");
   });
 
+  it("fails with the failure of a platform whose listing failed, and touches no registry device", async () => {
+    const clock = new FakeClock(10_000);
+    const eventBus = new EventBus(clock);
+    const registry = await loadRegistry(clock, eventBus);
+    await readyDevice(registry, "avd-device", "android", "avd");
+    const driver = new FakeDriver({ clock, platform: "android" });
+    driver.listManaged = async () => {
+      throw new Error("the only backend cannot list");
+    };
+
+    await expect(
+      new Doctor({
+        decisions: new SerializedDecision(),
+        clock,
+        config: config(),
+        drivers: [driver],
+        eventBus,
+        registry,
+      }).reconcile({ fix: true }),
+    ).rejects.toThrow("the only backend cannot list");
+    expect(registry.snapshot.devices[0]?.state).toBe("ready");
+  });
+
   it.each([
     ["a backend the listing reports unreadable", ["redroid"], ["avd-device"]],
     ["no backend unreadable", [], ["redroid-device", "avd-device"]],
