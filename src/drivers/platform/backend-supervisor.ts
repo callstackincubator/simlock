@@ -119,10 +119,13 @@ export class BackendSupervisor {
     const starter = this.#options.starters.find(
       (candidate) => candidate.id === id && this.#running.has(candidate),
     );
-    if (starter === undefined) return;
+    if (starter !== undefined) this.#takeDown(starter, error);
+  }
+
+  #takeDown(starter: BackendStarter, error: BackendRejectedError): void {
     this.#running.delete(starter);
     // why: ADR 0102 §4: a drained backend is never reported, so its engine going away says nothing.
-    if (starter.drained !== true) this.#say(this.#rejectionOf(id, error));
+    if (starter.drained !== true) this.#say(this.#rejectionOf(starter.id, error));
   }
 
   stop(): void {
@@ -179,7 +182,8 @@ export class BackendSupervisor {
       await backend.check?.();
     } catch (error: unknown) {
       if (!(error instanceof BackendRejectedError)) throw error;
-      this.markDown(starter.id, error);
+      // why: by the starter that was checked and not by its id, which the default backend's drained twin shares.
+      this.#takeDown(starter, error);
     }
   }
 }
