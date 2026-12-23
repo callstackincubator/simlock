@@ -35,11 +35,15 @@ describe("simslim", () => {
     async () => {
       const runner = new NodeProcessRunner();
       const answer = async (...args: string[]) =>
-        await runner.run(shipped, args, { timeoutMs: 10_000 });
+        (await runner.run(shipped, args, { timeoutMs: 10_000 })).stdout;
+      // why: the commit hook lays the recorded JSON out anew, so its values are compared and not its text.
+      const values = (text: string): unknown => JSON.parse(text);
 
-      expect((await answer("version")).stdout).toBe(RECORDED.version);
-      expect((await answer("profiles", "--json")).stdout).toBe(RECORDED.profiles);
-      expect((await answer("doctor", "--list", "--json")).stdout).toBe(RECORDED.doctorList);
+      expect(await answer("version")).toBe(RECORDED.version);
+      expect(values(await answer("profiles", "--json"))).toEqual(values(RECORDED.profiles));
+      expect(values(await answer("doctor", "--list", "--json"))).toEqual(
+        values(RECORDED.doctorList),
+      );
     },
   );
 
