@@ -891,7 +891,10 @@ describe("Registry", () => {
       "shutdown",
       businessEvent("device.reclaimed", { deviceId: device.id, duration: 1, strategy: "erase" }),
     );
-    const deleted = businessEvent("device.deleted", { deviceId: device.id, initiator: "test" });
+    const deleted = businessEvent("device.deleted", {
+      deviceId: device.id,
+      initiator: "lease-engine",
+    });
     const refused = registry.transitionDevice(device.id, "deleted", deleted);
     await expect(refused).rejects.toThrow(RegistryEventError);
     await expect(refused).rejects.toThrow(
@@ -925,7 +928,7 @@ describe("Registry", () => {
     await registry.transitionDevice(
       other.id,
       "deleted",
-      businessEvent("device.deleted", { deviceId: other.id, initiator: "test" }),
+      businessEvent("device.deleted", { deviceId: other.id, initiator: "lease-engine" }),
     );
 
     expect(registry.snapshot.devices.find((item) => item.id === other.id)?.state).toBe("deleted");

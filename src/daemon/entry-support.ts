@@ -69,7 +69,8 @@ export function serviceCheckFor(
       name,
       check: async () => {
         const state = await manager.state(definition());
-        return state.state === "broken" ? state.missing : [];
+        if (state.state !== "broken") return { name, missing: [] };
+        return { name: state.name ?? name, missing: state.missing };
       },
     },
   };

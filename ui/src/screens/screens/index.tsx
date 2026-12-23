@@ -19,7 +19,7 @@ import {
   useScreenTile,
   WATCH_LIMIT,
 } from "../../state/screens";
-import { useDeviceScreen } from "../../state/screen";
+import { type KeptReason, useDeviceScreen } from "../../state/screen";
 import { ScreenNotice, ScreenView } from "../screen-view";
 
 type Screens = ReturnType<typeof useScreens>;
@@ -166,7 +166,7 @@ function Watched({ tile, screens }: { readonly tile: ScreenTile; readonly screen
       {notice !== undefined ? (
         <ScreenNotice text={notice} />
       ) : (
-        <Picture tile={tile} acquire={screens.acquire} />
+        <Picture tile={tile} acquire={screens.acquire} kept={screens.endOf(tile)} />
       )}
       <div className="screens-caption">
         <b className="screens-cut" title={tile.holder?.full ?? "Not leased"}>
@@ -194,11 +194,20 @@ function Watched({ tile, screens }: { readonly tile: ScreenTile; readonly screen
 function Picture({
   tile,
   acquire,
+  kept,
 }: {
   readonly tile: ScreenTile;
   readonly acquire: AcquireCapture;
+  readonly kept: KeptReason;
 }) {
-  const shown = useDeviceScreen(tile.workerId, tile.deviceId, tile.state.word, tile.offer, acquire);
+  const shown = useDeviceScreen(
+    tile.workerId,
+    tile.deviceId,
+    tile.state.word,
+    tile.offer,
+    acquire,
+    kept,
+  );
   return shown.kind === "picture" ? (
     <ScreenView screen={shown.screen} />
   ) : (

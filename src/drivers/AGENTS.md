@@ -21,7 +21,7 @@ What both drivers keep:
 - A driver imports only `driver-api`, ports and `shared`, and its own `device-root/` child, plus the type `DriverConfigEntry` from core's index in each driver's definition file: never the bus, the contract, leasing, the gateway or the daemon. `src/structure.repo.test.ts` holds the core half.
 - **Facts reach the bus through callbacks.** `daemon/driver-discovery.ts` bridges a driver's constructor callbacks to an event or to the logger.
 - **Prerequisites** (`iosPrerequisites`, `androidPrerequisites`) are no `Driver` method: they are built even when the driver did not start, and only `doctor` runs them.
-- **Passthrough.** The driver owns the scoping flags and the refused verbs (`PassthroughRefusedError`). With a device (`device.exec`) it also fills the lease's device in and refuses a command naming another, through `other-device-refusal.ts` (ADR 0047). `hasTerminal: false` means `device.exec`: refuse what needs a tty.
+- **Passthrough.** The driver owns the scoping flags and the refused verbs (`PassthroughRefusedError`). With a device (`device.exec`) it also fills in or checks the device operand and refuses a command naming another, through `other-device-refusal.ts` (ADR 0047). `hasTerminal: false` means `device.exec`: refuse what needs a tty.
 
 ## Known gaps
 

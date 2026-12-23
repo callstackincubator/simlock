@@ -296,7 +296,7 @@ describe("createLeasing", () => {
     await harness.registry.transitionDevice(
       old.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: old.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: old.id, initiator: "lease-engine" }),
     );
 
     const grant = await harness.engine.request(

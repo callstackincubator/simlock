@@ -77,7 +77,7 @@ export function registerLeaseRequestRoutes(
 
     return pipeSse(
       c,
-      deps.clock,
+      deps,
       {
         subscribe(send, end) {
           const current = tracker.get(id) ?? initial;

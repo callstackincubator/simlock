@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import {
@@ -12,6 +13,8 @@ import {
   SCREEN_FRAME_TAG,
   type ScreenCapture,
 } from "../driver-api/io/screen/index.js";
+import { FakeInputFactory } from "../driver-api/io/input/testing.js";
+import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
@@ -35,6 +38,12 @@ const agent: DispatchSession = {
   role: "agent",
 };
 
+const REVOKED = { code: 4003, reason: "token revoked" };
+const WAIT = { timeout: 10_000 };
+const KEYFRAME = Buffer.from(
+  encodeScreenFrame(SCREEN_FRAME_TAG.keyframe, new Uint8Array([0, 0, 0, 1, 7])),
+);
+
 // why: a screen that paints a meta frame and a key frame, then keeps the stream open until it is
 // closed, which is what a real capture does; `closes` is the test's witness that a stop reached it.
 function paintingScreen(): { readonly capture: ScreenCapture; readonly closes: () => number } {
@@ -47,9 +56,7 @@ function paintingScreen(): { readonly capture: ScreenCapture; readonly closes: (
           start: (given) => {
             controller = given;
             given.enqueue(encodeScreenMeta({ codec: "h264", fps: 30, height: 64, width: 32 }));
-            given.enqueue(
-              encodeScreenFrame(SCREEN_FRAME_TAG.keyframe, new Uint8Array([0, 0, 0, 1, 7])),
-            );
+            given.enqueue(KEYFRAME);
           },
         });
         return {
@@ -361,6 +368,246 @@ describe("a lease stream on a standalone worker", () => {
       const unrouted = await off.leaseStream(off.holder);
       expect(unrouted.status).toBe(404);
       expect(await unrouted.text()).toBe("404 Not Found");
+    },
+  );
+});
+
+interface OpenStream {
+  readonly ended: () => boolean;
+  readonly bytes: () => Buffer;
+}
+
+interface OpenSocket {
+  readonly closed: () => { readonly code: number; readonly reason: string } | undefined;
+  readonly messages: Buffer[];
+  readonly socket: WebSocket;
+}
+
+describe("the connections a revoked token opened", () => {
+  const daemons: DaemonServer[] = [];
+  const directories: string[] = [];
+  const sockets: WebSocket[] = [];
+  const reads: AbortController[] = [];
+
+  afterEach(async () => {
+    for (const read of reads.splice(0)) read.abort();
+    for (const socket of sockets.splice(0)) socket.terminate();
+    await Promise.all(daemons.splice(0).map((daemon) => daemon.stop("test")));
+    await Promise.all(
+      directories.splice(0).map((directory) => rm(directory, { force: true, recursive: true })),
+    );
+  });
+
+  async function common(name: string) {
+    const directory = await mkdtemp(join(tmpdir(), `simlock-e2e-revoke-${name}-`));
+    directories.push(directory);
+    return {
+      ...hostFakes(),
+      dataDirectory: directory,
+      filesystem: new MemoryFilesystem(),
+      logger: new NoopLogger(),
+      version: "1.0.0-e2e",
+    };
+  }
+
+  const capabilities = {
+    input: { enabled: true },
+    stream: { enabled: true },
+    tunnel: { enabled: true },
+  };
+
+  async function farm(role: "worker" | "gateway") {
+    const screen = paintingScreen();
+    const input = new FakeInputFactory({ height: 64, orientation: "portrait", width: 32 });
+    const worker = {
+      // why: one device at a time, so a second request stays queued and its event stream open.
+      capacity: { config: { maxRunning: 1 }, strategy: "fixed" as const },
+      capabilities,
+    };
+    const devices = {
+      deviceDataTables: fakeDeviceDataTables,
+      drivers: [
+        new FakeDriver({
+          availableOsVersions: ["18.0"],
+          clock: new SystemClock(),
+          deviceTcp: new FakeDeviceTcp(),
+          input,
+          knownModels: ["Pixel-A"],
+          platform: "android",
+          screenCapture: screen.capture,
+        }),
+      ],
+    };
+    const { port, started: daemon } = await startOnFreePort(async (port) => {
+      const http = { enabled: true, host: "127.0.0.1", port };
+      return role === "gateway"
+        ? startDaemon({
+            ...(await common("gateway")),
+            configOverrides: { capabilities, http },
+            role: "gateway",
+          })
+        : startDaemon({
+            ...(await common("worker")),
+            ...devices,
+            configOverrides: { ...worker, http },
+          });
+    });
+    daemons.push(daemon);
+    const make = (label: string, tokenRole: "agent" | "operator" | "viewer" | "worker") =>
+      daemon.dispatch("token.create", { label, role: tokenRole }, admin);
+    if (role === "gateway") {
+      const { secret } = await make("w", "worker");
+      daemons.push(
+        await startDaemon({
+          ...(await common("joined")),
+          ...devices,
+          configOverrides: {
+            ...worker,
+            gateway: { label: "w", token: secret, url: `ws://127.0.0.1:${String(port)}` },
+          },
+        }),
+      );
+      await vi.waitFor(async () => {
+        const { workers } = await daemon.dispatch("worker.list", {}, admin);
+        expect(workers[0]?.catalog?.length).toBeGreaterThan(0);
+      }, WAIT);
+    }
+
+    const holder = await make("holder", "agent");
+    const owner: DispatchSession = { ...admin, principal: holder.token.id, role: "agent" };
+    const granted = await daemon.dispatch(
+      "lease.request",
+      { model: "Pixel-A", platform: "android" },
+      owner,
+    );
+    const leaseId = (granted as { lease: { id: string } }).lease.id;
+    await vi.waitFor(() => daemon.dispatch("lease.get", { leaseId }, owner), WAIT);
+
+    const headers = (secret: string) => ({ authorization: `Bearer ${secret}` });
+    const stream = async (path: string, secret: string): Promise<OpenStream> => {
+      const read = new AbortController();
+      reads.push(read);
+      const response = await fetch(`http://127.0.0.1:${String(port)}/v1${path}`, {
+        headers: headers(secret),
+        signal: read.signal,
+      });
+      expect(response.status, path).toBe(200);
+      const chunks: Uint8Array[] = [];
+      let ended = false;
+      void (async () => {
+        for await (const chunk of response.body ?? []) chunks.push(chunk as Uint8Array);
+        // why: only a body the daemon ended reaches this line; one that broke throws.
+        ended = true;
+      })().catch(() => undefined);
+      await vi.waitFor(() => expect(chunks.length, path).toBeGreaterThan(0), WAIT);
+      return { bytes: () => Buffer.concat(chunks), ended: () => ended };
+    };
+    const socket = async (kind: "input" | "tunnel", secret: string): Promise<OpenSocket> => {
+      const client = new WebSocket(`ws://127.0.0.1:${String(port)}/v1/leases/${leaseId}/${kind}`, {
+        headers: headers(secret),
+      });
+      sockets.push(client);
+      let closed: { code: number; reason: string } | undefined;
+      const messages: Buffer[] = [];
+      client.on("message", (data) => messages.push(data as Buffer));
+      client.on("close", (code, reason) => {
+        closed = { code, reason: reason.toString("utf8") };
+      });
+      await new Promise<void>((resolve, reject) => {
+        client.once("open", () => resolve());
+        client.once("error", reject);
+      });
+      if (kind === "tunnel") {
+        const hello = JSON.stringify({ tunnels: [{ devicePort: 5173, kind: "reverse" }] });
+        client.send(Buffer.concat([Buffer.from([0x01, 0, 0, 0, 0]), Buffer.from(hello)]));
+      }
+      await vi.waitFor(() => expect(messages.length, kind).toBeGreaterThan(0), WAIT);
+      return { closed: () => closed, messages, socket: client };
+    };
+    const queue = async (secret: string): Promise<string> => {
+      const response = await fetch(`http://127.0.0.1:${String(port)}/v1/lease-requests`, {
+        body: JSON.stringify({ device: "Pixel-A", platform: "android" }),
+        headers: { ...headers(secret), "content-type": "application/json" },
+        method: "POST",
+      });
+      const body = (await response.json()) as { request: { id: string } };
+      expect(response.status, JSON.stringify(body)).toBe(201);
+      return body.request.id;
+    };
+    const revoke = (id: string) => daemon.dispatch("token.revoke", { id }, admin);
+    return { daemon, holder, input, leaseId, make, owner, queue, revoke, screen, socket, stream };
+  }
+
+  it.each(["worker", "gateway"] as const)(
+    "on a %s, revoking a token ends its event, lease, request and screen streams and closes its input and tunnel sockets with 4003, a handover's of its lease included, and leaves another token's open and the lease held",
+    async (role) => {
+      const { daemon, holder, input, leaseId, make, owner, queue, revoke, screen, socket, stream } =
+        await farm(role);
+      const operator = await make("op", "operator");
+      const viewer = await make("watcher", "viewer");
+      const waiter = await make("waiter", "agent");
+      const { secret: handover } = await daemon.dispatch("lease.handover", { leaseId }, owner);
+
+      const kept = {
+        events: await stream("/events/stream", operator.secret),
+        input: await socket("input", operator.secret),
+      };
+      const events = await stream("/events/stream", viewer.secret);
+      const requested = await queue(waiter.secret);
+      const request = await stream(`/lease-requests/${requested}/events`, waiter.secret);
+      const leaseEvents = await stream(`/leases/${leaseId}/events`, holder.secret);
+      const picture = await stream(`/leases/${leaseId}/stream`, holder.secret);
+      const inputSocket = await socket("input", holder.secret);
+      const tunnel = await socket("tunnel", holder.secret);
+      const handedInput = await socket("input", handover);
+      const handedPicture = await stream(`/leases/${leaseId}/stream`, handover);
+      await vi.waitFor(() => expect(input.opened).toHaveLength(1), WAIT);
+      await vi.waitFor(
+        () => expect(picture.bytes().subarray(-KEYFRAME.length)).toEqual(KEYFRAME),
+        WAIT,
+      );
+      const seen = picture.bytes().length;
+
+      // why: a peer that never reads the close frame keeps its socket closing for 30 s; its messages must not reach the device meanwhile.
+      const silent = await socket("input", holder.secret);
+      silent.socket.pause();
+
+      await revoke(viewer.token.id);
+      await vi.waitFor(() => expect(events.ended()).toBe(true), WAIT);
+      expect([request.ended(), leaseEvents.ended(), picture.ended()]).toEqual([
+        false,
+        false,
+        false,
+      ]);
+
+      await revoke(waiter.token.id);
+      await revoke(holder.token.id);
+      const tap = JSON.stringify({ button: "home" });
+      silent.socket.send(Buffer.concat([Buffer.from([0x04]), Buffer.from(tap)]));
+      await vi.waitFor(() => {
+        expect({
+          handedPicture: handedPicture.ended(),
+          leaseEvents: leaseEvents.ended(),
+          picture: picture.ended(),
+          request: request.ended(),
+        }).toEqual({ handedPicture: true, leaseEvents: true, picture: true, request: true });
+        expect({
+          handedInput: handedInput.closed(),
+          input: inputSocket.closed(),
+          tunnel: tunnel.closed(),
+        }).toEqual({ handedInput: REVOKED, input: REVOKED, tunnel: REVOKED });
+      }, WAIT);
+      expect(picture.bytes()).toHaveLength(seen);
+      await vi.waitFor(() => expect(screen.closes()).toBe(1), WAIT);
+
+      const button = JSON.stringify({ button: "back" });
+      kept.input.socket.send(Buffer.concat([Buffer.from([0x04]), Buffer.from(button)]));
+      await vi.waitFor(() => expect(input.opened[0]?.sent.length).toBeGreaterThan(0), WAIT);
+      expect(input.opened[0]?.sent).toEqual([{ button: "back", kind: "button" }]);
+      expect(kept.input.closed()).toBeUndefined();
+      expect(kept.events.ended()).toBe(false);
+      const { leases } = await daemon.dispatch("lease.list", {}, admin);
+      expect(leases.map((lease) => lease.ownerId)).toEqual([holder.token.id]);
     },
   );
 });

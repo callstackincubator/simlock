@@ -1,7 +1,9 @@
 import { PassthroughRefusedError } from "../../driver-api/index.js";
 
-const COME_BACK =
-  "it would let the simulator come back without its sandbox. Release the lease for a fresh device instead.";
+const LEAVES_SANDBOX = "it would let the simulator come back without its sandbox.";
+const COME_BACK = `${LEAVES_SANDBOX} Release the lease for a fresh device instead.`;
+export const LEASE_RUNTIME_GUIDANCE =
+  "Release the lease and lease the version you need with `simlock lease --platform ios --os <version>`.";
 const OUTSIDE = "it runs a program outside the simulator's sandbox.";
 const SCREEN =
   "it writes a file of the worker. Use the console's Screen tab or agent-device's screenshot instead.";
@@ -69,7 +71,10 @@ const VERBS: Readonly<Record<string, VerbRule>> = {
 const REFUSED_VERB_REASONS: Readonly<Record<string, string>> = {
   boot: COME_BACK,
   io: SCREEN,
+  pbsync: "it reaches the worker's pasteboard.",
+  reboot: COME_BACK,
   shutdown: COME_BACK,
+  upgrade: `${LEAVES_SANDBOX} ${LEASE_RUNTIME_GUIDANCE}`,
 };
 
 const REFUSED_OPTION_REASONS: Readonly<Record<string, string>> = {
@@ -81,11 +86,17 @@ const REFUSED_OPTION_REASONS: Readonly<Record<string, string>> = {
 /** why: a lease holder on a sandboxed worker may only run what keeps the simulator inside its sandbox (ADR 0103 §5); `words` are the subcommand and everything after it. */
 export function assertSandboxedSimctl(words: readonly string[]): void {
   const [verb, ...rest] = words;
-  if (verb === undefined) return;
-  const rule = Object.hasOwn(VERBS, verb) ? VERBS[verb] : undefined;
-  if (rule === undefined) refuse(verb, refusedVerbReason(verb));
+  const rule = assertSandboxedVerb(verb);
+  if (verb === undefined || rule === undefined) return;
   readWords(verb, rule, rest);
   if (rule.stdinFile === true && rest.at(-1) !== "-") refuse(verb, WORKER_FILE);
+}
+
+/** why: the verb alone decides for one off the list; returns the rule its options are read by, or nothing for a bare `simctl`. */
+export function assertSandboxedVerb(verb: string | undefined): VerbRule | undefined {
+  if (verb === undefined) return undefined;
+  const rule = Object.hasOwn(VERBS, verb) ? VERBS[verb] : undefined;
+  return rule ?? refuse(verb, refusedVerbReason(verb));
 }
 
 // why: an own-key lookup, so a word such as `constructor` is no verb of the table.

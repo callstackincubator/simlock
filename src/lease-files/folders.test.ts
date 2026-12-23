@@ -194,7 +194,7 @@ async function treeOf(answer: Response): Promise<MemoryFilesystem> {
 }
 
 describe("a folder get from a lease's files", () => {
-  it("is the folder's tar with what a command left that no tar may hold missing, and a file and a folder are each refused on the other's route", async () => {
+  it("is an attachment holding the folder's tar with what a command left that no tar may hold missing, and a file and a folder are each refused on the other's route", async () => {
     const filesystem = new FaultyFilesystem();
     const { at, call, getFolder, put, putTar } = rig(undefined, false, { filesystem });
     await putTar("MyApp.app", [
@@ -242,6 +242,7 @@ describe("a folder get from a lease's files", () => {
     expect(folder.headers.get("content-type")).toBe("application/octet-stream");
     expect(folder.headers.get("cache-control")).toBe("no-store");
     expect(folder.headers.get("content-length")).toBeNull();
+    expect(folder.headers.get("content-disposition")).toBe('attachment; filename="MyApp.app"');
     const tree = await treeOf(folder);
     expect((await tree.readdir("/out")).sort()).toEqual(["Info.plist", "d", "inner"]);
     expect(await tree.readFile("/out/Info.plist")).toBe("<plist/>");
@@ -465,7 +466,11 @@ describe("a folder put to a lease's files", () => {
       unsafe({ name: "f", type: "fifo" }, notStorable),
       unsafe({ name: "d", type: "device" }, notStorable),
       {
-        body: tarOf(Array.from({ length: 100_001 }, () => ({ name: "e", type: "directory" }))),
+        // why: one header repeated, as making 100,001 of them takes a second.
+        body: Buffer.concat([
+          Buffer.alloc(100_001 * 512, tarOf([{ name: "e", type: "directory" }]).subarray(0, 512)),
+          Buffer.alloc(1024),
+        ]),
         message: "e is over the limit of 100000 entries",
       },
       { body: new TextEncoder().encode("x".repeat(600)), message: "The body is not a tar archive" },

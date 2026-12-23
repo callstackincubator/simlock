@@ -82,7 +82,10 @@ describe("Registry: quarantineCause", () => {
           r.transitionDevice(
             "dev_virtual",
             "shutdown",
-            businessEvent("device.shutdown", { deviceId: "dev_virtual", initiator: "idle" }),
+            businessEvent("device.shutdown", {
+              deviceId: "dev_virtual",
+              initiator: "lease-engine",
+            }),
           ),
       ],
       [

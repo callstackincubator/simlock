@@ -12,6 +12,7 @@ import type { AuthEnv } from "./auth.js";
 import type { HttpDispatch } from "./dispatcher-session.js";
 import type { ErrorClassifier } from "./errors.js";
 import type { LeaseNoticeBuffer } from "./notices.js";
+import type { TokenConnections } from "./token-connections.js";
 import type { HttpLeaseDevice, LeaseRequestReader, LeaseRequestTracker } from "./tracker.js";
 
 /**
@@ -48,6 +49,7 @@ export interface HttpGatewayDeps {
   readonly mounts?: readonly HttpMount[];
   readonly leaseRoutes?: readonly HttpLeaseRoute[];
   readonly leaseFiles: HttpLeaseFiles;
+  readonly tokenConnections: TokenConnections;
   // why: the daemon takes a session's connection with the identity the upgrade's token gave it; a host with none answers the session path 404.
   readonly acceptSession?: (connection: SessionConnection, session: DispatchSession) => void;
 }
@@ -76,7 +78,12 @@ export interface HttpLeaseRoute {
       lease: HttpLeaseSocketLease,
     ): Promise<Response | HttpLeaseSocketAccept>;
   };
-  handle(request: Request, identity: Identity, lease: HttpLeaseSocketLease): Promise<Response>;
+  handle(request: Request, identity: HttpCaller, lease: HttpLeaseSocketLease): Promise<Response>;
+}
+
+// why: a module that answers with a long-lived body ends it itself, as it does at `expiresAt`, so it is handed the means to hear of a revoked token.
+export interface HttpCaller extends Identity {
+  readonly onRevoked: (end: () => void) => () => void;
 }
 
 interface HttpLeaseSocketLease {
@@ -92,10 +99,10 @@ export type HttpLeaseSocketAccept = LeaseSocketAccept;
 // upgrade, or the accept to run on the upgraded socket.
 export type HttpLeaseSocketOutcome =
   | { readonly response: Response }
-  | { readonly accept: HttpLeaseSocketAccept };
+  | { readonly accept: HttpLeaseSocketAccept; readonly expiresAt?: number };
 
 export interface LeaseSocketCapture {
-  accept?: HttpLeaseSocketAccept;
+  lease?: { readonly accept: HttpLeaseSocketAccept; readonly expiresAt?: number };
   session?: {
     readonly accept: (connection: SessionConnection) => void;
     readonly expiresAt?: number;
@@ -104,7 +111,7 @@ export interface LeaseSocketCapture {
 
 export interface HttpMount {
   readonly prefix: string;
-  handle(request: Request, identity: Identity): Promise<Response>;
+  handle(request: Request, identity: HttpCaller): Promise<Response>;
 }
 
 export interface Env {

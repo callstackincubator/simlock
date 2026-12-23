@@ -39,7 +39,12 @@ export type TargetRefusal =
 /** why: What the request resolver answers for a request that is not going to be granted a lease. */
 export type TargetResolution =
   | { readonly spec: VirtualSpec }
-  | { readonly refusal: TargetRefusal; readonly message: string };
+  | {
+      readonly refusal: TargetRefusal;
+      readonly message: string;
+      /** why: set when the advice for a missing runtime is to change the target, since no download supplies it and no version the target names is one to install by hand. */
+      readonly targetMustChange?: true;
+    };
 
 /** why: The mode a spec plans: `"slim"` when it says so, `"full"` otherwise. */
 export function specMode(spec: DeviceSpec): DeviceMode {

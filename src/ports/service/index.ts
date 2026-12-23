@@ -17,15 +17,17 @@ export {
   FakeDaemonLauncher,
   type LaunchedDaemon,
   NodeDaemonLauncher,
-  startErrorFrom,
   startTimeoutMessage,
 } from "./daemon-launcher.js";
+export { daemonCommand } from "./daemon-command.js";
+export { startErrorFrom } from "./start-error.js";
 export { launcherFor } from "./service-launcher.js";
 export {
   FakeServiceManager,
   LaunchdServiceManager,
   productionServiceManager,
   ServiceFailedError,
+  type AtBootAccount,
   type ServiceDefinition,
   type ServiceManager,
   serviceDefinition,

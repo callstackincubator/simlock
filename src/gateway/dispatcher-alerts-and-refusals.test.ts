@@ -290,27 +290,51 @@ describe("GatewayDispatcher", () => {
     });
   });
 
-  describe("UNSUPPORTED_IN_GATEWAY_MODE", () => {
-    it.each([
-      "nuke.run",
-      "cleanup.run",
-      "doctor.run",
-      "driver.passthrough",
-      "warm.forget",
-    ] as const)("%s stays per-worker, permanently", async (operation) => {
-      const { dispatcher } = harness();
-      const input =
-        operation === "driver.passthrough"
-          ? { args: ["devices"], tool: "adb" }
-          : operation === "warm.forget"
-            ? { model: "Pixel", platform: "android" }
-            : { fix: true };
-
-      await expect(dispatcher.dispatch(operation, input, session())).rejects.toMatchObject({
-        code: "UNSUPPORTED_IN_GATEWAY_MODE",
-        details: { operation },
+  describe("doctor.run", () => {
+    it("reports the gateway's own setup to an operator and nothing to an agent, and refuses fix and purgeOrphans", async () => {
+      const { dispatcher } = harness({
+        http: { enabled: true, host: "0.0.0.0", port: 4700 },
+        tokenRecords: [{ id: "tok_alex", role: "operator" }],
       });
+      const report = await dispatcher.dispatch("doctor.run", {}, session());
+
+      expect(report.findings.map(({ kind }) => kind)).toEqual([
+        "http-exposed",
+        "operator-token-never-expires",
+      ]);
+      expect(report.sources).toEqual([]);
+      await expect(
+        dispatcher.dispatch("doctor.run", {}, session({ role: "agent" })),
+      ).resolves.toEqual({ findings: [], sources: [] });
+
+      for (const input of [{ fix: true }, { purgeOrphans: true }]) {
+        await expect(dispatcher.dispatch("doctor.run", input, session())).rejects.toMatchObject({
+          code: "UNSUPPORTED_IN_GATEWAY_MODE",
+          details: { operation: "doctor.run" },
+          message: expect.stringContaining("run them on the worker") as string,
+        });
+      }
     });
+  });
+
+  describe("UNSUPPORTED_IN_GATEWAY_MODE", () => {
+    it.each(["nuke.run", "cleanup.run", "driver.passthrough", "warm.forget"] as const)(
+      "%s stays per-worker, permanently",
+      async (operation) => {
+        const { dispatcher } = harness();
+        const input =
+          operation === "driver.passthrough"
+            ? { args: ["devices"], tool: "adb" }
+            : operation === "warm.forget"
+              ? { model: "Pixel", platform: "android" }
+              : {};
+
+        await expect(dispatcher.dispatch(operation, input, session())).rejects.toMatchObject({
+          code: "UNSUPPORTED_IN_GATEWAY_MODE",
+          details: { operation },
+        });
+      },
+    );
 
     it.each([
       [
@@ -318,7 +342,7 @@ describe("GatewayDispatcher", () => {
         { platform: "android", version: "35" },
         "admin",
         "component.install installs on one machine; on a gateway, name the workers to install on " +
-          "(simlock component install --worker <id> or --all-workers)",
+          "(simlock --gateway component install android 35 --worker <id>, or --all-workers)",
       ],
       [
         "seed.make",

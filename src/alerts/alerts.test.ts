@@ -12,6 +12,7 @@ import { FakeWebhookPoster } from "../ports/http/testing.js";
 import { createAlerts, type Alerts } from "./index.js";
 import { ALERT_FORMAT_REGISTRY } from "./formats/index.js";
 import { eventPayload } from "../test-support/events.js";
+import { withStop } from "../shared/error-message/index.js";
 
 const URL_TOKEN = "hook-token-xyz";
 
@@ -591,6 +592,21 @@ describe("alerts", () => {
         stranded("Error: is the engine running?"),
         `${strandedText} Error: is the engine running? It needs a person.`,
       ],
+      // why: src/alerts may not import shared in production code, so this test holds its Slack copy of the stop rule to withStop over the cases of src/shared/error-message/with-stop.test.ts.
+      ...[
+        "no stop",
+        "no stop \n",
+        "one stop.",
+        "one stop.  \n",
+        "loud!",
+        "asked?",
+        "inner. stop",
+        "",
+      ].map((text): [string, readonly [EventName, Record<string, unknown>], string] => [
+        `install: withStop agrees on ${JSON.stringify(text)}`,
+        install(text),
+        `${installed} ${withStop(text)}`,
+      ]),
     ];
     for (const [, [event, payload]] of cases) {
       h.emit(event, payload as never);

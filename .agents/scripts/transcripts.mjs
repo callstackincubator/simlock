@@ -98,9 +98,14 @@ function userTexts(rec) {
 
 export function promptOf(rec) {
   const content = rec.message?.content;
-  if (typeof content === "string") return content;
-  return Array.isArray(content) ? (content.find((b) => b.type === "text")?.text ?? "") : "";
+  if (typeof content === "string") return asSent(content);
+  if (!Array.isArray(content)) return "";
+  return asSent(content.find((b) => b.type === "text")?.text ?? "");
 }
+
+// why: T3 puts a line that names the sending thread above the text one agent sends another, and an
+// assignment is told by its own first line.
+export const asSent = (text) => text.replace(/^\[T3 Code: [^\n]*\]\n+/, "");
 
 export function parsed(line) {
   if (line === "") return null;
