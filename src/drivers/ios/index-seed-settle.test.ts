@@ -824,61 +824,7 @@ describe("IosSimctlDriver settleSeed", () => {
   });
 
   it("after a settle, the kind's next ensureSeed answers the settled seed, found under the kind's whole key, and makes no new seed", async () => {
-    const inSet = (...args: string[]) => simctlIn(simlockWorld, undefined, ...args);
-    const inSources = (...args: string[]) => simctlIn(simlockWorld, sourcesSet, ...args);
-    const database = plantReadySeed(await memorySourceDatabase(), {
-      deviceTypeId: driverData.deviceTypeId,
-      lineage: [lineageUdid],
-      runtimeId: driverData.runtimeId,
-      udid: seedUdid,
-    });
-    const filesystem = new MemoryFilesystem();
-    await plantManagedDevice(filesystem);
-    await filesystem.mkdirp(`${sourcesSet}/${seedUdid}/data`);
-    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
-    await plantLaunchServices(filesystem, `${deviceRoot}/${copyUdid}`);
-    await plantLaunchServices(filesystem, `${sourcesSet}/${settledUdid}`);
-    await filesystem.writeFileAtomic(`${sourcesSet}/${settledUdid}/data/state`, "12345");
-    const settleSteps = [
-      {
-        match: inSet("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
-        result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
-      },
-      { match: inSet("boot", copyUdid) },
-      { match: inSet("bootstatus", copyUdid, "-b") },
-      { match: inSet("listapps", copyUdid) },
-      { match: inSet("shutdown", copyUdid) },
-      {
-        match: inSet("clone", copyUdid, "simlock-seed-device-1", sourcesSet),
-        result: { code: 0, stderr: "", stdout: `${settledUdid}\n` },
-      },
-      { match: inSources("shutdown", seedUdid) },
-      { match: inSources("delete", seedUdid) },
-      { match: inSet("delete", copyUdid) },
-    ];
-    const runner = new LaunchctlRunner([
-      ...settleSteps,
-      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-    ]);
-    const clock = new FakeClock();
-    const table = new FakeProcessTable();
-    const driver = await IosSimctlDriver.create({
-      clock,
-      database,
-      driverConfig: simlockWorld.config,
-      filesystem,
-      idGenerator: { generate: () => "device-1" },
-      instanceId,
-      logsRoot,
-      processRunner: runner,
-      processTable: table,
-      simlockHome,
-    });
-    const settle = driver.settleSeed?.(quickSourceId, { signal: new AbortController().signal });
-    await runToEnd(settle as Promise<unknown>, clock, table, () => [
-      launchd(simlockWorld, 100, copyUdid),
-      { command: "backboardd", cpuSeconds: 3, pid: 101, ppid: 100 },
-    ]);
+    const { database, driver, runner, settle, settleSteps } = await settleToEnd();
     await expect(settle).resolves.toMatchObject({ reason: "idle", sourceId: "device-1" });
 
     const wholeKey =
@@ -903,7 +849,90 @@ describe("IosSimctlDriver settleSeed", () => {
       "after the settle only the catalog read ran: no new seed was made",
     ).toEqual([listInvocation.args.join(" ")]);
   });
+
+  it("a settle whose signal is aborted after the idle wait, as it shuts the copy down or clones it into the sources set, still saves it: it answers the settled seed, and the kind's next ensureSeed answers it too", async () => {
+    for (const step of ["shutdown", "clone"] as const) {
+      const { controller, driver, settle } = await settleToEnd(step);
+
+      expect(controller.signal.aborted, `${step}: the signal was aborted as the step ran`).toBe(
+        true,
+      );
+      await expect(settle, `${step}: the settle answers the settled seed`).resolves.toMatchObject({
+        reason: "idle",
+        sourceId: "device-1",
+      });
+      await expect(
+        driver.ensureSeed?.(spec),
+        `${step}: the kind's next ensureSeed answers the settled seed`,
+      ).resolves.toEqual({ leases: 0, settled: true, sizeBytes: 6, sourceId: "device-1" });
+    }
+  });
 });
+
+/** why: a settle of the simlock set's quick seed whose copy is idle from its first reading, run to its end; `abortOn` aborts its signal as that save step starts. */
+async function settleToEnd(abortOn?: "shutdown" | "clone") {
+  const controller = new AbortController();
+  const abortAt = (step: "shutdown" | "clone") => {
+    if (step === abortOn) controller.abort(new Error("a lease needs the capacity"));
+  };
+  const inSet = (...args: string[]) => simctlIn(simlockWorld, undefined, ...args);
+  const inSources = (...args: string[]) => simctlIn(simlockWorld, sourcesSet, ...args);
+  const database = plantReadySeed(await memorySourceDatabase(), {
+    deviceTypeId: driverData.deviceTypeId,
+    lineage: [lineageUdid],
+    runtimeId: driverData.runtimeId,
+    udid: seedUdid,
+  });
+  const filesystem = new MemoryFilesystem();
+  await plantManagedDevice(filesystem);
+  await filesystem.mkdirp(`${sourcesSet}/${seedUdid}/data`);
+  await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
+  await plantLaunchServices(filesystem, `${deviceRoot}/${copyUdid}`);
+  await plantLaunchServices(filesystem, `${sourcesSet}/${settledUdid}`);
+  await filesystem.writeFileAtomic(`${sourcesSet}/${settledUdid}/data/state`, "12345");
+  const settleSteps = [
+    {
+      match: inSet("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
+      result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
+    },
+    { match: inSet("boot", copyUdid) },
+    { match: inSet("bootstatus", copyUdid, "-b") },
+    { match: inSet("listapps", copyUdid) },
+    { match: inSet("shutdown", copyUdid), onSpawn: () => abortAt("shutdown") },
+    {
+      match: inSet("clone", copyUdid, "simlock-seed-device-1", sourcesSet),
+      onSpawn: () => abortAt("clone"),
+      result: { code: 0, stderr: "", stdout: `${settledUdid}\n` },
+    },
+    { match: inSources("shutdown", seedUdid) },
+    { match: inSources("delete", seedUdid) },
+    { match: inSet("delete", copyUdid) },
+  ];
+  const runner = new LaunchctlRunner([
+    ...settleSteps,
+    { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+  ]);
+  const clock = new FakeClock();
+  const table = new FakeProcessTable();
+  const driver = await IosSimctlDriver.create({
+    clock,
+    database,
+    driverConfig: simlockWorld.config,
+    filesystem,
+    idGenerator: { generate: () => "device-1" },
+    instanceId,
+    logsRoot,
+    processRunner: runner,
+    processTable: table,
+    simlockHome,
+  });
+  const settle = driver.settleSeed?.(quickSourceId, { signal: controller.signal });
+  await runToEnd(settle as Promise<unknown>, clock, table, () => [
+    launchd(simlockWorld, 100, copyUdid),
+    { command: "backboardd", cpuSeconds: 3, pid: 101, ppid: 100 },
+  ]);
+  return { controller, database, driver, runner, settle, settleSteps };
+}
 
 interface Context {
   readonly runner: LaunchctlRunner;

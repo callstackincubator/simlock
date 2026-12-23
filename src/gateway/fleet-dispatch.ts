@@ -22,8 +22,8 @@ import {
 import type { FleetLeaseIndex } from "./lease-index.js";
 import { lineOf, type FleetQueue, type FleetWaiter } from "./queue.js";
 import type { RoutableRequest, RoutingDecision, RoutingPolicy } from "./routing.js";
-import type { Rejection, WorkerReason } from "./routing/index.js";
-import type { WorkerView } from "./worker-registry.js";
+import { awaitsRestart, type Rejection, type WorkerReason } from "./routing/index.js";
+import type { RoutingWorkerView, WorkerView } from "./worker-registry.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 /**
@@ -86,8 +86,6 @@ export interface FleetDispatchOptions {
   readonly outcomes: FleetOutcomes;
   readonly grants: FleetGrants;
   readonly downloads?: GatewayDownloads;
-  /** why: ADR 0125 §6: from the gateway's own update's start until its stop, a request that would queue is refused. */
-  readonly refusingQueuing: () => boolean;
 }
 
 export class FleetDispatch {
@@ -158,14 +156,7 @@ export class FleetDispatch {
       );
       return;
     }
-    if (this.options.refusingQueuing()) {
-      this.options.outcomes.reject(
-        waiter,
-        new DispatchError("DAEMON_UPDATING", "The gateway is updating"),
-        "updating",
-      );
-      return;
-    }
+    if (this.options.outcomes.refuseQueuing(waiter)) return;
     // why: ADR 0115 §1: a request whose install runs is already queued, and its `queued` frame waits until the install ends.
     if (this.#installs.asking(waiter) !== undefined) return;
     this.options.outcomes.enqueue(waiter);
@@ -324,22 +315,37 @@ export class FleetDispatch {
       this.#installs.recheck(waiter);
       return true;
     }
-    const version = installVersion(waiter, this.options.downloads ?? { policy: "never" });
-    if (version === undefined) return false;
-    return this.#installs.start(waiter, version, request, new Set(tooOld?.keys()));
+    const target = installVersion(waiter, this.options.downloads ?? { policy: "never" });
+    if (target === undefined) return false;
+    return this.#installs.start(waiter, target, request, new Set(tooOld?.keys()));
   }
 
   // why: a second failed provision walks on like a cannot-serve code, and only when every worker that could take the request failed so does it end with the last answer; a worker held back only for now (full, busy, not ready, unhealthy) could take it later, so it keeps the request queued.
   #rejectIfEveryWorkerFailedProvisioning(
     waiter: FleetWaiter,
     request: RoutableRequest,
-    views: readonly WorkerView[],
+    views: readonly RoutingWorkerView[],
   ): void {
     const refusals = this.#refusals.refusals(waiter);
     if (refusals === undefined) return;
+    // why: a restart gives a worker back, not a driver, runtime or model it lacks, so it is open only when the request is not unservable on it.
+    const restarting = new Set(
+      views
+        .filter(
+          (view) =>
+            awaitsRestart(view) &&
+            this.options.routing.assess(request, [view]).kind === "route-or-wait",
+        )
+        .map((view) => view.id),
+    );
     const open = this.options.routing
       .explain(request, views)
-      .filter((entry) => entry.filter === undefined || COULD_TAKE_LATER.has(entry.filter.reason))
+      .filter(
+        (entry) =>
+          entry.filter === undefined ||
+          COULD_TAKE_LATER.has(entry.filter.reason) ||
+          restarting.has(entry.workerId),
+      )
       .map((entry) => entry.workerId);
     const failed = [...refusals]
       .filter(([workerId]) => open.includes(workerId))
@@ -386,11 +392,18 @@ export class FleetDispatch {
     );
   }
 
-  // why: the worker an operator's install command names: the first, in id order, that passes the request but for its runtime.
-  #runtimeMissingWorker(waiter: FleetWaiter, views: readonly WorkerView[]): string | undefined {
-    return this.options.routing
+  // why: the worker an operator's install command names: the first, in id order, that passes the request but for its runtime and whose `downloads.policy` is not `never`, which refuses the command; `null` when workers lack the runtime and every one of them is `never`, so no command could help.
+  #runtimeMissingWorker(
+    waiter: FleetWaiter,
+    views: readonly WorkerView[],
+  ): string | null | undefined {
+    const missing = this.options.routing
       .explain(routable(waiter), views)
-      .find((entry) => entry.filter?.reason === "runtime-missing")?.workerId;
+      .filter((entry) => entry.filter?.reason === "runtime-missing")
+      .map((entry) => entry.workerId);
+    if (missing.length === 0) return undefined;
+    const viewOf = new Map(views.map((view) => [view.id, view]));
+    return missing.find((id) => viewOf.get(id)?.downloads?.policy !== "never") ?? null;
   }
 
   // why: the one place the gateway's own count of boots goes up, and the function that lowers it, once. A request sent for a warm device or a phone boots nothing, so it is not counted.

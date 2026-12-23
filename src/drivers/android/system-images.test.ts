@@ -4,6 +4,7 @@ import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
+import { recorded } from "../test-recordings.js";
 import { AndroidLicenseNotAcceptedError, SystemImages } from "./system-images.js";
 import { testLibraryProfile } from "./test-sdk-fixtures.js";
 import {
@@ -72,12 +73,12 @@ function installFor(
 // why: a part of a decomposed module (ADR 0063) is tested through its own surface: these build
 // `SystemImages` directly over a memory filesystem and a scripted `sdkmanager`.
 describe("SystemImages", () => {
-  describe("Android SDK license handling", () => {
-    const licenseNotAcceptedOutput =
-      "Warning: License for package Android SDK Platform 35 not accepted.\n\n" +
-      "1 package(s) were skipped due to license issues. Please accept the license(s) and try " +
-      "again.\nTo resolve, run: sdkmanager --licenses\n";
+  const licenseNotAcceptedOutput =
+    "Warning: License for package Android SDK Platform 35 not accepted.\n\n" +
+    "1 package(s) were skipped due to license issues. Please accept the license(s) and try " +
+    "again.\nTo resolve, run: sdkmanager --licenses\n";
 
+  describe("Android SDK license handling", () => {
     it("fails naming downloads.acceptAndroidLicenses when licenses are unaccepted and the flag is off", async () => {
       const filesystem = await androidFilesystem();
       const runner = new ScriptedProcessRunner([
@@ -121,6 +122,46 @@ describe("SystemImages", () => {
       const error = await installFor(part, "35").catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(AndroidLicenseNotAcceptedError);
+    });
+
+    // why: #2596: no recording holds a failed `sdkmanager --install` or `--licenses`, so the output is typed, with the newline a tool's output ends with.
+    it("ends a failed sdkmanager install or license message at the tool's text, without its trailing newline", async () => {
+      const install = ["--install", "system-images;android-35;google_apis;arm64-v8a"];
+      const cases = [
+        {
+          accept: false,
+          expected: `${sdkmanager} --install system-images;android-35;google_apis;arm64-v8a failed: Warning: Failed to find package.`,
+          script: [
+            {
+              match: { args: install, command: sdkmanager },
+              result: { code: 1, stderr: "Warning: Failed to find package.\n", stdout: "" },
+            },
+          ],
+        },
+        {
+          accept: true,
+          expected: `${sdkmanager} --licenses failed: disk full`,
+          script: [
+            {
+              match: { args: install, command: sdkmanager },
+              result: { code: 1, stderr: "", stdout: licenseNotAcceptedOutput },
+            },
+            {
+              match: { args: ["--licenses"], command: sdkmanager },
+              result: { code: 1, stderr: "", stdout: "disk full\n" },
+            },
+          ],
+        },
+      ];
+      for (const { accept, expected, script } of cases) {
+        const part = createPart(await androidFilesystem(), new ScriptedProcessRunner(script), {
+          acceptAndroidLicenses: accept,
+        });
+
+        const error = await installFor(part, "35").catch((caught: unknown) => caught);
+
+        expect((error as Error).message).toBe(expected);
+      }
     });
 
     it("still fails when the install is rejected again after accepting licenses", async () => {
@@ -222,20 +263,91 @@ describe("SystemImages", () => {
       });
     });
 
-    it("fails with sdkmanager's own output when the install is rejected outright", async () => {
+    it("refuses a level whose package sdkmanager cannot find, naming the level and the package", async () => {
       const filesystem = await androidFilesystem();
+      // why: what the real sdkmanager answers for a level the SDK has no package for: it spells 37 `android-37.0`. #2515 reports the INTERNAL answer it gave.
+      const absentPackage = "system-images;android-37;google_apis;arm64-v8a";
       const runner = new ScriptedProcessRunner([
         {
-          match: { args: ["--install", package35], command: sdkmanager },
-          result: { code: 1, stderr: "no network", stdout: "" },
+          match: { args: ["--install", absentPackage], command: sdkmanager },
+          result: recorded(sdkmanager, ["--install", absentPackage]),
         },
       ]);
       const part = createPart(filesystem, runner);
 
-      await expect(installFor(part, "35")).rejects.toMatchObject({
-        message: expect.stringContaining("no network"),
-        name: "DriverCrashError",
+      await expect(installFor(part, "37")).rejects.toMatchObject({
+        message: `Android 37 has no system image to install: the Android SDK offers no package ${absentPackage}`,
+        name: "AndroidPackageNotOfferedError",
+        downloadable: false,
       });
+    });
+
+    it.each([
+      ["the first attempt", false, ".", "."],
+      ["the retry after licenses were accepted", true, ".", "."],
+      ["the first attempt with an exclamation mark in the warning", false, "!", "!"],
+      ["the first attempt with no stop in the warning", false, "", "."],
+    ] as const)(
+      "refuses an install whose download sdkmanager could not unpack, on %s, with advice after the warning's final stop",
+      async (_attempt, afterLicenses, warningStop, expectedStop) => {
+        const filesystem = await androidFilesystem();
+        const output = recorded(sdkmanager, ["--install", package35]);
+        const unpack = {
+          match: { args: ["--install", package35], command: sdkmanager },
+          result: { ...output, stderr: output.stderr.replace(/\.\n$/, `${warningStop}\n`) },
+        };
+        const runner = new ScriptedProcessRunner(
+          afterLicenses
+            ? [
+                {
+                  match: unpack.match,
+                  result: { code: 1, stderr: "", stdout: licenseNotAcceptedOutput },
+                },
+                processResult(sdkmanager, ["--licenses"], "All licenses accepted.\n"),
+                unpack,
+              ]
+            : [unpack],
+        );
+        const part = createPart(filesystem, runner, { acceptAndroidLicenses: afterLicenses });
+
+        const error = await installFor(part, "35").catch((caught: unknown) => caught);
+
+        expect(error).toMatchObject({
+          message: expect.stringContaining(
+            `Error on ZipFile unknown archive${expectedStop} Run the command again.`,
+          ),
+          name: "DriverCrashError",
+          downloadFailed: true,
+        });
+      },
+    );
+
+    it("still fails with sdkmanager's own output when its package-preparing error has another cause than an unpackable download", async () => {
+      const filesystem = await androidFilesystem();
+      const unpack = recorded(sdkmanager, ["--install", package35]);
+      const runner = new ScriptedProcessRunner([
+        {
+          match: { args: ["--install", package35], command: sdkmanager },
+          result: {
+            ...unpack,
+            stderr: unpack.stderr.replace(
+              "Error on ZipFile unknown archive",
+              "No space left on device",
+            ),
+          },
+        },
+      ]);
+
+      const error = await installFor(createPart(filesystem, runner), "35").catch(
+        (caught: unknown) => caught,
+      );
+
+      expect(error).toMatchObject({
+        message: expect.stringContaining("No space left on device"),
+        name: "DriverCrashError",
+        downloadFailed: false,
+      });
+      expect((error as Error).message).not.toContain("Run the command again");
     });
 
     it("reports each percentage sdkmanager prints as progress, and nothing for a line without one", async () => {

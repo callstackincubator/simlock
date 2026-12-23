@@ -125,6 +125,37 @@ describe("operation input/output round trips", () => {
     expect(parsed.platforms[0]?.modelWorkers).toEqual({ "iPhone 17": ["wrk_1", "wrk_2"] });
   });
 
+  it("catalog.get takes a merged entry's virtualTagWorkers and rejects a tag that is no capability name, more than 12 tags, and more than 4096 workers under one", () => {
+    const entry = {
+      platform: "android",
+      models: [],
+      runtimes: [],
+      modelAliases: {},
+      classDefaults: {},
+      modelClasses: {},
+      modelRuntimes: {},
+    };
+    const parse = (virtualTagWorkers: Record<string, string[]>) =>
+      platformCatalogSchema.parse({ ...entry, virtualTagWorkers });
+    const tags = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, index) => [`tag-${index}`, ["wrk_1"]]));
+
+    expect(parse({ avd: ["wrk_1", "wrk_2"], redroid: ["wrk_1"] }).virtualTagWorkers).toEqual({
+      avd: ["wrk_1", "wrk_2"],
+      redroid: ["wrk_1"],
+    });
+    expect(Object.keys(parse(tags(12)).virtualTagWorkers ?? {})).toHaveLength(12);
+    expect(() => parse(tags(13))).toThrow(/virtualTagWorkers/);
+    expect(() => parse({ "Not A Tag": ["wrk_1"] })).toThrow(/virtualTagWorkers/);
+    expect(
+      parse({ avd: Array.from({ length: 4096 }, (_, index) => `wrk_${index}`) }),
+    ).toBeDefined();
+    expect(() =>
+      parse({ avd: Array.from({ length: 4097 }, (_, index) => `wrk_${index}`) }),
+    ).toThrow(/virtualTagWorkers/);
+    expect(() => parse({ avd: ["w".repeat(257)] })).toThrow(/virtualTagWorkers/);
+  });
+
   it("catalog.get rejects a platform entry without modelRuntimes", () => {
     const entry = {
       platform: "ios",

@@ -20,6 +20,8 @@ afterEach(stopDaemons);
 
 const DAY_MS = 24 * 60 * 60_000;
 const TICK_MS = 5 * 60_000;
+// why: a rollout step awaits real I/O; a loaded Windows runner needs more than expect.poll's 1 s.
+const POLL = { timeout: 10_000 };
 
 const operator = {
   manageEventSubscription: () => undefined,
@@ -71,6 +73,26 @@ class ReleaseNpm extends FakeNpmCli {
   }
 }
 
+// why: the stop test reads which timers of one length are still armed, so the clock keeps each pending timer's delay.
+class TimersByDelay extends FakeClock {
+  readonly #delays = new Map<unknown, number>();
+
+  override setTimer(delayMs: number, callback: () => void) {
+    const handle = super.setTimer(delayMs, callback);
+    this.#delays.set(handle, delayMs);
+    return handle;
+  }
+
+  override cancel(handle: Parameters<FakeClock["cancel"]>[0]): void {
+    this.#delays.delete(handle);
+    super.cancel(handle);
+  }
+
+  armed(delayMs: number): number {
+    return [...this.#delays.values()].filter((delay) => delay === delayMs).length;
+  }
+}
+
 async function startGateway(
   options: {
     auto?: boolean;
@@ -89,7 +111,7 @@ async function startGateway(
   for (const [name, contents] of Object.entries(options.files ?? {})) {
     await filesystem.writeFileAtomic(join(directory, name), contents);
   }
-  const clock = new FakeClock(1_000);
+  const clock = new TimersByDelay(1_000);
   const npm = options.npm ?? new ReleaseNpm();
   if (npm instanceof ReleaseNpm) npm.down = options.registryDown === true;
   const { port, started: daemon } = await startOnFreePort((port) =>
@@ -156,13 +178,19 @@ async function joinWorker(
     ...extra,
   });
   runningDaemons.push(worker);
-  await expect.poll(async () => (await workersOf(gateway.daemon))[0]?.connection).toBe("connected");
+  // why: the uplink is open before the gateway's first status read of the worker lands, and a view without that read has no install to tell the worker from the gateway's own; the test goes on from the read, which the view shows as its health, so the clock it advances next never meets a worker the gateway has not yet read.
+  await expect
+    .poll(async () => {
+      const [view] = await workersOf(gateway.daemon);
+      return view?.connection === "connected" && view.health !== undefined;
+    }, POLL)
+    .toBe(true);
   return worker;
 }
 
 async function workersOf(daemon: DaemonServer) {
   const { workers } = (await daemon.dispatch("worker.list", {}, operator)) as {
-    workers: { id: string; connection: string; held: boolean; version?: string }[];
+    workers: { id: string; connection: string; health?: string; held: boolean; version?: string }[];
   };
   return workers;
 }
@@ -191,7 +219,8 @@ describe("a gateway's rollout composed by startDaemon", () => {
     async ({ leave, to }) => {
       // why: the registry is down at the start, so no pick from before the worker joined can launch anything: the step comes from the daily check alone.
       const gateway = await startGateway({ registryDown: true });
-      const worker = await joinWorker(gateway, "0.2.0");
+      // why: a worker on the gateway's own release is behind nobody, so the rollout sends it nothing; a worker behind is sent an update whose answer crosses a real socket while the polls advance the fake clock, and a slow socket lets the 90 s bound end that call as sent, leaving a worker that never returns and a halt after 30 minutes, with no step ever launched.
+      const worker = await joinWorker(gateway, "0.3.0");
       const [joined] = await workersOf(gateway.daemon);
       if (leave === "drain") {
         await gateway.daemon.dispatch("worker.drain", { workerId: joined?.id }, operator);
@@ -199,7 +228,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
       if (leave === "disconnect") {
         await worker.stop("test");
         await expect
-          .poll(async () => (await workersOf(gateway.daemon))[0]?.connection)
+          .poll(async () => (await workersOf(gateway.daemon))[0]?.connection, POLL)
           .toBe("disconnected");
       }
 
@@ -207,7 +236,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
       gateway.clock.advance(DAY_MS);
 
       await expect
-        .poll(() => (gateway.clock.advance(TICK_MS), launchTargets(gateway)))
+        .poll(() => (gateway.clock.advance(TICK_MS), launchTargets(gateway)), POLL)
         .toEqual([to]);
     },
   );
@@ -227,7 +256,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
 
     const asked = (npm: FakeNpmCli) =>
       npm.calls.filter((call) => call.path === "simlock.oldestWorker");
-    await expect.poll(() => asked(gateway.npm)).not.toEqual([]);
+    await expect.poll(() => asked(gateway.npm), POLL).not.toEqual([]);
     expect(asked(workerNpm)).toEqual([]);
     expect(workerNpm.calls.some((call) => call.path === "deprecated")).toBe(true);
   });
@@ -261,7 +290,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
     },
   );
 
-  it("carries the rollout's last skip and the last automatic update in autoUpdate", async () => {
+  it("carries the rollout's last skip and the last automatic update in autoUpdate, taking no step in the 5 minutes after its start", async () => {
     const gateway = await startGateway({
       files: {
         "auto-update.json": JSON.stringify({ lastUpdate: { from: "0.2.0", to: "0.3.0", at: 500 } }),
@@ -270,9 +299,14 @@ describe("a gateway's rollout composed by startDaemon", () => {
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ lastSkip: null });
 
     await joinWorker(gateway, "0.2.0");
+    gateway.clock.advance(TICK_MS);
+    await flush();
+    expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ lastSkip: null });
 
+    // why: the tick bounds its call to the worker by 90 s on the fake clock, and the worker's refusal crosses a real socket; a clock advanced on every poll fires that bound first where the socket is slow (Windows), the update counts as sent, the worker is never skipped and no skip shows. One advance to the first tick past the soak, then a wait with the clock still, leaves the refusal the only way the call ends.
+    gateway.clock.advance(TICK_MS);
     await expect
-      .poll(async () => (await autoUpdateOf(gateway.daemon)).lastSkip)
+      .poll(async () => (await autoUpdateOf(gateway.daemon)).lastSkip, POLL)
       .toMatchObject({ reason: "workers-behind", to: "0.5.0" });
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({
       lastUpdate: { at: 500, from: "0.2.0", to: "0.3.0" },
@@ -312,8 +346,9 @@ describe("a gateway's rollout composed by startDaemon", () => {
     const npm = gateway.npm as ReleaseNpm;
     let release: () => void = () => undefined;
     npm.gate = new Promise<void>((resolve) => (release = resolve));
-    gateway.clock.advance(TICK_MS);
-    await expect.poll(() => npm.installChecks).toBeGreaterThan(0);
+    await expect
+      .poll(() => (gateway.clock.advance(TICK_MS), npm.installChecks), POLL)
+      .toBeGreaterThan(0);
 
     const stopped = gateway.daemon.stop("test");
     release();
@@ -329,6 +364,9 @@ describe("a gateway's rollout composed by startDaemon", () => {
     npm.gateFrom = 2;
     let release: () => void = () => undefined;
     npm.gate = new Promise<void>((resolve) => (release = resolve));
+    // why: the rollout does nothing for the gateway in the 10 minutes after its start, so the first tick past them is the second advance.
+    gateway.clock.advance(TICK_MS);
+    await flush();
     gateway.clock.advance(TICK_MS);
     await expect.poll(() => npm.installChecks).toBe(2);
 
@@ -349,5 +387,17 @@ describe("a gateway's rollout composed by startDaemon", () => {
     await flush();
 
     expect(gateway.clock.pendingTimerCount).toBe(0);
+  });
+
+  // why: the stop's own teardown disposes the ticks too, later; only the disposal the stop's first step makes keeps a tick from firing while the stop still waits on the listener, so it is read in the same turn the stop is asked for.
+  it("cancels the rollout's tick timer in the turn the stop is asked for, not only once the stop has finished", async () => {
+    const gateway = await startGateway({ registryDown: true });
+    await flush();
+    expect(gateway.clock.armed(TICK_MS)).toBeGreaterThan(0);
+
+    const stopped = gateway.daemon.stop("test");
+
+    expect(gateway.clock.armed(TICK_MS)).toBe(0);
+    await stopped;
   });
 });

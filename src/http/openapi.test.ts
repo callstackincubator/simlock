@@ -151,6 +151,7 @@ describe("buildOpenApiDocument", () => {
             ["get", "/v1/leases/{id}/events", "404"],
             ["delete", "/v1/leases/{id}", "404"],
             ["post", "/v1/leases/{id}/exec", "404"],
+            ["post", "/v1/leases/{id}/exec", "409"],
             ["post", "/v1/leases/{id}/exec", "501"],
             ["post", "/v1/leases/{id}/exec", "504"],
           ] as const
@@ -167,6 +168,7 @@ describe("buildOpenApiDocument", () => {
       "get /v1/leases/{id} 404": ["UNKNOWN_LEASE"],
       "get /v1/leases/{id}/events 404": ["UNKNOWN_LEASE"],
       "post /v1/leases/{id}/exec 404": ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
+      "post /v1/leases/{id}/exec 409": ["NOT_A_FILE", "EXEC_LEASE_ENDED"],
       "post /v1/leases/{id}/exec 501": ["UNSUPPORTED_IN_GATEWAY_MODE"],
       "post /v1/leases/{id}/exec 504": ["EXEC_TIMEOUT"],
       "post /v1/leases/{id}/renew 404": ["UNKNOWN_LEASE"],
@@ -307,6 +309,7 @@ describe("buildOpenApiDocument", () => {
             ["post", "/v1/components/install", "403"],
             ["post", "/v1/components/install", "404"],
             ["post", "/v1/components/install", "422"],
+            ["post", "/v1/components/install", "502"],
             ["post", "/v1/components/install", "503"],
             ["post", "/v1/components/install", "504"],
             ["get", "/v1/events", "422"],
@@ -330,6 +333,7 @@ describe("buildOpenApiDocument", () => {
         "DAEMON_STOPPING",
         "DAEMON_STARTUP_FAILED",
       ],
+      "post /v1/components/install 502": ["DOWNLOAD_FAILED"],
       "post /v1/components/install 504": ["DOWNLOAD_TIMEOUT"],
       "post /v1/workers/{id}/drain 404": ["UNKNOWN_WORKER"],
     });

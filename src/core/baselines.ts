@@ -2,6 +2,7 @@ import type { EventBus } from "../bus/index.js";
 import type { BaselineEntry } from "../contract/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
+import { inTransaction } from "../ports/storage/index.js";
 import type { StateDatabase } from "../state/index.js";
 import { assertVirtual } from "./domain/index.js";
 import {
@@ -89,7 +90,7 @@ export interface BaselineServiceOptions {
       save: (released: ReleasedLease) => Promise<Result>,
     ): Promise<Result>;
   };
-  readonly claims: Pick<DeviceOperationClaims, "tryClaim">;
+  readonly claims: Pick<DeviceOperationClaims, "operationFor" | "tryClaim">;
   readonly decisions: SerializedDecision;
   readonly eventBus: Pick<EventBus, "emit">;
   readonly lifecycle: Pick<ManagedDeviceLifecycle, "dispose">;
@@ -109,6 +110,10 @@ export class BaselineService {
   #staleQueue: Promise<unknown> = Promise.resolve();
   /** why: a provision reads a version's source in one gate section and registers its copy in a later one; the count keeps a replace from deleting the source in between. */
   readonly #holds = new Map<string, number>();
+  /** why: a name whose remove is running counts as gone, so no pass or lease starts a copy of it before its rows go. */
+  readonly #removing = new Set<string>();
+  /** why: a copy of a source a remove deleted, which a save of the same name must not make current: the new version 1 is another source's, and the version alone cannot tell them apart. */
+  readonly #doomed = new Set<string>();
 
   constructor(private readonly options: BaselineServiceOptions) {}
 
@@ -217,8 +222,23 @@ export class BaselineService {
     }
   }
 
+  /** why: a copy of a baseline version a save replaced, or of a source a remove deleted, is never granted and nothing else deletes it soon: its maker checks this when the copy is ready (#2607, #2611). */
+  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the provisioner holds.
+  isSuperseded(device: VirtualDevice): boolean {
+    const made = device.spec.baseline;
+    if (made === undefined) return false;
+    return this.#doomed.has(device.id) || this.current(made.name)?.version !== made.version;
+  }
+
+  /** why: a copy was made from a source that is no longer the name's current one, so it is of no baseline that exists now, whatever version a later save of the name has. */
+  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the provisioner holds.
+  doom(deviceId: string): void {
+    this.#doomed.add(deviceId);
+  }
+
   /** why: the newest version of a name, with the source a copy is made from; the coordinator and the provisioner read it, each in their own step, so a save between them is seen. */
   current(name: string): CurrentBaseline | undefined {
+    if (this.#removing.has(name)) return undefined;
     const row = this.options.state.database
       .prepare("SELECT * FROM baselines WHERE name = ? ORDER BY version DESC LIMIT 1")
       .get(name);
@@ -364,7 +384,21 @@ export class BaselineService {
       )
       .all(request.name);
     if (rows.length === 0) throw new UnknownBaselineError(request.name);
-    const claimed = await this.options.decisions.run(() => this.#claimIdleDevices(request.name));
+    this.#removing.add(request.name);
+    try {
+      return await this.#removeRows(request, rows);
+    } finally {
+      this.#removing.delete(request.name);
+    }
+  }
+
+  async #removeRows(
+    request: { readonly name: string; readonly requesterId: string },
+    rows: readonly Record<string, unknown>[],
+  ): Promise<BaselineRemoveResult> {
+    const { booting, claimed } = await this.options.decisions.run(() =>
+      this.#claimIdleDevices(request.name),
+    );
     const deletedDevices: string[] = [];
     let failure: unknown;
     for (const { claim, device } of claimed) {
@@ -385,6 +419,7 @@ export class BaselineService {
     }
     if (failure !== undefined) throw failure;
     for (const row of rows) await this.#deleteVersion(row, "operator", request.requesterId);
+    for (const deviceId of booting) this.#doomed.add(deviceId);
     return {
       deletedDevices,
       name: request.name,
@@ -393,47 +428,77 @@ export class BaselineService {
   }
 
   /**
-   * why: nuke's removal of every baseline: the rows go first, then the sources, so a source that
-   * will not delete is an orphan `doctor` lists and not a baseline that points at nothing. Every
-   * source is tried; the names whose rows went are answered with the first failure, if any.
+   * why: nuke removes active drivers' rows first, leaving failed source deletions for doctor.
+   * For a refused driver, keep the baseline reference until deletion succeeds so nuke can retry.
    */
-  async removeAll(platform?: Platform): Promise<{
+  async removeAll(
+    platform?: Platform,
+    refusedDriver?: (
+      platform: Platform,
+    ) => Pick<Driver, "destroySource" | "revalidateRoot"> | undefined,
+  ): Promise<{
     readonly failure?: unknown;
-    /** why: the sources whose delete failed, which nuke names; they stay on disk for `doctor` to list. */
     readonly left?: readonly string[];
     readonly names: readonly string[];
   }> {
     const { database } = this.options.state;
     const [where, key] = platform === undefined ? ["", []] : [" WHERE platform = ?", [platform]];
-    const rows = database
+    const targets = database
       .prepare(
         `SELECT name, version, platform, source_id FROM baselines${where} ORDER BY name, version`,
       )
-      .all(...key);
-    database.prepare(`DELETE FROM baselines${where}`).run(...key);
+      .all(...key)
+      .map((row) => {
+        const platform = String(row.platform) as Platform;
+        return {
+          name: String(row.name),
+          version: Number(row.version),
+          sourceId: String(row.source_id),
+          platform,
+          refused: refusedDriver?.(platform),
+        };
+      });
+    const remove = database.prepare("DELETE FROM baselines WHERE name = ? AND version = ?");
+    inTransaction(database, () => {
+      for (const { name, version, refused } of targets) {
+        if (refused === undefined) remove.run(name, version);
+      }
+    });
     let failure: unknown;
     const left: string[] = [];
-    for (const row of rows) {
+    const names = new Set<string>();
+    const reportRemoved = (name: string, version: number) => {
+      names.add(name);
       this.options.eventBus.emit(
         "baseline.removed",
-        { name: String(row.name), reason: "nuke", version: Number(row.version) },
+        { name, reason: "nuke", version },
         "baselines",
       );
+    };
+    for (const { name, version, sourceId, platform, refused } of targets) {
       try {
-        await this.options.drivers
-          .get(String(row.platform) as Platform)
-          .destroySource(String(row.source_id));
+        if (refused === undefined) {
+          reportRemoved(name, version);
+          await this.options.drivers.get(platform).destroySource(sourceId);
+        } else {
+          await refused.revalidateRoot();
+          await refused.destroySource(sourceId);
+          remove.run(name, version);
+          reportRemoved(name, version);
+        }
       } catch (error: unknown) {
         failure ??= error;
-        left.push(String(row.source_id));
+        left.push(sourceId);
       }
     }
-    const names = [...new Set(rows.map((row) => String(row.name)))];
-    return failure === undefined ? { names } : { failure, left, names };
+    return failure === undefined ? { names: [...names] } : { failure, left, names: [...names] };
   }
 
   /** why: the in-use check and the claim on each idle device run in one decision-gate section, so a lease cannot be granted on a device in between. */
-  #claimIdleDevices(name: string): { claim: DeviceOperationClaim; device: VirtualDevice }[] {
+  #claimIdleDevices(name: string): {
+    booting: string[];
+    claimed: { claim: DeviceOperationClaim; device: VirtualDevice }[];
+  } {
     const { leases, virtualDevices } = this.options.registry.snapshot;
     const made = virtualDevices.filter(
       (device) => device.spec.baseline?.name === name && device.state !== "deleted",
@@ -443,7 +508,13 @@ export class BaselineService {
       if (lease !== undefined) throw new BaselineInUseError(name, lease.id);
     }
     const claimed: { claim: DeviceOperationClaim; device: VirtualDevice }[] = [];
+    const booting: string[] = [];
     for (const device of made) {
+      // why: a copy being made or booted holds no lease, and whoever boots it deletes it when it is ready and `isSuperseded` says so (#2607).
+      if (this.options.claims.operationFor(device.id) === "boot") {
+        booting.push(device.id);
+        continue;
+      }
       const claim = this.options.claims.tryClaim(device.id, "cleanup");
       if (claim === undefined) {
         for (const held of claimed) held.claim.release();
@@ -451,7 +522,7 @@ export class BaselineService {
       }
       claimed.push({ claim, device });
     }
-    return claimed;
+    return { booting, claimed };
   }
 
   async #dropReplaced(requesterId?: string): Promise<void> {
@@ -462,6 +533,10 @@ export class BaselineService {
       )
       .all();
     const { virtualDevices } = this.options.registry.snapshot;
+    for (const deviceId of this.#doomed) {
+      if (!virtualDevices.some((device) => device.id === deviceId && device.state !== "deleted"))
+        this.#doomed.delete(deviceId);
+    }
     for (const row of rows) {
       const name = String(row.name);
       const version = Number(row.version);

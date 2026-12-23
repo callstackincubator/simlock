@@ -51,7 +51,7 @@ describe("an event's one-line summary", () => {
       ]),
     ).toBe("agent-1");
   });
-  it("names who, which device and where, from the fields the payload has", () => {
+  it("names who, which device (a device.slimmed too, by the registry's id) and where, from the fields the payload has", () => {
     const granted = event("lease.granted", {
       deviceId: "dev_1",
       requester: "claude-ios-4",
@@ -59,6 +59,22 @@ describe("an event's one-line summary", () => {
     });
 
     expect(eventSummary(granted, [studio])).toBe("claude-ios-4 · Pixel 8 35 · mac-studio-01");
+
+    const slimmed = event("device.slimmed", {
+      address: "22CC76C9",
+      deviceId: "dev_1",
+      platform: "ios",
+    });
+    expect(eventSummary(slimmed, [studio])).toBe("Pixel 8 35");
+  });
+
+  it("names a token event's maker, role and label, and the worker beside them when a gateway relayed it", () => {
+    const payload = { label: "ci", requesterId: "tok_op", role: "agent", tokenId: "tok_1" };
+
+    expect(eventSummary(event("token.created", payload), [studio])).toBe("tok_op · agent · ci");
+    expect(
+      eventSummary(event("token.revoked", { ...payload, workerId: "wrk_studio" }), [studio]),
+    ).toBe("tok_op · mac-studio-01 · agent · ci");
   });
 
   it("falls back to the event's name when the payload names nothing it knows", () => {

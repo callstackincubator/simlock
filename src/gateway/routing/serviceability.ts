@@ -1,7 +1,7 @@
-import type { Platform } from "../../contract/index.js";
+import { type Platform, requestedClass } from "../../contract/index.js";
 import { type DeviceClass } from "../../driver-api/index.js";
 import { noPhysicalMatch } from "../../core/domain/index.js";
-import type { WorkerView } from "../worker-registry.js";
+import type { RoutingWorkerView, WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
 import {
   baselineEntry,
@@ -186,11 +186,22 @@ function assessTable(request: RoutableRequest, views: readonly WorkerView[]): As
   );
 }
 
-// why: an updating or held worker comes back by itself (ADR 0042 §3, ADR 0125 §7), so a request that only it can serve waits instead of failing.
+// why: a worker the rollout told to update is away or unread only for its restart, unless it was drained; one never read has no catalog to wait on.
+export function awaitsRestart(worker: RoutingWorkerView): boolean {
+  return (
+    worker.restartingForUpdate === true &&
+    !worker.drained &&
+    worker.connection !== "incompatible" &&
+    worker.catalog !== undefined
+  );
+}
+
+// why: an updating, held or restarting worker comes back by itself (ADR 0042 §3, ADR 0125 §7), so a request that only it can serve waits instead of failing.
 function takersOf(request: RoutableRequest, views: readonly WorkerView[]): WorkerView[] {
   return views.filter((worker) => {
     const refusal = takesRequests.check(worker, request);
-    return refusal === undefined || refusal.reason === "updating" || refusal.reason === "held";
+    if (refusal === undefined) return true;
+    return refusal.reason === "updating" || refusal.reason === "held" || awaitsRestart(worker);
   });
 }
 
@@ -230,11 +241,20 @@ function assessKnown(
       code: "RUNTIME_MISSING",
       details: { downloadable: false, osVersion, platform },
       kind: "reject",
-      message: `Runtime missing for ${platform} ${osVersion}`,
+      message:
+        request.osVersion === undefined
+          ? `No worker has an installed ${platform} runtime that fits ${wanted(request)}`
+          : `Runtime missing for ${platform} ${osVersion}`,
       reason: "unresolvable-spec",
     };
   }
   return undefined;
+}
+
+// why: a request that named no version is refused by what it did name: its model, else its class.
+function wanted(request: RoutableRequest): string {
+  const deviceClass = requestedClass(request);
+  return deviceClass === undefined ? (request.model ?? "the request") : `class ${deviceClass}`;
 }
 
 // why: a physical request is served by any known worker with an enrolled device that fits, whatever the catalog lists.

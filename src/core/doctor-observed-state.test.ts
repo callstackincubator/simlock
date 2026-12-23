@@ -24,7 +24,7 @@ async function shutdownDevice(
   await registry.transitionDevice(
     device.id,
     "shutdown",
-    businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+    businessEvent("device.shutdown", { deviceId: device.id, initiator: "lease-engine" }),
   );
   return registry.snapshot.devices.find((candidate) => candidate.id === device.id)!;
 }

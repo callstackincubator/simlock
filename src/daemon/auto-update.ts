@@ -1,13 +1,14 @@
 import { z } from "zod";
 
 import type { EventBus } from "../bus/index.js";
-import { inWindow, type Config } from "../core/config/index.js";
+import type { Config } from "../core/config/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
 import type { AutoUpdateStatus } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { NpmCli } from "../ports/service/index.js";
 import { DispatchError } from "../dispatch/index.js";
+import { inWindow } from "./update-window.js";
 import type { Logger } from "../ports/logging/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { AutoUpdateRecord } from "./auto-update-state.js";
@@ -52,6 +53,12 @@ export async function pickAutoUpdate(
   }
 }
 
+// why: npm 12 prints `npm view simlock time --json` as a one-element array holding the record; npm 10 prints the record itself.
+function readPublishTimes(value: unknown) {
+  const record = Array.isArray(value) && value.length === 1 ? value[0] : value;
+  return z.record(z.string(), z.string()).safeParse(record);
+}
+
 type Qualifying =
   | { readonly ok: true; readonly candidates: readonly string[] }
   | { readonly ok: false; readonly message: string };
@@ -73,7 +80,7 @@ async function qualifying(
   if (!tag.ok) return unresolved(policy, tag.message);
   if (!versions.ok) return unresolved(policy, versions.message);
   if (!times.ok) return unresolved(policy, times.message);
-  const published = z.record(z.string(), z.string()).safeParse(times.value);
+  const published = readPublishTimes(times.value);
   const list = z.array(z.string()).safeParse(versions.value);
   if (!published.success || !list.success) return unresolved(policy, "npm's answer was unreadable");
   const [runningMajor, runningMinor] = running.split(".");
@@ -137,23 +144,30 @@ async function resolveStep(
   signal?: AbortSignal,
 ): Promise<AutoPick> {
   let first: StepRelease | undefined;
+  let newest: StepRelease | undefined;
   for (const version of candidates.slice(0, MAX_STEP_LOOKUPS)) {
     const read = await readStepRelease(version, npm, signal);
     if (!read.ok) return read;
     const { step } = read;
     if (step === null) continue;
+    newest ??= step;
     if (!isNewerVersion(step.oldestWorker, gatewayRelease)) {
       return first === undefined ? { ok: true, ...step } : { ok: true, ...first, nearer: step };
     }
     if (counted.length === 0) first ??= step;
   }
-  return withoutQualifying(first, candidates[0]);
+  return withoutQualifying(first, newest);
 }
 
-// why: no candidate serves the gateway's own release; with no counted worker the newest is kept anyway for a fleet that is not there yet, else none is a step and the newest is named as blocked.
-function withoutQualifying(first: StepRelease | undefined, newest: string | undefined): AutoPick {
+// why: no candidate serves the gateway's own release; with no counted worker the newest is kept anyway for a fleet that is not there yet, else none is a step and the newest that is not deprecated is named as blocked, with the oldest worker it serves; when every candidate is deprecated nothing is blocked, there is only nothing to step to.
+function withoutQualifying(
+  first: StepRelease | undefined,
+  newest: StepRelease | undefined,
+): AutoPick {
   if (first !== undefined) return { ok: true, ...first };
-  return newest === undefined ? { ok: true, to: null } : { ok: true, to: null, blocked: newest };
+  return newest === undefined
+    ? { ok: true, to: null }
+    : { ok: true, to: null, blocked: newest.to, oldestWorker: newest.oldestWorker };
 }
 
 function unresolved(policy: AutoPolicy, message: string): { ok: false; message: string } {
@@ -212,6 +226,9 @@ export function localMinuteOfDay(epochMs: number): number {
   return date.getHours() * 60 + date.getMinutes();
 }
 
+// why: how one attempt stopped, as the round's `busy` skip reads it; `undefined` is no attempt at all.
+type Stop = { readonly heldFor: string } | "other" | undefined;
+
 const TICK_INTERVAL_MS = 5 * 60_000;
 const NOW_MS = 24 * 60 * 60_000;
 
@@ -235,6 +252,8 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   let timer: TimerHandle | undefined;
   let disposed = false;
   let attempting = false;
+  // why: a lease end that arrives while an attempt runs may follow its hold check, so the attempt runs once more when it ends.
+  let again = false;
   // why: a repeat of the same skip changes nothing a reader sees, so it emits nothing.
   const skip = (to: string | null, reason: SkipReason, message: string): void => {
     if (lastSkip?.reason === reason && lastSkip.to === to) return;
@@ -251,8 +270,9 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     skip(to, reason, errorMessage(error));
     return true;
   };
-  // why: a round is one window, or one local day with no window; a lease held at every attempt of a round that had a pick is a skip, said when the round ends.
+  // why: a round is one window, or one local day with no window; it ends in a `busy` skip only when held leases stopped at least one attempt and nothing else stopped any.
   let busyTo: string | null = null;
+  let stoppedOtherwise = false;
   let lastMinute: number | null = null;
   let wasOpen = false;
   const roundEnded = (minute: number, open: boolean): boolean => {
@@ -265,55 +285,61 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     return ended;
   };
   const endRound = (minute: number, open: boolean): void => {
-    if (!roundEnded(minute, open) || busyTo === null) return;
-    skip(
-      busyTo,
-      "busy",
-      config.update.window === undefined
-        ? "leases were held all day"
-        : "leases were held for the whole window",
-    );
-    busyTo = null;
-  };
-  const halted = (): boolean => disposed || coordinator.autoState().paused === true;
-  const launch = async (to: string): Promise<void> => {
-    try {
-      await coordinator.requireInstall();
-    } catch (error: unknown) {
-      if (!skipFor(to, error)) throw error;
-      await dropNow();
-      return;
-    }
-    if (!(await leasing.holdForUpdateIfIdle())) {
-      busyTo = to;
-      return;
+    if (!roundEnded(minute, open)) return;
+    if (busyTo !== null && !stoppedOtherwise) {
+      skip(
+        busyTo,
+        "busy",
+        config.update.window === undefined
+          ? "leases were held all day"
+          : "leases were held for the whole window",
+      );
     }
     busyTo = null;
-    // why: a pause that landed while the install check or the hold ran stops this attempt, as a tick that began after it would.
-    if (halted()) {
-      await leasing.releaseUpdateHold();
-      return;
-    }
-    try {
-      // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released; `proceed` is asked after each await before the launch, so a pause landing in any of them stops it.
-      await coordinator.startAutomatic(to, () => !halted());
-    } catch (error: unknown) {
-      await leasing.releaseUpdateHold();
-      if (halted()) return;
-      if (!skipFor(to, error)) throw error;
-      await dropNow();
-    }
+    stoppedOtherwise = false;
   };
+  const note = (stop: Stop): void => {
+    if (stop === "other") stoppedOtherwise = true;
+    else if (stop !== undefined) busyTo = stop.heldFor;
+  };
+  const minuteNow = (): number => options.localMinuteOfDay(clock.now());
+  const windowOpen = (minute: number): boolean => inWindow(config.update.window, minute);
   // why: S1's `now` counts as an open window only until a tick finds nothing it may start (a skip or no pick), or 24 hours (ADR 0125 §7).
   const dropNow = async (): Promise<void> => {
     const { now: asked, ...kept } = coordinator.autoState();
     if (asked !== undefined) await coordinator.autoFile().write(kept);
   };
   // why: a person's pause stops a tick; the window, or `now` asked within 24 hours, opens it.
-  const startable = (windowOpen: boolean): boolean => {
+  const startable = (open: boolean): boolean => {
     const stored = coordinator.autoState();
     const asked = stored.now !== undefined && clock.now() - stored.now.at < NOW_MS;
-    return stored.paused !== true && (windowOpen || asked) && !disposed;
+    return stored.paused !== true && (open || asked) && !disposed;
+  };
+  const halted = (): boolean => disposed || coordinator.autoState().paused === true;
+  // why: asked again by `startAutomatic` after each await before the launch, so a pause or a closed window landing in any of them stops the attempt.
+  const canStart = (): boolean => startable(windowOpen(minuteNow()));
+  const launch = async (to: string): Promise<Stop> => {
+    try {
+      await coordinator.requireInstall();
+    } catch (error: unknown) {
+      if (!skipFor(to, error)) throw error;
+      await dropNow();
+      return "other";
+    }
+    if (!canStart()) return undefined;
+    if (!(await leasing.holdForUpdateIfIdle())) return { heldFor: to };
+    let cancelled: boolean;
+    try {
+      cancelled = (await coordinator.startAutomatic(to, canStart)) === "cancelled";
+    } catch (error: unknown) {
+      await leasing.releaseUpdateHold();
+      if (halted()) return "other";
+      if (!skipFor(to, error)) throw error;
+      await dropNow();
+      return "other";
+    }
+    if (cancelled) await leasing.releaseUpdateHold();
+    return "other";
   };
   // why: the release to start, or undefined after the skip a pick without one or one that failed before makes.
   const releaseOf = (picked: NonNullable<ReturnType<typeof pick>>): string | undefined => {
@@ -322,34 +348,46 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       return undefined;
     }
     const failed = coordinator.autoState().failed;
-    if (picked.to !== null && failed?.to === picked.to) {
+    if (picked.to !== null && failed !== undefined && !isNewerVersion(picked.to, failed.to)) {
       skip(
         picked.to,
         "failed-before",
-        `${picked.to} failed before (${failed.stage}); waiting for a newer release`,
+        `${failed.to} failed before (${failed.stage}); waiting for a newer release`,
       );
       return undefined;
     }
     return picked.to ?? undefined;
   };
-  const run = async (): Promise<void> => {
-    const minute = options.localMinuteOfDay(clock.now());
-    const windowOpen = inWindow(config.update.window, minute);
-    endRound(minute, windowOpen);
-    if (!startable(windowOpen) || !coordinator.automaticReady()) return;
+  const run = async (): Promise<Stop> => {
+    const minute = minuteNow();
+    const open = windowOpen(minute);
+    endRound(minute, open);
+    if (!startable(open) || !coordinator.automaticReady()) return undefined;
     const picked = pick();
-    if (picked === null) return;
+    if (picked === null) return undefined;
     const to = releaseOf(picked);
-    if (to === undefined) await dropNow();
-    else await launch(to);
+    if (to === undefined) {
+      await dropNow();
+      return "other";
+    }
+    return launch(to);
   };
   const attempt = async (): Promise<void> => {
-    if (attempting) return;
+    if (attempting) {
+      again = true;
+      return;
+    }
     attempting = true;
     try {
-      await run();
-    } catch (error: unknown) {
-      logger.warn("The automatic update failed to start", { message: errorMessage(error) });
+      do {
+        again = false;
+        try {
+          note(await run());
+        } catch (error: unknown) {
+          note("other");
+          logger.warn("The automatic update failed to start", { message: errorMessage(error) });
+        }
+      } while (again && !disposed);
     } finally {
       attempting = false;
     }

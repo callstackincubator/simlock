@@ -28,7 +28,17 @@ const driverDeviceSchema = z.object({
   mode: deviceModeSchema.optional(),
 });
 
-// why: mirrors the `DoctorFinding` union (src/core/doctor.ts) field for field, so a new member lands in both.
+/** why: what a daemon of either role finds in its own config and tokens (ADR 0140), made in `src/dispatch` and never by core's `Doctor`. */
+const SECURITY_FINDING_KINDS = [
+  "uplink-unencrypted",
+  "http-exposed",
+  "operator-token-never-expires",
+  "proxy-signs-in-operators",
+  "alert-destination-private",
+] as const;
+export type SecurityFindingKind = (typeof SECURITY_FINDING_KINDS)[number];
+
+// why: mirrors the `DoctorFinding` union (src/core/doctor.ts) field for field, so a new member lands in both; the security findings are the one member core has no part in.
 const doctorFindingSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("registry-device-missing"),
@@ -119,6 +129,11 @@ const doctorFindingSchema = z.discriminatedUnion("kind", [
     kind: z.literal("module-advisory"),
     module: capabilityNameSchema,
     message: z.string().max(1000),
+    remedy: z.string().max(1000),
+  }),
+  z.object({
+    kind: z.enum(SECURITY_FINDING_KINDS),
+    message: z.string().max(2000),
     remedy: z.string().max(1000),
   }),
 ]);

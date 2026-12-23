@@ -194,7 +194,7 @@ async function seedReleased(
     await harness.registry.transitionDevice(
       device.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: device.id, initiator: "lease-engine" }),
     );
   }
   return device;
@@ -210,7 +210,7 @@ async function seedShutdown(harness: Awaited<ReturnType<typeof createHarness>>) 
   await harness.registry.transitionDevice(
     device.id,
     "shutdown",
-    businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+    businessEvent("device.shutdown", { deviceId: device.id, initiator: "lease-engine" }),
   );
   return device;
 }
@@ -542,7 +542,7 @@ describe("CleanupReaper", () => {
     await harness.registry.transitionDevice(
       ghostShutdown.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: ghostShutdown.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: ghostShutdown.id, initiator: "lease-engine" }),
     );
     const idleShutdown = await seedReleased(harness, "shutdown");
     // why: one second past T2, so every destroy proposal fires and every shutdown one already has.

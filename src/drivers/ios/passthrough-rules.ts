@@ -8,8 +8,19 @@ import {
 } from "../../driver-api/index.js";
 import { devicectlExecCommand } from "./devicectl-exec.js";
 import { JailGrantError } from "./jail-grants.js";
-import { assertSandboxedSimctl } from "./sandbox-simctl.js";
-import { fillSimctlDevice } from "./simctl-device.js";
+import {
+  assertSandboxedSimctl,
+  assertSandboxedVerb,
+  LEASE_RUNTIME_GUIDANCE,
+} from "./sandbox-simctl.js";
+import {
+  ALL_LOGS_GUIDANCE,
+  collectsEveryDevice,
+  fillSimctlDevice,
+  isBooted,
+  simctlDeviceOperands,
+  UUID_OPERAND,
+} from "./simctl-device.js";
 
 /**
  * why: a driver that refused to start has no instance to ask, so the `simlock <tool>` names
@@ -30,6 +41,12 @@ export const REFUSED_SIMCTL_VERBS = new Set(["create", "erase", "delete"]);
 export const CALLER_SUPPLIED_SCOPE_FLAGS = new Set(["set", "profiles"]);
 
 export const SHUTDOWN_ALL_TARGET = "all";
+
+export const BOOTED_TARGET = "booted";
+
+export const BOOTED_REFUSED_VERBS = ["shutdown", "reboot"] as const;
+
+const BOOTED_REFUSAL = `it acts on a booted device simctl picks from Simlock's set -- another agent's, not only yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Name your own device by its udid instead.`;
 
 export const REFUSED_RUNTIME_OPERATION = "delete";
 
@@ -66,7 +83,10 @@ export async function passthroughCommand(
       "Refusing `simctl`: it serves simulators, and this lease holds a physical device. Use `devicectl`.",
     );
   }
-  assertProxyable(args);
+  assertProxyable(args, sandbox !== undefined);
+  // why: before the device rules, whose advice to name the device cannot help a verb the sandbox refuses with any device.
+  if (sandbox !== undefined) assertSandboxedVerb(subcommand(args)[0]);
+  if (device === undefined) assertWorkerNamesDevice(args);
   const scopedArgs = device === undefined ? args : fillSimctlDevice(args, device.deviceId);
   if (sandbox !== undefined) {
     const [verb] = subcommand(scopedArgs);
@@ -121,7 +141,7 @@ function devicectlPassthrough(
   return devicectlExecCommand(device.deviceId, args);
 }
 
-function assertProxyable(args: readonly string[]): void {
+function assertProxyable(args: readonly string[], sandboxed: boolean): void {
   const [verb, ...operands] = subcommand(args);
   if (verb === undefined) return;
   if (REFUSED_SIMCTL_VERBS.has(verb)) {
@@ -130,12 +150,21 @@ function assertProxyable(args: readonly string[]): void {
       `it changes a device's lifecycle behind Simlock's registry, which would report the device as drifted on the next reconcile. ${RECLAIM_INSTEAD}`,
     );
   }
-  if (verb === "shutdown" && operands.includes(SHUTDOWN_ALL_TARGET)) {
+  // why: `upgrade` moves a shut-down device to another runtime, so the registry and doctor would go on showing the version the lease asked for (#2612).
+  if (verb === "upgrade") {
+    if (sandboxed) assertSandboxedVerb(verb);
+    refuse(
+      "upgrade",
+      `it moves the simulator to another runtime, and Simlock would go on recording the old one. ${LEASE_RUNTIME_GUIDANCE}`,
+    );
+  }
+  if (verb === "shutdown" && operands.some((word) => word.toLowerCase() === SHUTDOWN_ALL_TARGET)) {
     refuse(
       `shutdown ${SHUTDOWN_ALL_TARGET}`,
       `it stops every device in Simlock's set at once -- every agent's, not just yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Shutting a single device down by udid is still allowed. ${RECLAIM_INSTEAD}`,
     );
   }
+  assertNotBooted(verb, operands);
   // why: A bare `simctl` reaches this too, so refusing it takes no capability away. The
   // wrapper is advertised as the safe path, and being the convenient route to a
   // multi-gigabyte deletion of a runtime Xcode shares is not that.
@@ -147,6 +176,27 @@ function assertProxyable(args: readonly string[]): void {
       `runtime ${REFUSED_RUNTIME_OPERATION}`,
       "it deletes a runtime shared with Xcode and other tools. To remove a runtime Simlock added, use `simlock component remove ios <version>`; delete any other through Xcode.",
     );
+  }
+}
+
+/** why: With no device, these verbs act on every booted simulator of the worker, other agents' included. */
+const ALL_BOOTED_WITHOUT_DEVICE = new Set(["logverbose", "diagnose"]);
+
+function assertWorkerNamesDevice(args: readonly string[]): void {
+  const [verb, ...operands] = subcommand(args);
+  if (verb === undefined || !ALL_BOOTED_WITHOUT_DEVICE.has(verb)) return;
+  if (collectsEveryDevice(verb, operands)) refuse([verb, ...operands].join(" "), ALL_LOGS_GUIDANCE);
+  if (simctlDeviceOperands(verb, operands).some((operand) => UUID_OPERAND.test(operand))) return;
+  refuse(
+    [verb, ...operands].join(" "),
+    `with no device it acts on every booted simulator, other agents' included. Name your own device with \`${verb === "diagnose" ? "--udid=<UDID>" : "<UDID>"}\`.`,
+  );
+}
+
+function assertNotBooted(verb: string, operands: readonly string[]): void {
+  if (!operands.some(isBooted)) return;
+  if ((BOOTED_REFUSED_VERBS as readonly string[]).includes(verb)) {
+    refuse(`${verb} ${BOOTED_TARGET}`, BOOTED_REFUSAL);
   }
 }
 

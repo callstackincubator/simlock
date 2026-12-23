@@ -32,7 +32,7 @@ describe("createLeasing: a lease's label reaches the driver's boot", () => {
     await harness.registry.transitionDevice(
       device.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: device.id, initiator: "lease-engine" }),
     );
   }
 

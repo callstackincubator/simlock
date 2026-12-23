@@ -1,3 +1,4 @@
+import { IOS_DOWNLOAD_FLOOR_VERSION } from "../drivers/ios/testing.js";
 import { testLeaseFiles } from "./test-lease-files.js";
 import {
   testConfig as configWithDefaults,
@@ -15,7 +16,7 @@ import { FakeDriver } from "../driver-api/testing.js";
 import type { StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { removeUsageRigs, ringEventHistory, usageRig, type UsageRig } from "../history/testing.js";
-import { CleanupReaper } from "../core/index.js";
+import { CleanupReaper, Nuke } from "../core/index.js";
 import { createLiveSettings, type Config } from "../core/config/index.js";
 import {
   type BackendRejection,
@@ -45,6 +46,7 @@ import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { createConfigSettings } from "./settings.js";
 import { DaemonEndpointHost, type ConnectionHost } from "./connection-host.js";
 import { describeLeaseRequestFailure } from "./error-code.js";
+import { ExecRuns } from "./exec-runs.js";
 import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonServer } from "./server.js";
@@ -203,6 +205,7 @@ export async function createHarness(
     readonly host?: ConnectionHost;
     readonly protocolVersion?: ProtocolRange;
     readonly includeEnrollment?: boolean;
+    readonly includeNuke?: boolean;
     readonly relayTargets?: RelayTargets;
     // why: `update.*` and the gateway join keys a worker reads at start; a worker with `update.auto` on starts the daily check and the tick, as `main.ts` does.
     readonly config?: {
@@ -355,6 +358,8 @@ export async function createHarness(
     catalog: engine,
     seeds: {
       resolveSeedSpec: (request) => engine.leasing.resolveSeedSpec(request),
+      iosDownloadFloor: IOS_DOWNLOAD_FLOOR_VERSION,
+      oldestRuntime: async () => undefined,
       settler: engine.core.seedSettler,
     },
     ...(live === undefined
@@ -370,11 +375,14 @@ export async function createHarness(
               systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
             },
             live,
+            logger: { debug: () => {}, info: () => {}, warn: () => {} },
             role: "worker",
             running: config,
+            version: "0.0.0-test",
           }),
         }),
     ...(options.includeEnrollment === true ? { enrollment: engine.core.enrollment } : {}),
+    ...(options.includeNuke === true ? { nuke: new Nuke({ executor: engine, registry }) } : {}),
     instanceId: "instance-test",
     clock,
     components: wiring.components,
@@ -404,6 +412,7 @@ export async function createHarness(
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     passthrough: engine,
     leaseFiles: testLeaseFiles,
+    execRuns: new ExecRuns(clock),
     ...(options.processRunner === undefined ? {} : { processRunner: options.processRunner }),
     ...(options.protocolVersion === undefined ? {} : { protocolVersion: options.protocolVersion }),
     queue: engine,
@@ -477,7 +486,7 @@ export async function createHarness(
       clock,
       config,
       eventBus,
-      logger: new NoopLogger(),
+      logger: options.update?.logger ?? new NoopLogger(),
       localMinuteOfDay: options.update?.localMinuteOfDay ?? localMinuteOfDay,
       pick: () => versionCheck.pick(),
       leasing: engine.leasing,
@@ -659,6 +668,10 @@ class ControllableStreamingHandle implements StreamingProcessHandle {
   finish(code: number): void {
     this.settled = true;
     this.#resolve({ code, signal: null });
+  }
+
+  get exited(): boolean {
+    return this.settled;
   }
 
   kill(): void {

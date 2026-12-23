@@ -24,7 +24,7 @@ Start and stop:
 - `daemon.started` is emitted only after converge, and never after `daemon.stopping`. A stop during converge arms nothing.
 - `DaemonAlreadyRunningError` skips `settle` and `dispose`: the live daemon may share the drivers' adb server. The entry then exits at once (`process.exit`), since a start that lost the claim keeps its drivers' children.
 - A bind failure of the HTTP listener fails the start and stops the daemon (`http-start-failed`).
-- `daemon.stop` releases nothing; leases persist with their deadlines.
+- `daemon.stop` ends every running `device.exec` (ADR 0139) and no lease; leases persist with their deadlines.
 - `dispose` stops the event history after the drivers are disposed, and closes `state.db` last.
 - A history file that fails costs only history. A start the history refuses (a newer stored projection version, a failed migration) stops the daemon (`history-refused`).
 - The Windows supervisor (`service-main.ts`, ADR 0086) imports only `ports/` and `shared/`.
@@ -33,15 +33,16 @@ Start and stop:
 Connections:
 
 - Role and principal are fixed at `hello` for the connection's life. The uplink connection is `admin` by acceptance; a session (`acceptSession`, ADR 0081) has its token's role, principal, name and `via` from the upgrade, so its `hello` names no principal that counts and a credential is refused; otherwise admin comes only from a credential at `hello`, never from the socket itself.
-- `token.revoke` closes the token's open sessions (`closeSessionsForToken`, 4003) on a worker and a gateway; a session's principal is its token id. The leases go on.
+- `token.revoke` closes what the token opened (http's `TokenConnections`); its leases go on.
 - No protocol overlap leaves the connection open: every request but `daemon.stop` and `daemon.update` gets `PROTOCOL_VERSION_UNSUPPORTED`.
 - A closed connection silences its pushes and ends a passthrough's hold (below); the request, the lease and a running command go on.
-- A `driver.passthrough` with a `requesterId` holds every lease of that requester id in use until its connection closes (`DispatchSession.connectionClosed`, ADR 0094 §2); a closed connection releases the hold and nothing else.
+- A `driver.passthrough` with a `requesterId` holds every lease of that requester id in use until its connection closes (`DispatchSession.connectionClosed`, ADR 0094 §2).
 - `lease-lost` skips the connection that asked for that release.
 
 Settings (ADR 0099):
 
-- `settings.set` is the one writer of `config.json` while the daemon runs, one change at a time. It refuses a program key from every session whose `via` is not `socket`.
+- `settings.set` and `Settings.migrate` write `config.json` while the daemon runs, one at a time. `settings.set` refuses a program key from a session whose `via` is not `socket`.
+- `migrate` (ADR 0132) runs once the history has started, and only if `DaemonServer.stopping` is false: `startDaemon` resolves for a stopped daemon.
 - The running config's `idle` and `diskPressure` are live holders (`createLiveSettings`): a reader keeps the object or a function, never a copy of a number.
 
 Update:

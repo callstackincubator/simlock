@@ -2,14 +2,54 @@ import { describe, expect, it } from "vitest";
 
 import { SimlockError } from "../contract/errors/index.js";
 import { buildFleet } from "./test-fleet.js";
-import type { FleetStep } from "./fleet-rollout.js";
-import type { ScriptedWorkerClient } from "./test-support.js";
+import type { EventBus } from "../bus/index.js";
+import type { FakeClock } from "../ports/clock/index.js";
+import {
+  countedVersions,
+  startFleetRolloutTicks,
+  type FleetRollout,
+  type FleetStep,
+} from "./fleet-rollout.js";
+import type { WorkerRegistry } from "./worker-registry.js";
+import { ScriptedWorkerClient } from "./test-support.js";
 import { addWorker, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
+import { NoopLogger } from "../ports/logging/index.js";
 
 const INSTALL = "0123456789abcdef";
 
 function hostOf(install: string | undefined) {
   return { os: "macOS", osVersion: "15.0", arch: "arm64", tools: [], install };
+}
+
+// why: the tick loop is the code under test; a bound that disposes it turns an endless run of microtasks into a failed count, not a hung run.
+const MAX_TICKS = 3;
+async function ticksRunBy(
+  fleet: {
+    readonly clock: FakeClock;
+    readonly eventBus: EventBus;
+    readonly workers: WorkerRegistry;
+  },
+  rollout: FleetRollout,
+  change: () => void,
+): Promise<number> {
+  let ticks = 0;
+  const loop = startFleetRolloutTicks({
+    clock: fleet.clock,
+    eventBus: fleet.eventBus,
+    logger: new NoopLogger(),
+    workers: fleet.workers,
+    rollout: {
+      tick: async () => {
+        ticks += 1;
+        if (ticks > 10 * MAX_TICKS) loop.dispose();
+        await rollout.tick();
+      },
+    },
+  });
+  change();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  loop.dispose();
+  return ticks;
 }
 
 async function scenario(
@@ -66,6 +106,7 @@ async function scenario(
 const heldOf = (fleet: Awaited<ReturnType<typeof scenario>>["fleet"]): boolean =>
   fleet.workers.view("wrk_joined")?.held === true;
 
+// why: an ordering the surface cannot force: the install of a worker arrives in a view change after the rollout sent it an update, and the tick loop runs on that change.
 describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
   it("holds the worker on its install until idle, then launches once for both, never counting that worker", async () => {
     const idle = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
@@ -207,5 +248,155 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
       to: "0.12.0",
       message: "the worker runs from the same install",
     });
+  });
+});
+
+describe("a worker sent an update before its view named the gateway's install", () => {
+  it("is let go of the rollout's lists at once, so its view change runs a bounded number of ticks and the rollout neither stalls nor halts for it", async () => {
+    const fleet = buildFleet();
+    const client = addWorker(fleet, "wrk_late", "0.11.0");
+    const launches: Array<boolean | undefined> = [];
+    let running = false;
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      install: INSTALL,
+      step: () => ({ ok: true, to: "0.13.0" }),
+      update: {
+        ready: () => !running,
+        requireInstall: async () => {},
+        start: async (_to, options) => {
+          launches.push(options?.withWorker);
+          running = true;
+          return true;
+        },
+      },
+    });
+    await rollout.tick();
+    expect(client.calls, "counted and rolled while its install was unknown").toContain(
+      "daemon.update",
+    );
+    expect(rollout.status().sent.map((entry) => entry.workerId)).toEqual(["wrk_late"]);
+
+    const ticks = await ticksRunBy(fleet, rollout, () =>
+      fleet.workers.refresh("wrk_late", { host: hostOf(INSTALL) }),
+    );
+
+    expect(ticks, "ticks run by the one view change").toBeLessThanOrEqual(MAX_TICKS);
+    expect(rollout.status().sent, "the joined worker is not watched").toEqual([]);
+    expect(launches, "the gateway's update takes the worker with it").toEqual([true]);
+    await rollout.tick();
+    fleet.clock.advance(31 * 60_000);
+    await rollout.tick();
+    expect(rollout.status().halted, "no halt for a worker the gateway's updater stops").toBeNull();
+  });
+});
+
+describe("the joined worker's hold and release in one tick", () => {
+  it("run a bounded number of ticks for one view change while a fleet request waits and while the worker is leased", async () => {
+    const waiting = await scenario("0.11.0", { ok: true, to: "0.12.0" }, { version: "0.11.0" });
+    waiting.controls.queued = true;
+    const waitingTicks = await ticksRunBy(waiting.fleet, waiting.rollout, () =>
+      waiting.fleet.workers.refresh("wrk_joined", { leases: [] }),
+    );
+    expect(waitingTicks, "idle worker, a request waiting").toBeLessThanOrEqual(MAX_TICKS);
+
+    const leased = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      { version: "0.11.0", leases: 1 },
+    );
+    const leasedTicks = await ticksRunBy(leased.fleet, leased.rollout, () =>
+      leased.fleet.workers.refresh("wrk_joined", { version: "0.11.0" }),
+    );
+    expect(leasedTicks, "leased worker").toBeLessThanOrEqual(MAX_TICKS);
+
+    const rolling = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      { version: "0.11.0", leases: 1 },
+    );
+    await rolling.rollout.tick();
+    addWorker(rolling.fleet, "wrk_late", "0.10.0");
+    const rollingTicks = await ticksRunBy(rolling.fleet, rolling.rollout, () =>
+      rolling.fleet.workers.refresh("wrk_late", { version: "0.10.0" }),
+    );
+    expect(rollingTicks, "a tick that rolls while the joined worker was held").toBeLessThanOrEqual(
+      MAX_TICKS,
+    );
+    expect(heldOf(rolling.fleet), "released for good").toBe(false);
+
+    const refused = await scenario("0.12.0", { ok: true, to: "0.13.0" }, { version: "0.12.0" }, [
+      { version: "0.11.0" },
+    ]);
+    const refusing = refused.clients.get("wrk_a");
+    if (refusing === undefined) throw new Error("the scenario adds wrk_a");
+    refusing.updateFailWith = new SimlockError("UPDATE_SHARED_INSTALL", "domain", "shared", {});
+    const refusedTicks = await ticksRunBy(refused.fleet, refused.rollout, () =>
+      refused.fleet.workers.refresh("wrk_a", { version: "0.11.0" }),
+    );
+    expect(refusedTicks, "a refused update with a joined worker beside it").toBeLessThanOrEqual(
+      MAX_TICKS,
+    );
+  });
+});
+
+describe("a worker connected but not yet read", () => {
+  // why: the order the surface cannot force: the uplink is open and the view says connected before the first status read, which is what carries the worker's install.
+  async function unreadScenario() {
+    const fleet = buildFleet();
+    const client = new ScriptedWorkerClient();
+    fleet.directory.add("wrk_new", client);
+    fleet.workers.connected("wrk_new", undefined, "0.10.0");
+    const launches: Array<boolean | undefined> = [];
+    let running = false;
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      install: INSTALL,
+      step: () => ({ ok: true, to: "0.13.0" }),
+      update: {
+        ready: () => !running,
+        requireInstall: async () => {},
+        start: async (_to, options) => {
+          launches.push(options?.withWorker);
+          running = true;
+          return true;
+        },
+      },
+    });
+    return { client, fleet, launches, rollout };
+  }
+
+  it("is neither counted, held nor sent an update, and the gateway launches nothing, until its first status read", async () => {
+    const { client, fleet, launches, rollout } = await unreadScenario();
+
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(client.calls, "no update sent").toEqual([]);
+    expect(fleet.workers.view("wrk_new")?.held === true, "not held").toBe(false);
+    expect(launches, "the gateway waits for the read").toEqual([]);
+    expect(
+      countedVersions(fleet.workers.views(), INSTALL),
+      "not counted by the daily check",
+    ).toEqual([]);
+
+    fleet.workers.refresh("wrk_new", { health: "running", host: hostOf(INSTALL) });
+    await rollout.tick();
+    expect(launches, "read as the gateway's install, it is updated with the gateway").toEqual([
+      true,
+    ]);
+    expect(client.calls, "and is sent nothing of its own").toEqual([]);
+  });
+
+  it("is counted and sent an update from its first read on when it sends no install, as a worker one release older does", async () => {
+    const { client, fleet, launches, rollout } = await unreadScenario();
+    await rollout.tick();
+
+    fleet.workers.refresh("wrk_new", { health: "running", host: hostOf(undefined) });
+
+    expect(countedVersions(fleet.workers.views(), INSTALL), "counted by the daily check").toEqual([
+      "0.10.0",
+    ]);
+    await rollout.tick();
+    expect(client.calls, "sent its update").toContain("daemon.update");
+    expect(launches, "the gateway waits for it").toEqual([]);
   });
 });

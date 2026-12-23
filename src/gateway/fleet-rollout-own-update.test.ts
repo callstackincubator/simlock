@@ -10,7 +10,13 @@ import { testConfig } from "../core/testing.js";
 import { autoUpdateStatusOf } from "../daemon/auto-update.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { startFleetRolloutTicks } from "./fleet-rollout.js";
-import { addWorker, memoryFile, rolloutOver, type RolloutFleet } from "./test-fleet-rollout.js";
+import {
+  addWorker,
+  GATEWAY_VERSION,
+  memoryFile,
+  rolloutOver,
+  type RolloutFleet,
+} from "./test-fleet-rollout.js";
 import { grantFixture } from "./test-support.js";
 
 interface Release {
@@ -78,11 +84,34 @@ interface Row {
   }>;
   readonly started: readonly string[];
   readonly skip?: "fleet-window";
+  /** why: I4's text of the skip, as the status and the event carry it. */
+  readonly message?: string;
   readonly window?: string;
   readonly halted?: true;
   readonly busy?: true;
   /** why: workers that connect after the daily check, as at a gateway's start, when the first check runs before any worker dialled in. */
   readonly later?: ReadonlyArray<{ readonly version: string }>;
+}
+
+async function addRowWorkers(fleet: RolloutFleet, workers: Row["workers"]): Promise<void> {
+  for (const [index, { version, drained, disconnected }] of workers.entries()) {
+    const id = `wrk_${index}`;
+    addWorker(fleet, id, version);
+    if (drained === true) await fleet.workers.setDrained(id, true);
+    if (disconnected === true) fleet.workers.disconnected(id);
+  }
+}
+
+function haltedRecord(to: string) {
+  return {
+    halted: {
+      to,
+      workerId: null,
+      reason: "worker-failed",
+      message: "worker wrk_0 failed to update (restarting): no",
+      at: 1,
+    },
+  } as const;
 }
 
 const ROWS: readonly Row[] = [
@@ -164,6 +193,8 @@ const ROWS: readonly Row[] = [
     workers: [{ version: "0.11.0" }],
     started: [],
     skip: "fleet-window",
+    message:
+      "0.12.0 serves workers from 0.12.0 on, and wrk_0 runs 0.11.0: update the fleet by hand",
   },
   {
     name: "the nearer release is deprecated and the farther one skips a release",
@@ -172,6 +203,15 @@ const ROWS: readonly Row[] = [
     workers: [{ version: "0.11.0" }],
     started: [],
     skip: "fleet-window",
+    message:
+      "0.13.0 serves workers from 0.12.0 on, and wrk_0 runs 0.11.0: update the fleet by hand",
+  },
+  {
+    name: "every release is deprecated: nothing to step to, so no skip says a release closed the window",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { deprecated: true }, "0.13.0": { deprecated: true } },
+    workers: [{ version: "0.11.0" }],
+    started: [],
   },
   {
     name: "a worker that connected after the daily check is older than the step's oldest worker",
@@ -181,6 +221,8 @@ const ROWS: readonly Row[] = [
     later: [{ version: "0.11.0" }],
     started: [],
     skip: "fleet-window",
+    message:
+      "0.13.0 serves workers from 0.12.0 on, and wrk_late0 runs 0.11.0: update the fleet by hand",
   },
   {
     name: "the daily check ran before any worker dialled in, and a worker on the gateway's release connects after it: the nearer release that serves it",
@@ -208,6 +250,7 @@ const ROWS: readonly Row[] = [
   },
 ];
 
+// why: the rollout is a part of the decomposed gateway module, and its own update turns on many cases of releases and workers.
 describe("the gateway's own update (ADR 0125 §6)", () => {
   it.each(ROWS)(
     "updates itself first, once, to the step the daily check resolved, when the fleet allows, and says each skip once: $name",
@@ -217,36 +260,20 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
       workers,
       started: expected,
       skip,
+      message,
       window,
       halted,
       later,
       busy,
     }) => {
       const fleet = buildFleet();
-      for (const [index, { version, drained, disconnected }] of workers.entries()) {
-        const id = `wrk_${index}`;
-        addWorker(fleet, id, version);
-        if (drained === true) await fleet.workers.setDrained(id, true);
-        if (disconnected === true) fleet.workers.disconnected(id);
-      }
+      await addRowWorkers(fleet, workers);
       const check = await dailyCheck(fleet, gateway, releases);
       for (const [index, { version }] of (later ?? []).entries()) {
         addWorker(fleet, `wrk_late${index}`, version);
       }
       const started: string[] = [];
-      const file = memoryFile(
-        halted === true
-          ? {
-              halted: {
-                to: gateway,
-                workerId: null,
-                reason: "worker-failed",
-                message: "worker wrk_0 failed to update (restarting): no",
-                at: 1,
-              },
-            }
-          : {},
-      );
+      const file = memoryFile(halted === true ? haltedRecord(gateway) : {});
       const rollout = rolloutOver(fleet, 1, file, window, {
         version: gateway,
         step: () => check.pick(),
@@ -268,6 +295,7 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
 
       expect(started).toEqual(expected);
       expect(rollout.status().lastSkip?.reason).toBe(skip);
+      expect(rollout.status().lastSkip?.message).toBe(message);
       expect(skips).toHaveLength(skip === undefined ? 0 : 1);
     },
   );
@@ -295,7 +323,9 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
     expect(fleet.coordinator.waitingRequests()).toHaveLength(1);
     const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
     const started: string[] = [];
-    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+    const file = memoryFile();
+    // why: the window is closed and only S1's `now` opens it, so a skip that dropped `now` would leave the later tick nothing to start in.
+    const rollout = rolloutOver(fleet, 1, file, "01:00-02:00", {
       version: "0.11.0",
       step: () => check.pick(),
       update: {
@@ -307,11 +337,17 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
         },
       },
     });
+    await rollout.now();
 
     await rollout.tick();
 
     expect(started).toEqual([]);
-    expect(rollout.status().lastSkip).toMatchObject({ reason: "fleet-queue", to: "0.12.0" });
+    expect(file.record.now).toBeDefined();
+    expect(rollout.status().lastSkip).toMatchObject({
+      reason: "fleet-queue",
+      to: "0.12.0",
+      message: "a fleet request is waiting",
+    });
     const another = fleet.coordinator.request(REQUEST, requestOptions({ requesterId: "agent-2" }));
     const anotherState = promiseState(another);
     await tick();
@@ -353,6 +389,55 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
 
     expect(state.state).toBe("rejected");
     await expect(refused).rejects.toMatchObject({ code: "DAEMON_UPDATING" });
+  });
+});
+
+describe("the gateway's own update and a request a worker refuses (ADR 0125 §6)", () => {
+  it("refuses with DAEMON_UPDATING a request a worker answered NO_CAPACITY after the update started, instead of queueing it again", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      version: "0.11.0",
+      step: () => check.pick(),
+      update: {
+        ready: () => true,
+        requireInstall: async () => {},
+        start: () => new Promise(() => {}),
+      },
+    });
+    await rollout.tick();
+
+    const refused = fleet.coordinator.request(REQUEST, requestOptions());
+    const state = promiseState(refused);
+    await tick();
+
+    expect(state.state).toBe("rejected");
+    await expect(refused).rejects.toMatchObject({ code: "DAEMON_UPDATING" });
+  });
+});
+
+describe("the gateway's own update with no release to resolve (ADR 0125 §6, I12)", () => {
+  it("says resolve-failed once when the daily check's lookup failed", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", GATEWAY_VERSION);
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      step: () => ({ ok: false, message: "could not resolve simlock@latest: registry down" }),
+    });
+    const skips: unknown[] = [];
+    fleet.eventBus.subscribe("daemon.update-skipped", (event) => skips.push(event.payload));
+
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(skips).toEqual([
+      {
+        to: null,
+        reason: "resolve-failed",
+        message: "could not resolve simlock@latest: registry down",
+      },
+    ]);
+    expect(rollout.status().lastSkip).toMatchObject({ reason: "resolve-failed", to: null });
   });
 });
 
@@ -513,7 +598,7 @@ describe("the gateway's own update and a worker that refused (ADR 0125 §6)", ()
     expect(rollout.status().lastSkip).toMatchObject({
       reason: "workers-behind",
       to: "0.12.0",
-      message: expect.stringContaining("wrk_a"),
+      message: "worker wrk_a runs 0.10.0, behind this gateway (shared-install)",
     });
   });
 });
@@ -560,4 +645,47 @@ describe("the gateway's status.get (ADR 0125, I6)", () => {
       to: "0.12.0",
     });
   });
+});
+
+describe("the gateway's own update and a worker that joins during its install check (ADR 0125 §6)", () => {
+  it.each([
+    {
+      name: "the nearer release serves it",
+      releases: { "0.12.0": { oldestWorker: "0.11.0" }, "0.13.0": { oldestWorker: "0.12.0" } },
+      started: ["0.12.0"],
+      skip: undefined,
+    },
+    {
+      name: "no release serves it",
+      releases: { "0.13.0": { oldestWorker: "0.12.0" } },
+      started: [],
+      skip: "fleet-window",
+    },
+  ] as const)(
+    "a worker on the gateway's release that connects while the install is checked is served by the step it needs: $name",
+    async ({ releases, started: expected, skip }) => {
+      const fleet = buildFleet();
+      const check = await dailyCheck(fleet, "0.11.0", releases);
+      const started: string[] = [];
+      const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+        version: "0.11.0",
+        step: () => check.pick(),
+        update: {
+          ready: () => true,
+          requireInstall: async () => {
+            addWorker(fleet, "wrk_late", "0.11.0");
+          },
+          start: async (to) => {
+            started.push(to);
+            return new Promise<boolean>(() => {});
+          },
+        },
+      });
+
+      await rollout.tick();
+
+      expect(started).toEqual(expected);
+      expect(rollout.status().lastSkip?.reason).toBe(skip);
+    },
+  );
 });

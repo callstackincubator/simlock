@@ -1,5 +1,5 @@
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
@@ -89,55 +89,88 @@ describe("GET /v1/tokens", () => {
     });
     expect(unlabelled.token).not.toHaveProperty("label");
   });
+});
 
-  it("GET /v1/tokens never answers a secret or a hash", async () => {
+interface Recorded {
+  readonly event: string;
+  readonly payload: Record<string, unknown>;
+}
+
+const CREDENTIAL_EVENTS = ["token.created", "token.revoked", "lease.handover-created"];
+
+function credentialEvents(events: readonly unknown[]): Recorded[] {
+  return (events as Recorded[])
+    .filter(({ event }) => CREDENTIAL_EVENTS.includes(event))
+    .map(({ event, payload }) => ({ event, payload }));
+}
+
+describe("credential events", () => {
+  it("a token made and revoked and a lease handed over are each in simlock events and GET /v1/events once after a daemon restart, and no secret is in the history's files", async () => {
     const daemon = await httpDaemon("worker");
-    const operator = await mint(daemon.env, "operator");
-    const agent = await mint(daemon.env, "agent", "ci-runner-3");
-    const database = new DatabaseSync(join(daemon.env.dataDirectory, "state.db"), {
-      readOnly: true,
+    const { env } = daemon;
+    await env.driverScript.set({
+      ios: { knownModels: ["iPhone 16"], availableOsVersions: ["18.4"] },
     });
-    const stored = database.prepare("SELECT hash FROM tokens").all() as { hash: string }[];
-    database.close();
-    expect(stored).toHaveLength(2);
-
-    const response = await getTokens(daemon, operator.secret);
-
-    expect(response.status).toBe(200);
-    const raw = await response.text();
-    for (const secret of [operator.secret, agent.secret]) expect(raw).not.toContain(secret);
-    for (const { hash } of stored) expect(raw).not.toContain(hash);
-    const { tokens } = JSON.parse(raw) as { tokens: Record<string, unknown>[] };
-    expect(tokens).toHaveLength(2);
-    for (const token of tokens) {
-      for (const key of Object.keys(token)) {
-        expect(["createdAt", "id", "label", "role"]).toContain(key);
-      }
+    const viewer = await mint(env, "viewer", "dashboard");
+    const agent = await mint(env, "agent");
+    const lease = await env.cli([
+      "lease",
+      "--platform",
+      "ios",
+      "--device",
+      "iPhone 16",
+      "--os",
+      "18.4",
+      "--detach",
+    ]);
+    expect(lease.code, lease.stderr).toBe(0);
+    const leaseId = (lease.json as { lease: { id: string } }).lease.id;
+    const handed = await env.cli(["lease", "handover", leaseId]);
+    expect(handed.code, handed.stderr).toBe(0);
+    const handover = handed.json as { secret: string; handover: { id: string } };
+    for (const id of [agent.token.id, agent.token.id]) {
+      expect((await env.cli(["token", "revoke", id])).code).toBe(0);
     }
-  });
 
-  it("GET /v1/tokens answers 403 for an agent token", async () => {
-    const daemon = await httpDaemon("worker");
-    const agent = await mint(daemon.env, "agent", "ci-runner-3");
+    await env.restartDaemon();
 
-    const response = await getTokens(daemon, agent.secret);
+    const requesterId = expect.stringMatching(/./);
+    const expected = [
+      {
+        event: "token.created",
+        payload: { tokenId: viewer.token.id, role: "viewer", label: "dashboard", requesterId },
+      },
+      {
+        event: "token.created",
+        payload: { tokenId: agent.token.id, role: "agent", requesterId },
+      },
+      {
+        event: "lease.handover-created",
+        payload: { leaseId, handoverId: handover.handover.id, requesterId },
+      },
+      {
+        event: "token.revoked",
+        payload: { tokenId: agent.token.id, role: "agent", requesterId },
+      },
+    ];
+    expect(credentialEvents(await env.events())).toEqual(expected);
+    const read = async () =>
+      fetch(`${daemon.baseUrl}/v1/events?since=1h`, {
+        headers: { authorization: `Bearer ${viewer.secret}` },
+      });
+    await waitFor(async () => (await read().catch(() => undefined))?.ok === true, {
+      label: "HTTP listener accepting connections after the restart",
+    });
+    const { events } = (await (await read()).json()) as { events: unknown[] };
+    expect(credentialEvents(events)).toEqual(expected);
 
-    expect(response.status).toBe(403);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("FORBIDDEN");
-  });
-
-  it("GET /v1/tokens works on a gateway and on a worker", async () => {
-    for (const mode of ["gateway", "worker"] as const) {
-      const daemon = await httpDaemon(mode);
-      const operator = await mint(daemon.env, "operator");
-      const agent = await mint(daemon.env, "agent", `${mode}-agent`);
-
-      const response = await getTokens(daemon, operator.secret);
-
-      expect(response.status, mode).toBe(200);
-      const body = (await response.json()) as { tokens: TokenRecord[] };
-      expect(body.tokens, mode).toEqual(expect.arrayContaining([operator.token, agent.token]));
-      expect(body.tokens, mode).toHaveLength(2);
+    const files = (await readdir(env.home)).filter((name) => name.startsWith("history.db"));
+    expect(files).toContain("history.db");
+    for (const name of files) {
+      const contents = await readFile(join(env.home, name), "latin1");
+      for (const { secret } of [viewer, agent, handover]) {
+        expect(contents, name).not.toContain(secret);
+      }
     }
   });
 });

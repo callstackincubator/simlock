@@ -319,8 +319,11 @@ describe("startErrorFrom", () => {
         error: "The daemon could not start: boom",
       },
     ];
-    expect(cases.map((c) => ({ label: c.label, error: startErrorFrom(c.exit, c.output) }))).toEqual(
-      cases.map((c) => ({ label: c.label, error: c.error })),
+    expect(
+      cases.map((c) => ({ label: c.label, error: startErrorFrom(c.exit, c.output, "worker") })),
+    ).toEqual(cases.map((c) => ({ label: c.label, error: c.error })));
+    expect(startErrorFrom(exit1, "", "gateway")).toBe(
+      "The daemon exited with code 1 while starting; see `simlock --gateway daemon logs`",
     );
   });
 });
@@ -332,6 +335,7 @@ describe("launcherFor's fallback to spawning", () => {
   it("spawns the daemon as today, with a notice when the service is not loaded or broken", async () => {
     const cases: readonly {
       readonly label: string;
+      readonly role?: "gateway";
       readonly state: ServiceState | undefined;
       readonly notices: readonly string[];
     }[] = [
@@ -341,6 +345,11 @@ describe("launcherFor's fallback to spawning", () => {
         label: "not loaded",
         state: { state: "not-loaded", path: plist },
         notices: [`Service ${name} is not loaded; started the daemon without it.`],
+      },
+      {
+        label: "a service that starts at boot, by its own name",
+        state: { state: "not-loaded", path: plist, name: `${name}.u501`, atBoot: true },
+        notices: [`Service ${name}.u501 is not loaded; started the daemon without it.`],
       },
       {
         label: "broken, one path gone",
@@ -356,6 +365,27 @@ describe("launcherFor's fallback to spawning", () => {
           `Service ${name} is broken (/old/node, /old/main.js are gone); started the daemon without it. Run simlock daemon install again.`,
         ],
       },
+      {
+        label: "a broken service that starts at boot, which can run no daemon to collide with",
+        state: {
+          state: "broken",
+          path: plist,
+          name: `${name}.u501`,
+          missing: ["/old/node"],
+          atBoot: true,
+        },
+        notices: [
+          `Service ${name}.u501 is broken (/old/node is gone); started the daemon without it. Run simlock daemon install again.`,
+        ],
+      },
+      {
+        label: "a gateway's broken service",
+        role: "gateway",
+        state: { state: "broken", path: plist, missing: ["/old/node"] },
+        notices: [
+          "Service com.callstack.simlock.gateway is broken (/old/node is gone); started the daemon without it. Run simlock --gateway daemon install again.",
+        ],
+      },
     ];
     for (const testCase of cases) {
       const serviceManager =
@@ -365,7 +395,7 @@ describe("launcherFor's fallback to spawning", () => {
       const spawner = new FakeDaemonLauncher();
       const notices: string[] = [];
       const launcher = launcherFor({
-        role: "worker",
+        role: testCase.role ?? "worker",
         root: join("/Users/me", ".simlock"),
         dataDirectory: join("/Users/me", ".simlock"),
         mainPath: "/opt/simlock/dist/daemon/main.js",

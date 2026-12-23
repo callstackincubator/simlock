@@ -11,7 +11,7 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 ## Before you start
 
-- Admin rights on the gateway: run the commands on the gateway machine as the user who runs it, or pass an operator token with `--token`. See [Admin commands from the CLI](/simlock/docs/gateway/access#admin-commands-from-the-cli).
+- Admin rights on the gateway: run the commands on the gateway machine as the user who runs it, or pass an operator token with `--token-file`. See [Admin commands from the CLI](/simlock/docs/gateway/access#admin-commands-from-the-cli).
 - The commands take a worker's id, the first field of `simlock --gateway worker list`.
 - Baselines through a gateway: [Save a prepared device](/simlock/docs/worker/save-a-prepared-device#through-a-gateway).
 
@@ -32,9 +32,10 @@ simlock --gateway worker list
 | --- | --- |
 | Id and `(label)` | The worker's id, which the commands take, and its label. |
 | State | `connected`, `disconnected` or `incompatible` (the gateway doesn't serve that worker's release), plus `starting` while it starts and `drained` while it takes no leases from the gateway. |
-| `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the limit per platform, and leases held. |
+| `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the device limit per platform, and leases held. A worker that has not reported them yet shows `capacity unknown` or `leases unknown`. |
+| `protocol 4-4 vs gateway 5-5` | On an `incompatible` worker, and after it disconnects until it reconnects: the protocol versions the worker speaks, then the ones the gateway speaks, so you can tell which of the two to update. |
 | `simlock 0.3.0 (0.4.0 available)` | Its Simlock version, and npm's newest release when that is newer. |
-| `updating to <version>: <stage>` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. |
+| `updating to <version>: <stage>`, `held for an automatic update` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. While the gateway holds it for an automatic update it takes no new leases; see [Update the fleet automatically](#update-the-fleet-automatically). |
 | System | Its OS, platform tools and optional modules. |
 | `memory: warming paused`, `memory: new devices paused` | While the host is short of memory. Nothing otherwise, and nothing while disconnected. |
 | `Load:` line | The last load reading. |
@@ -93,7 +94,7 @@ A request in the fleet queue that only this worker could serve fails with `NO_CA
 simlock --gateway worker update 3f81a2c4
 ```
 
-The worker waits for its leases to end, installs the update and restarts, as `simlock update` does on one machine. Until it is back, it gets no new leases, `worker list` shows `updating`, and a request only it could serve waits in the queue.
+The worker waits for its leases to end, installs the update and restarts, as `simlock update` does on one machine. Until it is back, or the update has failed, it gets no new leases, `worker list` shows `updating`, and a request only it could serve waits in the queue.
 
 **Check:** the command ends with `mac-studio-2 (3f81a2c4) is running 0.4.0`.
 
@@ -101,7 +102,7 @@ The worker waits for its leases to end, installs the update and restarts, as `si
 | --- | --- |
 | `--version <version>` | Installs that exact version. |
 | `--force` | Doesn't wait for the leases. They survive the restart. |
-| `--detach` | Returns at once: `Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with simlock worker list.` |
+| `--detach` | Returns at once: `Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with simlock --gateway worker list.` |
 
 - A worker already on the newest release answers `mac-studio-2 (3f81a2c4) is already on the latest (0.4.0)`.
 - An update doesn't end a drain.
@@ -116,17 +117,19 @@ To update the gateway itself, run `simlock update --gateway` on its machine. It 
 
 Set `update.auto` to `latest` or `patch` on the gateway and it keeps its whole fleet current, inside `update.window` and no earlier than `update.minAgeMs` after a release is published.
 
-1. The gateway updates itself first. It waits while a worker it counts is behind it or a request waits in the fleet queue, and from the moment its own update starts it refuses a request it would queue with `DAEMON_UPDATING`. It steps one release at a time: it never moves to a release that serves no worker as old as its own.
+1. The gateway updates itself first. It waits while a worker it counts is behind it or a request waits in the fleet queue, and from the moment its own update starts it refuses a request it would queue with `DAEMON_UPDATING`. With a worker counted it takes the newest release that still serves a worker as old as its own, never one that serves none; with no worker counted yet it takes the newest release.
 2. It then updates one worker, the one holding the fewest leases, and waits 10 minutes for it to stay connected on the new release.
 3. It updates the rest, `update.maxUnavailable` at a time, the workers with the fewest leases first.
 
-A worker the gateway is about to update is held: it gets no new leases, and `worker list` shows ` -- held for an automatic update`. A held worker still leased after 30 minutes is released and tried again later. A worker on the gateway's own Mac that runs from the same install is not one of the workers it counts. The gateway holds it until it is idle (30 minutes at most), then one update installs once, stops both, starts both and returns both to the old release if either does not start. If a worker runs from the gateway's install but is not connected to it, the gateway skips its own update as `shared-install`. A worker you drained is never updated, and one that is `incompatible` is updated at once, inside the window or not.
+A worker the gateway is about to update is held: it gets no new leases, and `worker list` shows ` -- held for an automatic update`. While it restarts to update, a request only it could serve waits in the queue. A held worker still leased after 30 minutes is released and tried again later. A worker on the gateway's own Mac that runs from the same install is not one of the workers it counts. The gateway holds it until it is idle (30 minutes at most), then one update installs once, stops both, starts both and returns both to the old release if either does not start. If a worker runs from the gateway's install but is not connected to it, the gateway skips its own update as `shared-install`. A worker you drained is never updated, and one that is `incompatible` is updated at once, inside the window or not.
+
+For 10 minutes after the gateway starts, also after its own update, it holds no worker, announces no end and does not update itself, while its workers reconnect. An `incompatible` worker behind it is still updated at once.
 
 The gateway starts no step once the window ends; the workers already sent finish. `simlock status` on the gateway shows the policy, the last skip and a halt. A skip is `fleet-window` (no release is within one release of the gateway), `fleet-queue`, `workers-behind` (a worker that refused its update), or one of the reasons a single worker gives.
 
 Watch and steer it with `simlock --gateway update status`, which lists each worker's state, `simlock --gateway update pause` and `simlock --gateway update resume`, and `simlock --gateway update now`, which starts a rollout outside the window. The console shows a halt as an `update halted` Inbox item with **Resume**, and `--gateway` alerts can send the five update events: [Send alerts](/simlock/docs/gateway/alerts).
 
-A failure halts the rollout and keeps it halted across a gateway restart. A halt is one `fleet.update-halted` event: a worker that reported a failed update, one not back within 30 minutes or disconnected within 10 minutes of updating, or the gateway's own release that failed to start. The end is one `fleet.update-finished` event. A worker that refuses its update (`unsupported-install`, `shared-install`, `resolve-failed`) is skipped, not a halt.
+A failure halts the rollout and keeps it halted across a gateway restart. A halt is one `fleet.update-halted` event: a worker that reported a failed update, one not back within 30 minutes or disconnected within 10 minutes of updating, or the gateway's own release that failed to start. The end is one `fleet.update-finished` event, sent only when the gateway updated itself and every worker it counts is on its release. A worker that refuses its update (`unsupported-install`, `shared-install`, `resolve-failed`) is skipped, not a halt.
 
 ## Install runtimes and images on workers
 
@@ -140,8 +143,8 @@ simlock --gateway component install ios 18.5 --all-workers
 {"results":[{"workerId":"4b1e9c2a-6d3f-4a8e-9b2c-7f1d0e5a3c68","label":"mac-mini-2","outcome":"installed","version":"18.5"},{"workerId":"9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50","label":"mac-studio-1","outcome":"skipped","error":{"code":"WORKER_UNREACHABLE","message":"Worker 9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50 is not connected"}}]}
 ```
 
-- `--all-workers` asks every connected worker and lists the rest as `skipped`.
-- `--worker <id>` asks one worker; repeat it for several. An unknown id fails the whole command with `UNKNOWN_WORKER` (exit 12), and a named worker that is not connected with `WORKER_UNREACHABLE` (exit 1), before any worker is asked.
+- `--all-workers` asks every connected worker whose config the gateway has read, and lists the rest as `skipped`: a disconnected or incompatible worker, or one that has just connected.
+- `--worker <id>` asks one worker; repeat it for several. An unknown id fails the whole command with `UNKNOWN_WORKER` (exit 12), and a named worker that is not connected, is incompatible or whose config the gateway has not read yet with `WORKER_UNREACHABLE` (exit 1), before any worker is asked.
 - Drained workers are asked too: a drain stops leases, not maintenance.
 - All workers install at once, each under its own `downloads.policy` and disk checks. Progress goes to stderr, each line with the worker's id.
 
@@ -151,7 +154,7 @@ simlock --gateway component install ios 18.5 --all-workers
 | `already-installed` | The worker had it. |
 | `refused` | The worker's `downloads.policy` allows no installs. |
 | `failed` | The worker tried and failed. `error` says why. |
-| `skipped` | Not asked: the worker isn't connected. |
+| `skipped` | Not asked: the worker isn't connected, is incompatible, or the gateway hasn't read its config yet. `error.message` says which. |
 | `unknown` | The connection dropped, or no answer came within the worker's download timeout plus a minute. The install may still finish. |
 
 **Check:** the command exits 0 when every worker answered `installed` or `already-installed`, and 15 otherwise. To retry, run it again with `--worker` for the workers that didn't succeed.
@@ -203,9 +206,9 @@ A worker that keeps trying with a revoked token raises `worker.rejected` on the 
 
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `UNKNOWN_WORKER` | 12 | The gateway has no worker with that id. | Check the id in `worker list`. |
+| `UNKNOWN_WORKER` | 12 | The gateway has no worker with that id. | Check the id in `simlock --gateway worker list`. |
 | `WORKER_CONNECTED` | 2 | `worker remove` of a connected worker: `Worker <id> is still connected; drain it and wait for it to disconnect, or stop it first`. | Stop the worker's daemon first. |
-| `WORKER_NOT_CONNECTED` | 2 | `worker update` of a worker that isn't connected, or doesn't answer within 90 seconds. The gateway doesn't save the update for later. | Run it again once `worker list` shows it `connected`. After a timeout the update may have started: check `worker list` first. |
+| `WORKER_NOT_CONNECTED` | 2 | `worker update` of a worker that isn't connected, or doesn't answer within 90 seconds. The gateway doesn't save the update for later. | Run it again once `simlock --gateway worker list` shows it `connected`. After a timeout the update may have started: check that list first. |
 | `Update failed (<stage>): <message>` | 1 | The worker's install or restart failed. It runs its old version and takes leases again. | Read the message. The console's Inbox lists it with **Update…** to try again. |
 | `UNSUPPORTED_IN_WORKER_MODE` | 2 | The command reached a worker, not the gateway. | Add `--gateway`. |
 

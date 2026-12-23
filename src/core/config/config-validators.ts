@@ -7,7 +7,6 @@ import type { AuthStrategyConfig } from "../../auth/config/index.js";
 import {
   capacityStrategyNames,
   capacityStrategyValidator,
-  resourceOptionValidators,
   type CapacityStrategyName,
 } from "../capacity/index.js";
 import { DEVICE_CLASSES, type LeaseIdentity, type Platform } from "../../driver-api/index.js";
@@ -231,9 +230,6 @@ export function configValidators(
       strategy: stringUnion(capacityStrategyNames),
       config: capacityStrategyValidator(strategy),
     }),
-    // why: Legacy spelling of the resource options; still type-checked here so a typo
-    // inside them is still reported rather than silently dropped.
-    ...resourceOptionValidators,
     drivers: driversValidator,
     downloads: objectValidator({
       policy: stringUnion(DOWNLOAD_POLICIES),

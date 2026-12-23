@@ -140,6 +140,8 @@ export interface Filesystem {
    */
   mkdir(path: string, options?: { readonly mode?: number }): Promise<void>;
   chmod(path: string, mode: number): Promise<void>;
+  /** why: whether the system lets this user open the file a path names for writing (a link is followed): a read-only mode, a lock or a deny rule all say no. Never rejects; a path with nothing there is not writable. */
+  isWritable(path: string): Promise<boolean>;
   realpath(path: string): Promise<string>;
   readdir(path: string): Promise<string[]>;
   exists(path: string): Promise<boolean>;
@@ -456,6 +458,18 @@ export class NodeFilesystem implements Filesystem {
     await chmod(path, mode);
   }
 
+  // why: opening for update goes through the system's own permission check (mode bits, ACLs, immutable flags, the Windows attribute), which `access` does not on Windows; "r+" neither creates nor truncates, so the file is left as it is.
+  async isWritable(path: string): Promise<boolean> {
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      handle = await open(path, "r+");
+    } catch {
+      return false;
+    }
+    await handle.close().catch(() => undefined);
+    return true;
+  }
+
   async realpath(path: string): Promise<string> {
     return realpath(path);
   }
@@ -577,12 +591,15 @@ const NO_FOLLOW = (constants.O_NOFOLLOW as number | undefined) ?? 0;
 export class MemoryFilesystem implements Filesystem {
   readonly #entries = new Map<string, MemoryEntry>();
   readonly #failures = new Map<string, string>();
+  readonly #locked = new Set<string>();
   #nextIdentity = 1;
 
-  constructor(
-    private readonly freeDiskBytes = Number.MAX_SAFE_INTEGER,
-    private readonly uid = process.getuid?.() ?? 0,
-  ) {
+  readonly #freeDiskBytes: number;
+  readonly #uid: number;
+
+  constructor(freeDiskBytes = Number.MAX_SAFE_INTEGER, uid = process.getuid?.() ?? 0) {
+    this.#freeDiskBytes = freeDiskBytes;
+    this.#uid = uid;
     this.#entries.set("/", this.#newEntry({ kind: "directory" }));
   }
 
@@ -872,6 +889,20 @@ export class MemoryFilesystem implements Filesystem {
     this.#rawEntryAt(path).mode = mode & 0o777;
   }
 
+  async isWritable(path: string): Promise<boolean> {
+    try {
+      const resolved = this.#resolveLinks(memoryPath(path), 0);
+      return (this.#rawEntryAt(resolved).mode & 0o200) !== 0 && !this.#locked.has(resolved);
+    } catch {
+      return false;
+    }
+  }
+
+  /** why: Test-only: `isWritable` answers false for the file, through a link too, whatever its mode bits say, as for a deny rule or a lock. A write is not refused by it: a test that needs one to fail uses `defineFailure`. */
+  defineLocked(path: string): void {
+    this.#locked.add(memoryPath(path));
+  }
+
   async realpath(path: string): Promise<string> {
     path = this.#failIfDefined(path);
     const resolved = this.#resolveLinks(path, 0);
@@ -926,13 +957,13 @@ export class MemoryFilesystem implements Filesystem {
   }
 
   async diskFree(_path: string): Promise<number> {
-    return this.freeDiskBytes;
+    return this.#freeDiskBytes;
   }
 
   async diskSpace(
     _path: string,
   ): Promise<{ readonly freeBytes: number; readonly totalBytes: number }> {
-    return { freeBytes: this.freeDiskBytes, totalBytes: this.freeDiskBytes };
+    return { freeBytes: this.#freeDiskBytes, totalBytes: this.#freeDiskBytes };
   }
 
   async directorySize(path: string): Promise<number> {
@@ -1045,7 +1076,7 @@ export class MemoryFilesystem implements Filesystem {
       identity: this.#nextIdentity++,
       modifiedAtMs: 0,
       mode: DEFAULT_MEMORY_MODE,
-      uid: this.uid,
+      uid: this.#uid,
     };
   }
 

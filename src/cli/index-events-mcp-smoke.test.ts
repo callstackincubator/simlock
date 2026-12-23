@@ -13,7 +13,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { FakeDaemonLauncher, resolveDaemonSocketPath } from "../ports/service/index.js";
 import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import { FakeKeySetFetcher } from "../ports/keys/index.js";
-import { NodeIpcTransport } from "../ports/link/index.js";
+import { IpcError, NodeIpcTransport } from "../ports/link/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { createAuth, tokensOwner } from "../auth/index.js";
@@ -264,6 +264,42 @@ describe("CLI: events history", () => {
     expect(output.stderr).toContain("PROTOCOL_VERSION_UNSUPPORTED");
   });
 
+  it.each([
+    [
+      "drops the connection at hello",
+      new SimlockError("DAEMON_CONNECTION_LOST", "transport", "Daemon connection closed", {}),
+      "DAEMON_CONNECTION_LOST",
+    ],
+    [
+      "has a socket this user may not open",
+      new IpcError("unknown", "connect EACCES /simlock/daemon.sock", undefined),
+      "INTERNAL",
+    ],
+  ])(
+    "events --since reports a daemon that %s rather than reading the file",
+    async (_case, failure, code) => {
+      const output = outputCapture();
+      let fileRead = false;
+      const exitCode = await runCli(
+        ["events", "--since", "1h"],
+        output.environmentWith({
+          connectExistingAdmin: async () => {
+            throw failure;
+          },
+          readEventHistory: async () => {
+            fileRead = true;
+            return [];
+          },
+        }),
+      );
+
+      expect(exitCode).toBe(1);
+      expect(fileRead).toBe(false);
+      expect(output.stdout).toBe("");
+      expect(JSON.parse(output.stderr)).toEqual({ error: { code, message: failure.message } });
+    },
+  );
+
   it("events --since with a daemon listening replays through the daemon", async () => {
     const output = outputCapture();
     const asked: unknown[] = [];
@@ -442,6 +478,35 @@ describe("CLI: daemon logs (ADR 0003 §11 -- must work when the daemon is dead)"
     expect(connected).toBe(false);
     expect(JSON.parse(output.stdout)).toEqual({ logs: "only line" });
   });
+
+  it.each([
+    ["worker home", [], "worker", "/simlock", false, ""],
+    ["worker home", ["--json"], "worker", "/simlock", false, '{"logs":""}\n'],
+    ["gateway-only home", ["--json"], "gateway", "/simlock/gateway", true, '{"logs":""}\n'],
+    ["--gateway", ["--gateway"], "gateway", "/simlock/gateway", true, ""],
+  ] as const)(
+    "with no daemon.log yet, daemon logs (%s, %j) exits 0 with no lines, as --follow does",
+    async (_name, flags, role, dataDirectory, gatewayPresent, expectedStdout) => {
+      const filesystem = new MemoryFilesystem();
+      // why: a gateway is present once its config.json exists, as `simlock --gateway config set` leaves it with no gateway started.
+      if (gatewayPresent) {
+        await filesystem.mkdirp(dataDirectory);
+        await filesystem.writeFileAtomic(`${dataDirectory}/config.json`, "{}\n");
+      }
+      const output = outputCapture({
+        ...realCliEnvironmentPorts(filesystem),
+        daemonHome: { role, dataDirectory, gatewayPresent },
+      });
+
+      const exitCode = await runCli(["daemon", "logs", ...flags], output.environmentWith());
+
+      expect({ exitCode, stdout: output.stdout, stderr: output.stderr }).toEqual({
+        exitCode: 0,
+        stdout: expectedStdout,
+        stderr: "",
+      });
+    },
+  );
 });
 
 describe("CLI: daemon logs --follow", () => {

@@ -108,7 +108,6 @@ export class DaemonServer {
       this.#workerDispatcher = buildDispatcher(options, {
         awaitReady: () => this.#awaitReady(),
         health: () => this.#health,
-        closeSessionsForToken: (tokenId) => this.closeSessionsForToken(tokenId),
       });
       this.#dispatcher = this.#workerDispatcher;
     } else {
@@ -140,6 +139,11 @@ export class DaemonServer {
    * reporting the same daemon health a worker does without the gateway holding a second copy. */
   get health(): DaemonHealth {
     return this.#health;
+  }
+
+  /** why: `startDaemon` resolves for a daemon stopped on the way (a stop during the startup read, a refused history), so only this says the daemon runs; `stop()` sets it before it answers. */
+  get stopping(): boolean {
+    return this.#stopping;
   }
 
   /** why: Shared with the HTTP gateway (`worker-composition.ts`, `main.ts`) so its `LeaseNoticeBuffer` consumes the same
@@ -504,21 +508,6 @@ export class DaemonServer {
       },
       principal: session.principal,
     });
-  }
-
-  /**
-   * why: ADR 0081 §2: the token is checked once, at the upgrade, so a revoked token's open sessions
-   * are closed here, at once; a session's principal is its token's id.
-   */
-  closeSessionsForToken(tokenId: string): void {
-    for (const connection of this.#connections) {
-      // why: a handover session carries its owner's principal, so it ends with the owner's token.
-      const session = connection.session;
-      const ofToken = session?.via === "token" || session?.via === "handover";
-      if (session !== undefined && ofToken && connection.principal === tokenId) {
-        session.close(4003, "token revoked");
-      }
-    }
   }
 
   #accept(

@@ -9,14 +9,15 @@
  * 1. **Answered from the fleet**: `status.get` and `catalog.get` (aggregated, §20/§21),
  *    `worker.*` (§8/§23, and ADR 0010 §7's `worker.install-component`, relayed to the workers it
  *    names by `./component-relay.ts`), `events.*` (the gateway's own bus, which carries every worker's
- *    republished events, §22), `config.get` (the gateway's own config, §34), `token.*` (a
+ *    republished events, §22), `config.get` (the gateway's own config, §34), `doctor.run` (the
+ *    gateway's own config and tokens, ADR 0140; `fix` and `purgeOrphans` are refused), `token.*` (a
  *    gateway mints its own credentials, §24), `usage.get` (read from the gateway's own history by
  *    `createUsageReader`), and -- as of #118 -- the lease *lifecycle*
  *    (`lease.request`/`renew`/`release`/`cancel`/`release-all`) and `device.exec`, all forwarded
  *    through `FleetLeaseCoordinator`, and `baseline.save` (forwarded to the lease's worker),
  *    `baseline.list` (read from the views) and `baseline.remove` (forwarded to the worker it names).
- * 2. **Refused permanently** (`unsupportedByDesign`): `nuke.run`, `cleanup.run`, `doctor.run`,
- *    `warm.forget` and `driver.passthrough` (§34) -- operations that act on one machine's devices as a whole --
+ * 2. **Refused permanently** (`unsupportedByDesign`): `nuke.run`, `cleanup.run`, `warm.forget` and
+ *    `driver.passthrough` (§34) -- operations that act on one machine's devices as a whole --
  *    and `component.install` (ADR 0010 §7), which installs on one machine; its message points at
  *    `worker.install-component`, which names the workers to install on. `component.list` and
  *    `component.remove` (§8) list and remove one machine's components.
@@ -38,6 +39,7 @@ import type { z } from "zod";
 
 import { createUsageReader, type UsageReader } from "../core/usage/index.js";
 import { redactConfig } from "../core/config/index.js";
+import type { EventBus } from "../bus/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { consoleUrlField } from "../contract/grammar/index.js";
 import { inboxItems } from "../contract/inbox/index.js";
@@ -51,11 +53,13 @@ import {
 } from "../contract/index.js";
 import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import {
+  CredentialEvents,
   DispatchError,
   identityGet,
   principalAsRequester,
   runDispatch,
   runUpdateCall,
+  securityFindings,
   eventsPageAnswer,
   usageAnswer,
   type DispatchSession,
@@ -140,11 +144,12 @@ export interface GatewayDispatcherOptions {
   readonly testDestination?: (destination: string) => Promise<AlertTestOutcome>;
   readonly directory: WorkerDirectory;
   readonly tokens?: TokenOperations;
+  readonly eventBus: Pick<EventBus, "emit">;
   readonly handovers?: HandoverOperations;
   readonly liveLeases?: LiveLeases;
   readonly closeUplinksForToken?: (tokenId: string) => Promise<void>;
-  // why: ADR 0081 §2: a revoked token's open sessions close at once, as its uplinks do.
-  readonly closeSessionsForToken?: (tokenId: string) => void;
+  // why: ADR 0081 §2: a revoked token's open sessions, streams and sockets close at once, as its uplinks do.
+  readonly closeConnectionsForToken?: (tokenId: string) => void;
   readonly clock: Clock;
   readonly logger?: Logger;
   /** why: Classifies a thrown error for the `operation` log line (`classifyError` in production),
@@ -240,8 +245,10 @@ export class GatewayDispatcher {
   readonly #dispatchLogger: Logger;
   readonly #handlers: Record<Exclude<OperationName, "daemon.stop">, ErasedHandler>;
   readonly #usage: UsageReader;
+  readonly #credentialEvents: CredentialEvents;
 
   constructor(private readonly options: GatewayDispatcherOptions) {
+    this.#credentialEvents = new CredentialEvents(options.eventBus, "gateway");
     this.#logger = options.logger ?? new NoopLogger();
     this.#usage = createUsageReader({
       fleet: { requesterPrefix: options.leaseIndex.requesterPrefix },
@@ -264,6 +271,7 @@ export class GatewayDispatcher {
       "catalog.get": this.#catalogGet,
       "status.get": this.#statusGet,
       "config.get": this.#configGet,
+      "doctor.run": this.#doctorRun,
       "settings.get": this.#settingsGet,
       "settings.set": this.#settingsSet,
       "events.replay": this.#eventsReplay,
@@ -298,13 +306,15 @@ export class GatewayDispatcher {
       "nuke.run": unsupportedByDesign("nuke.run"),
       "cleanup.run": unsupportedByDesign("cleanup.run"),
       "warm.forget": unsupportedByDesign("warm.forget"),
-      "doctor.run": unsupportedByDesign("doctor.run"),
       "driver.passthrough": unsupportedByDesign("driver.passthrough"),
-      "component.install": unsupportedByDesign(
-        "component.install",
-        "component.install installs on one machine; on a gateway, name the workers to install on " +
-          "(simlock component install --worker <id> or --all-workers)",
-      ),
+      "component.install": (input: { platform: string; version: string }) => {
+        throw new DispatchError(
+          "UNSUPPORTED_IN_GATEWAY_MODE",
+          "component.install installs on one machine; on a gateway, name the workers to install on " +
+            `(simlock --gateway component install ${input.platform} ${input.version} --worker <id>, or --all-workers)`,
+          { operation: "component.install" },
+        );
+      },
       "seed.make": unsupportedByDesign(
         "seed.make",
         "seed acts on one machine's devices; run it against a worker",
@@ -443,6 +453,22 @@ export class GatewayDispatcher {
   #configGet: Handler<"config.get"> = (input) =>
     input.showSecrets === true ? this.options.config : redactConfig(this.options.config);
 
+  // why: ADR 0140: it checks the gateway itself and asks no worker.
+  #doctorRun: Handler<"doctor.run"> = async (input, session) => {
+    if (input.fix === true || input.purgeOrphans === true) {
+      throw new DispatchError(
+        "UNSUPPORTED_IN_GATEWAY_MODE",
+        "doctor --fix and --purge-orphans act on one machine's devices; run them on the worker",
+        { operation: "doctor.run" },
+      );
+    }
+    const { config, tokens } = this.options;
+    return {
+      findings: await securityFindings({ config, role: "gateway", tokens }, session),
+      sources: [],
+    };
+  };
+
   #settingsGet: Handler<"settings.get"> = async () => {
     if (this.options.settings === undefined) {
       throw new DispatchError("INTERNAL", "Settings are unavailable");
@@ -486,24 +512,25 @@ export class GatewayDispatcher {
     return { subscribed: false };
   };
 
-  #tokenCreate: Handler<"token.create"> = async (input) => {
+  #tokenCreate: Handler<"token.create"> = async (input, session) => {
     const { record, secret } = await this.#requireTokens().create(
       input.role,
       input.label,
       input.expiresInMs,
     );
+    this.#credentialEvents.tokenCreated(record, session);
     return { secret, token: record };
   };
 
   #tokenList: Handler<"token.list"> = async () => ({ tokens: await this.#requireTokens().list() });
 
-  #tokenRevoke: Handler<"token.revoke"> = async (input) => {
+  #tokenRevoke: Handler<"token.revoke"> = async (input, session) => {
     const revoked = await this.#requireTokens().revoke(input.id);
-    if (revoked) {
-      this.options.closeSessionsForToken?.(input.id);
-      await this.options.closeUplinksForToken?.(input.id);
-    }
-    return { revoked };
+    if (revoked === undefined) return { revoked: false };
+    this.#credentialEvents.tokenRevoked(revoked, session);
+    this.options.closeConnectionsForToken?.(input.id);
+    await this.options.closeUplinksForToken?.(input.id);
+    return { revoked: true };
   };
 
   // why: the rules read what `worker.list`, `lease.list`, `list.get` and `token.list` serve an admin, so
@@ -621,7 +648,7 @@ export class GatewayDispatcher {
         reject(
           new DispatchError(
             "WORKER_NOT_CONNECTED",
-            `worker ${workerId} did not answer within 90 s; check simlock worker list`,
+            `worker ${workerId} did not answer within 90 s; check simlock --gateway worker list`,
             { workerId },
           ),
         );
@@ -867,7 +894,7 @@ export class GatewayDispatcher {
   };
 
   // why: the gateway's handover credentials are its own (ADR 0098 §5); the worker never sees one.
-  #leaseHandover: Handler<"lease.handover"> = async (input) => {
+  #leaseHandover: Handler<"lease.handover"> = async (input, session) => {
     const entry = this.options.leaseIndex.resolve(input.leaseId);
     if (entry === undefined) {
       throw new DispatchError("UNKNOWN_LEASE", `Unknown lease: ${input.leaseId}`, {
@@ -882,6 +909,7 @@ export class GatewayDispatcher {
       grantedAt: entry.grantedAt,
       ownerId: entry.ownerId,
     });
+    this.#credentialEvents.handoverCreated(record, session);
     return {
       secret,
       handover: { id: record.id, leaseId: record.leaseId, createdAt: record.createdAt },

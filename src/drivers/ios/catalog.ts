@@ -22,6 +22,7 @@ import { requireIosPlatform } from "./simulator-data.js";
 
 import {
   LATEST_COMPONENT,
+  IosDeviceTypeNotIosError,
   missingRuntime,
   IosUnknownModelError,
   IosVersionOutOfRangeError,
@@ -36,6 +37,7 @@ import {
   majorVersionString,
   newestRuntime,
   compareVersions,
+  oldestRuntimeVersion,
 } from "./runtime-versions.js";
 
 const PRODUCT_FAMILY_CLASSES: ReadonlyMap<string | undefined, DeviceClass> = new Map([
@@ -45,6 +47,11 @@ const PRODUCT_FAMILY_CLASSES: ReadonlyMap<string | undefined, DeviceClass> = new
   ["Apple TV", "tv"],
   ["Apple Vision", "vision"],
 ]);
+
+function pairsWithIosRuntime(deviceType: DeviceType): boolean {
+  const deviceClass = PRODUCT_FAMILY_CLASSES.get(deviceType.productFamily);
+  return deviceClass === undefined || deviceClass === "phone" || deviceClass === "tablet";
+}
 
 export interface ResolvedIosSpec {
   readonly deviceType: DeviceType;
@@ -165,6 +172,10 @@ export class SimulatorCatalog {
     if (paired !== undefined) {
       return this.#commitResolution(deviceType, paired);
     }
+    // why: a watch, TV or Vision model's range counts versions of its own platform, so an iOS version inside it names no iOS runtime the model pairs with, and a download of one would never fix it.
+    if (!pairsWithIosRuntime(deviceType)) {
+      throw new IosDeviceTypeNotIosError(deviceType.name, osVersion);
+    }
     // why: Installed but not paired: in the model's declared `[min, max]` range is necessary but not
     // sufficient, since `supportedDeviceTypeIds` is the authoritative source once a runtime is
     // on disk. Refused before committing, so a mismatch never reaches `simctl create`.
@@ -174,8 +185,8 @@ export class SimulatorCatalog {
 
     throw missingRuntime(
       osVersion,
-      `iOS ${osVersion} is not installed; pass --allow-download (or set downloads.policy) ` +
-        `to download it`,
+      `iOS ${osVersion} is not installed`,
+      "pass --allow-download (or set downloads.policy) to download it",
       osVersion,
     );
   }
@@ -186,10 +197,15 @@ export class SimulatorCatalog {
       return this.#commitResolution(deviceType, paired);
     }
 
+    // why: a watch, TV or Vision model pairs with a runtime of its own platform, which `component install ios` never installs, so its refusal names no component and no download.
+    if (!pairsWithIosRuntime(deviceType)) {
+      throw new IosDeviceTypeNotIosError(deviceType.name);
+    }
+
     throw missingRuntime(
       "default",
-      `No installed iOS runtime pairs with ${deviceType.name}; pass --allow-download (or ` +
-        `set downloads.policy) to download a compatible runtime`,
+      `No installed iOS runtime pairs with ${deviceType.name}`,
+      "pass --allow-download (or set downloads.policy) to download a compatible runtime",
       isUnboundedMax(deviceType.maxRuntimeVersion)
         ? LATEST_COMPONENT
         : majorVersionString(deviceType.maxRuntimeVersion),
@@ -220,6 +236,14 @@ export class SimulatorCatalog {
     }
 
     return resolved;
+  }
+
+  /** why: a refusal of a range tells a model that pairs below the range from one that does not. */
+  async oldestRuntime(model: string): Promise<string | undefined> {
+    const deviceType = findDeviceType(this.#keptCatalog() ?? (await this.#readCatalog()), model);
+    return deviceType === undefined || !pairsWithIosRuntime(deviceType)
+      ? undefined
+      : oldestRuntimeVersion(deviceType);
   }
 
   async listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry> {
@@ -263,7 +287,7 @@ export class SimulatorCatalog {
         models.map((model) => [model, pairedVersions(catalog, findDeviceType(catalog, model))]),
       ),
       models,
-      runtimes: installedRuntimes.map((runtime) => runtime.version),
+      runtimes: [...new Set(installedRuntimes.map((runtime) => runtime.version))],
       slimCategories: resolveSlimCategories(this.#slim?.categories).categories.map(
         (category) => category.name,
       ),

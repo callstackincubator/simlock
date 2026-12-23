@@ -1,5 +1,10 @@
 import type { TokenOperations } from "../auth/index.js";
-import { DispatchError, runUpdateCall } from "../dispatch/index.js";
+import {
+  CredentialEvents,
+  DispatchError,
+  runUpdateCall,
+  securityFindings,
+} from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 export class DoctorUnavailableError extends Error {
@@ -17,7 +22,11 @@ export class NukeUnavailableError extends Error {
 }
 
 export class AdminHandlers {
-  constructor(private readonly options: DispatcherOptions) {}
+  readonly #credentialEvents: CredentialEvents;
+
+  constructor(private readonly options: DispatcherOptions) {
+    this.#credentialEvents = new CredentialEvents(options.eventBus, "daemon");
+  }
 
   readonly daemonUpdate: Handler<"daemon.update"> = async (input) => {
     const update = this.options.update;
@@ -72,16 +81,22 @@ export class AdminHandlers {
     return this.options.settings.set(input, session);
   };
 
-  readonly doctorRun: Handler<"doctor.run"> = async (input) => {
+  readonly doctorRun: Handler<"doctor.run"> = async (input, session) => {
     if (this.options.doctor === undefined) throw new DoctorUnavailableError();
+    // why: read first, so a token store that fails stops the run before `--fix` or a purge acts.
+    const security = await securityFindings(
+      { config: this.options.config, role: "worker", tokens: this.options.tokens },
+      session,
+    );
     // why: `purgeOrphans` travels as its own flag all the way down, never folded into `fix`:
     // someone already running `doctor --fix` unattended in CI must not acquire a
     // destructive behaviour by upgrading (ADR 0001, decision 6).
-    return this.options.doctor.reconcile({
+    const report = await this.options.doctor.reconcile({
       fix: input.fix ?? false,
       prerequisites: true,
       purgeOrphans: input.purgeOrphans ?? false,
     });
+    return { ...report, findings: [...report.findings, ...security] };
   };
 
   readonly cleanupRun: Handler<"cleanup.run"> = async (input) =>
@@ -98,12 +113,13 @@ export class AdminHandlers {
     });
   };
 
-  readonly tokenCreate: Handler<"token.create"> = async (input) => {
+  readonly tokenCreate: Handler<"token.create"> = async (input, session) => {
     const { record, secret } = await requireTokens(this.options).create(
       input.role,
       input.label,
       input.expiresInMs,
     );
+    this.#credentialEvents.tokenCreated(record, session);
     return { secret, token: record };
   };
 
@@ -111,10 +127,12 @@ export class AdminHandlers {
     tokens: await requireTokens(this.options).list(),
   });
 
-  readonly tokenRevoke: Handler<"token.revoke"> = async (input) => {
+  readonly tokenRevoke: Handler<"token.revoke"> = async (input, session) => {
     const revoked = await requireTokens(this.options).revoke(input.id);
-    if (revoked) this.options.closeSessionsForToken?.(input.id);
-    return { revoked };
+    if (revoked === undefined) return { revoked: false };
+    this.#credentialEvents.tokenRevoked(revoked, session);
+    this.options.closeConnectionsForToken?.(input.id);
+    return { revoked: true };
   };
 }
 

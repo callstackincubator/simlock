@@ -132,6 +132,153 @@ describe("IosSimctlDriver", () => {
     });
   });
 
+  it("lets a simctl command that takes a device reach only the lease's own, and refuses the pairing verbs and personalization", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+    const udid = "6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90";
+    const other = "0A1B2C3D-0000-4000-8000-123456789ABC";
+    const simulator = { address: "", deviceId: udid, driverData: {}, physical: false } as const;
+    const context = { hasTerminal: false, platform: "ios" } as const;
+    const accepted: readonly (readonly string[])[] = [
+      ["pbsync", udid, "host"],
+      ["pbsync", udid, udid],
+      ["pbsync", "-v", "host", udid],
+      ["clone", udid, "copy"],
+      ["clone", udid, other],
+      ["logverbose", udid.toLowerCase(), "enable"],
+      ["diagnose", `--udid=${udid}`],
+      ["list", "devices"],
+      ["help", "logverbose"],
+      ["runtime", "list"],
+      ["shutdown", udid],
+    ];
+    const noDevice = (command: string, selector = udid) =>
+      `Refusing \`simctl ${command}\`: it names no device, and it could reach every booted simulator or another agent's. Name this lease's device with \`${selector}\`.`;
+    const otherDevice = (command: string, named: string, selector = udid) =>
+      `Refusing \`simctl ${command}\`: it names device ${named}, and this lease holds ${udid}. Name this lease's device with \`${selector}\` instead.`;
+    const allLogs = (command: string) =>
+      `Refusing \`simctl ${command}\`: \`--all-logs\` collects from every simulator, other agents' included, whatever device is named. Drop it and name your own device with \`--udid=<UDID>\`.`;
+    const noOwnForm = (command: string) =>
+      `Refusing \`simctl ${command}\`: it can change another agent's simulator, and no form of it acts on this lease's device alone.`;
+    const fillsIn = (command: string, named: string) =>
+      `Refusing \`simctl ${command}\`: it names device ${named}, and this lease holds ${udid}. Leave the device out; Simlock fills it in.`;
+    const refused: readonly (readonly [readonly string[], string])[] = [
+      // why: `simctl shutdown` stops every device it is given, by UDID or by name.
+      [["shutdown", udid, other], fillsIn(`shutdown ${udid} ${other}`, other)],
+      [["shutdown", "iPhone 16"], fillsIn("shutdown iPhone 16", "iPhone 16")],
+      [["install", "BOOTED", "/b/App.app"], fillsIn("install BOOTED /b/App.app", "BOOTED")],
+      [["logverbose", "enable"], noDevice("logverbose enable")],
+      [["diagnose"], noDevice("diagnose", `--udid=${udid}`)],
+      [["diagnose", "--data-containers"], noDevice("diagnose --data-containers", `--udid=${udid}`)],
+      [["pbsync", other, "host"], otherDevice(`pbsync ${other} host`, other)],
+      [["pbsync", "booted", "host"], otherDevice("pbsync booted host", "booted")],
+      [["clone", other, "copy"], otherDevice(`clone ${other} copy`, other)],
+      [["clone", "another-simulator", udid], noDevice(`clone another-simulator ${udid}`)],
+      [["pair", udid, other], noOwnForm(`pair ${udid} ${other}`)],
+      [["unpair", other], noOwnForm(`unpair ${other}`)],
+      [["pair_activate", other], noOwnForm(`pair_activate ${other}`)],
+      [["personalization", "revoke-manifests"], noOwnForm("personalization revoke-manifests")],
+      [["pbsync", udid, "iPhone 16"], otherDevice(`pbsync ${udid} iPhone 16`, "iPhone 16")],
+      [["pbsync", "iPhone 16", udid], otherDevice(`pbsync iPhone 16 ${udid}`, "iPhone 16")],
+      [
+        ["diagnose", `--udid=${udid}`, "--udid=iPhone 16"],
+        otherDevice(`diagnose --udid=${udid} --udid=iPhone 16`, "iPhone 16", `--udid=${udid}`),
+      ],
+      [
+        ["diagnose", `--udid=${other}`],
+        otherDevice(`diagnose --udid=${other}`, other, `--udid=${udid}`),
+      ],
+      [
+        ["diagnose", `--udid=${udid}`, `--udid=${other}`],
+        otherDevice(`diagnose --udid=${udid} --udid=${other}`, other, `--udid=${udid}`),
+      ],
+      [["diagnose", `--output=${udid}`], noDevice(`diagnose --output=${udid}`, `--udid=${udid}`)],
+      [
+        ["diagnose", `--output=/tmp/${udid}/x`],
+        noDevice(`diagnose --output=/tmp/${udid}/x`, `--udid=${udid}`),
+      ],
+      [["logverbose", `--x=${udid}`, "enable"], noDevice(`logverbose --x=${udid} enable`)],
+      [["diagnose", `--udid=${udid}`, "--all-logs"], allLogs(`diagnose --udid=${udid} --all-logs`)],
+      // why: `simctl` reads any option that starts with `--all-logs` as that option.
+      [
+        ["diagnose", `--udid=${udid}`, "--all-logs1"],
+        allLogs(`diagnose --udid=${udid} --all-logs1`),
+      ],
+    ];
+
+    for (const args of accepted) {
+      await expect(driver.passthrough("simctl", simulator, args, context)).resolves.toMatchObject({
+        args: ["simctl", "--set", deviceRoot, ...args],
+        command: "xcrun",
+      });
+    }
+    for (const [args, message] of refused) {
+      await expect(driver.passthrough("simctl", simulator, args, context)).rejects.toMatchObject({
+        message,
+        tool: "simctl",
+      });
+    }
+  });
+
+  it("refuses simctl logverbose and diagnose on a worker without a device UDID or with diagnose --all-logs", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+    const udid = "6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90";
+    const refusal = (command: string) =>
+      `Refusing \`simlock simctl ${command}\`: with no device it acts on every booted simulator, other agents' included. Name your own device with \`${command.startsWith("diagnose") ? "--udid=<UDID>" : "<UDID>"}\`.`;
+    for (const args of [
+      ["logverbose", udid, "enable"],
+      ["diagnose", `--udid=${udid}`],
+    ]) {
+      expect((await simctlPassthrough(driver, args)).args.slice(3)).toEqual(args);
+    }
+    const refused: readonly (readonly string[])[] = [
+      ["logverbose", "enable"],
+      ["logverbose", `prefix-${udid}`, "enable"],
+      ["logverbose", "enable", udid],
+      ["logverbose", "booted", "disable"],
+      ["diagnose", udid],
+      ["diagnose", "--data-containers"],
+      ["diagnose", `--output=${udid}`],
+      ["diagnose", `--output=/tmp/${udid}/x`],
+      ["logverbose", `--x=${udid}`, "enable"],
+    ];
+
+    for (const args of refused) {
+      await expect(simctlPassthrough(driver, args)).rejects.toMatchObject({
+        message: refusal(args.join(" ")),
+        tool: "simctl",
+      });
+    }
+    await expect(
+      simctlPassthrough(driver, ["diagnose", `--udid=${udid}`, "--all-logs"]),
+    ).rejects.toMatchObject({
+      message: `Refusing \`simlock simctl diagnose --udid=${udid} --all-logs\`: \`--all-logs\` collects from every simulator, other agents' included, whatever device is named. Drop it and name your own device with \`--udid=<UDID>\`.`,
+      tool: "simctl",
+    });
+  });
+
+  it("refuses simctl upgrade, on a worker and through a lease, and says to lease the iOS version needed", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+    const udid = "6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90";
+    const simulator = { address: "", deviceId: udid, driverData: {}, physical: false } as const;
+    const message =
+      "Refusing `simlock simctl upgrade`: it moves the simulator to another runtime, and Simlock would go on recording the old one. Release the lease and lease the version you need with `simlock lease --platform ios --os <version>`.";
+
+    await expect(
+      simctlPassthrough(driver, ["upgrade", udid, "com.apple.CoreSimulator.SimRuntime.iOS-27-2"]),
+    ).rejects.toMatchObject({ message, tool: "simctl" });
+    await expect(
+      driver.passthrough(
+        "simctl",
+        simulator,
+        ["upgrade", "com.apple.CoreSimulator.SimRuntime.iOS-27-2"],
+        {
+          hasTerminal: false,
+          platform: "ios",
+        },
+      ),
+    ).rejects.toMatchObject({ message, tool: "simctl" });
+  });
+
   it.each([["create"], ["erase"], ["delete"]])(
     "refuses to proxy %s, naming the command that reclaims a device properly",
     async (verb) => {
@@ -196,16 +343,7 @@ describe("IosSimctlDriver", () => {
     ).rejects.toThrow(PassthroughRefusedError);
   });
 
-  it("refuses to shut down every device in the set at once", async () => {
-    const driver = await createDriver(new ScriptedProcessRunner([]));
-
-    await expect(simctlPassthrough(driver, ["shutdown", "all"])).rejects.toThrow(
-      PassthroughRefusedError,
-    );
-    await expect(simctlPassthrough(driver, ["shutdown", "all"])).rejects.toThrow(/simlock release/);
-  });
-
-  it("still proxies shutting a single device down by udid", async () => {
+  it("refuses on a worker a shutdown of `all` or `booted`, either of which can stop another agent's simulator, and proxies one by udid", async () => {
     const driver = await createDriver(new ScriptedProcessRunner([]));
 
     expect((await simctlPassthrough(driver, ["shutdown", "ABCD"])).args).toEqual([
@@ -215,6 +353,34 @@ describe("IosSimctlDriver", () => {
       "shutdown",
       "ABCD",
     ]);
+    for (const target of ["all", "booted", "Booted"]) {
+      await expect(simctlPassthrough(driver, ["shutdown", target]), target).rejects.toMatchObject({
+        message: expect.stringMatching(
+          new RegExp(
+            `^Refusing \`simlock simctl shutdown ${target.toLowerCase()}\`: .*\\bby (its )?udid\\b`,
+          ),
+        ),
+        name: "PassthroughRefusedError",
+        tool: "simctl",
+      });
+    }
+  });
+
+  it("refuses on a worker a reboot of `booted`, which can restart another agent's simulator, and proxies one by udid", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+
+    expect((await simctlPassthrough(driver, ["reboot", "ABCD"])).args).toEqual([
+      "simctl",
+      "--set",
+      deviceRoot,
+      "reboot",
+      "ABCD",
+    ]);
+    await expect(simctlPassthrough(driver, ["reboot", "booted"])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Refusing `simlock simctl reboot booted`: .*\bby its udid\b/),
+      name: "PassthroughRefusedError",
+      tool: "simctl",
+    });
   });
 
   it("refuses to delete a runtime shared with Xcode and other tools", async () => {

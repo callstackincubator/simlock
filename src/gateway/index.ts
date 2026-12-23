@@ -28,7 +28,7 @@ export type { WorkerDirectory } from "./fleet-ports.js";
 // fallow-ignore-next-line unused-type -- public port shape: what a WorkerDirectory resolves a worker id to, for anyone supplying their own directory.
 export type { WorkerDispatchTarget } from "./fleet-ports.js";
 export { FleetLeaseCoordinator } from "./fleet-coordinator.js";
-export { createFleetRollout, startFleetRolloutTicks } from "./fleet-rollout.js";
+export { countedVersions, createFleetRollout, startFleetRolloutTicks } from "./fleet-rollout.js";
 export { gatewayUpdateControl } from "./update-control.js";
 export { FleetLeaseIndex } from "./lease-index.js";
 export { REBUILD_WINDOW_MS } from "./fleet-forwarding.js";
@@ -38,6 +38,7 @@ export { createRoutingPolicy } from "./routing.js";
 export type { RoutingPolicy, RoutingPolicyName } from "./routing.js";
 export { GatewayOwnerRoutedFacts } from "./owner-routed-facts.js";
 export { GatewayRelay } from "./relay.js";
+export type { RelayExpects } from "./relay-answer.js";
 export type { TwoWayRelay } from "./relay.js";
 export type { GatewayWorkerClient } from "./worker-client.js";
 export { workerProtocolRange } from "./protocol-window.js";

@@ -7,7 +7,7 @@ export {
   type WorkerReason,
 } from "./pipeline.js";
 export { hasPlatform, listsModel, matchRequest, servesMode } from "./request-match.js";
-export { type Assessment, assess, type Rejection } from "./serviceability.js";
+export { type Assessment, assess, awaitsRestart, type Rejection } from "./serviceability.js";
 export { bootsUnderWay } from "./stages/boots-under-way.js";
 export { canServe } from "./stages/can-serve.js";
 export { freeCapacity } from "./stages/free-capacity.js";

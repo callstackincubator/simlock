@@ -1,3 +1,4 @@
+import { IOS_DOWNLOAD_FLOOR_VERSION } from "../drivers/ios/testing.js";
 import { testLeaseFiles } from "./test-lease-files.js";
 import {
   testConfig as configWithDefaults,
@@ -40,6 +41,7 @@ import { openMemoryStateDatabase } from "../auth/testing.js";
 import { type DispatcherOptions, Dispatcher } from "./dispatcher.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import { describeLeaseRequestFailure } from "./error-code.js";
+import { ExecRuns } from "./exec-runs.js";
 import { deviceModeWiring } from "./worker-composition.js";
 import { createTestEngine, type TestEngine } from "../leasing/testing.js";
 
@@ -181,6 +183,8 @@ export async function buildDispatcher(
   overrides: {
     readonly downloadsPolicy?: Config["downloads"]["policy"];
     readonly driverOptions?: Partial<FakeDriverOptions>;
+    /** why: the oldest runtime each model's own range reaches, as the iOS driver reports it to `seed.make`'s refusal; a model not listed has none. */
+    readonly oldestRuntimes?: Readonly<Record<string, string | Error>>;
     readonly awaitReady?: () => Promise<void>;
     readonly catalog?: CatalogReader;
     readonly includeNuke?: boolean;
@@ -347,6 +351,7 @@ export async function buildDispatcher(
     eventBus: eventBus,
     registry: registry,
   });
+  const execRuns = new ExecRuns(clock);
   const engine = createTestEngine({
     ...wiring,
     clock,
@@ -362,6 +367,8 @@ export async function buildDispatcher(
     drivers: [driver, ...(overrides.extraDrivers ?? [])],
     eventBus,
     idGenerator: sequence(),
+    // why: only a test that runs commands needs them ended with their lease; every other keeps leasing's shorter path with no participant.
+    ...(overrides.processRunner === undefined ? {} : { leaseEndParticipants: [execRuns.leaseEnd] }),
     memoryPressure,
     registry,
     state: testStateOf(registry),
@@ -430,6 +437,12 @@ export async function buildDispatcher(
     ...(overrides.includeNuke === true ? { nuke: new Nuke({ executor: engine, registry }) } : {}),
     seeds: {
       resolveSeedSpec: (request) => engine.leasing.resolveSeedSpec(request),
+      iosDownloadFloor: IOS_DOWNLOAD_FLOOR_VERSION,
+      oldestRuntime: async (_platform, model) => {
+        const answer = overrides.oldestRuntimes?.[model];
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
       settler: engine.core.seedSettler,
     },
     ...(overrides.warmKinds === undefined ? {} : { warmKinds: overrides.warmKinds }),
@@ -437,6 +450,7 @@ export async function buildDispatcher(
     passthrough: resolvePassthroughOverride(engine, overrides.passthroughOverride),
     ...(overrides.processRunner === undefined ? {} : { processRunner: overrides.processRunner }),
     ...(overrides.inputs === undefined ? {} : { inputs: overrides.inputs }),
+    execRuns,
     leaseFiles: overrides.leaseFiles ?? testLeaseFiles,
     execEnv: overrides.execEnv ?? { PATH: "/usr/bin" },
     queue: engine,
@@ -458,6 +472,7 @@ export async function buildDispatcher(
     driver,
     engine,
     eventBus,
+    execRuns,
     registry,
     setMemoryPressure: (step: MemoryPressureStep) => {
       pressureStep = step;
@@ -501,7 +516,7 @@ export async function seedSlimDevice(
   await built.registry.transitionDevice(
     registered.id,
     "shutdown",
-    businessEvent("device.shutdown", { deviceId: registered.id, initiator: "test" }),
+    businessEvent("device.shutdown", { deviceId: registered.id, initiator: "lease-engine" }),
   );
   return registered;
 }

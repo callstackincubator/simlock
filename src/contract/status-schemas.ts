@@ -175,6 +175,7 @@ export const CATALOG_LIST_LIMITS = {
   customModels: CATALOG_CUSTOM_MODELS_MAX,
   images: CATALOG_IMAGES_MAX,
   slimCategories: CATALOG_SLIM_CATEGORIES_MAX,
+  virtualTags: CATALOG_VIRTUAL_TAGS_MAX,
 } as const;
 
 const catalogModelDetailSchema = z.object({
@@ -310,7 +311,7 @@ export const platformCatalogSchema = z.object({
     .refine((classes) => Object.keys(classes).length <= CATALOG_ALIASED_MODELS_MAX),
   classDefaults: z.partialRecord(deviceClassSchema, z.string().max(CATALOG_NAME_MAX)),
   images: z.array(catalogImageSchema).max(CATALOG_IMAGES_MAX).optional(),
-  /** why: ADR 0118 §2: per model, the levels of `modelRuntimes` a lease naming no image tag must not take; absent on a worker with none and on a gateway's merged catalog. */
+  /** why: ADR 0118 §2: per model, the levels of `modelRuntimes` a lease naming no image tag must not take; absent on a worker with none; a gateway's merged catalog lists a level only when every worker that pairs it with the model does. */
   tagOnlyRuntimes: z
     .record(
       z.string().max(CATALOG_NAME_MAX),
@@ -355,6 +356,14 @@ export const platformCatalogSchema = z.object({
   virtualDevices: z.literal(false).optional(),
   /** why: ADR 0092 §2: the tags every virtual device of this platform on the worker carries; sent only when there are some, so a worker from before it means none. */
   virtualTags: z.array(capabilityNameSchema).max(CATALOG_VIRTUAL_TAGS_MAX).optional(),
+  /** why: gateway-only, beside `virtualTags` as `modelWorkers` is beside `models`: on a merged entry, which workers carry each tag; a worker's own catalog has none. */
+  virtualTagWorkers: z
+    .record(
+      capabilityNameSchema,
+      z.array(z.string().max(CATALOG_NAME_MAX)).max(CATALOG_ALIASED_MODELS_MAX),
+    )
+    .refine((tags) => Object.keys(tags).length <= CATALOG_VIRTUAL_TAGS_MAX)
+    .optional(),
 });
 
 /**

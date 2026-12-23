@@ -1,6 +1,6 @@
 # 0096. The Windows unit tests run in three shards, and on a pull request only when its change can give another result on Windows
 
-- **Status:** Accepted
+- **Status:** Accepted; §1 narrowed by [ADR 0127](0127-a-pull-request-runs-the-unit-tests-in-more-shards-and-leaves-out-those-its-change-cannot-affect.md)
 - **Date:** 2026-11-27
 - **Narrows:** [ADR 0087](0087-the-unit-tests-run-on-windows-in-ci-and-a-list-of-files-still-failing-there-only-shrinks.md)
   §1 ("one job … on every push and pull request") and its first

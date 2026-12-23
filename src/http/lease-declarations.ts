@@ -205,7 +205,7 @@ export const leaseExecRoute = declareRoute({
   stream: execMessageSchema,
   errors: {
     404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
-    409: ["NOT_A_FILE"],
+    409: ["NOT_A_FILE", "EXEC_LEASE_ENDED"],
     501: ["UNSUPPORTED_IN_GATEWAY_MODE"],
     504: ["EXEC_TIMEOUT"],
   },
@@ -529,7 +529,7 @@ export const leaseFolderGetRoute = declareRoute({
   summary: "Download a folder from the lease's folder",
   role: "agent",
   notes:
-    "Answers a tar of what is in the folder, with no top folder and no length, streamed as it is read. A link that leads out of the folder, and anything that is no file, folder or link, is left out.",
+    "Answers a tar of what is in the folder, with no top folder and no length, streamed as it is read. A link that leads out of the folder, and anything that is no file, folder or link, is left out. The answer is an attachment under the folder's name.",
   request: { params: leaseFileParamsSchema },
   binaryReply: true,
   errors: {
@@ -546,7 +546,7 @@ export const leaseFileGetRoute = declareRoute({
   summary: "Download a file from the lease's folder",
   role: "agent",
   notes:
-    "Answers the whole file, or one byte range of it (`Range: bytes=a-b`, `a-` or `-n`) as 206. A start past the end answers 416 with `Content-Range: bytes */<size>`.",
+    "Answers the whole file, or one byte range of it (`Range: bytes=a-b`, `a-` or `-n`) as 206. A start past the end answers 416 with `Content-Range: bytes */<size>`. The answer is an attachment under the file's name.",
   request: { params: leaseFileParamsSchema },
   binaryReply: true,
   alsoStatus: 206,

@@ -12,6 +12,8 @@ import {
   REFUSED_RUNTIME_OPERATION,
   REFUSED_SIMCTL_VERBS,
   SHUTDOWN_ALL_TARGET,
+  BOOTED_REFUSED_VERBS,
+  BOOTED_TARGET,
 } from "../drivers/ios/index.js";
 import { AGENT_INSTRUCTIONS, MCP_SERVER_INSTRUCTIONS, renderSkill } from "./index.js";
 
@@ -97,6 +99,7 @@ const REQUIRED: Readonly<Record<(typeof HEADINGS)[number], readonly string[]>> =
     "`--gateway`",
     ...[...REFUSED_SIMCTL_VERBS].map((verb) => `\`simlock simctl ${verb}\``),
     `\`simlock simctl shutdown ${SHUTDOWN_ALL_TARGET}\``,
+    ...BOOTED_REFUSED_VERBS.map((verb) => `\`simlock simctl ${verb} ${BOOTED_TARGET}\``),
     `\`simlock simctl runtime ${REFUSED_RUNTIME_OPERATION}\``,
     `\`simlock simctl\` refuses any option before the subcommand, ${[...CALLER_SUPPLIED_SCOPE_FLAGS].map((flag) => `\`--${flag}\``).join(" and ")} included`,
     `\`simlock adb ${REFUSED_ADB_VERB}\``,
@@ -163,6 +166,26 @@ describe("the rules text", () => {
       connects: true,
       namesSessionBeforeConnect: true,
       sessionBulletIsConditional: false,
+    });
+  });
+
+  // why: on a worker `simlock simctl` passes its arguments as written (ADR 0047 §5), so `booted` there is
+  // whichever simulator simctl picks in the set, which may be another agent's.
+  it("the simlock CLI section has every agent name its simulator by its device.address in each simlock simctl command, and never use booted (#2542)", () => {
+    const body = sections.get("## simlock CLI") ?? "";
+    const rules = body.split("\n").filter((line) => /\b[Nn]ever\b[^.]*`booted`/.test(line));
+    const rule = rules[0] ?? "";
+
+    expect({
+      rulesForbiddingBooted: rules.length,
+      forSimlockSimctl: rule.includes("`simlock simctl`"),
+      namesDeviceAddress: rule.includes("`device.address`"),
+      conditional: /\b(when|if)\b[^.]*\bother agents\b/i.test(rule),
+    }).toEqual({
+      rulesForbiddingBooted: 1,
+      forSimlockSimctl: true,
+      namesDeviceAddress: true,
+      conditional: false,
     });
   });
 

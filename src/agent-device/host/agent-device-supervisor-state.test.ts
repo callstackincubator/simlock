@@ -327,6 +327,22 @@ describe("AgentDeviceSupervisor failed starts", () => {
     expect(await readJson(harness, recordPath)).toMatchObject({ pid });
   });
 
+  it("joins a failure that ends with a stop to the still-alive pid note with no stop before the semicolon", async () => {
+    const harness = await arrange({ daemonJson: () => "none" });
+    const write = harness.filesystem.writeFileAtomic.bind(harness.filesystem);
+    vi.spyOn(harness.filesystem, "writeFileAtomic").mockImplementation(async (path, ...rest) => {
+      if (path !== recordPath) return write(path, ...rest);
+      harness.processes.behaviours.set(harness.children[0]?.pid as number, "immortal");
+      throw new Error("disk on fire.");
+    });
+
+    await advancing(harness, harness.begin());
+
+    expect(unavailable(harness).message).toBe(
+      `could not write the pid record: disk on fire; pid ${String(harness.children[0]?.pid)} is still alive and its record is kept`,
+    );
+  });
+
   it("resolves start() with start-failed carrying the message when the filesystem throws unexpectedly while writing the policy file", async () => {
     const harness = await arrange();
     const write = harness.filesystem.writeFileAtomic.bind(harness.filesystem);

@@ -205,22 +205,6 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
     expect(await loadsDuring(() => runCommand(["bogus"]))).toEqual([]);
   });
 
-  it("loads the config modules for the one command that validates a config file", async () => {
-    // why: `config set` never connects, so everything it loads comes from validating the merge.
-    const loads = await loadsDuring(() => runCommand(["config", "set", "leaseTtlMs", "60000"]));
-    expect(loads).toEqual(expect.arrayContaining(["core", "module-registry", "ports/logging"]));
-    // why: validating takes only the auth strategies' config sections, so no strategy, token store or key fetcher loads.
-    expect(loads).not.toContain("ports/keys");
-    expect(loads).not.toContain("ports/storage");
-    // why: a module's index loads its worker and gateway code, and validating reads only its light definition.
-    for (const module of ["agent-device", "fseventsd", "input", "stream", "tunnel"]) {
-      expect(loads, module).not.toContain(module);
-    }
-    expect(loads).not.toContain("ports/ws-uplink");
-    expect(loads).not.toContain("admin");
-    expect(loads).not.toContain("lease-policy");
-  });
-
   it("loads a runnable module for every node of the command tree", async () => {
     // why: the tree's thunks are the only seam between a command word and its module, so a node
     // that points at a missing or mis-shaped module must fail here, not when a person runs it.

@@ -18,6 +18,7 @@ import {
   type ScriptedProcessExpectation,
 } from "../../ports/process/testing.js";
 import { recorded } from "../test-recordings.js";
+import { guestFlushes } from "./guest-writes.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";
 import { type LibraryDeviceProfile } from "./profiles/index.js";
@@ -141,6 +142,32 @@ export function bootingAt(
   ] satisfies ScriptedProcessExpectation[];
 }
 
+/** why: the calls a baseline save makes before `sync` so Android has written what was changed just before it (#2749): per file, the emulator is proved the device's own, the event log is cleared, the marker changes and Android reports the file's write. */
+export function guestWriteSteps(serial: string, avdHome: string): ScriptedProcessExpectation[] {
+  const anyMarker = "<marker>";
+  return guestFlushes(anyMarker).flatMap(({ changes, file }) => [
+    processResult(
+      binaries.adb,
+      ["-s", serial, "emu", "avd", "path"],
+      `${join(avdHome, "simlock.avd")}\r\nOK\r\n`,
+    ),
+    processResult(binaries.adb, ["-s", serial, "logcat", "-b", "events", "-c"]),
+    ...changes.map((change) =>
+      processResult(binaries.adb, [
+        "-s",
+        serial,
+        "shell",
+        ...change.map((word) => (word === anyMarker ? /^\d+$/ : word)),
+      ]),
+    ),
+    processResult(
+      binaries.adb,
+      ["-s", serial, "logcat", "-b", "events", "-d", "-v", "raw", "-s", "commit_sys_config_file"],
+      `[${file},1]\n`,
+    ),
+  ]);
+}
+
 /** why: the calls of making a seed, by stage, so a test can stop it at the step that fails. */
 export function seedStages(
   home = defaultSeedHome,
@@ -207,15 +234,6 @@ export function makingTheSeed(
     stage.probe,
     stage.kill,
   ];
-}
-
-/** why: a make after another in one driver run: the emulator's version was read by the first, and is kept while the launcher file stays the same. */
-export function makingTheSeedAgain(
-  home = defaultSeedHome,
-  emulatorVersion = "Android emulator version 36.1.9",
-  flags: readonly string[] = defaultWindowFlags,
-): ScriptedProcessExpectation[] {
-  return makingTheSeed(home, emulatorVersion, flags).slice(1);
 }
 
 export async function writeSeedFiles(
@@ -564,7 +582,7 @@ export function markWriteExpectation(serial: string, token: string): ScriptedPro
     "-s",
     serial,
     "shell",
-    `echo '${JSON.stringify({ token })}' > /data/local/tmp/simlock-mark.json`,
+    `echo '${JSON.stringify({ token })}' > /data/local/tmp/simlock-mark.json && sync`,
   ]);
 }
 

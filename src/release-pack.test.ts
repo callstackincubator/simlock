@@ -14,6 +14,11 @@ const JAIL_FILES: Record<string, number> = {
   "simlock-jail": 0o755,
   "profile.sb": 0o644,
 };
+const APP_FILES: Record<string, number> = {
+  "Info.plist": 0o644,
+  "MacOS/simlock-daemon": 0o755,
+  "_CodeSignature/CodeResources": 0o644,
+};
 let root: string | undefined;
 
 afterEach(() => {
@@ -62,10 +67,18 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
       JSON.stringify({ bin, devEngines, files, name: "simlock", version: VERSION }, null, 2),
       0o644,
     );
-    write(join(dir, "dist/cli/main.js"), "#!/usr/bin/env node\n", 0o755);
+    write(
+      join(dir, "dist/cli/main.js"),
+      `#!/usr/bin/env node\nconsole.log('${VERSION}');\n`,
+      0o755,
+    );
     write(join(dir, "dist/bin/simlock-screen-capture"), "binary\n", 0o755);
     write(join(dir, "dist/bin/simlock-device-capture"), "binary\n", 0o755);
+    write(join(dir, "dist/bin/simlock-usb-capture"), "binary\n", 0o755);
     write(join(dir, "dist/vendor/scrcpy/NOTICE.md"), "notice\n", 0o644);
+    for (const [name, mode] of Object.entries(APP_FILES)) {
+      if (name !== without) write(join(dir, "dist/bin/Simlock.app/Contents", name), "app\n", mode);
+    }
     for (const [name, mode] of Object.entries(JAIL_FILES)) {
       if (name !== without) write(join(dir, "dist/jail", name), "jail\n", mode);
     }
@@ -75,14 +88,24 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
     write(
       join(dir, "packages/e2e/package.json"),
       JSON.stringify(
-        { files: provider["files"], name: "@simlock/e2e", type: "module", version: VERSION },
+        {
+          files: provider["files"],
+          exports: provider["exports"],
+          name: "@simlock/e2e",
+          type: "module",
+          version: VERSION,
+        },
         null,
         2,
       ),
       0o644,
     );
     write(join(dir, "packages/e2e/README.md"), "readme\n", 0o644);
-    write(join(dir, "packages/e2e/dist/index.js"), "export {};\n", 0o644);
+    write(
+      join(dir, "packages/e2e/dist/index.js"),
+      'export const simlockDevices = () => ({name:"simlock", acquire() {}, release() {}});\n',
+      0o644,
+    );
     write(join(dir, "packages/e2e/dist/index.d.ts"), "export {};\n", 0o644);
     write(join(dir, "packages/e2e/dist/index.test.js"), "export {};\n", 0o644);
     write(join(dir, "packages/e2e/dist/index.test.d.ts"), "export {};\n", 0o644);
@@ -91,21 +114,28 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
     return dir;
   }
 
-  function runStep(script: string, dir: string) {
+  function runStep(
+    script: string,
+    dir: string,
+    fakes: Record<string, string> = {},
+    env: NodeJS.ProcessEnv = {},
+  ) {
     // why: Git Bash ships sha256sum but not the shasum the Pack step calls.
     const shims = join(dirname(dir), "shims");
     mkdirSync(shims, { recursive: true });
     if (process.platform === "win32") {
       writeFakeCommand(shims, "shasum", '#!/bin/sh\nshift 2\nexec sha256sum --text "$@"\n');
     }
+    for (const [name, source] of Object.entries(fakes)) writeFakeCommand(shims, name, source);
     return spawnSync(BASH, ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
       cwd: dir,
       encoding: "utf8",
       env: {
         ...process.env,
-        ...(process.platform === "win32" ? fakeCommandEnv(shims) : {}),
+        ...fakeCommandEnv(shims),
         RUNNER_TEMP: dirname(dir),
         VERSION,
+        ...env,
       },
     });
   }
@@ -139,10 +169,66 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
     }
   });
 
+  it("fails the release when the tarball lacks a file of Simlock.app", () => {
+    for (const without of Object.keys(APP_FILES)) {
+      const packed = runStep(stepScript("Pack"), project(without));
+      expect(packed.status, without).toBe(1);
+      expect(packed.stdout + packed.stderr).toContain(
+        `::error::package/dist/bin/Simlock.app/Contents/${without} is not in the tarball`,
+      );
+    }
+  });
+
+  // why: these two steps run on the release's Mac only, with `security` and `codesign`, which stand in here.
+  it.skipIf(process.platform === "win32")(
+    "stops a release that has no signing certificate, and hands the build the certificate of one that has",
+    () => {
+      const dir = project();
+      const step = stepScript("Developer ID certificate");
+      const security =
+        '#!/bin/sh\n[ "$1" = find-identity ] && echo \'  1) ABC123 "Developer ID Application: Example"\'\nexit 0\n';
+      const environment = join(dirname(dir), "github-env");
+      const run = (P12: string) =>
+        runStep(step, dir, { security }, { P12, P12_PASSWORD: "x", GITHUB_ENV: environment });
+
+      const signed = run("Y2VydGlmaWNhdGU=");
+      expect(signed.status, signed.stderr).toBe(0);
+      expect(readFileSync(environment, "utf8")).toBe("SIMLOCK_CODESIGN_IDENTITY=ABC123\n");
+
+      const unsigned = run("");
+      expect(unsigned.status).toBe(1);
+      expect(unsigned.stdout).toContain("::error::APPLE_DEVELOPER_ID_P12 is not set");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "checks the Developer ID signature of the packed Simlock.app for arm64 and for x86_64, and stops the release when either is not valid",
+    () => {
+      const dir = project();
+      expect(runStep(stepScript("Pack"), dir).status).toBe(0);
+      const step = stepScript("Simlock.app in the tarball is signed with a Developer ID");
+      // why: refuses what the real one does: a bundle that is not there, a check with no Developer ID requirement, and the CPU the case names.
+      const codesign = [
+        "#!/bin/sh",
+        'for app; do :; done; [ -f "$app/Contents/MacOS/simlock-daemon" ] || exit 1',
+        'case "$*" in *\'identifier "dev.simlock.daemon"\'*1.2.840.113635.100.6.1.13*) ;; *) exit 1 ;; esac',
+        'case "$*" in *"--arch $UNSIGNED "*) exit 1 ;; esac',
+      ].join("\n");
+      const run = (UNSIGNED: string) => runStep(step, dir, { codesign }, { UNSIGNED });
+
+      expect(run("none").status).toBe(0);
+      for (const arch of ["arm64", "x86_64"]) {
+        const refused = run(arch);
+        expect(refused.status).toBe(1);
+        expect(refused.stdout).toContain(`no valid Developer ID signature for ${arch}`);
+      }
+    },
+  );
+
   // why: NTFS has no executable bit, so a Windows host cannot make the tarball's modes; the
   // Release workflow packs on a macOS runner.
   it.skipIf(process.platform === "win32")(
-    "keeps both iOS capture programs executable in the tarball, as it keeps the CLI entry",
+    "keeps the iOS capture programs and simlock-daemon executable in the tarball, as it keeps the CLI entry",
     () => {
       const modes = Object.fromEntries(
         listing(join(pack(), `simlock-${VERSION}.tgz`))
@@ -153,13 +239,33 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
       );
       expect({
         cli: modes["package/dist/cli/main.js"],
+        daemon: modes["package/dist/bin/Simlock.app/Contents/MacOS/simlock-daemon"],
         deviceCapture: modes["package/dist/bin/simlock-device-capture"],
         screenCapture: modes["package/dist/bin/simlock-screen-capture"],
+        usbCapture: modes["package/dist/bin/simlock-usb-capture"],
       }).toEqual({
         cli: "-rwxr-xr-x",
+        daemon: "-rwxr-xr-x",
         deviceCapture: "-rwxr-xr-x",
         screenCapture: "-rwxr-xr-x",
+        usbCapture: "-rwxr-xr-x",
       });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "a clean offline consumer can install both packed fixtures and detects a substituted archive",
+    () => {
+      const folder = pack();
+      const smoke = () =>
+        spawnSync(BASH, [join(REPO_ROOT, "scripts/release-consumer.sh"), folder, VERSION], {
+          encoding: "utf8",
+          env: { ...process.env, npm_config_offline: "true" },
+        });
+      const result = smoke();
+      expect(result.status, result.stderr).toBe(0);
+      writeFileSync(join(folder, `simlock-${VERSION}.tgz`), "changed");
+      expect(smoke().status).not.toBe(0);
     },
   );
 

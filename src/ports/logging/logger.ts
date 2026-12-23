@@ -83,7 +83,12 @@ export class JsonLinesLogger implements Logger {
       message,
       ...(fields === undefined ? {} : { fields }),
     };
-    this.#sink.write(JSON.stringify(record));
+    // why: callers log on their failure paths, and a sink fails on the same full disk that broke them; a record is lost before a hold stays or a timer is never armed again.
+    try {
+      this.#sink.write(JSON.stringify(record));
+    } catch {
+      // why: there is nowhere left to report it.
+    }
   }
 }
 

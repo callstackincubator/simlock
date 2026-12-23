@@ -75,6 +75,8 @@ interface DriverRig {
   /** why: each call to `ensureSeed`, the verb an operator's make goes through. */
   readonly ensures: VirtualSpec[];
   ensureSeed?: (spec: VirtualSpec) => Promise<EnsuredSeed>;
+  /** why: the image tag the driver gives a seed spec that names none; none by default, as an iOS driver has. */
+  defaultImageTag?: string;
   /** why: each question whether a lease of a spec would make a seed, and the answer the test gives (no by default). */
   readonly asked: VirtualSpec[];
   needsSeedMake?: (spec: VirtualSpec) => Promise<boolean>;
@@ -140,6 +142,7 @@ export async function settlerRig(options: RigOptions = {}) {
       rig.listCalls += 1;
       return rig.listSources === undefined ? [...rig.sources] : rig.listSources();
     },
+    defaultSeedImageTag: async () => rig.defaultImageTag,
     ...(needsVerb
       ? {
           needsSeedMake: async (spec) => {

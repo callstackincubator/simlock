@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonHome } from "../ports/service/index.js";
 import { SimlockError } from "../contract/errors/index.js";
 import type { SimlockAdminClient, StatusGetOutput } from "../simlock-client/client.js";
 import { type WorkerView } from "../admin/index.js";
 import { runCli } from "./index.js";
 import { EMPTY_STATUS, fakeClient, outputCapture } from "./test-index.js";
+import { FakeFarm } from "./test-remote.js";
 
 describe("CLI: worker commands (ADR 0005 §8/§23)", () => {
   const connectedWorker = {
@@ -333,29 +336,47 @@ describe("CLI: worker commands (ADR 0005 §8/§23)", () => {
     expect(output.stdout).toContain("No workers have connected");
   });
 
-  it("names the protocol skew on an incompatible worker", async () => {
-    const output = outputCapture();
-    const environment = output.environmentWith({
-      connectAdmin: async () =>
-        fakeClient({
-          listWorkers: () =>
-            Promise.resolve({
-              workers: [
-                {
-                  ...connectedWorker,
-                  connection: "incompatible" as const,
-                  leases: [],
-                  protocol: { gateway: { max: 5, min: 5 }, worker: { max: 4, min: 4 } },
-                },
-              ],
+  it("worker list and status set an incompatible worker's protocol skew apart with -- like every other part of its line", async () => {
+    const incompatible = {
+      ...connectedWorker,
+      connection: "incompatible" as const,
+      leases: [],
+      protocol: { gateway: { max: 5, min: 5 }, worker: { max: 4, min: 4 } },
+      version: "0.10.0",
+    };
+    const status: StatusGetOutput = {
+      ...EMPTY_STATUS,
+      daemon: {
+        health: "running",
+        mode: "gateway",
+        version: "0.0.0-test",
+        update: null,
+        lastUpdateFailure: null,
+        latestVersion: null,
+      },
+      workers: [incompatible],
+    };
+    const expected =
+      "wrk_1 (mac-mini-1): incompatible -- ios 1/2, android 0/2, 0 lease(s) -- protocol 4-4 vs gateway 5-5 -- simlock 0.10.0";
+
+    for (const argv of [["worker", "list"], ["status"]]) {
+      const output = outputCapture();
+      await runCli(
+        argv,
+        output.environmentWith({
+          connectAdmin: async () =>
+            fakeClient({
+              getStatus: () => Promise.resolve(status),
+              listWorkers: () => Promise.resolve({ workers: [incompatible] }),
             }),
         }),
-    });
+      );
 
-    await runCli(["worker", "list"], environment);
-
-    expect(output.stdout).toContain("incompatible");
-    expect(output.stdout).toContain("protocol 4-4 vs gateway 5-5");
+      expect({ argv, lines: output.stdout.split("\n") }).toEqual({
+        argv,
+        lines: expect.arrayContaining([expected]),
+      });
+    }
   });
 
   it("worker list shows a worker's version, the latest only when newer, its update stage and a hold for an automatic update", async () => {
@@ -779,6 +800,7 @@ describe("simlock worker update", () => {
       readonly stdout?: string;
       readonly stderr?: string;
       readonly polls?: number;
+      readonly gatewayHere?: true;
     }[] = [
       {
         name: "follows to running",
@@ -857,6 +879,21 @@ describe("simlock worker update", () => {
         stderr: "worker.update is a gateway operation",
         polls: 0,
       },
+      {
+        name: "worker daemon whose refusal ends with a stop, a gateway here",
+        argv: ["worker", "update", "3f81a2c4"],
+        answer: new SimlockError(
+          "UNSUPPORTED_IN_WORKER_MODE",
+          "domain",
+          "worker.update is a gateway operation.",
+          { operation: "worker.update" },
+        ),
+        code: 2,
+        stderr:
+          "worker.update is a gateway operation. A gateway also runs on this machine: run the command again with --gateway.",
+        polls: 0,
+        gatewayHere: true,
+      },
     ];
     for (const spec of cases) {
       const output = outputCapture();
@@ -866,6 +903,9 @@ describe("simlock worker update", () => {
       let polls = 0;
       const environment = output.environmentWith({
         clock,
+        ...(spec.gatewayHere === true
+          ? { daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: true } }
+          : {}),
         connectAdmin: async () =>
           fakeClient({
             listWorkers: async () => {
@@ -903,6 +943,105 @@ describe("simlock worker update", () => {
           ...(spec.argv.includes("--force") ? { force: true } : {}),
         },
       ]);
+    }
+  });
+
+  it("--detach names the worker list of the daemon it ran on: through --gateway on a machine that also runs a worker, `simlock --gateway worker list`, which reaches the gateway; with no flag on a gateway-only machine, the plain form, which reaches the gateway too", async () => {
+    const gatewayHome = {
+      role: "gateway",
+      dataDirectory: "/simlock/gateway",
+      gatewayPresent: true,
+    } as const;
+    const rows = [
+      {
+        name: "--gateway, worker also here",
+        argv: ["--gateway", "worker", "update", "3f81a2c4", "--detach"],
+        folders: ["/simlock/instance.json", "/simlock/gateway/instance.json"],
+        stdout:
+          "Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with simlock --gateway worker list.\n",
+      },
+      {
+        name: "no flag, gateway only",
+        argv: ["worker", "update", "3f81a2c4", "--detach"],
+        folders: ["/simlock/gateway/instance.json"],
+        stdout:
+          "Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with simlock worker list.\n",
+      },
+    ] as const;
+    for (const row of rows) {
+      const client = (): ReturnType<typeof fakeClient> =>
+        fakeClient({
+          listWorkers: async () => ({ workers: [view()] }),
+          updateWorker: async () => answer(),
+        });
+      const output = outputCapture();
+
+      const code = await runCli(
+        row.argv,
+        output.environmentWith({ connectAdmin: async () => client(), daemonHome: gatewayHome }),
+      );
+
+      expect({ name: row.name, code, stdout: output.stdout }).toEqual({
+        name: row.name,
+        code: 0,
+        stdout: row.stdout,
+      });
+      // why: the advice is followed as printed: its words run through the CLI, and its flag picks the folder as the CLI's environment builder does.
+      const words = (/Follow it with simlock (.*)\.\n$/.exec(output.stdout)?.[1] ?? "").split(" ");
+      const followed = outputCapture();
+      const followedCode = await runCli(
+        words,
+        followed.environmentWith({ connectAdmin: async () => client(), daemonHome: gatewayHome }),
+      );
+      expect({ name: row.name, code: followedCode }).toEqual({ name: row.name, code: 0 });
+      expect(followed.stdout).toContain("3f81a2c4 (mac-studio-2)");
+      const filesystem = new MemoryFilesystem();
+      for (const file of row.folders) {
+        await filesystem.mkdirp(file.slice(0, file.lastIndexOf("/")));
+        await filesystem.writeFileAtomic(file, "{}");
+      }
+      const flag = words.includes("--gateway") ? "gateway" : undefined;
+      const home = await resolveDaemonHome({ root: "/simlock", flag, filesystem });
+      expect({ name: row.name, role: home.role }).toEqual({ name: row.name, role: "gateway" });
+    }
+  });
+
+  it("--detach after --url names the same farm and never the token, a password in the URL, or a farm that only SIMLOCK_URL names", async () => {
+    const farmUrl = "https://farm.example.com";
+    const rows = [
+      { flags: ["--url", farmUrl], follow: `simlock --url ${farmUrl} worker list` },
+      {
+        flags: ["--url", "http://[::1]:4700"],
+        follow: 'simlock --url "http://[::1]:4700" worker list',
+      },
+      {
+        flags: ["--url", "https://me:secret@farm.example.com"],
+        follow: `simlock --url ${farmUrl} worker list`,
+      },
+      {
+        flags: ["--url", "http://farm.example.com", "--allow-insecure-http"],
+        follow: "simlock --url http://farm.example.com --allow-insecure-http worker list",
+      },
+      { flags: [], environment: { tunnelUrl: farmUrl }, follow: "simlock worker list" },
+    ];
+    for (const { environment, flags, follow } of rows) {
+      const output = outputCapture();
+      const farm = new FakeFarm({
+        "worker.list": () => ({ workers: [view()] }),
+        "worker.update": () => answer(),
+      });
+
+      const code = await runCli(
+        [...flags, "--token", "slk_t", "worker", "update", "3f81a2c4", "--detach"],
+        output.environmentWith({ ...environment, webSocket: farm }),
+      );
+
+      expect({ flags, code, stderr: output.stderr, stdout: output.stdout }).toEqual({
+        flags,
+        code: 0,
+        stderr: "",
+        stdout: `Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with ${follow}.\n`,
+      });
     }
   });
 });

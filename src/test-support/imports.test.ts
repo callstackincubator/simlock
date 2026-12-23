@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  codeImportSpecifiers,
   importSpecifiers,
   importsOf,
   isUnder,
@@ -105,6 +106,24 @@ describe("importSpecifiers", () => {
     expect(
       importSpecifiers(stripComments('// import "../core/a.js";\n/* from "../core/b.js" */')),
     ).toEqual([]);
+  });
+});
+
+describe("codeImportSpecifiers", () => {
+  it("names the static, bare, re-export and dynamic imports of the code, and none a string or comment holds", () => {
+    const source = [
+      'import { a } from "./a.js";',
+      'import "./b.js";',
+      'export { c } from "./c.js";',
+      'const d = await import("./d.js");',
+      'const fake = `import x from "./fixture.js";`;',
+      "const text = \"export { y } from './other.js'\";",
+      '// import "./comment.js";',
+      'const e = Array.from("ef");',
+    ].join("\n");
+
+    expect(codeImportSpecifiers(source).sort()).toEqual(["./a.js", "./b.js", "./c.js", "./d.js"]);
+    expect(importSpecifiers(source)).toContain("./fixture.js");
   });
 });
 

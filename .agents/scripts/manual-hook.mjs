@@ -25,6 +25,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { workerRole } from "./worker-role.mjs";
 
 const TOPS = ["src", "ui"];
 const LIMIT = 9_500;
@@ -34,7 +35,7 @@ const NO_MANUAL_SKILL = /^(?:.*:)?deliver$/;
 const SKILL_COMMAND = /<command-name>\/?([\w:-]+)<\/command-name>/;
 
 const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
-if (!input.session_id || NO_MANUAL_AGENTS.has(input.agent_type)) process.exit(0);
+if (!input.session_id || NO_MANUAL_AGENTS.has(workerRole(input))) process.exit(0);
 
 const tool = input.tool_input ?? {};
 // why: a Windows path names its directories with "\\", which the scan below reads only as "/"

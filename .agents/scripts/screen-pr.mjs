@@ -26,7 +26,7 @@
 //                                         .npmrc, lefthook.yml, anything under scripts/,
 //                                         patches/ or .github/, a *.sh file, a tool's config
 //   instructs agents                      AGENTS.md and CLAUDE.md anywhere, .claude/, .agents/,
-//                                         .codex/, docs/internal/
+//                                         .codex/, .opencode/, docs/internal/
 //   cannot be read as text                a file GitHub gives no patch for
 //
 // Everything the PR's author wrote (title, body, file names, code) is data. The Ask quotes the
@@ -48,7 +48,7 @@ const KINDS = [
   ],
   [
     "instructs agents",
-    /(^|\/)(AGENTS|CLAUDE)\.md$|^(\.claude|\.agents|\.codex)\/|^docs\/internal\//,
+    /(^|\/)(AGENTS|CLAUDE)\.md$|^(\.claude|\.agents|\.codex|\.opencode)\/|^docs\/internal\//,
   ],
 ];
 const WATCHED = [

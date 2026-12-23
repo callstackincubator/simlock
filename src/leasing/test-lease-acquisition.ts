@@ -151,7 +151,11 @@ export async function createHarness(
       registry,
     });
   const provisioner = new DeviceProvisioner({
-    baselines: () => ({ current: () => undefined, hold: () => () => undefined }),
+    baselines: () => ({
+      current: () => undefined,
+      doom: () => undefined,
+      hold: () => () => undefined,
+    }),
     catalog,
     claims,
     clock,
@@ -209,7 +213,13 @@ export async function createHarness(
     });
   coordinator = new LeaseAcquisitionCoordinator({
     warmPoolEnabled: true,
-    baselines: options.baselines ?? { current: () => undefined },
+    baselines: {
+      current: (name) => options.baselines?.current(name),
+      isSuperseded: (device) =>
+        device.spec.baseline !== undefined &&
+        options.baselines?.current(device.spec.baseline.name)?.version !==
+          device.spec.baseline.version,
+    },
     catalog:
       options.catalogReader === undefined
         ? catalog
@@ -310,7 +320,7 @@ export async function seedShutdown(
   return harness.registry.transitionDevice(
     ready.id,
     "shutdown",
-    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "lease-engine" }),
   );
 }
 

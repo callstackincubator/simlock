@@ -12,6 +12,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { blankSource } from "./source-text.js";
+
 export const srcDir = dirname(dirname(fileURLToPath(import.meta.url)));
 
 /** why: Strips block and line comments so a specifier that appears only in prose (a doc comment
@@ -39,6 +41,23 @@ export function importSpecifiers(contents: string): string[] {
     for (const match of contents.matchAll(pattern)) {
       const specifier = match[1];
       if (specifier !== undefined) specifiers.push(specifier);
+    }
+  }
+  return specifiers;
+}
+
+/**
+ * why: `importSpecifiers` reads string text too, so a test that holds a fake script as a string
+ * would be charged with that script's imports. This reads only the file's own code: the
+ * specifiers of its static, bare, re-export and dynamic imports.
+ */
+export function codeImportSpecifiers(contents: string): string[] {
+  const code = blankSource(contents, { strings: true });
+  const specifiers: string[] = [];
+  for (const pattern of [/\b(?:from|import)\s*(["'])/g, /\bimport\s*\(\s*(["'])/g]) {
+    for (const match of code.matchAll(pattern)) {
+      const start = match.index + match[0].length;
+      specifiers.push(contents.slice(start, code.indexOf(match[1] ?? '"', start)));
     }
   }
   return specifiers;

@@ -23,7 +23,7 @@ import type {
   NpmCli,
   UpdaterLauncher,
 } from "../ports/service/index.js";
-import { errorMessage } from "../shared/error-message/index.js";
+import { errorMessage, withStop } from "../shared/error-message/index.js";
 
 export interface UpdateInput {
   readonly version?: string | undefined;
@@ -43,6 +43,8 @@ export interface UpdateOutcome extends UpdateProgress {
   readonly resolved: string | null;
 }
 
+type AutomaticStart = "started" | "superseded" | "cancelled";
+
 export interface UpdateCoordinator {
   request(input: UpdateInput): Promise<UpdateOutcome>;
   state(): UpdateProgress;
@@ -53,9 +55,9 @@ export interface UpdateCoordinator {
   automaticReady(): boolean;
   startAutomatic(
     to: string,
-    proceed: () => boolean,
+    canStart: () => boolean,
     options?: { readonly withWorker?: boolean },
-  ): Promise<boolean>;
+  ): Promise<AutomaticStart>;
   settleAutomatic(): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
@@ -193,32 +195,45 @@ class Coordinator implements UpdateCoordinator {
     return this.#autoLoaded && this.#run === undefined && !this.#restarting;
   }
 
-  // why: the caller holds the leases' admission already (`holdForUpdateIfIdle`), so the run starts at `installing` with no wait. `false` means a run began since the caller looked, and it keeps the hold the run took. `proceed` is asked once the awaits before the launch are over: a daemon that began to stop meanwhile gets `DAEMON_STOPPING` and no updater, since the updater would bring it back up.
+  // why: the caller already holds lease admission. A superseding run owns that hold, so only a cancelled attempt gives it back. The caller's policy can change while the install check or disk write is in flight.
   startAutomatic(
     to: string,
-    proceed: () => boolean,
+    canStart: () => boolean,
     options: { readonly withWorker?: boolean } = {},
-  ): Promise<boolean> {
+  ): Promise<AutomaticStart> {
     const result = this.#calls.then(() =>
-      this.#automatic(to, proceed, options.withWorker === true),
+      this.#automatic(to, canStart, options.withWorker === true),
     );
     this.#calls = result.catch(() => undefined);
     return result;
   }
 
-  async #automatic(to: string, proceed: () => boolean, withWorker: boolean): Promise<boolean> {
+  async #automatic(
+    to: string,
+    canStart: () => boolean,
+    withWorker: boolean,
+  ): Promise<AutomaticStart> {
     const { clock, eventBus, version: from } = this.options;
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
-    if (this.#run !== undefined) return false;
+    if (this.#run !== undefined) return "superseded";
+    if (!canStart()) return "cancelled";
     const startedAt = clock.now();
     await this.#requireNpmInstall(withWorker);
-    if (!proceed()) throw new DispatchError("DAEMON_STOPPING", "The daemon is stopping");
-    const commit = this.#commitPending({ from, to, at: startedAt }, proceed);
-    this.#committing = commit.then(
-      () => undefined,
-      () => undefined,
-    );
-    if (!(await commit)) throw new DispatchError("DAEMON_STOPPING", "The daemon is stopping");
+    if (!canStart()) return "cancelled";
+    // why: a later start reads pending as a crash. Shutdown waits for the write and any cleanup, without waiting for the updater.
+    let finishCommit!: () => void;
+    this.#committing = new Promise<void>((resolve) => {
+      finishCommit = resolve;
+    });
+    try {
+      await this.#storeAuto({ ...this.#auto, pending: { from, to, at: startedAt } });
+      if (!canStart()) {
+        await this.#dropPending();
+        return "cancelled";
+      }
+    } finally {
+      finishCommit();
+    }
     const run: Run = {
       from,
       to,
@@ -237,15 +252,7 @@ class Coordinator implements UpdateCoordinator {
       "update-coordinator",
     );
     await this.#install(run);
-    return true;
-  }
-
-  // why: `pending` is the only thing an automatic attempt writes before its updater runs, and a next start reads it as a crash; a stop that arrives while it is written takes it back, and `settleAutomatic` lets the stop wait for that.
-  async #commitPending(pending: NonNullable<AutoUpdateRecord["pending"]>, proceed: () => boolean) {
-    await this.#storeAuto({ ...this.#auto, pending });
-    if (proceed()) return true;
-    await this.#dropPending();
-    return false;
+    return "started";
   }
 
   settleAutomatic(): Promise<void> {
@@ -261,7 +268,7 @@ class Coordinator implements UpdateCoordinator {
     if (fileProblem !== undefined) {
       throw new DispatchError(
         "BAD_REQUEST",
-        `config.json does not load: ${fileProblem}. The daemon was not restarted.`,
+        `config.json does not load: ${withStop(fileProblem)} The daemon was not restarted.`,
       );
     }
     const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
@@ -410,7 +417,7 @@ class Coordinator implements UpdateCoordinator {
     }
   }
 
-  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure. A write of `auto-update.json` that fails is logged, so the hold is still released and the event still goes out.
+  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure. A failed write of `auto-update.json` is logged and keeps neither the hold nor the event back.
   async #fail(run: Run, stage: UpdateFailure["stage"], message: string): Promise<void> {
     if (this.#run !== run) return;
     const { from, to } = run;
@@ -427,9 +434,7 @@ class Coordinator implements UpdateCoordinator {
       try {
         await this.#storeAuto({ ...kept, failed: { from, to, stage, at: this.#lastFailure.at } });
       } catch (error: unknown) {
-        this.options.logger.warn("Could not write auto-update.json", {
-          message: describe(error),
-        });
+        this.options.logger.warn("Could not write auto-update.json", { message: describe(error) });
       }
     }
     await this.options.leasing.releaseUpdateHold();
@@ -483,12 +488,20 @@ class Coordinator implements UpdateCoordinator {
 
   // why: S1's `pending` was written just before the launch, so a start finds the update done (`to` runs) or lost (`from` runs).
   async #reconcileAutoFile(failure: UpdateFailure | undefined): Promise<void> {
+    try {
+      await this.#reconcileAutoRecord(failure);
+    } finally {
+      // why: an attempt's `pending` must not be overwritten by this write, so the automatic update waits for it, and still starts when it throws.
+      this.#autoLoaded = true;
+    }
+  }
+
+  async #reconcileAutoRecord(failure: UpdateFailure | undefined): Promise<void> {
     const { pending, ...record } = await this.#autoFile.read();
     // why: S1: a start on a version other than `failed.from` is a later update by hand or a rollback, so the release that failed gets another try.
     const stale = record.failed !== undefined && record.failed.from !== this.options.version;
     const kept = stale ? omitFailed(record) : record;
     this.#auto = kept;
-    this.#autoLoaded = true;
     if (pending === undefined) {
       if (stale) await this.#autoFile.write(kept);
       return;

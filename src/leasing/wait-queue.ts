@@ -52,6 +52,8 @@ export interface LeaseRequestOptions {
    * why: ADR 0097: the caller's refusal of any request that is not a replay of a stored one. It runs inside the decision lock, after the replay check and before anything is stored, so a record evicted between the caller's own look and admission cannot start a new lease.
    */
   readonly refuseNew?: () => Error;
+  /** why: the caller's chance to reword a failure before the book stores it, so a replay under the same idempotency key reads what the first answer read; a rewrite must be idempotent. */
+  readonly rewriteFailure?: (error: unknown) => void;
 }
 
 export interface HeldLease {

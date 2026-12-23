@@ -421,6 +421,7 @@ export class AcquisitionWorkflow {
       spec: waiter.spec,
       requirement: waiter.requirement,
       classOf: waiter.classOf,
+      isSuperseded: (device) => this.isSuperseded(device),
       rebootReady: bootKeepsServices(waiter, this.options.drivers.get(waiter.spec.platform)),
       confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
       nameReady:
@@ -783,9 +784,7 @@ export class AcquisitionWorkflow {
 
   /** why: a copy of a version that a save replaced while it was being made is never granted. */
   isSuperseded(device: VirtualDevice): boolean {
-    const made = device.spec.baseline;
-    if (made === undefined) return false;
-    return this.options.baselines.current(made.name)?.version !== made.version;
+    return this.options.baselines.isSuperseded(device);
   }
 
   /** why: the superseded copy is deleted outside the gate, and its waiter plans again against the newest version. */

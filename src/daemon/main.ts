@@ -33,13 +33,14 @@ import {
   driversWithDefaults,
   driverConfigEntries,
 } from "../driver-registry/index.js";
-import { createConfigSettings, type Settings } from "./settings.js";
+import { createConfigSettings, logMigrations, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
+import { createTokenConnections } from "../http/token-connections.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
 import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
@@ -99,6 +100,7 @@ import {
   GatewayRelay,
   GatewayService,
   type GatewayServiceOptions,
+  countedVersions,
   createFleetRollout,
   gatewayUpdateControl,
   startFleetRolloutTicks,
@@ -118,6 +120,7 @@ import { optionalModules } from "../module-registry/loaders/index.js";
 import { DaemonServer } from "./server.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { autoUpdateStatusOf, localMinuteOfDay } from "./auto-update.js";
+import { inWindow } from "./update-window.js";
 import { startVersionCheck, type VersionCheck } from "./version-check.js";
 import {
   DaemonAlreadyRunningError,
@@ -266,7 +269,12 @@ async function composeDaemon(
     role,
     systemStats,
   };
-  const { config: loadedConfig, defaulted } = await loadConfigWithDefaults({
+  const {
+    config: loadedConfig,
+    defaulted,
+    renamed: renamedSettings,
+    dropped: droppedSettings,
+  } = await loadConfigWithDefaults({
     ...layerOptions,
     configPath,
     filesystem,
@@ -286,6 +294,7 @@ async function composeDaemon(
       }),
     });
   // why: the logger needs the config's log level, so what the config load found to warn about is told once the logger exists.
+  logMigrations(logger, { renamed: renamedSettings, dropped: droppedSettings });
   for (const message of configWarnings) logger.warn(message);
   if (dataDirectoryWarning !== undefined) logger.warn(dataDirectoryWarning);
   const processRunner = processRunnerFor(config.log.level, baseProcessRunner, logger, clock);
@@ -315,7 +324,9 @@ async function composeDaemon(
     filesystem,
     layerOptions,
     live,
+    logger,
     role,
+    version,
     running: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
   });
   const eventHistory = openEventHistory({
@@ -372,8 +383,13 @@ async function composeDaemon(
       : {}),
   });
   onVersionCheck(versionCheck);
+  let historyOutcome: Promise<void> = Promise.resolve();
+  const historyStarted = (outcome: Promise<void>): void => {
+    historyOutcome = outcome;
+  };
+  let daemon: DaemonServer;
   if (role === "gateway") {
-    return startGatewayDaemon({
+    daemon = await startGatewayDaemon({
       auth,
       clock,
       config,
@@ -382,6 +398,7 @@ async function composeDaemon(
       eventBus,
       eventHistory,
       filesystem,
+      historyStarted,
       ...(options.gatewayRelay === undefined ? {} : { gatewayRelay: options.gatewayRelay }),
       ...(options.fileSilenceMs === undefined ? {} : { fileSilenceMs: options.fileSilenceMs }),
       ...(options.gatewayUplinks === undefined ? {} : { gatewayUplinks: options.gatewayUplinks }),
@@ -402,41 +419,60 @@ async function composeDaemon(
       versionCheck,
       ...(options.webhookPoster === undefined ? {} : { webhookPoster: options.webhookPoster }),
     });
+  } else {
+    daemon = await composeWorker(
+      {
+        auth,
+        clock,
+        config,
+        dataDirectory,
+        defaulted,
+        deviceDataTables,
+        eventBus,
+        eventHistory,
+        filesystem,
+        historyStarted,
+        hostSystem,
+        install,
+        idGenerator,
+        ipc,
+        logger,
+        moduleDefinitions,
+        npm,
+        processRunner,
+        processSupervisor,
+        role,
+        settings,
+        socketPath,
+        state,
+        systemStats,
+        tcpProbe,
+        upgradeRouter: createUpgradeRouter,
+        uplinkConnector: () => new WebSocketUplinkConnector(),
+        version,
+        versionCheck,
+      },
+      options,
+      onWorkerLock,
+    );
   }
-  return composeWorker(
-    {
-      auth,
-      clock,
-      config,
-      dataDirectory,
-      defaulted,
-      deviceDataTables,
-      eventBus,
-      eventHistory,
-      filesystem,
-      hostSystem,
-      install,
-      idGenerator,
-      ipc,
-      logger,
-      moduleDefinitions,
-      npm,
-      processRunner,
-      processSupervisor,
-      role,
-      settings,
-      socketPath,
-      state,
-      systemStats,
-      tcpProbe,
-      upgradeRouter: createUpgradeRouter,
-      uplinkConnector: () => new WebSocketUplinkConnector(),
-      version,
-      versionCheck,
-    },
-    options,
-    onWorkerLock,
-  );
+  // why: ADR 0132 §4: the file is rewritten once the daemon runs, so the call waits for the history and does not hold the start up.
+  void migrateOnceRunning(daemon, historyOutcome, settings, logger);
+  return daemon;
+}
+
+/** why: `startDaemon` resolves for a daemon that is already stopping (a stop sent during the startup read, a refused history), and a start that fails must leave the user's file as it was, so the rewrite looks at `stopping` after the history has answered. */
+async function migrateOnceRunning(
+  daemon: DaemonServer,
+  historyOutcome: Promise<void>,
+  settings: Settings,
+  logger: Logger,
+): Promise<void> {
+  await historyOutcome;
+  if (daemon.stopping) return;
+  await settings.migrate().catch((error: unknown) => {
+    logger.warn(`config.json was not rewritten: ${errorMessage(error)}`);
+  });
 }
 
 interface GatewayDaemonOptions {
@@ -449,6 +485,8 @@ interface GatewayDaemonOptions {
   readonly fileSilenceMs?: number;
   readonly eventHistory: EventHistoryHandle;
   readonly filesystem: Filesystem;
+  /** why: told the history's start once the socket is claimed, so `startDaemon` can wait on it before it rewrites `config.json`. */
+  readonly historyStarted: (outcome: Promise<void>) => void;
   readonly gatewayRelay?: (relay: GatewayRelay) => void;
   readonly gatewayUplinks?: (uplinks: WebSocketUplinkListenerFactory) => void;
   readonly hostSystem: HostSystem;
@@ -617,7 +655,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
 
   let alerts: Alerts | undefined;
 
-  // why: a gateway holds no leases of its own and fleet admission is not changed (ADR 0042 §6), so an update never waits.
+  // why: a gateway holds no leases of its own (ADR 0042 §6), so its update never waits for one; only the fleet rollout holds an automatic update back (`fleet-rollout.ts` skips) and refuses queuing while the gateway's own update runs (ADR 0125).
   const update = createUpdateCoordinator({
     ...updateOptionsFor({
       clock,
@@ -642,14 +680,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   });
   // why: ADR 0125 §10: the worker on the gateway's install is updated with the gateway, so no release is picked for it.
   const gatewayInstall = installId(options.install.hostName, options.install.packageRoot);
-  counted.versions = () =>
-    gatewayService.workers
-      .views()
-      .filter(
-        (view) =>
-          view.connection === "connected" && !view.drained && view.host?.install !== gatewayInstall,
-      )
-      .flatMap((view) => (view.version === undefined ? [] : [view.version]));
+  const tokenConnections = createTokenConnections();
+  counted.versions = () => countedVersions(gatewayService.workers.views(), gatewayInstall);
   // why: set when the stop begins, so an automatic attempt still resolving its install launches no updater into it.
   let stopping = false;
   const rollout =
@@ -664,6 +696,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           install: installId(options.install.hostName, options.install.packageRoot),
           localMinuteOfDay,
           maxUnavailable: config.update.maxUnavailable,
+          startedAt: clock.now(),
           step: () => options.versionCheck.pick(),
           update: {
             ready: () => update.automaticReady(),
@@ -677,6 +710,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           },
           version: options.version,
           window: () => config.update.window,
+          inWindow,
           workers: gatewayService.workers,
         });
   let rolloutTicks: { dispose(): void } | undefined;
@@ -694,10 +728,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     clock,
     errorCode: classifyError,
     closeUplinksForToken: (tokenId) => gatewayService.closeLinksForToken(tokenId),
-    closeSessionsForToken: (tokenId) => daemon.closeSessionsForToken(tokenId),
+    closeConnectionsForToken: (tokenId) => tokenConnections.closeForToken(tokenId),
     config,
     coordinator: fleetCoordinator,
     directory: gatewayService,
+    eventBus,
     eventHistory,
     health: () => daemon.health,
     version: options.version,
@@ -772,9 +807,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     // why: the rollout stops ticking and an attempt still resolving its install launches nothing, from the moment a stop is asked for.
     beginStop: () => {
       stopping = true;
+      rollout?.stop();
       rolloutTicks?.dispose();
     },
     dispose: async () => {
+      rolloutTicks?.dispose();
       options.versionCheck.dispose();
       gatewayDispatcher.dispose();
       fleetCoordinator.dispose();
@@ -792,10 +829,12 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     },
     onSocketClaimed: () => {
       socketClaimed = true;
-      startHistory(
-        eventHistory,
-        logger,
-        stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+      options.historyStarted(
+        startHistory(
+          eventHistory,
+          logger,
+          stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+        ),
       );
       void startHttpFrontend().then(
         () => resolveHttpStarted?.(),
@@ -836,6 +875,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       },
       answerDownloadsEarly: false,
       auth,
+      tokenConnections,
     });
     const gateway = new HttpGateway(app, {
       clock,
@@ -891,7 +931,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   }
   if (httpResult.status === "rejected") throw httpResult.reason;
   // why: the rollout reads S1 only after the daemon read it at its start, so its first tick sees a failed update the previous run left.
-  if (rollout !== undefined) {
+  // why: a stop that began during converge has already run `beginStop`, which found nothing to dispose, so nothing is armed into it.
+  if (rollout !== undefined && !stopping) {
     rolloutTicks = startFleetRolloutTicks({
       clock,
       eventBus,

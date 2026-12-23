@@ -1,4 +1,5 @@
 import type { Identity } from "../../auth/index.js";
+import type { ModuleRelayExpects } from "../../modules/index.js";
 import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type { AgentDevicePlatform } from "../host/agent-device-supervisor.js";
 import { agentDeviceLeaseMaxTtlMs } from "../shared/daemon-environment.js";
@@ -63,7 +64,13 @@ export interface FleetPort {
   // why: whether the lease's worker is connected and read; undefined for a worker the gateway has no view of.
   reach(workerId: string): { readonly connected: boolean; readonly refreshed: boolean } | undefined;
   leasesOf(ownerId: string): readonly FleetLeaseFacts[];
-  relay(workerId: string, request: Request, tenant: string, leaseId?: string): Promise<Response>;
+  relay(
+    workerId: string,
+    request: Request,
+    tenant: string,
+    leaseId?: string,
+    expects?: ModuleRelayExpects,
+  ): Promise<Response>;
   onLeaseRemoved(listener: (lease: PlacedLease & { readonly leaseId: string }) => void): void;
 }
 
@@ -100,6 +107,13 @@ function readable(facts: FleetLeaseFacts): AdoptableLease | undefined {
     ttlDeadline: listed.ttlDeadline,
     ttlMs: listed.ttlMs,
   };
+}
+
+// why: an upload chunk's 308 names the offset to resume from, and an artifact is a file to save; the gateway passes neither on for another call.
+function relayExpects(request: Request): ModuleRelayExpects | undefined {
+  const path = new URL(request.url).pathname.slice(FRONT_PREFIX.length);
+  if (request.method === "PUT" && /^\/upload\/direct\/[^/]+$/.test(path)) return "upload-chunk";
+  return request.method === "GET" && /^\/artifacts\/./.test(path) ? "artifact" : undefined;
 }
 
 interface Kept extends PlacedLease {
@@ -230,7 +244,13 @@ export class RelayHostLink implements HostLink {
   ): Promise<Response> {
     const asked = isRpcCall(request) ? request.clone() : request;
     try {
-      return await this.options.fleet.relay(workerId, request, tenant, leaseId);
+      return await this.options.fleet.relay(
+        workerId,
+        request,
+        tenant,
+        leaseId,
+        relayExpects(request),
+      );
     } catch (error) {
       if ((error as { code?: unknown } | null)?.code !== WORKER_UNREACHABLE) throw error;
       return markUnreachableAnswer(await frontReplyFor(asked, workerUnreachable()));
