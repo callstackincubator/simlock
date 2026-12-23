@@ -2,7 +2,7 @@ import { asDaemonRefusal, UsageError } from "../errors.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl, escapeControlLines } from "../escape.js";
 import { callRunningDaemon } from "../daemon-call.js";
-import { stopRunningDaemon } from "../daemon-service.js";
+import { readRunningUpdate, stopRunningDaemon, type RunningUpdate } from "../daemon-service.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
 import { nameOf, nodeWarningLine, serviceNode } from "../service-node.js";
@@ -202,6 +202,36 @@ function notRunning(environment: CommandContext["environment"]): string {
   return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon not running";
 }
 
+function outlivesDaemon(update: RunningUpdate): update is NonNullable<RunningUpdate> {
+  return update !== null && update.stage !== "waiting";
+}
+
+/** why: a stop ends an update that waits for leases (ADR 0042 §6), and no other. A daemon started again during the install knows of none, so then the updater itself is looked for; the stop is done by then, so a failed look says nothing. */
+async function updateNotice(
+  environment: CommandContext["environment"],
+  update: RunningUpdate,
+): Promise<string> {
+  const known = outlivesDaemon(update);
+  const running = known ? update : await environment.service?.updater?.().catch(() => undefined);
+  if (running === undefined) return "";
+  const stage = known ? (update.stage === "installing" ? "installing" : "installed") : "running";
+  return `An update to ${escapeControl(running.to)} is ${stage} and will start the daemon again.\n`;
+}
+
+/** why: the updater outlives the daemon and starts one when it ends, which would undo the uninstall. The daemon is asked first: its updater is not to be found in the moment after it was started. */
+async function refuseWhileUpdating({ environment, token }: CommandContext): Promise<void> {
+  const told = await readRunningUpdate(environment, token);
+  const update = outlivesDaemon(told) ? told : await environment.service?.updater?.();
+  if (update === undefined) return;
+  const { SimlockError } = await import("../../contract/errors/index.js");
+  throw new SimlockError(
+    "DAEMON_UPDATING",
+    "domain",
+    `An update to ${update.to} is running and starts the daemon again. The service was not removed. Run this again when the update has ended.`,
+    {},
+  );
+}
+
 function runningLines(status: StatusGetOutput): string {
   return `${["Daemon running", ...consoleLines(status.daemon)].join("\n")}\n`;
 }
@@ -297,7 +327,10 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       else environment.stdout.write(`Service not installed: ${service.name}\n`);
       return 0;
     }
+    await refuseWhileUpdating(context);
     await manager.prepare(service, "uninstall");
+    // why: an update that waited for its leases may have begun while the user typed the sudo password.
+    await refuseWhileUpdating(context);
     const stopped = await stopRunningDaemon(environment, token);
     await manager.uninstall(service);
     if (values.json) writeJson("removed", stopped ? { stopped: true } : {});
@@ -308,10 +341,22 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "stop") {
-    const stopped = await stopRunningDaemon(environment, token);
+    let update: RunningUpdate = null;
+    const stopped = await stopRunningDaemon(
+      environment,
+      token,
+      values.json
+        ? undefined
+        : (running) => {
+            update = running;
+          },
+    );
     const status = stopped ? "stopping" : "not-running";
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
-    else environment.stdout.write(stopped ? "Daemon stopping\n" : `${notRunning(environment)}\n`);
+    else {
+      environment.stdout.write(stopped ? "Daemon stopping\n" : `${notRunning(environment)}\n`);
+      environment.stdout.write(await updateNotice(environment, update));
+    }
     return 0;
   }
   if (command === "restart") {

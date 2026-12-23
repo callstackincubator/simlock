@@ -38,6 +38,7 @@ With no daemon running, `stop` prints `Daemon not running` (`Gateway not running
 - **Stopping ends no lease.** It shuts down every device that has no lease. Leased devices keep running, and the next daemon picks them up.
 - **Stopping stops running remote commands.** A command an agent sent through a gateway or the HTTP API ends with the daemon. Commands started with `simlock simctl` or `simlock adb` on this machine go on.
 - **`stop` returns once the daemon has exited.** The daemon first finishes the work it started, except a seed the warm pool is making: it cancels that make, stops its emulator and removes what it left. After 300 seconds the command gives up with `SERVICE_FAILED`. Commands sent in the meantime fail with `DAEMON_STOPPING`.
+- **Stopping does not end an update that is installing.** `stop` then also prints `An update to 0.7.0 is installing and will start the daemon again.` See [Update Simlock](#update-simlock).
 
 To restart, for example after `simlock config set`:
 
@@ -198,6 +199,8 @@ simlock daemon uninstall
 Daemon stopping
 Service removed: com.callstack.simlock.worker (launchd)
 ```
+
+While an update installs, `uninstall` changes nothing and fails with `DAEMON_UPDATING`. Run it again when the update has ended.
 
 ## Check whether it runs
 
@@ -361,13 +364,16 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 
 **Check:** `simlock status` shows `Simlock: 0.7.0`.
 
+If you run `simlock daemon stop` before the install begins, for example while the update waits for leases, the update ends. Once it installs, it goes on without the daemon: it starts the new version, or puts the old one back if the new one does not start. If the install fails, the daemon stays stopped. If you start the daemon again during the install, it takes leases as usual, and they survive the restart at the end. A second `stop` then prints `An update to 0.7.0 is running and will start the daemon again.`
+
 A release that renames a setting makes the new daemon rewrite `config.json` once it runs, and keep the old file beside it. To go back to an older version, put that file back first: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
 
 `--version 0.7.0` installs that exact version, older ones included. Admins can also update over HTTP with `POST /v1/update`. To update workers behind a gateway, see [Maintain workers](/simlock/docs/gateway/maintain-workers).
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| `simlock status` shows `Last update failed (installing): <npm's message>` | The install failed, for example npm cannot write its global folder. The old daemon runs and takes leases again. | Fix what npm names, then update again. |
+| `simlock status` shows `Last update failed (installing): <npm's message>` | The install failed, for example npm cannot write its global folder. The old daemon runs and takes leases again, or stays stopped if you stopped it. | Fix what npm names, then update again. |
+| `Last update failed (installing): the update to 0.7.0 is still running` or `… was running` | You stopped and started the daemon during an update, then ran a second one. | Wait for the first update to end. |
 | `Last update failed (restarting): …` | The new version did not start within two minutes. Simlock put the old version back and started it. | Read `simlock daemon logs`. |
 | `UPDATE_UNSUPPORTED_INSTALL` | Simlock was not installed with `npm i -g simlock`, for example a source checkout or a pnpm global install. Nothing changed. | [Upgrade by hand](#upgrade-by-hand). |
 | `UPDATE_SHARED_INSTALL` | A worker and a gateway of the same user share one install, and the other one runs. | Stop it, update, then start it again. |

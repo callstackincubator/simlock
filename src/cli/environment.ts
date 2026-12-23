@@ -403,6 +403,22 @@ function hostToolPorts(
   };
 }
 
+function updaterLookup(
+  { daemonHome, filesystem, processRunner }: CliEnvironmentPorts,
+  simlockHome: string,
+): () => Promise<{ readonly to: string } | undefined> {
+  return async () => {
+    if (processRunner === undefined) return undefined;
+    const [{ liveUpdater }, { NodeProcessSupervisor }] = await Promise.all([
+      import("../updater/index.js"),
+      import("../ports/supervision/index.js"),
+    ]);
+    const supervisor = new NodeProcessSupervisor({ platform: process.platform, processRunner });
+    const updater = await liveUpdater({ filesystem, supervisor, simlockHome });
+    return updater?.role === daemonHome.role ? updater : undefined;
+  };
+}
+
 export function buildCliEnvironment(
   ports: CliEnvironmentPorts,
   env: NodeJS.ProcessEnv = process.env,
@@ -504,6 +520,7 @@ export function buildCliEnvironment(
                 ...(showsWindows(config.android, "emulator") ? ["android.emulator.headless"] : []),
               ];
             },
+            updater: updaterLookup(ports, service.root),
             definition: async () => {
               const { serviceDefinition } = await import("../ports/service/index.js");
               return serviceDefinition({
