@@ -61,7 +61,12 @@ export interface PresentJoin {
 
 export type JoinOutcome =
   | { readonly joined: true; readonly changed: boolean }
-  | { readonly joined: false; readonly reason: string };
+  | {
+      readonly joined: false;
+      readonly reason: string;
+      /** why: the gateway itself turned the token down, so another one may work. */
+      readonly refused?: true;
+    };
 
 /** why: the old settings, or the worker that uses them, are not back, which matters more than why the join failed. */
 export class NotRestoredError extends ServiceFailedError {}
@@ -383,7 +388,9 @@ export class JoinChange {
       this.#settled = true;
       return { joined: true, changed: !same };
     }
-    return { joined: false, reason: withoutToken(await whyNot(this.context, seen), answer) };
+    const reason = withoutToken(await whyNot(this.context, seen), answer);
+    const refused = typeof seen === "object" && "state" in seen && seen.state === "refused";
+    return { joined: false, reason, ...(refused ? { refused } : {}) };
   }
 
   async #wait(stop: AbortSignal): Promise<Look | undefined> {

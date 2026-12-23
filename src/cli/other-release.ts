@@ -1,4 +1,4 @@
-// why: what `setup` says of a worker of another release. Such a worker refuses every question, `daemon restart` included, and never changes by itself, so waiting and trying again does not help.
+// why: what `setup` says of a worker or gateway of another release. Such a daemon refuses every question, `daemon restart` included, and never changes by itself, so waiting and trying again does not help.
 import type { AnySimlockError } from "../contract/errors/index.js";
 import { ServiceFailedError, ServiceLostError } from "../ports/service/index.js";
 import { serviceAccess } from "./daemon-service.js";
@@ -19,9 +19,10 @@ async function serviceStartsAnotherCopy({ environment }: CommandContext): Promis
 
 /** why: a stop is the one request that a worker of any release takes, and `daemon install` stops it the same way. */
 export async function restartByHand(context: CommandContext): Promise<string> {
+  const name = context.environment.daemonHome.role;
   const again = "and run setup again";
   return (await serviceStartsAnotherCopy(context))
-    ? `Its service starts another copy of Simlock. When nobody uses the worker, run ${followUp(context, "daemon install")}, ${again}`
+    ? `Its service starts another copy of Simlock. When nobody uses the ${name}, run ${followUp(context, "daemon install")}, ${again}`
     : `When nobody uses it, run ${followUp(context, "daemon stop")}, then ${followUp(context, "daemon start")}, ${again}`;
 }
 
@@ -43,14 +44,15 @@ type Refusal = Extract<AnySimlockError, { readonly code: "PROTOCOL_VERSION_UNSUP
 async function adviceFor(context: CommandContext, { details }: Refusal): Promise<string> {
   // why: the details come from the other release as they are, and may lack a range.
   const { client, daemon } = details as Partial<Refusal["details"]>;
-  // why: a restart would put this older copy in place of a newer worker.
+  const name = context.environment.daemonHome.role;
+  // why: a restart would put this older copy in place of a newer daemon.
   if (client !== undefined && daemon !== undefined && daemon.min > client.max) {
-    return `The worker that runs is a newer release than this copy of Simlock. ${UPDATE_THIS_COPY}, and run setup again`;
+    return `The ${name} that runs is a newer release than this copy of Simlock. ${UPDATE_THIS_COPY}, and run setup again`;
   }
   const restart = await restartByHand(context);
   return client !== undefined && daemon !== undefined && daemon.max < client.min
-    ? `The worker that runs is an older release of Simlock. ${restart}`
-    : `The worker that runs is another release of Simlock, and does not say which. ${UPDATE_THIS_COPY} first. ${restart}`;
+    ? `The ${name} that runs is an older release of Simlock. ${restart}`
+    : `The ${name} that runs is another release of Simlock, and does not say which. ${UPDATE_THIS_COPY} first. ${restart}`;
 }
 
 export async function asOtherRelease(

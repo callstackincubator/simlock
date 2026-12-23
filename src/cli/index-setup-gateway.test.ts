@@ -1,0 +1,657 @@
+import { describe, expect, it } from "vitest";
+
+import { SimlockError } from "../contract/errors/index.js";
+import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
+import { CONFIG, LOGIN_PLIST, TestMac, USE, type Visit, WORKER_ID } from "./test-setup.js";
+import { GATEWAY_CONFIG, GATEWAY_PLIST, TestOwnGateway } from "./test-setup-gateway.js";
+
+const GATEWAY = ["setup", "--as", "gateway"];
+const BOTH = ["setup", "--as", "gateway+worker"];
+const PUBLIC = "https://gateway.example.com";
+const OWN = "ws://127.0.0.1:4700";
+const ELSEWHERE = "wss://other.example.com";
+const OLD = {
+  gateway: { url: ELSEWHERE, token: "slk_other", label: "mini", localLeases: "deny" },
+  idle: { shutdownAfterMs: 1234 },
+};
+const START = "When should Simlock start?";
+const AGENTS = "Will agents on this machine lease devices too?";
+const REACH = "Will other machines reach this gateway?";
+const OPERATOR = "Make an operator token";
+const JOIN = "Make a join token";
+const typed = (question: string, text: string): ScriptedAnswer => [question, ...text, "enter"];
+
+interface Made {
+  readonly secret: string;
+  readonly token: { readonly label?: string };
+}
+interface Report {
+  readonly as: string;
+  readonly steps: readonly {
+    readonly step: string;
+    readonly outcome: string;
+    readonly reason?: string;
+  }[];
+  readonly operatorToken?: Made;
+  readonly joinToken?: Made;
+}
+const reportOf = ({ stderr, stdout }: Pick<Visit, "stderr" | "stdout">): Report => {
+  expect(stdout, stderr).not.toBe("");
+  return JSON.parse(stdout) as Report;
+};
+const outcomes = (visit: Visit): Record<string, string> =>
+  Object.fromEntries(reportOf(visit).steps.map(({ outcome, step }) => [step, outcome]));
+const reasonOf = (visit: Visit, name: string): string | undefined =>
+  reportOf(visit).steps.find(({ step }) => step === name)?.reason;
+const messageOf = (stderr: string): string =>
+  (JSON.parse(stderr.trim().split("\n").at(-1) ?? "{}") as { error: { message: string } }).error
+    .message;
+const wordsOf = (screen: string): string => screen.replaceAll(/\n│?/g, " ").replaceAll(/\s+/g, " ");
+const countOf = (text: string, part: string): number => text.split(part).length - 1;
+
+async function machine(
+  config?: object,
+): Promise<{ readonly mac: TestMac; readonly gateway: TestOwnGateway }> {
+  const mac = await TestMac.create();
+  mac.gateways.set(ELSEWHERE, (token) =>
+    token === "slk_other" ? { state: "connected" } : { state: "refused", reason: "no" },
+  );
+  if (config !== undefined) await mac.put(CONFIG, JSON.stringify(config));
+  return { mac, gateway: new TestOwnGateway(mac) };
+}
+
+/** why: a machine whose worker already runs, on what its settings file says. */
+async function withWorker(config?: object) {
+  const made = await machine(config);
+  const first = await made.mac.run(["setup", "--as", "worker"]);
+  expect(first.code, first.stderr).toBe(0);
+  return made;
+}
+
+/** why: every place a person, a log or another process could see a secret in, but the settings file it is for. */
+async function seen(mac: TestMac, { stderr, stdout, terminal }: Visit): Promise<string> {
+  const { [CONFIG]: _settings, ...files } = await mac.files();
+  return [stdout, stderr, terminal.screen, ...terminal.asked, ...mac.toolRuns]
+    .concat(mac.launchd.commands, Object.values(files))
+    .join("\n");
+}
+
+describe.skipIf(process.platform === "win32")("simlock setup --as gateway+worker", () => {
+  it("starts both at login on a machine with neither and joins them, with the token in no output, and a second run makes none", async () => {
+    const { gateway, mac } = await machine();
+    const argv = [...BOTH, "--start-at-login", "--json"];
+    const first = await mac.run(argv);
+    expect(first.code, first.stdout + first.stderr).toBe(0);
+    expect(reportOf(first)).toMatchObject({ as: "gateway+worker" });
+    expect(outcomes(first)).toEqual({
+      "gateway-service": "done",
+      gateway: "done",
+      service: "done",
+      machine: "done",
+      join: "done",
+      agents: "skipped",
+    });
+    expect(mac.gatewayNow()).toBe("connected");
+    expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(true);
+    expect(await mac.filesystem.exists(LOGIN_PLIST)).toBe(true);
+    expect(gateway.made).toHaveLength(1);
+    const [token] = gateway.made;
+    expect(token).toMatchObject({ role: "worker", label: "this machine", workerId: WORKER_ID });
+    expect(await mac.config()).toEqual({ gateway: { url: OWN, token: token?.secret } });
+    expect(await seen(mac, first)).not.toContain("slk_");
+
+    const again = await mac.run(argv);
+    expect(again.code, again.stdout).toBe(0);
+    expect(outcomes(again)).toMatchObject({
+      "gateway-service": "unchanged",
+      gateway: "unchanged",
+      service: "unchanged",
+      join: "unchanged",
+    });
+    expect(gateway.made).toHaveLength(1);
+    expect(gateway.starts).toBe(1);
+  });
+
+  it("joins at the gateway's own port, also one that was changed since it started, for which it restarts the gateway first", async () => {
+    const fresh = await machine();
+    await fresh.mac.put(GATEWAY_CONFIG, JSON.stringify({ http: { port: 4810 } }));
+    expect((await fresh.mac.run(BOTH)).code).toBe(0);
+    expect(await fresh.mac.config()).toMatchObject({ gateway: { url: "ws://127.0.0.1:4810" } });
+
+    const { gateway, mac } = await machine();
+    expect((await mac.run(BOTH)).code).toBe(0);
+    await mac.put(GATEWAY_CONFIG, JSON.stringify({ http: { port: 4811 } }));
+    const moved = await mac.run([...BOTH, "--json"]);
+    expect(moved.code, moved.stdout).toBe(0);
+    expect(gateway.starts).toBe(2);
+    expect(reasonOf(moved, "gateway")).toContain("restarted to use its new address");
+    expect(await mac.config()).toMatchObject({ gateway: { url: "ws://127.0.0.1:4811" } });
+    expect(mac.gatewayNow()).toBe("connected");
+    // why: the worker still holds a token this gateway knows, so a second would only be one more to lose.
+    expect(gateway.made).toHaveLength(1);
+  });
+
+  it("after a refused join revokes the token it made, puts back the worker's raw old settings and its old connection, and leaves the gateway up", async () => {
+    for (const before of [OLD, undefined]) {
+      const { gateway, mac } = await withWorker(before);
+      gateway.takes = false;
+      const visit = await mac.run([...BOTH, "--json"]);
+      expect(visit.code).toBe(1);
+      expect(outcomes(visit)).toMatchObject({ gateway: "done", join: "failed" });
+      expect(reasonOf(visit, "join")).toContain("The old settings are back.");
+      expect(gateway.made).toHaveLength(1);
+      expect(gateway.tokens).toEqual([]);
+      expect((await mac.config()) ?? {}).toEqual(before ?? {});
+      expect(mac.gatewayNow()).toBe(before === undefined ? undefined : "connected");
+      expect(await gateway.running()).toBe(true);
+      expect(gateway.calls).not.toContain("stop");
+      expect(await seen(mac, visit)).not.toContain(gateway.made[0]?.secret);
+    }
+  });
+
+  it("does the same for a signal at every point from the making of the token to the end of the wait, and exits 130", async () => {
+    const points: Record<
+      string,
+      (mac: TestMac, gateway: TestOwnGateway, stop: () => void) => void
+    > = {
+      "when the token is made": (_mac, gateway, stop) => void (gateway.onToken = stop),
+      "after the write": (mac, _gateway, stop) => void (mac.onSettings = stop),
+      "while the worker stops": (mac, _gateway, stop) =>
+        void (mac.onSettings = () => void (mac.onStop = stop)),
+      "while the worker starts": (mac, _gateway, stop) =>
+        void (mac.onSettings = () => void (mac.onStart = stop)),
+      "in the wait": (_mac, gateway, stop) => {
+        gateway.takes = false;
+        gateway.onWorker = stop;
+      },
+    };
+    for (const [point, arrange] of Object.entries(points)) {
+      for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+        const { gateway, mac } = await withWorker(OLD);
+        let stops = 0;
+        arrange(mac, gateway, () => {
+          if (stops === 0) mac.signals.emit(signal);
+          stops += 1;
+        });
+        const { code, stdout } = await mac.run([...BOTH, "--json"]);
+        const at = `${signal} ${point}`;
+        expect(stops, at).toBeGreaterThan(0);
+        expect({ code, stdout }, at).toEqual({ code: 130, stdout: "" });
+        expect(gateway.made, at).toHaveLength(1);
+        expect(gateway.tokens, at).toEqual([]);
+        expect(await mac.config(), at).toEqual(OLD);
+        expect(mac.gatewayNow(), at).toBe("connected");
+        expect(await gateway.running(), at).toBe(true);
+      }
+    }
+  });
+
+  it("replaces the token of this worker that nobody holds any more, and leaves the tokens of others", async () => {
+    const { gateway, mac } = await machine();
+    expect((await mac.run(BOTH)).code).toBe(0);
+    const other = gateway.addToken({ role: "worker", label: "mac-mini-2", secret: "slk_mini" });
+    await mac.put(CONFIG, "{}");
+    const visit = await mac.run([...BOTH, "--json"]);
+    expect(visit.code, visit.stdout).toBe(0);
+    expect(gateway.tokens.map(({ id }) => id)).toEqual([other.id, "tok_3"]);
+    expect(mac.gatewayNow()).toBe("connected");
+  });
+
+  it("sends the token of another gateway nowhere, and keeps the worker's label and its other settings", async () => {
+    const { gateway, mac } = await withWorker(OLD);
+    const visit = await mac.run([...BOTH, "--json"]);
+    expect(visit.code, visit.stdout).toBe(0);
+    expect(gateway.requests.map(({ token }) => token)).not.toContain("slk_other");
+    expect(gateway.made).toMatchObject([{ label: "mini" }]);
+    expect(await mac.config()).toEqual({
+      gateway: { url: OWN, token: gateway.made[0]?.secret, label: "mini" },
+      idle: { shutdownAfterMs: 1234 },
+    });
+    expect(reasonOf(visit, "join")).toContain("gateway.localLeases of the old one is dropped");
+  });
+
+  it("names the lease, exits 1 and changes nothing on a worker in use, and still answers for one that is joined", async () => {
+    const { gateway, mac } = await withWorker();
+    mac.leases = [{ id: "lse_1" }];
+    const before = await mac.files();
+    const held = await mac.run([...BOTH, "--start-at-login", "--json"]);
+    expect({ code: held.code, stdout: held.stdout }).toEqual({ code: 1, stdout: "" });
+    expect(messageOf(held.stderr)).toContain("lse_1");
+    expect(await mac.files()).toEqual(before);
+    expect(gateway.starts).toBe(0);
+
+    mac.leases = [];
+    expect((await mac.run(BOTH)).code).toBe(0);
+    mac.leases = [{ id: "lse_1" }];
+    const joined = await mac.run([...BOTH, "--json"]);
+    expect(joined.code, joined.stderr).toBe(0);
+    expect(outcomes(joined)).toMatchObject({ join: "unchanged" });
+  });
+
+  it("gives --label to the worker and to its token", async () => {
+    const { gateway, mac } = await machine();
+    expect((await mac.run([...BOTH, "--label", "studio"])).code).toBe(0);
+    expect(gateway.made).toMatchObject([{ label: "studio" }]);
+    expect(await mac.config()).toMatchObject({ gateway: { label: "studio" } });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("simlock setup --as gateway", () => {
+  const ASKED = [
+    "--public-url",
+    PUBLIC,
+    "--new-operator-token",
+    "alex",
+    "--new-join-token",
+    "mini-2",
+  ];
+
+  it("checks the address without a token and answers each new secret once, as JSON and on the screen, whose worker command names the token file and not the secret", async () => {
+    for (const json of [true, false]) {
+      const { gateway, mac } = await machine();
+      gateway.answers(`${PUBLIC}/v1/healthz`);
+      const visit = await mac.run([...GATEWAY, ...ASKED, ...(json ? ["--json"] : [])]);
+      expect(visit.code, visit.stdout + visit.stderr).toBe(0);
+      expect(gateway.requests).toContainEqual({ url: `${PUBLIC}/v1/healthz`, token: undefined });
+      expect(gateway.made).toMatchObject([
+        { role: "operator", label: "alex" },
+        { role: "worker", label: "mini-2" },
+      ]);
+      const all = await seen(mac, visit);
+      for (const { secret } of gateway.made) {
+        expect(countOf(all, secret)).toBe(1);
+        expect(visit.stdout).toContain(secret);
+      }
+      if (json) {
+        expect(outcomes(visit)).toEqual({
+          "gateway-service": "skipped",
+          gateway: "done",
+          "public-url": "done",
+          agents: "skipped",
+          "operator-token": "done",
+          "join-token": "done",
+        });
+        expect(reportOf(visit)).toMatchObject({
+          operatorToken: { secret: gateway.made[0]?.secret, token: { label: "alex" } },
+          joinToken: { secret: gateway.made[1]?.secret, token: { label: "mini-2" } },
+        });
+      } else {
+        expect(visit.stdout).toContain(
+          "simlock setup --as worker --join wss://gateway.example.com --join-token-file ./join-token --label mini-2",
+        );
+      }
+    }
+  });
+
+  it("exits 1 for a public address that does not answer, or answers as something else, shows a proxy for it and leaves the gateway and its tokens", async () => {
+    for (const answer of [undefined, { status: 502, body: undefined }, { status: 200, body: {} }]) {
+      for (const json of [true, false]) {
+        const { gateway, mac } = await machine();
+        if (answer !== undefined) gateway.answers(`${PUBLIC}/v1/healthz`, answer);
+        const visit = await mac.run([...GATEWAY, ...ASKED, ...(json ? ["--json"] : [])]);
+        expect(visit.code).toBe(1);
+        expect(visit.stdout).toContain(`${PUBLIC} did not answer`);
+        expect(json ? visit.stderr : visit.stdout).toContain("reverse_proxy 127.0.0.1:4700");
+        if (json)
+          expect(outcomes(visit)).toMatchObject({ gateway: "done", "public-url": "failed" });
+        expect(await gateway.running()).toBe(true);
+        expect(gateway.tokens).toHaveLength(2);
+      }
+    }
+  });
+
+  it("neither restarts nor changes a worker that is there, joined, in use or with a changed folder", async () => {
+    const { gateway, mac } = await withWorker(OLD);
+    expect((await mac.run(["setup", "--as", "worker", "--start-at-login"])).code).toBe(0);
+    mac.leases = [{ id: "lse_1" }];
+    mac.shell = { PATH: "/usr/bin", ANDROID_HOME: "/sdk/new" };
+    const mine = async () =>
+      Object.entries(await mac.files()).filter(
+        ([path]) => !path.includes("/gateway/") && path !== GATEWAY_PLIST,
+      );
+    const before = await mine();
+    const starts = mac.startedWith.length;
+    const visit = await mac.run([...GATEWAY, "--start-at-login", "--json"]);
+    expect(visit.code, visit.stdout).toBe(0);
+    expect(await gateway.running()).toBe(true);
+    expect(await mine()).toEqual(before);
+    expect(mac.startedWith).toHaveLength(starts);
+    expect(mac.gatewayNow()).toBe("connected");
+  });
+
+  it("exits 2, names the flag and changes nothing for a missing or wrong value, and for a start at boot", async () => {
+    const wrong: readonly (readonly [readonly string[], string])[] = [
+      [[...GATEWAY, "--start-at-boot"], "--start-at-boot"],
+      [[...BOTH, "--start-at-boot"], "--start-at-boot"],
+      [[...GATEWAY, "--public-url"], "--public-url"],
+      [[...GATEWAY, "--public-url", "http://gateway.example.com"], "--public-url"],
+      [[...GATEWAY, "--public-url", "gateway"], "--public-url"],
+      [[...GATEWAY, "--public-url", "https://me:pw@gateway.example.com"], "--public-url"],
+      [[...GATEWAY, "--public-url", `${PUBLIC}/?a=1`], "--public-url"],
+      [[...GATEWAY, "--new-operator-token", " "], "--new-operator-token"],
+      [[...GATEWAY, "--new-join-token", "a", "--new-join-token", "b"], "--new-join-token"],
+      [["setup", "--as", "worker", "--new-join-token", "a"], "--new-join-token"],
+      [["setup", "--public-url", PUBLIC], "--public-url"],
+      [[...GATEWAY, "--label", "mini"], "--label"],
+      [[...BOTH, "--join", "wss://x", "--join-token-file", "t"], "--join"],
+      [["setup", "--as", "gateways"], "--as"],
+    ];
+    for (const [argv, flag] of wrong) {
+      const { gateway, mac } = await machine();
+      const before = await mac.files();
+      const { code, stderr, stdout } = await mac.run(argv, new FakeTerminal());
+      expect({ code, stdout }, argv.join(" ")).toEqual({ code: 2, stdout: "" });
+      expect(messageOf(stderr), argv.join(" ")).toContain(flag);
+      expect(await mac.files(), argv.join(" ")).toEqual(before);
+      expect(gateway.starts, argv.join(" ")).toBe(0);
+    }
+  });
+
+  it("says why a start at login cannot be set up when nobody is at the screen, and still starts the gateway", async () => {
+    const { gateway, mac } = await machine();
+    gateway.launchd.atScreen = false;
+    const visit = await mac.run([...GATEWAY, "--start-at-login", "--json"]);
+    expect(visit.code).toBe(1);
+    expect(outcomes(visit)).toMatchObject({ "gateway-service": "failed", gateway: "done" });
+    expect(reasonOf(visit, "gateway-service")).toMatch(/log(ged)? in/);
+    expect(await gateway.running()).toBe(true);
+  });
+
+  it("takes back the tokens it made when a signal comes before they are shown", async () => {
+    const { gateway, mac } = await machine();
+    gateway.onToken = () => void mac.signals.emit("SIGINT");
+    const { code, stdout } = await mac.run([...GATEWAY, ...ASKED.slice(2), "--json"]);
+    expect({ code, stdout }).toEqual({ code: 130, stdout: "" });
+    expect(gateway.made.length).toBeGreaterThan(0);
+    expect(gateway.tokens).toEqual([]);
+    expect(await gateway.running()).toBe(true);
+  });
+
+  it("gives the one right advice for a gateway of another release, with the commands that reach it, and changes nothing", async () => {
+    const refusing = (protocol: number) =>
+      new SimlockError("PROTOCOL_VERSION_UNSUPPORTED", "protocol", "No overlap", {
+        client: { min: 132, max: 132 },
+        daemon: { min: protocol, max: protocol },
+        daemonVersion: "x",
+      });
+    for (const [refusal, wanted, wrong] of [
+      [refusing(1), "simlock --gateway daemon stop", "npm i -g simlock"],
+      [refusing(9999), "npm i -g simlock", "daemon stop"],
+    ] as const) {
+      const { gateway, mac } = await withWorker();
+      expect((await mac.run(GATEWAY)).code).toBe(0);
+      gateway.refuses = refusal;
+      const before = await mac.files();
+      for (const argv of [GATEWAY, BOTH]) {
+        const { code, stderr, stdout } = await mac.run([...argv, "--json"]);
+        expect(code, argv.join(" ")).toBe(1);
+        expect(stdout + stderr).toContain(wanted);
+        expect(stdout + stderr).not.toContain(wrong);
+        expect(stdout + stderr).not.toContain("No overlap");
+      }
+      const terminal = new FakeTerminal([[USE, "3", "enter"]]);
+      expect((await mac.run(["setup"], terminal)).code).toBe(1);
+      expect(wordsOf(terminal.screen)).toContain(wanted);
+      expect(wordsOf(terminal.screen)).not.toContain(wrong);
+      expect(await mac.files()).toEqual(before);
+    }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the wizard with a gateway", () => {
+  const closingCommand = (screen: string): string[] => {
+    const [, shown = ""] = screen.split("The same setup in a script\n");
+    const [command = ""] = shown.split(/\n {4}(?:It leaves|Put the join)|\n\s*\n/);
+    return command.trim().replaceAll("\\\n", " ").split(/\s+/).slice(1);
+  };
+  const visit = async (mac: TestMac, ...answers: readonly ScriptedAnswer[]) => {
+    const terminal = new FakeTerminal(answers);
+    const { code, stderr, stdout } = await mac.run(["setup"], terminal);
+    expect(
+      { stderr, left: terminal.unanswered, extra: terminal.unexpected },
+      terminal.screen,
+    ).toEqual({ stderr: "", left: [], extra: undefined });
+    return { code, stderr, stdout, terminal };
+  };
+  const NO_TOKENS: readonly ScriptedAnswer[] = [
+    [OPERATOR, "n"],
+    [JOIN, "n"],
+  ];
+
+  it("offers the four uses, sets up a gateway alone with each secret on the screen once, and its closing command names the address and the labels and no token, and does the same", async () => {
+    const { gateway, mac } = await machine();
+    gateway.answers(`${PUBLIC}/v1/healthz`);
+    const { code, terminal, ...rest } = await visit(
+      mac,
+      [USE, "3", "enter"],
+      [REACH, "enter"],
+      typed("Public address", PUBLIC),
+      [OPERATOR, "enter"],
+      typed("Name of the operator token", "alex"),
+      [JOIN, "y"],
+      typed("Name of the worker", "mini-2"),
+      [START, "enter"],
+      [AGENTS, "enter"],
+    );
+    expect(code, terminal.screen).toBe(0);
+    for (const use of [
+      "1. Lease devices to agents on this machine",
+      "2. Lease devices to a gateway on another machine",
+      "3. Run a gateway",
+      "4. Run a gateway, and lease this machine's devices through it",
+    ]) {
+      expect(terminal.asked[0]).toContain(use);
+    }
+    expect(gateway.made).toMatchObject([
+      { role: "operator", label: "alex" },
+      { role: "worker", label: "mini-2" },
+    ]);
+    for (const { secret } of gateway.made) expect(countOf(terminal.screen, secret)).toBe(1);
+    expect(wordsOf(terminal.screen)).toContain("--join wss://gateway.example.com");
+    expect(await gateway.running()).toBe(true);
+    expect(await mac.running()).toBe(false);
+    expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(true);
+    expect(Object.keys(await mac.files()).filter((path) => path.endsWith("SKILL.md"))).toEqual([]);
+
+    const command = closingCommand(terminal.screen);
+    expect(command).toEqual([
+      ...GATEWAY,
+      "--public-url",
+      PUBLIC,
+      "--new-operator-token",
+      "alex",
+      "--new-join-token",
+      "mini-2",
+      "--start-at-login",
+    ]);
+    expect(rest.stdout).toBe("");
+    const other = await machine();
+    other.gateway.answers(`${PUBLIC}/v1/healthz`);
+    expect((await other.mac.run(command)).code).toBe(0);
+    expect(other.gateway.made.map(({ label }) => label)).toEqual(["alex", "mini-2"]);
+    expect(await other.mac.filesystem.exists(GATEWAY_PLIST)).toBe(true);
+  });
+
+  it("sets up both in use 4 without a token on the screen, chooses use 4 and makes none the next time, and its closing command does the same", async () => {
+    const { gateway, mac } = await machine();
+    const answers: readonly ScriptedAnswer[] = [
+      [REACH, "enter"],
+      ...NO_TOKENS,
+      [START, "enter"],
+      [AGENTS, "enter"],
+    ];
+    const first = await visit(mac, [USE, "4", "enter"], ...answers);
+    expect(first.code, first.terminal.screen).toBe(0);
+    expect(first.terminal.screen).toContain("Joining the gateway  connected");
+    expect(first.terminal.screen).toContain("Simlock is ready.");
+    expect(mac.gatewayNow()).toBe("connected");
+    expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(true);
+    expect(await mac.filesystem.exists(LOGIN_PLIST)).toBe(true);
+    expect(await seen(mac, { ...first })).not.toContain("slk_");
+    // why: no is the default, so a plain enter installs no skill.
+    expect(Object.keys(await mac.files()).filter((path) => path.endsWith("SKILL.md"))).toEqual([]);
+    const command = closingCommand(first.terminal.screen);
+    expect(command).toEqual([...BOTH, "--start-at-login"]);
+
+    const again = await visit(mac, [USE, "enter"], ...answers);
+    expect(again.code, again.terminal.screen).toBe(0);
+    expect(mac.gatewayNow()).toBe("connected");
+    expect(gateway.made).toHaveLength(1);
+
+    const other = await machine();
+    expect((await other.mac.run(command)).code).toBe(0);
+    expect(other.mac.gatewayNow()).toBe("connected");
+  });
+
+  it("asks in use 4 whether agents here lease too, and a yes sets them up and is in the closing command", async () => {
+    const { mac } = await machine();
+    const { code, terminal } = await visit(
+      mac,
+      [USE, "4", "enter"],
+      [REACH, "n"],
+      ...NO_TOKENS,
+      [START, "enter"],
+      [AGENTS, "y"],
+      ["Where should your agents", "enter"],
+      ["Also connect", "n"],
+    );
+    expect(code, terminal.screen).toBe(0);
+    expect(Object.keys(await mac.files()).some((path) => path.endsWith("SKILL.md"))).toBe(true);
+    expect(closingCommand(terminal.screen)).toEqual(expect.arrayContaining(["--user", "--no-mcp"]));
+  });
+
+  it("after a failed join in use 4 revokes the token, has the old settings back, goes on to the start, keeps the gateway and exits 1", async () => {
+    const { gateway, mac } = await withWorker(OLD);
+    gateway.takes = false;
+    const { code, terminal } = await visit(
+      mac,
+      [USE, "4", "enter"],
+      [REACH, "n"],
+      ...NO_TOKENS,
+      [START, "enter"],
+      [AGENTS, "enter"],
+    );
+    expect(code).toBe(1);
+    expect(terminal.screen).toContain("This worker did not join");
+    expect(terminal.screen).not.toContain("Simlock is ready");
+    expect(gateway.made).toHaveLength(1);
+    expect(gateway.tokens).toEqual([]);
+    expect(await mac.config()).toEqual(OLD);
+    expect(mac.gatewayNow()).toBe("connected");
+    expect(await gateway.running()).toBe(true);
+  });
+
+  it("does the same for Ctrl-C while use 4 joins, and stops there", async () => {
+    const { gateway, mac } = await withWorker(OLD);
+    const terminal = new FakeTerminal([[USE, "4", "enter"], [REACH, "n"], ...NO_TOKENS]);
+    gateway.takes = false;
+    let stopped = false;
+    gateway.onWorker = () => {
+      if (!stopped) terminal.interrupt();
+      stopped = true;
+    };
+    expect((await mac.run(["setup"], terminal)).code).toBe(130);
+    expect(stopped).toBe(true);
+    expect(gateway.made).toHaveLength(1);
+    expect(gateway.tokens).toEqual([]);
+    expect(await mac.config()).toEqual(OLD);
+    expect(mac.gatewayNow()).toBe("connected");
+    expect(await gateway.running()).toBe(true);
+  });
+
+  it("asks before it restarts a worker in use for the join, and a no leaves worker and tokens as they were", async () => {
+    const { gateway, mac } = await withWorker(OLD);
+    mac.leases = [{ id: "lse_1" }];
+    const starts = mac.startedWith.length;
+    const { code, terminal } = await visit(
+      mac,
+      [USE, "4", "enter"],
+      [REACH, "n"],
+      ...NO_TOKENS,
+      ["Restart this worker anyway?", "n"],
+      [START, "enter"],
+      [AGENTS, "enter"],
+    );
+    expect(code).toBe(1);
+    expect(gateway.made).toEqual([]);
+    expect(await mac.config()).toEqual(OLD);
+    expect(mac.startedWith).toHaveLength(starts);
+    expect(wordsOf(terminal.screen)).toContain("This worker keeps the start it has");
+  });
+
+  it("reports a public address that does not answer, shows the proxy for it, and still finishes with the gateway up", async () => {
+    const { gateway, mac } = await machine();
+    const { code, terminal } = await visit(
+      mac,
+      [USE, "3", "enter"],
+      [REACH, "enter"],
+      typed("Public address", PUBLIC),
+      ...NO_TOKENS,
+      [START, "enter"],
+      [AGENTS, "enter"],
+    );
+    expect(code).toBe(1);
+    expect(terminal.screen).toContain("The public address did not answer");
+    expect(terminal.screen).toContain("reverse_proxy 127.0.0.1:4700");
+    expect(terminal.screen).toContain("Simlock is set up, but not every step worked.");
+    expect(await gateway.running()).toBe(true);
+    expect(closingCommand(terminal.screen)).toContain(PUBLIC);
+  });
+
+  it("offers a gateway a start at login and none before it, and says why when nobody is at the screen", async () => {
+    const { gateway, mac } = await machine();
+    gateway.launchd.atScreen = false;
+    const { code, terminal } = await visit(
+      mac,
+      [USE, "3", "enter"],
+      [REACH, "n"],
+      ...NO_TOKENS,
+      [START, "2", "enter"],
+      [AGENTS, "enter"],
+    );
+    expect(code, terminal.screen).toBe(0);
+    const start = terminal.asked.find((screen) => screen.includes("Only when you start it"));
+    expect(start).toMatch(/When you log in {2}needs you logged in at this Mac's screen/);
+    expect(start).not.toContain("before login");
+    expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(false);
+
+    // why: a service that is there may stay, so its choice can be taken, and the reason must still show.
+    gateway.launchd.atScreen = true;
+    expect((await mac.run([...GATEWAY, "--start-at-login"])).code).toBe(0);
+    await gateway.launchd.logOut();
+    const there = await visit(
+      mac,
+      [USE, "enter"],
+      [REACH, "n"],
+      ...NO_TOKENS,
+      [START, "enter"],
+      [AGENTS, "enter"],
+    );
+    expect(there.code, there.terminal.screen).toBe(0);
+    expect(there.terminal.asked.join("\n")).toMatch(/When you log in {2}needs you logged in/);
+    expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(true);
+  });
+
+  it("leaves a worker beside it alone in use 3, and on a machine with a gateway alone chooses use 3", async () => {
+    const { gateway, mac } = await withWorker(OLD);
+    mac.leases = [{ id: "lse_1" }];
+    const starts = mac.startedWith.length;
+    const files = [CONFIG, LOGIN_PLIST];
+    const alone: readonly ScriptedAnswer[] = [
+      [REACH, "n"],
+      ...NO_TOKENS,
+      [START, "enter"],
+      [AGENTS, "enter"],
+    ];
+    expect((await visit(mac, [USE, "3", "enter"], ...alone)).code).toBe(0);
+    expect(await mac.config()).toEqual(OLD);
+    expect(await mac.filesystem.exists(files[1] ?? "")).toBe(false);
+    expect(mac.startedWith).toHaveLength(starts);
+    expect(await gateway.running()).toBe(true);
+
+    const only = await machine();
+    expect((await only.mac.run(GATEWAY)).code).toBe(0);
+    expect((await visit(only.mac, [USE, "enter"], ...alone)).code).toBe(0);
+    expect(await only.mac.running()).toBe(false);
+  });
+});

@@ -536,7 +536,7 @@ describe.skipIf(process.platform === "win32")("simlock setup without its questio
   it("exits 2, names the flag and leaves nothing behind for a missing or wrong value", async () => {
     const wrong: readonly (readonly [readonly string[], string])[] = [
       [["--as"], "--as"],
-      [["--as", "gateway"], "--as"],
+      [["--as", "gateways"], "--as"],
       [["--as", "worker", "--as", "worker"], "--as"],
       [["--start-at-login"], "--start-at-login"],
       [["--start-at-boot", "--user"], "--start-at-boot"],

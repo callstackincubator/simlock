@@ -22,6 +22,27 @@ import {
   type MachineCheck,
 } from "../setup-machine.js";
 import {
+  askedTokens,
+  GATEWAY_DOWN,
+  gatewayServiceStep,
+  parseGateway,
+  renderNewTokens,
+  type GatewayFlags,
+} from "../setup-as-gateway.js";
+import { joinOwnGateway, readOwnJoin, type OwnJoin } from "../setup-gateway-join.js";
+import {
+  checkPublicUrl,
+  contextOf,
+  gatewayAccess,
+  lookAtGateway,
+  makeTokens,
+  proxyExample,
+  runGateway,
+  uplinkOf,
+  type GatewayAddress,
+  type NewToken,
+} from "../setup-gateway.js";
+import {
   addressProblem,
   busyJoin,
   gatewayNow,
@@ -31,7 +52,10 @@ import {
   leftJoined,
   NotRestoredError,
   readJoin,
+  shownAddress,
   type JoinAnswer,
+  type JoinChange,
+  type JoinOutcome,
   type PresentJoin,
 } from "../setup-join.js";
 import {
@@ -57,8 +81,10 @@ import { errorMessage, withStop } from "../../shared/error-message/index.js";
 const AGENT_FLAGS = "[--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]";
 const USAGE = `Usage: simlock setup
        simlock setup --as worker [--join <url> --join-token-file <path|-> [--label <name>]] [--start-at-login | --start-at-boot] ${AGENT_FLAGS}
+       simlock setup --as <gateway|gateway+worker> [--public-url <https-url>] [--new-operator-token <label>] [--new-join-token <label>] [--label <name>] [--start-at-login] ${AGENT_FLAGS}
        simlock setup ${AGENT_FLAGS}
 `;
+const USES = ["worker", "gateway", "gateway+worker"] as const;
 const TOOLS: readonly string[] = AGENT_TOOL_IDS;
 const TOOL_ID_WIDTH = 11;
 const SKILL_STATUS_WIDTH = 9;
@@ -102,21 +128,25 @@ async function reportedMachine(context: CommandContext): Promise<Machine> {
   }
 }
 
+type Use = (typeof USES)[number];
+
 interface SetupFlags {
   readonly help: boolean;
   readonly json: boolean;
   readonly scope: "user" | "project" | undefined;
   readonly mcp: boolean | undefined;
   readonly tool: AgentTool | undefined;
-  readonly as: "worker" | undefined;
+  readonly as: Use | undefined;
   readonly start: "login" | "boot" | undefined;
   readonly join: JoinFlags | undefined;
+  /** why: the name of the worker that joins, whichever gateway it is. */
+  readonly label: string | undefined;
+  readonly gateway: GatewayFlags;
 }
 
 interface JoinFlags {
   readonly url: string;
   readonly tokenFile: string;
-  readonly label: string | undefined;
 }
 
 const JOIN_TOKEN_FLAGS = { file: "--join-token-file", stdin: "--join-token-file -" };
@@ -144,13 +174,21 @@ function parseStart(values: Readonly<Record<string, unknown>>): SetupFlags["star
   if (start !== undefined && values.as === undefined) {
     throw new UsageError(`--start-at-${start} needs --as worker`);
   }
+  if (start === "boot" && parseAs((values.as ?? []) as string[]) !== "worker") {
+    throw new UsageError(
+      "--start-at-boot starts a worker only. A gateway starts at login: use --start-at-login",
+    );
+  }
   return start;
 }
 
 function parseAs(uses: readonly string[]): SetupFlags["as"] {
   if (uses.length > 1) throw new UsageError("--as can be given once");
-  if (uses[0] !== undefined && uses[0] !== "worker") throw new UsageError("--as takes worker");
-  return uses[0];
+  const use = USES.find((known) => known === uses[0]);
+  if (uses[0] !== undefined && use === undefined) {
+    throw new UsageError("--as takes worker, gateway or gateway+worker");
+  }
+  return use;
 }
 
 function once(values: Readonly<Record<string, unknown>>, name: string): string | undefined {
@@ -160,16 +198,21 @@ function once(values: Readonly<Record<string, unknown>>, name: string): string |
   return given[0];
 }
 
-function parseJoin(values: Readonly<Record<string, unknown>>): JoinFlags | undefined {
+function parseJoin(
+  values: Readonly<Record<string, unknown>>,
+  as: SetupFlags["as"],
+): JoinFlags | undefined {
   const url = once(values, "join");
   const tokenFile = once(values, "join-token-file");
   const label = once(values, "label");
   if (url === undefined) {
     if (tokenFile !== undefined) throw new UsageError("--join-token-file needs --join <url>");
-    if (label !== undefined) throw new UsageError("--label needs --join <url>");
+    if (label !== undefined && as !== "gateway+worker") {
+      throw new UsageError("--label needs --join <url>, or --as gateway+worker");
+    }
     return undefined;
   }
-  if (values.as === undefined) throw new UsageError("--join needs --as worker");
+  if (as !== "worker") throw new UsageError("--join needs --as worker");
   const problem = addressProblem(url);
   if (problem !== undefined) throw new UsageError(`--join ${problem}`);
   if (tokenFile === undefined) {
@@ -177,13 +220,16 @@ function parseJoin(values: Readonly<Record<string, unknown>>): JoinFlags | undef
       "--join needs --join-token-file <path>, or - to read the token from stdin",
     );
   }
-  return { url, tokenFile, label };
+  return { url, tokenFile };
 }
 
 const JOIN_OPTIONS = {
   join: { type: "string", multiple: true },
   "join-token-file": { type: "string", multiple: true },
   label: { type: "string", multiple: true },
+  "public-url": { type: "string", multiple: true },
+  "new-operator-token": { type: "string", multiple: true },
+  "new-join-token": { type: "string", multiple: true },
 } as const;
 
 /** why: `--token -` and the join token cannot both be the first line of stdin. */
@@ -213,22 +259,39 @@ function parseSetupFlags(argv: readonly string[]): SetupFlags {
   if (values.positionals.length > 0) throw new UsageError("setup accepts no arguments");
   exclusive(values.user, values.project, "--user and --project cannot be used together");
   exclusive(values.mcp, values["no-mcp"], "--mcp and --no-mcp cannot be used together");
+  const as = parseAs((values.as ?? []) as string[]);
   return {
     help: values.help === true,
     json: values.json === true,
     scope: values.project ? "project" : values.user ? "user" : undefined,
     mcp: values.mcp ? true : values["no-mcp"] ? false : undefined,
     tool: parseTool((values.tool ?? []) as string[]),
-    as: parseAs((values.as ?? []) as string[]),
+    as,
     start: parseStart(values),
-    join: parseJoin(values),
+    join: parseJoin(values, as),
+    label: once(values, "label"),
+    gateway: parseGateway((name) => once(values, name), as),
   };
 }
 
-type Step = StepResult & { readonly step: "service" | "machine" | "join" | "agents" };
+type StepName =
+  | "gateway-service"
+  | "gateway"
+  | "public-url"
+  | "service"
+  | "machine"
+  | "join"
+  | "agents"
+  | "operator-token"
+  | "join-token";
+type Step = StepResult & { readonly step: StepName };
 
-type WorkerReport = { readonly as: "worker"; readonly steps: readonly Step[] } & Partial<
-  SetupReport & { readonly machine: Machine }
+type AsReport = { readonly as: Use; readonly steps: readonly Step[] } & Partial<
+  SetupReport & {
+    readonly machine: Machine;
+    readonly operatorToken: NewToken;
+    readonly joinToken: NewToken;
+  }
 >;
 
 async function failed(context: CommandContext, error: unknown): Promise<StepResult> {
@@ -274,10 +337,10 @@ interface Join {
 /** why: a missing token and a worker in use end the command here, before anything changed. */
 async function prepareJoin(
   context: CommandContext,
-  flags: JoinFlags | undefined,
+  { join: flags, label }: SetupFlags,
 ): Promise<Join | undefined> {
   if (flags === undefined) return undefined;
-  const { label, tokenFile, url } = flags;
+  const { tokenFile, url } = flags;
   const source: TokenSource =
     tokenFile === "-" ? { kind: "stdin" } : { kind: "file", path: tokenFile };
   const token = await tokenOf(source, context.environment, undefined, JOIN_TOKEN_FLAGS);
@@ -304,24 +367,36 @@ async function joinStep(
 ): Promise<StepResult | undefined> {
   if (join === undefined) return leaveJoin(context);
   const { answer, present } = join;
-  const notes = joinNotes(present, answer);
+  return joinThrough(context, present, joinNotes(present, answer), {
+    connected: `Connected to ${answer.url}.`,
+    work: (change) => change.join(answer, { readBusy: () => readBusy(context) }),
+  });
+}
+
+async function joinThrough(
+  context: CommandContext,
+  present: PresentJoin,
+  notes: readonly string[],
+  {
+    connected,
+    work,
+  }: {
+    readonly connected: string;
+    readonly work: (change: JoinChange) => Promise<JoinOutcome>;
+  },
+): Promise<StepResult> {
   for (const note of notes) noticeTo(context.environment)(note);
   try {
     let undone = false;
-    const outcome = await joining(
-      context,
-      present,
-      (change) => change.join(answer, { readBusy: () => readBusy(context) }),
-      async (putBack) => {
-        await putBack();
-        undone = true;
-      },
-    );
+    const outcome = await joining(context, present, work, async (putBack) => {
+      await putBack();
+      undone = true;
+    });
     if (!outcome.joined) {
       const back = undone ? " The old settings are back." : "";
       return { outcome: "failed", reason: `${withStop(outcome.reason)}${back}` };
     }
-    const reason = [`Connected to ${answer.url}.`, ...notes].join(" ");
+    const reason = [connected, ...notes].join(" ");
     return { outcome: outcome.changed ? "done" : "unchanged", reason };
   } catch (error: unknown) {
     return failed(context, error);
@@ -391,14 +466,15 @@ async function agentStep(
 
 function renderSteps(
   context: CommandContext,
-  { steps, tools = [], scope = "user" }: WorkerReport,
+  { steps, tools = [], scope = "user" }: AsReport,
   check: MachineCheck | undefined,
 ): string {
+  const width = Math.max(TOOL_ID_WIDTH, ...steps.map(({ step }) => step.length));
   const lines = steps.map(({ outcome, reason, step }) => {
     const summary =
       step === "machine" && check !== undefined ? machineOf(context, check.report).summary : "";
     const words = [summary, reason ?? ""].filter((text) => text !== "").map(escapeControl);
-    return [step.padEnd(TOOL_ID_WIDTH), outcome.padEnd(SKILL_STATUS_WIDTH), words.join(". ")]
+    return [step.padEnd(width), outcome.padEnd(SKILL_STATUS_WIDTH), words.join(". ")]
       .join("  ")
       .trimEnd();
   });
@@ -417,33 +493,42 @@ function refuseNpxCopy({ environment }: CommandContext): void {
   );
 }
 
-function workerReport(
+function asReport(
   context: CommandContext,
+  as: Use,
+  steps: readonly Step[],
   {
     agents,
-    join,
-    machine,
-    service,
+    check,
   }: {
-    readonly service: StepResult;
-    readonly machine: Awaited<ReturnType<typeof machineStep>>;
-    readonly join: StepResult | undefined;
     readonly agents: Awaited<ReturnType<typeof agentStep>>;
+    readonly check: MachineCheck | undefined;
   },
-): WorkerReport {
+): AsReport {
   return {
-    as: "worker",
-    steps: [
-      { step: "service", ...service },
-      { step: "machine", ...machine.result },
-      ...(join === undefined ? [] : [{ step: "join" as const, ...join }]),
-      { step: "agents", ...agents.result },
-    ],
+    as,
+    steps,
     ...agents.report,
-    ...(agents.report === undefined || machine.check === undefined
+    ...(agents.report === undefined || check === undefined
       ? {}
-      : { machine: machineOf(context, machine.check.report) }),
+      : { machine: machineOf(context, check.report) }),
   };
+}
+
+function workerSteps(
+  service: StepResult,
+  machine: StepResult,
+  join: StepResult | undefined,
+): Step[] {
+  return [
+    { step: "service", ...service },
+    { step: "machine", ...machine },
+    ...(join === undefined ? [] : [{ step: "join" as const, ...join }]),
+  ];
+}
+
+function exitCodeOf({ steps }: AsReport): number {
+  return steps.some(({ outcome }) => outcome === "failed") ? 1 : 0;
 }
 
 async function runAs(flags: SetupFlags, context: CommandContext): Promise<number> {
@@ -453,17 +538,170 @@ async function runAs(flags: SetupFlags, context: CommandContext): Promise<number
   }
   refuseNpxCopy(context);
   await workerAccess(context).checkConfig();
-  const asked = await prepareJoin(context, flags.join);
+  const asked = await prepareJoin(context, flags);
   const service = await serviceStep(context, flags.start);
   const machine = await machineStep(context, service);
   const join = await joinStep(context, asked);
   const agents = await agentStep(context, flags);
-  const report = workerReport(context, { service, machine, join, agents });
+  const steps: Step[] = [
+    ...workerSteps(service, machine.result, join),
+    { step: "agents", ...agents.result },
+  ];
+  const report = asReport(context, "worker", steps, { agents, check: machine.check });
   environment.stdout.write(
     flags.json ? `${JSON.stringify(report)}\n` : renderSteps(context, report, machine.check),
   );
   if (!flags.json && flags.start === "login" && service.outcome === "done") lingerHint(context);
-  return report.steps.some(({ outcome }) => outcome === "failed") ? 1 : 0;
+  return exitCodeOf(report);
+}
+
+/** why: a worker in use ends the command here, before anything changed, unless the join and the service it has are the ones asked for. */
+async function prepareOwnJoin(own: OwnJoin, start: SetupFlags["start"]): Promise<OwnJoin> {
+  const { present, stays, worker } = own;
+  const busy = await readBusy(worker);
+  if (busy === undefined) return own;
+  if (stays === undefined || !isJoinedAs(present, stays)) {
+    throw new ServiceFailedError(busyJoin(busy));
+  }
+  if (start !== undefined) {
+    const plan = await readPlan(worker);
+    if (plan.start !== "boot" && !isAsAsked(plan, start)) {
+      throw new ServiceFailedError(busyMessage(busy));
+    }
+  }
+  return own;
+}
+
+/** why: a start before login comes before one at login, and to take it away needs a password nobody asked for. */
+async function ownServiceStep(
+  worker: CommandContext,
+  start: SetupFlags["start"],
+): Promise<StepResult> {
+  try {
+    if (start !== undefined && (await readPlan(worker)).start === "boot") {
+      return { outcome: "unchanged", reason: "The worker starts before login already" };
+    }
+    return await serviceStep(worker, start);
+  } catch (error: unknown) {
+    return failed(worker, error);
+  }
+}
+
+async function ownWorkerSteps(
+  own: OwnJoin,
+  start: SetupFlags["start"],
+  url: string | undefined,
+): Promise<{ readonly steps: readonly Step[]; readonly check: MachineCheck | undefined }> {
+  const { present, stays, worker } = own;
+  const service = await ownServiceStep(worker, start);
+  const machine = await machineStep(worker, service);
+  let join: StepResult = GATEWAY_DOWN;
+  if (url !== undefined) {
+    const address = uplinkOf(url);
+    const notes = stays === undefined ? joinNotes(present, { url: address, token: "" }) : [];
+    join = await joinThrough(worker, present, notes, {
+      connected: `Connected to this machine's gateway at ${stays === undefined ? address : shownAddress(stays.url)}.`,
+      work: (change) => joinOwnGateway(own, change, url),
+    });
+  }
+  return { steps: workerSteps(service, machine.result, join), check: machine.check };
+}
+
+/** why: the last step, so nothing that fails or stops after it can lose a secret that is shown once. */
+async function tokenSteps(
+  gateway: CommandContext,
+  flags: GatewayFlags,
+  url: string | undefined,
+): Promise<{ readonly steps: readonly Step[]; readonly made: Partial<AsReport> }> {
+  const asked = askedTokens(flags);
+  const made: { operatorToken?: NewToken; joinToken?: NewToken } = {};
+  const steps: Step[] = [];
+  const answers = url === undefined ? [] : await makeTokens(gateway, asked);
+  for (const [index, { role }] of asked.entries()) {
+    const step = role === "operator" ? "operator-token" : "join-token";
+    const answer = answers[index];
+    if (answer === undefined) steps.push({ step, ...GATEWAY_DOWN });
+    else if ("error" in answer) steps.push({ step, ...(await failed(gateway, answer.error)) });
+    else {
+      steps.push({ step, outcome: "done" });
+      made[role === "operator" ? "operatorToken" : "joinToken"] = answer;
+    }
+  }
+  return { steps, made };
+}
+
+async function gatewaySteps(
+  gateway: CommandContext,
+  before: GatewayAddress | undefined,
+  flags: SetupFlags,
+): Promise<{ readonly steps: readonly Step[]; readonly url: string | undefined }> {
+  const service = await gatewayServiceStep(gateway, flags.start).catch((error: unknown) =>
+    failed(gateway, error),
+  );
+  const steps: Step[] = [{ step: "gateway-service", ...service }];
+  let url: string | undefined;
+  try {
+    const running = await runGateway(gateway, before, { settle: flags.as === "gateway+worker" });
+    url = running.url;
+    steps.push({ step: "gateway", ...running.result });
+  } catch (error: unknown) {
+    steps.push({ step: "gateway", ...(await failed(gateway, error)) });
+  }
+  const { publicUrl } = flags.gateway;
+  if (publicUrl !== undefined) {
+    const result = url === undefined ? GATEWAY_DOWN : await checkPublicUrl(gateway, publicUrl);
+    steps.push({ step: "public-url", ...result });
+  }
+  return { steps, url };
+}
+
+async function runAsGateway(flags: SetupFlags, context: CommandContext): Promise<number> {
+  const { stdout } = context.environment;
+  refuseNpxCopy(context);
+  const gateway = await contextOf(context, "gateway");
+  const worker = flags.as === "gateway+worker" ? await contextOf(context, "worker") : undefined;
+  await gatewayAccess(gateway).checkConfig();
+  // why: also where no worker is set up, so a gateway of another release ends the command before anything changed.
+  const before = await lookAtGateway(gateway);
+  let own: OwnJoin | undefined;
+  if (worker !== undefined) {
+    await workerAccess(worker).checkConfig();
+    const join = await readOwnJoin(worker, gateway, before, flags.label);
+    own = await prepareOwnJoin(join, flags.start);
+  }
+  const { steps: gatewayDone, url } = await gatewaySteps(gateway, before, flags);
+  const workerDone = own && (await ownWorkerSteps(own, flags.start, url));
+  const agents = await agentStep(context, flags);
+  const tokens = await tokenSteps(gateway, flags.gateway, url);
+  const steps: Step[] = [
+    ...gatewayDone,
+    ...(workerDone?.steps ?? []),
+    { step: "agents", ...agents.result },
+    ...tokens.steps,
+  ];
+  const check = workerDone?.check;
+  const report = {
+    ...asReport(worker ?? gateway, flags.as ?? "gateway", steps, { agents, check }),
+    ...tokens.made,
+  };
+  const { publicUrl } = flags.gateway;
+  const unanswered = steps.some(
+    ({ outcome, step }) => step === "public-url" && outcome === "failed",
+  );
+  const example =
+    publicUrl !== undefined && url !== undefined && unanswered
+      ? proxyExample(publicUrl, url).join("\n")
+      : undefined;
+  if (flags.json) {
+    stdout.write(`${JSON.stringify(report)}\n`);
+    if (example !== undefined) noticeTo(context.environment)(example);
+    return exitCodeOf(report);
+  }
+  stdout.write(renderSteps(worker ?? gateway, report, check));
+  stdout.write(renderNewTokens(context, report, { publicUrl, url }));
+  if (example !== undefined) stdout.write(`\n${example}\n`);
+  if (flags.start === "login" && steps[0]?.outcome === "done") lingerHint(gateway);
+  return exitCodeOf(report);
 }
 
 function lingerHint(context: CommandContext): void {
@@ -481,18 +719,16 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     environment.stdout.write(USAGE);
     return 0;
   }
-  if (flags.as !== undefined) return runAs(flags, context);
+  if (flags.as === "worker") return runAs(flags, context);
+  if (flags.as !== undefined) return runAsGateway(flags, context);
   const { terminal } = environment;
-  // why: on a machine that runs only a gateway there is no worker to set up unasked, so setup stays what it was there.
-  if (
-    argv.length === 0 &&
-    terminal?.isInteractive() === true &&
-    environment.daemonHome.role === "worker"
-  ) {
+  // why: `--gateway` names one daemon, and the wizard asks which ones there shall be, so with it setup stays what it was.
+  if (argv.length === 0 && terminal?.isInteractive() === true && context.daemonFlag !== "gateway") {
     refuseNpxCopy(context);
-    await workerAccess(context).checkConfig();
+    const worker = await contextOf(context, "worker");
+    await workerAccess(worker).checkConfig();
     const { runWizard } = await import("../setup-wizard.js");
-    return runWizard(context, terminal);
+    return runWizard(worker, terminal);
   }
   const print = (report: SetupReport | MachineSetupReport): void => {
     environment.stdout.write(flags.json ? `${JSON.stringify(report)}\n` : renderReport(report));
