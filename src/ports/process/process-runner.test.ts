@@ -658,6 +658,36 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     expect(isAlive(grandchildPid)).toBe(false);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "a SIGTERM that ends the child also ends a grandchild that ignores SIGTERM",
+    async () => {
+      let stdout = "";
+      const handle = new NodeProcessRunner().spawnStreaming(
+        process.execPath,
+        [
+          "-e",
+          "const { spawn } = require('node:child_process');" +
+            "spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); process.stdout.write(String(process.pid)); setInterval(() => {}, 1000)\"], { stdio: ['ignore', 'inherit', 'ignore'] });" +
+            "setInterval(() => {}, 1000);",
+        ],
+        {
+          onChunk: (_stream, chunk) => {
+            stdout += chunk;
+          },
+        },
+      );
+      await waitUntil(() => stdout !== "");
+      const grandchildPid = Number(stdout);
+      expect(isAlive(grandchildPid)).toBe(true);
+
+      handle.kill("SIGTERM");
+
+      await expect(handle.wait()).resolves.toMatchObject({ signal: "SIGTERM" });
+      await waitUntil(() => !isAlive(grandchildPid));
+      expect(isAlive(grandchildPid)).toBe(false);
+    },
+  );
+
   it("reports a spawn that never produced a process, like `spawn` does", async () => {
     const runner = new NodeProcessRunner();
 

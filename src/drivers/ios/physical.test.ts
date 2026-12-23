@@ -722,7 +722,7 @@ describe("IosSimctlDriver physical handler: which source streams the iPhone", ()
     },
   );
 
-  it("another cabled iPhone of the same name keeps the USB program from starting, and one of that name on Wi-Fi does not", async () => {
+  it("another cabled iPhone of the same name keeps the USB program from starting without telling the viewer its UDID, and one of that name on Wi-Fi does not", async () => {
     const open = async (transportType: string) => {
       const lab = new Lab().list([listed(PHONE_UDID), listed(UDID_A, { transportType })]);
       const launcher = new FakeBytePipeLauncher();
@@ -731,7 +731,8 @@ describe("IosSimctlDriver physical handler: which source streams the iPhone", ()
     };
 
     const cabled = await open("wired");
-    expect(cabled.error).toContain(`also named "Szymon's iPhone" (${UDID_A})`);
+    expect(cabled.error).toContain(`another connected iPhone is also named "Szymon's iPhone"`);
+    expect(cabled.error).not.toContain(UDID_A);
     expect(cabled.started).toBe(0);
     expect((await open("localNetwork")).started).toBe(1);
   });

@@ -144,7 +144,7 @@ describe("TokenStore", () => {
         ? Promise.all([create(), revoke()])
         : Promise.all([revoke(), create()]).then(([removed, added]) => [added, removed] as const));
 
-      expect(revoked).toBe(true);
+      expect(revoked).toEqual(existing.record);
       expect(storedRows(database).map((row) => row.id)).toEqual([created.record.id]);
       await expect(store.verify(existing.secret)).resolves.toBeUndefined();
       await expect(store.verify(created.secret)).resolves.toEqual(created.record);
@@ -158,7 +158,7 @@ describe("TokenStore", () => {
 
     await expect(
       Promise.all([store.revoke(first.record.id), store.revoke(second.record.id)]),
-    ).resolves.toEqual([true, true]);
+    ).resolves.toEqual([first.record, second.record]);
 
     expect(storedRows(database)).toEqual([]);
     await expect(store.verify(first.secret)).resolves.toBeUndefined();
@@ -217,21 +217,21 @@ describe("TokenStore", () => {
     const { store } = await tokenStore();
     const { record } = await store.create("agent");
 
-    await expect(store.revoke(record.id)).resolves.toBe(true);
+    await expect(store.revoke(record.id)).resolves.toEqual(record);
     await expect(store.list()).resolves.toEqual([]);
   });
 
-  it("returns false revoking an unknown token id", async () => {
+  it("answers no record revoking an unknown token id", async () => {
     const { store } = await tokenStore();
 
-    await expect(store.revoke("tok_does-not-exist")).resolves.toBe(false);
+    await expect(store.revoke("tok_does-not-exist")).resolves.toBeUndefined();
   });
 
   it("verifies and revokes nothing on an empty table", async () => {
     const { store } = await tokenStore();
 
     await expect(store.verify("slk_anything")).resolves.toBeUndefined();
-    await expect(store.revoke("tok_anything")).resolves.toBe(false);
+    await expect(store.revoke("tok_anything")).resolves.toBeUndefined();
   });
 
   it("pins a token to a worker id once, and lists the token with it", async () => {

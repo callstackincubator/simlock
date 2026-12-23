@@ -15,8 +15,8 @@ import {
 export interface PhoneFacts {
   readonly name?: string;
   readonly osVersion?: string;
-  // why: the UDIDs of the other cabled phones with this name; absent when there are none.
-  readonly namesakes?: readonly string[];
+  // why: how many other cabled phones have this name; absent when there are none.
+  readonly namesakes?: number;
   // why: the UDIDs of the cabled phones whose names we read; any other phone on USB may be a namesake.
   readonly namedPhones?: readonly string[];
 }
@@ -46,13 +46,14 @@ export function coreDeviceSource(
   };
 }
 
-const NAMESAKES_SHOWN = 3;
-
-function sameName(name: string, udids: readonly string[]): string {
-  const shown = udids.slice(0, NAMESAKES_SHOWN).join(", ");
-  const more = udids.length > NAMESAKES_SHOWN ? `, and ${udids.length - NAMESAKES_SHOWN} more` : "";
-  const others = udids.length === 1 ? "another connected iPhone is" : "other connected iPhones are";
-  return `${others} also named "${name}" (${shown}${more}). macOS identifies an iPhone's USB screen by its name only, so Simlock cannot tell whose screen it would show. Give each iPhone its own name in Settings > General > About > Name, or unplug the others, then open the stream again`;
+// why: whoever leases this iPhone reads the refusal, and the other phones are not theirs, so it
+// counts them and never names one.
+function sameName(name: string, namesakes: number): string {
+  const others =
+    namesakes === 1
+      ? "another connected iPhone is"
+      : `${String(namesakes)} other connected iPhones are`;
+  return `${others} also named "${name}". macOS identifies an iPhone's USB screen by its name only, so Simlock cannot tell whose screen it would show. Give each iPhone its own name in Settings > General > About > Name, or unplug the others, then open the stream again`;
 }
 
 export async function coreDeviceRefusal(

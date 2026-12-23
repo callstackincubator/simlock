@@ -26,22 +26,23 @@ export function guardedBody(
   guard: BodyGuard,
 ): ReadableStream<Uint8Array> {
   const reader = source.getReader();
-  let rejectStall!: (error: Error) => void;
-  const stalled = new Promise<never>((_, reject) => {
-    rejectStall = reject;
-  });
-  stalled.catch(() => undefined);
   let stall: Error | undefined;
-  const arm = () =>
-    guard.clock.setTimer(guard.silenceMs, () => {
-      stall = guard.onStalled();
-      rejectStall(stall);
+  let endRead: (error: Error) => void = () => undefined;
+  const stop = (error: Error) => {
+    stall = error;
+    endRead(error);
+  };
+  // why: no `Promise.race` with one promise that lives as long as the upload: each race leaves a reaction on it that keeps the piece it answered, so the whole body stayed in memory until the upload ended.
+  const nextPiece = () =>
+    new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+      endRead = reject;
+      reader.read().then(resolve, reject);
+      // why: after the read, so a piece that already arrived is still taken.
+      if (stall !== undefined) queueMicrotask(() => reject(stall));
     });
+  const arm = () => guard.clock.setTimer(guard.silenceMs, () => stop(guard.onStalled()));
   let timer = arm();
-  guard.signal.addEventListener("abort", () => {
-    stall = guard.signal.reason as Error;
-    rejectStall(stall);
-  });
+  guard.signal.addEventListener("abort", () => stop(guard.signal.reason as Error));
   const disarm = () => guard.clock.cancel(timer);
 
   return new ReadableStream<Uint8Array>(
@@ -49,7 +50,7 @@ export function guardedBody(
       async pull(controller) {
         let piece: ReadableStreamReadResult<Uint8Array>;
         try {
-          piece = await Promise.race([reader.read(), stalled]);
+          piece = await nextPiece();
         } catch (error: unknown) {
           disarm();
           void reader.cancel().catch(() => undefined);

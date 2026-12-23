@@ -159,6 +159,42 @@ describe("FleetLeaseCoordinator dispatch", () => {
     expect(started).toBe(true);
   });
 
+  it("relays a worker's EXEC_LEASE_ENDED with its code and reason, naming the lease by the caller's id", async () => {
+    const { coordinator, directory, workers } = buildFleet();
+    const client = new ScriptedWorkerClient();
+    directory.add("wrk_a", client);
+    connectWorker(workers, "wrk_a");
+    client.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+    const grant = await coordinator.request(REQUEST, requestOptions());
+    const workerLeaseId = grantFixture().lease.id;
+    expect(grant.lease.id).not.toBe(workerLeaseId);
+    client.execQueue.push({
+      error: new SimlockError(
+        "EXEC_LEASE_ENDED",
+        "domain",
+        `\`adb logcat\` was stopped: lease ${workerLeaseId} ended (expired)`,
+        { leaseId: workerLeaseId, reason: "expired" },
+      ),
+      kind: "error",
+    });
+
+    await expect(
+      coordinator.exec(
+        { args: ["logcat"], leaseId: grant.lease.id, tool: "adb" },
+        {
+          manageEventSubscription: () => undefined,
+          via: "socket",
+          principal: "agent-1",
+          role: "agent",
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "EXEC_LEASE_ENDED",
+      details: { leaseId: grant.lease.id, reason: "expired" },
+      message: `\`adb logcat\` was stopped: lease ${grant.lease.id} ended (expired)`,
+    });
+  });
+
   it("does not announce started for a command the worker refuses before any process exists -- a pre-process refusal keeps its own real status (ADR §19a′)", async () => {
     const { clock, coordinator, directory, workers } = buildFleet();
     const client = new ScriptedWorkerClient();
