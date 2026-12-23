@@ -93,6 +93,15 @@ interface Row {
   readonly later?: ReadonlyArray<{ readonly version: string }>;
 }
 
+async function addRowWorkers(fleet: RolloutFleet, workers: Row["workers"]): Promise<void> {
+  for (const [index, { version, drained, disconnected }] of workers.entries()) {
+    const id = `wrk_${index}`;
+    addWorker(fleet, id, version);
+    if (drained === true) await fleet.workers.setDrained(id, true);
+    if (disconnected === true) fleet.workers.disconnected(id);
+  }
+}
+
 function haltedRecord(to: string) {
   return {
     halted: {
@@ -258,12 +267,7 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
       busy,
     }) => {
       const fleet = buildFleet();
-      for (const [index, { version, drained, disconnected }] of workers.entries()) {
-        const id = `wrk_${index}`;
-        addWorker(fleet, id, version);
-        if (drained === true) await fleet.workers.setDrained(id, true);
-        if (disconnected === true) fleet.workers.disconnected(id);
-      }
+      await addRowWorkers(fleet, workers);
       const check = await dailyCheck(fleet, gateway, releases);
       for (const [index, { version }] of (later ?? []).entries()) {
         addWorker(fleet, `wrk_late${index}`, version);
