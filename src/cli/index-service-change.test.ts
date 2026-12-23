@@ -399,13 +399,16 @@ describe.skipIf(process.platform === "win32")(
     const approved = CASES.filter(({ gone }) => !gone);
 
     it("puts the old service back when Ctrl-C is pressed again at each step, because it reaches no sudo", async () => {
-      for (const change of approved) {
+      const cases = approved.flatMap((change) =>
+        ["the stop", "the fault"].map((from) => ({ change, from })),
+      );
+      for (const { change, from } of cases) {
         const mac = await brokenBy(change);
         let presses = 0;
         let began = false;
         const stop = mac.onStop;
         mac.onStop = () => {
-          began = true;
+          began ||= from === "the stop";
           stop();
         };
         mac.launchd.ctrlC = () => {
@@ -415,7 +418,7 @@ describe.skipIf(process.platform === "win32")(
         breakAt(mac, change, () => (began = true));
         const { code, stderr } = await mac.run([...commandOf(change.to)]);
         const { boot, login } = expected(change);
-        const label = `${labelOf(change)}: ${stderr}`;
+        const label = `${labelOf(change)}, pressed from ${from} on: ${stderr}`;
         expect(presses, label).toBeGreaterThan(1);
         expect(code, label).toBe(130);
         expect(
@@ -423,7 +426,7 @@ describe.skipIf(process.platform === "win32")(
           label,
         ).toEqual({ boot, login });
         expect(stderr, label).toContain("Still finishing the change under way");
-        expect(stderr, label).not.toContain("failed too");
+        expect(stderr, label).not.toMatch(/failed too|interrupted/);
       }
     });
 
