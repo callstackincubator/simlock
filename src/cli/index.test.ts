@@ -523,7 +523,7 @@ describe("CLI: exit codes", () => {
     expect(help.code).toBe(0);
     expect(help.stdout).toBe(
       "Usage: simlock setup\n" +
-        "       simlock setup --as worker [--start-at-login | --start-at-boot] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]\n" +
+        "       simlock setup --as worker [--join <url> --join-token-file <path|-> [--label <name>]] [--start-at-login | --start-at-boot] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]\n" +
         "       simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]\n",
     );
     const listing = outputCapture();

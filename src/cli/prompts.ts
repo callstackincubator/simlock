@@ -24,6 +24,19 @@ export interface Choice<T> {
   readonly refused?: string | undefined;
 }
 
+export interface TextQuestion {
+  readonly hint?: string;
+  /** why: what Enter alone answers, shown unless the text is a secret. */
+  readonly present?: string | undefined;
+  /** why: what is typed is never drawn, only how much of it there is. */
+  readonly secret?: true;
+  /** why: what is wrong with an answer, which keeps the question open. */
+  readonly problem?: (text: string) => string | undefined;
+}
+
+/** why: keys that type nothing. */
+const MOVES: ReadonlySet<string> = new Set(["up", "down"]);
+
 type Paint = (text: string) => string;
 
 function painter(colors: TerminalColors, code: string): Paint {
@@ -261,17 +274,65 @@ export class Prompts {
     return yes;
   }
 
+  async text(question: string, options: TextQuestion = {}): Promise<string> {
+    const { hint, present, problem, secret } = options;
+    const width = (): number => this.#width() - RAIL_WIDTH - 1;
+    let typed = "";
+    let wrong: string | undefined;
+    const shown = (): string => {
+      if (typed !== "") return secret ? `(${String(typed.length)} characters, not shown)` : typed;
+      if (present === undefined) return "";
+      return this.dim(
+        secret ? "Enter keeps the one that is there" : `${present}  (Enter keeps it)`,
+      );
+    };
+    const answer = await this.#ask(
+      () => [
+        ...this.#question(question),
+        ...(hint === undefined ? [] : fold(hint, width())).map(
+          (line) => `${this.accent("│")} ${this.dim(line)}`,
+        ),
+        ...(wrong === undefined ? [] : fold(wrong, width())).map(
+          (line) => `${this.accent("│")} ${line}`,
+        ),
+        // why: a live row is cut at its end, and what a person types now is there.
+        `${this.accent("└")} ${typed === "" || secret ? shown() : typed.slice(-Math.max(1, width() - 1))}`,
+      ],
+      (key) => {
+        if (key === "enter") {
+          // why: a paste brings the spaces around it.
+          const text = typed.trim();
+          const given = text === "" ? present : text;
+          wrong = given === undefined ? "This needs an answer." : problem?.(given);
+          return given === undefined || wrong !== undefined ? undefined : { answer: given };
+        }
+        if (key === "backspace") typed = [...typed].slice(0, -1).join("");
+        else if (!MOVES.has(key)) typed += key;
+        return undefined;
+      },
+    );
+    this.#settle(question, secret ? "given, not shown" : answer);
+    return answer;
+  }
+
   /**
    * why: `stoppable` is for work that only looks: Ctrl-C then ends the wait at once, and `stopped`
    * tells the task to let go of what would keep the process alive. Work that
-   * changes something is let finish, because half a change is worse than a late stop.
+   * changes something is let finish, because half a change is worse than a late stop. `yields` is
+   * for work that changes something and waits: `stopped` tells it to end the wait, and it is let
+   * finish. `undoes` is for what must also run after a Ctrl-C.
    */
   async work<T>(
     label: string,
     task: (stopped: AbortSignal) => Promise<T>,
-    options: { readonly stoppable?: true; readonly result?: (value: T) => string } = {},
+    options: {
+      readonly stoppable?: true;
+      readonly yields?: true;
+      readonly undoes?: true;
+      readonly result?: (value: T) => string;
+    } = {},
   ): Promise<T> {
-    this.stopIfInterrupted();
+    if (options.undoes !== true) this.stopIfInterrupted();
     const stop = new AbortController();
     let frame = 0;
     let timer: ReturnType<Clock["setTimer"]> | undefined;
@@ -282,6 +343,9 @@ export class Prompts {
       timer = this.clock.setTimer(SPINNER_MS, spin);
     };
     spin();
+    if (options.yields === true) {
+      this.#waiting = { press: () => undefined, stop: () => stop.abort() };
+    }
     try {
       const value = await (options.stoppable === true
         ? this.#untilStopped(task(stop.signal), stop)
@@ -291,6 +355,7 @@ export class Prompts {
       return value;
     } finally {
       if (timer !== undefined) this.clock.cancel(timer);
+      if (options.yields === true) this.#waiting = undefined;
       this.#draw([]);
     }
   }

@@ -16,6 +16,8 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   "\r": "enter",
   "\n": "enter",
   "\u0003": "ctrl-c",
+  "\b": "backspace",
+  "\u007f": "backspace",
   "\u001b[A": "up",
   "\u001b[B": "down",
   "\u001bOA": "up",

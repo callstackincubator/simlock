@@ -69,8 +69,18 @@ describe("NodeTerminal", () => {
     const { input, keys, screen } = openTerminal();
     expect(input.raw).toBe(true);
     expect(screen.text).toBe(HIDE);
-    input.type("\u001b[A\u001b[B\u001bOA2y\r\u001b[1;5C\u001b[200~\t\u0003");
-    expect(keys).toEqual(["up", "down", "up", "2", "y", "enter", "ctrl-c"]);
+    input.type("\u001b[A\u001b[B\u001bOA2y\b\u007f\r\u001b[1;5C\u001b[200~\t\u0003");
+    expect(keys).toEqual([
+      "up",
+      "down",
+      "up",
+      "2",
+      "y",
+      "backspace",
+      "backspace",
+      "enter",
+      "ctrl-c",
+    ]);
   });
 
   it("joins a key whose sequence came in pieces, and neither an Escape nor half a sequence holds back the next key or Ctrl-C", () => {

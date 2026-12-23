@@ -36,35 +36,35 @@ Anyone who controls the gateway, or holds an operator token for it, can lease an
 
    Copy the `secret`: it is printed once. Make one token per worker (see [One join token per worker](#one-join-token-per-worker)).
 
-2. On the worker, set the gateway's address, the token and a display name in one command:
+2. On the worker, when no agent is using it, run setup and choose **Lease devices to a gateway on another machine**:
 
    ```sh
-   simlock config set gateway '{"url":"wss://gateway.example.com","token":"slk_7mQ2xVb9Lr4pK0sZt8YcN1dHf6WjE3uAoG5iRk2Pq-s","label":"mac-mini-2"}'
+   simlock setup
    ```
 
-   ```text
-   Updated gateway in /Users/alex/.simlock/config.json; takes effect on daemon restart.
+   It asks for the gateway's address (`wss://`, or `ws://` without TLS, with a path if your proxy serves the gateway under one, such as `wss://example.com/simlock`) and for the `secret`. It restarts the worker, waits until the gateway has connected it, and asks whether agents on this machine lease devices too. If the gateway refuses the worker, the old settings can come back.
+
+   Setup asks for no name. To name the worker in `worker list`, pass `--label` as below, or set it afterwards with `simlock config set gateway.label mac-mini-2` and restart the worker.
+
+   In a script, put the secret in a file, or pipe it in with `--join-token-file -`:
+
+   ```sh
+   simlock setup --as worker --join wss://gateway.example.com --join-token-file ./join-token --label mac-mini-2
    ```
 
-   | Field | Value |
+   | Flag | Value |
    | --- | --- |
-   | `url` | The gateway's address: `wss://`, or `ws://` without TLS. Include a path if your proxy serves the gateway under one: `wss://example.com/simlock`. |
-   | `token` | The join token's secret. Set `url` and `token` together: Simlock refuses one without the other. |
-   | `label` | Optional. The name the gateway shows instead of the worker's id. |
-   | `localLeases` | Optional. `deny` makes the worker lease only for the gateway: see [A worker can refuse local leases](/simlock/docs/concepts/workers-and-gateways#a-worker-can-refuse-local-leases). |
+   | `--join` | The gateway's address. |
+   | `--join-token-file` | A file with the join token's secret and nothing else, or `-` for stdin. |
+   | `--label` | Optional. The name the gateway shows instead of the worker's id. |
 
-   The token is stored in plain text in `config.json`, readable only by your user, and in the `config.json.before-<version>` copy a daemon keeps when it renames a setting in the file. A joined worker serves no HTTP and no console of its own: use the gateway's.
-
-3. Restart the worker when no agent is using it:
-
-   ```sh
-   simlock daemon stop
-   simlock daemon start
-   ```
+   It exits 1 when the worker did not join, with the old settings back. Details: [`simlock setup`](/simlock/docs/reference/cli#simlock-setup).
 
 </Steps>
 
-**Check:** on the worker, `simlock status` prints `Gateway: connected`. Right after the restart it can say `connecting` for a few seconds: run it again. Any other state comes with its reason: see [When it fails](#when-it-fails).
+The token is stored in plain text in `config.json`, readable only by your user, and in the `config.json.before-<version>` copy a daemon keeps when it renames a setting in the file. A joined worker serves no HTTP and no console of its own: use the gateway's. To make it lease only for the gateway, see [A worker can refuse local leases](/simlock/docs/concepts/workers-and-gateways#a-worker-can-refuse-local-leases).
+
+**Check:** on the worker, `simlock status` prints `Gateway: connected`. Any other state comes with its reason: see [When it fails](#when-it-fails).
 
 On the gateway, the worker's line says `connected` too:
 
@@ -79,7 +79,7 @@ simlock --gateway worker list
 
 The id at the start stays the same across restarts; the worker commands take it. Every field of the line: [Maintain workers](/simlock/docs/gateway/maintain-workers#see-every-worker).
 
-If the worker sits behind a sign-in proxy that needs service credentials, put them in `gateway.headers`. See [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy).
+If the worker sits behind a sign-in proxy that needs service credentials, the join is refused until they are in `gateway.headers`. In `simlock setup`, choose **Keep the new settings**, then set the headers and restart the worker. See [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy).
 
 ## One join token per worker
 
@@ -108,13 +108,7 @@ A worker's id lives in its Simlock folder. A new folder or a reinstalled machine
    simlock --gateway token create --role worker --label mac-mini-2
    ```
 
-2. On the worker, set the new `secret` and restart it. A worker whose config still has `gateway.url` (the HTTP 401 and 403 rows below) takes the token alone:
-
-   ```sh
-   simlock config set gateway.token slk_NEW-SECRET
-   ```
-
-   This keeps the other `gateway` keys, such as `label` and `localLeases`. Setting the whole `gateway` section again, as in [Join a worker](#join-a-worker) step 2, drops any key you leave out and so allows local leases again. A new or reinstalled machine has no `gateway.url`, so it keeps Join step 2, which sets the whole section.
+2. On the worker, run `simlock setup` as in [Join a worker](#join-a-worker), with the same address and the new `secret`. The other `gateway` keys, such as `label` and `localLeases`, stay. A reinstalled machine has none of them: set them again.
 
 </Steps>
 
@@ -147,10 +141,10 @@ Run `simlock status` on the worker and read its `Gateway:` line. The worker keep
 | --- | --- | --- |
 | `Gateway: connected` | The worker joined. | Nothing. |
 | `Gateway: connecting`, and it stays | The gateway accepted the connection and did not finish the handshake, or closes it each time. | Read `simlock daemon logs` on the worker and on the gateway, and check that the proxy passes WebSocket messages both ways. |
-| `Gateway: refused`, with `HTTP 401` in the reason | The gateway doesn't know the token: mistyped, revoked, or made on another daemon. Or a sign-in proxy in front of the gateway refused the worker. | Make a new join token on the gateway and set it on the worker with `simlock config set gateway.token`, which keeps the other `gateway` keys. For a proxy, see [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy). |
-| `Gateway: refused`, with `HTTP 403` in the reason | The token isn't a worker token, or another worker already uses it. A sign-in proxy in front of the gateway can answer this too. On the gateway, `simlock events` shows `worker.rejected` with reason `forbidden` or `worker-mismatch`. | Make a new token for this worker with `--role worker` and set it with `simlock config set gateway.token`, which keeps the other `gateway` keys. For a proxy, see [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy). |
+| `Gateway: refused`, with `HTTP 401` in the reason | The gateway doesn't know the token: mistyped, revoked, or made on another daemon. Or a sign-in proxy in front of the gateway refused the worker. | Make a new join token on the gateway and join again with it, as in [Join a worker](#join-a-worker). For a proxy, see [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy). |
+| `Gateway: refused`, with `HTTP 403` in the reason | The token isn't a worker token, or another worker already uses it. A sign-in proxy in front of the gateway can answer this too. On the gateway, `simlock events` shows `worker.rejected` with reason `forbidden` or `worker-mismatch`. | Make a new token for this worker with `--role worker` and join again with it, as in [Join a worker](#join-a-worker). For a proxy, see [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy). |
 | `Gateway: unreachable` | The worker can't reach the gateway. The reason says what the dial met, such as `ECONNREFUSED` or `HTTP 502`. | Check the address, DNS, and that the proxy passes WebSocket upgrades. |
 | `Gateway: incompatible` | The worker and the gateway share no protocol version. The reason names both. | Update the gateway first, then the worker. See [Update a worker](/simlock/docs/gateway/maintain-workers#update-a-worker). |
-| No `Gateway:` line | The worker has no `gateway.url`, or its daemon is older than this line. | Set `gateway` as in [Join a worker](#join-a-worker), or update Simlock, then restart the worker. |
+| No `Gateway:` line | The worker has no `gateway.url`, or its daemon is older than this line. | Join it as in [Join a worker](#join-a-worker), or update Simlock and restart the worker. |
 | `config set gateway` is refused, or the worker fails to start, with `Invalid config value for "http.enabled": expected false when gateway.url is set (joined workers are reached through the gateway)` | `http.enabled` is set to `true` on the worker. | Run `simlock --local config set http.enabled false`, set `gateway` again if it was refused, then restart the worker. |
 | `worker list` shows `incompatible` | The worker's Simlock release isn't one the gateway serves: its own, or an older one its release names. It gets no requests. Its line shows `protocol <min>-<max> vs gateway <min>-<max>`: the protocol versions the worker speaks, then the gateway's. | Update the gateway first, then the worker. See [Update a worker](/simlock/docs/gateway/maintain-workers#update-a-worker). |

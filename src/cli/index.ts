@@ -69,7 +69,8 @@ Commands:
   mcp                         Start the stdio MCP server
   instructions [--json]       Print the rules an agent must follow, for its prompt
   setup                       Set up Simlock on this machine, asking as it goes
-  setup --as worker [--start-at-login | --start-at-boot] [--user | --project] [--json]
+  setup --as worker [--join <url> --join-token-file <path> [--label <name>]]
+        [--start-at-login | --start-at-boot] [--user | --project] [--json]
                               The same with no questions, for a script
   setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
                               Install the Simlock skill into Claude Code and Codex
