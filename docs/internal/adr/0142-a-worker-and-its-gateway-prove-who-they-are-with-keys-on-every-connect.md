@@ -12,9 +12,8 @@
   (gateway and workers updated in any order) and §10 (any older version by name, and the
   frozen call that brings such a worker back); [0093][93] §1 (a join token takes no
   lifetime); [0099][99] §4 (`config.get` with secrets) and §5 (what the uplink may set);
-  [0132][132] §1 and §2 (a migration only renames or removes), as ADR 0141 (Proposed, PR
-  #2814) does.
-- **Depends on:** ADR 0141 §7 (Proposed, PR #2814), the *pinned default* that decision 6 uses.
+  [0132][132] §1 and §2 (a migration only renames or removes), as ADR 0141 does.
+- **Depends on:** [ADR 0141][141] §7, the *pinned default* that decision 6 uses.
 - **Leaves as they are:** ADR 0028, 0034, 0039, 0081, 0097, 0109 and 0126, and the proposed
   0122 (PR #2384) and 0125 (PR #2432), whose rollout only sends newer releases.
 
@@ -89,7 +88,8 @@ sequenceDiagram
    `gateway.allowInsecure: true`. A change to the address is checked at once, a start before
    the first dial. An upgrade keeps the old default, only for a remote `ws://` address in
    use, with the *pinned default* of ADR 0141 §7. Unlike the pins of 0141, no later release
-   ends this one: it holds until the operator changes the address, and `doctor` warns.
+   ends this one: it holds until the operator changes the address or sets the key, and
+   `doctor` warns.
 7. **The uplink may call the closed list below; everything else is refused**, the frozen
    `daemon.stop` and `daemon.restart` included. ADR 0005 §5 says the gateway's admin grant
    is not to be narrowed later: this reverses that. A new operation is refused until it is
@@ -195,3 +195,4 @@ No command to rotate a token is needed: a new token replaces the pinned key.
 [93]: 0093-an-agent-or-operator-token-may-carry-an-expiry.md
 [99]: 0099-the-daemon-owns-config-json-while-it-runs-and-the-console-edits-settings-through-it.md
 [132]: 0132-a-renamed-setting-is-carried-over-by-a-registered-migration-and-the-daemon-rewrites-config-json.md
+[141]: 0141-a-command-run-for-a-remote-caller-is-boxed-in-to-its-lease.md
