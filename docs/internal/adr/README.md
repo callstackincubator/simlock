@@ -165,4 +165,5 @@ the status is stale.
 | [0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md) | A macOS service runs a signed Simlock launcher that starts the installed Node | Accepted — not yet implemented; supersedes 0112 once implemented; narrows 0041 §3 and §9 on macOS |
 | [0139](0139-a-command-run-through-device-exec-ends-with-its-lease.md) | A command run through device.exec ends with its lease | Accepted; narrows 0047 §6 |
 | [0140](0140-doctor-on-a-gateway-checks-the-gateway-itself.md) | Doctor on a gateway checks the gateway itself | Accepted; narrows 0005 §34 |
-| [0144](0144-a-new-token-expires-unless-asked-not-to-and-a-sign-in-proxy-gives-a-role-only-to-people-it-names.md) | A new token expires unless asked not to, and a sign-in proxy gives a role only to people it names | Proposed |
+| [0144](0144-a-new-token-expires-after-90-days-unless-asked-not-to.md) | A new token expires after 90 days unless asked not to | Proposed |
+| [0145](0145-a-sign-in-proxy-gives-a-role-only-to-people-the-settings-name.md) | A sign-in proxy gives a role only to people the settings name | Proposed |
