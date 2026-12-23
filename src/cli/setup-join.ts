@@ -18,6 +18,7 @@ import {
 } from "./daemon-service.js";
 import { followUp } from "./follow-up.js";
 import { InterruptedError } from "./interrupted.js";
+import { asOtherRelease, restartByHand } from "./other-release.js";
 import type { CommandContext } from "./tree.js";
 
 const JOIN_LIMIT_MS = 60_000;
@@ -218,7 +219,7 @@ class WorkerWatch {
     } catch (error: unknown) {
       this.close();
       if (await isGone(this.context, error)) return undefined;
-      if (await isOtherRelease(error)) return "says-nothing";
+      if ((await asOtherRelease(this.context, error)) !== undefined) return "says-nothing";
       throw error;
     }
   }
@@ -238,11 +239,6 @@ async function isGone({ environment }: CommandContext, error: unknown): Promise<
     isSimlockError(error) &&
     (error.code === "DAEMON_CONNECTION_LOST" || error.code === "DAEMON_STOPPING")
   );
-}
-
-async function isOtherRelease(error: unknown): Promise<boolean> {
-  const { isSimlockError } = await import("../contract/errors/index.js");
-  return isSimlockError(error) && error.code === "PROTOCOL_VERSION_UNSUPPORTED";
 }
 
 const SETTLED: ReadonlySet<GatewayStatus["state"]> = new Set([
@@ -294,7 +290,7 @@ function whyNot(context: CommandContext, seen: Look | undefined): string {
     return "Another command kept starting the worker with its old settings. Run setup again";
   }
   if (seen === "says-nothing") {
-    return `The worker that runs is another release of Simlock and does not say whether it joined. Update it with ${followUp(context, "update")}, or restart it with ${followUp(context, "daemon restart")}, and run setup again`;
+    return `The worker that runs is another release of Simlock and does not say whether it joined. ${restartByHand(context)}`;
   }
   const { reason, state } = seen;
   if (state === "connecting") {
@@ -345,9 +341,8 @@ export class JoinChange {
       return await this.#try(answer, { busy, readBusy, stop });
     } catch (error: unknown) {
       if (stop.aborted) throw new InterruptedError();
-      const reason = (await isOtherRelease(error))
-        ? whyNot(this.context, "says-nothing")
-        : withoutFinalStop(errorMessage(error));
+      const known = (await asOtherRelease(this.context, error)) ?? error;
+      const reason = withoutFinalStop(errorMessage(known));
       return { joined: false, reason: withoutToken(reason, answer) };
     }
   }

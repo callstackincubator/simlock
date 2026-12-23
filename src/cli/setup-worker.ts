@@ -28,6 +28,7 @@ import {
 } from "./daemon-service.js";
 import { asDaemonRefusal } from "./errors.js";
 import { InterruptedError } from "./interrupted.js";
+import { asOtherRelease } from "./other-release.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { CommandContext } from "./tree.js";
 
@@ -117,6 +118,8 @@ async function readWorker(
       await client.close();
     }
   } catch (error: unknown) {
+    const other = await asOtherRelease(context, error);
+    if (other !== undefined) throw other;
     const refusal = (await asDaemonRefusal(error)) as { readonly code: string } | undefined;
     if (refusal !== undefined) return { running: true, busy: `it answered ${refusal.code}` };
     if (!(await environment.isDaemonAbsent(error))) throw error;

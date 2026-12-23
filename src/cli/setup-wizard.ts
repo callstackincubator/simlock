@@ -20,6 +20,7 @@ import { writeDoctorFindings } from "./commands/doctor.js";
 import { userForHint } from "./daemon-service.js";
 import { escapeControl as esc } from "./escape.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
+import { OtherReleaseError } from "./other-release.js";
 import { Prompts, type Choice } from "./prompts.js";
 import {
   checkMachine,
@@ -600,6 +601,24 @@ function finish(visit: Visit, leases: boolean): void {
   prompts.say("");
 }
 
+/** why: an interrupt and a worker that setup cannot talk to end the visit in words; anything else is the command's error. */
+function endedBy(visit: Visit, error: unknown): number {
+  const { prompts } = visit;
+  if (error instanceof OtherReleaseError) {
+    prompts.failure("Setup cannot go on with this worker", esc(withStop(errorMessage(error))));
+    prompts.say("");
+    return 1;
+  }
+  if (!(error instanceof InterruptedError)) throw error;
+  const { lost } = visit;
+  if (error.cause !== undefined) {
+    prompts.failure("The service was not changed", esc(withStop(errorMessage(error.cause))));
+  }
+  const last = lost === undefined ? "Nothing more was changed." : "The service is not as it was.";
+  prompts.say("", `Stopped. ${last}`, "");
+  return lost === undefined ? INTERRUPTED_EXIT_CODE : 1;
+}
+
 export async function runWizard(outer: CommandContext, terminal: Terminal): Promise<number> {
   const { context, lines } = quietly(outer);
   const prompts = new Prompts(terminal, context.environment.clock);
@@ -630,14 +649,7 @@ export async function runWizard(outer: CommandContext, terminal: Terminal): Prom
     finish(visit, agents);
     return hasFailed(visit) ? 1 : 0;
   } catch (error: unknown) {
-    if (!(error instanceof InterruptedError)) throw error;
-    const { lost } = visit;
-    if (error.cause !== undefined) {
-      prompts.failure("The service was not changed", esc(withStop(errorMessage(error.cause))));
-    }
-    const last = lost === undefined ? "Nothing more was changed." : "The service is not as it was.";
-    prompts.say("", `Stopped. ${last}`, "");
-    return lost === undefined ? INTERRUPTED_EXIT_CODE : 1;
+    return endedBy(visit, error);
   } finally {
     prompts.close();
     for (const line of lines()) outer.environment.stderr.write(`${line}\n`);

@@ -104,6 +104,8 @@ export class TestMac {
   readonly toolRuns: string[] = [];
   /** why: the Android folder each start of the worker was given, in order. */
   readonly startedWith: (string | undefined)[] = [];
+  /** why: how a worker of a release with no protocol in common answers every connection. */
+  refuses: Error | undefined;
   user = "me";
   /** why: the gateways there are, by address. */
   readonly gateways = new Map<string, TestGateway>();
@@ -351,6 +353,7 @@ export class TestMac {
         await resolveCredential();
         if (!(await this.running()))
           throw new IpcError("endpoint-not-found", "No daemon", undefined);
+        if (this.refuses !== undefined) throw this.refuses;
         return this.#client();
       },
       connectAdmin: async (resolveCredential) => {
@@ -358,6 +361,7 @@ export class TestMac {
         // why: a service that was just loaded has started the worker by itself.
         if (!(await this.running())) await this.#start();
         if (this.startFails !== undefined) throw this.startFails;
+        if (this.refuses !== undefined) throw this.refuses;
         return this.#client();
       },
       daemonEndpointPresent: async () => this.running(),

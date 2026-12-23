@@ -335,8 +335,44 @@ describe.skipIf(process.platform === "win32")("simlock setup --join", () => {
     expect(code).toBe(1);
     const reason = joinOf({ stdout })?.reason;
     expect(reason).toContain("does not say whether it joined");
-    expect(reason).toMatch(/simlock update.*simlock daemon restart/);
+    expect(reason).toMatch(/simlock daemon stop.*simlock daemon start/);
     expect(await mac.config()).toEqual(OLD);
+  });
+
+  it("names the commands that restart an older worker, or update this copy for a newer one, and changes nothing, with and without --join and in a terminal", async () => {
+    const restart = "run simlock daemon stop, then simlock daemon start, and run setup again";
+    for (const [protocol, wanted] of [
+      [1, restart],
+      [9999, "npm i -g simlock"],
+    ] as const) {
+      const mac = await running(OLD, TOKEN_B);
+      const files = await mac.files();
+      const starts = mac.startedWith.length;
+      mac.refuses = new SimlockError("PROTOCOL_VERSION_UNSUPPORTED", "protocol", "No overlap", {
+        client: { min: 132, max: 132 },
+        daemon: { min: protocol, max: protocol },
+        daemonVersion: "x",
+      });
+      for (const argv of [JOIN_B, ["setup", "--as", "worker", "--start-at-login"]]) {
+        const { code, stderr, stdout } = await mac.run([...argv, "--json"]);
+        expect({ code, stdout }, argv.join(" ")).toEqual({ code: 1, stdout: "" });
+        expect(messageOf(stderr)).toContain(wanted);
+      }
+      const plain = await mac.run(["setup", "--as", "worker", "--json"]);
+      expect(plain.code).toBe(1);
+      const { steps } = JSON.parse(plain.stdout) as { steps: Step[] };
+      expect(steps.find(({ step }) => step === "machine")).toMatchObject({
+        outcome: "failed",
+        reason: expect.stringContaining(wanted),
+      });
+      const terminal = new FakeTerminal([[USE, "enter"]]);
+      const visit = await mac.run(["setup"], terminal);
+      expect({ code: visit.code, stderr: visit.stderr }).toEqual({ code: 1, stderr: "" });
+      expect(terminal.asked).toHaveLength(1);
+      expect(wordsOf(terminal.screen)).toContain(wanted);
+      expect(await mac.files()).toEqual(files);
+      expect(mac.startedWith).toHaveLength(starts);
+    }
   });
 
   it("reads the token from stdin for -, and exits 2, names the flag and changes nothing for a missing or wrong value", async () => {
