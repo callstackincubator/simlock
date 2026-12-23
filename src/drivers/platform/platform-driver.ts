@@ -590,12 +590,13 @@ class PlatformDriver<Services> implements Driver {
     return { backend, components: backend.virtual.components };
   }
 
-  async findComponent(component: string) {
+  async findComponent(...args: Parameters<Driver["findComponent"]>) {
+    const [component] = args;
     const owner = this.#ownerOfComponent(component);
     if (owner === undefined) return undefined;
     const id = owner.definition.id;
     const { components } = this.#componentsOf(owner, component);
-    const found = await this.#guarded(id, async () => components.find(component));
+    const found = await this.#guarded(id, async () => components.find(...args));
     return found === undefined ? undefined : servedBy(found, id);
   }
 
@@ -617,12 +618,12 @@ class PlatformDriver<Services> implements Driver {
   }
 
   /** why: an image of an engine lives on the engine's disk, so such a component reserves none; the default backend's decides for its own. */
-  componentFootprint(component: string) {
-    const owner = this.#ownerOfComponent(component);
+  async componentFootprint(...args: Parameters<Driver["componentFootprint"]>) {
+    const owner = this.#ownerOfComponent(args[0]);
     if (owner === undefined) return undefined;
     const backend =
       this.#runningBackend(owner.definition.id) ?? this.#loadedBackend(owner.definition.id);
-    return backend?.virtual?.components?.footprint(component);
+    return backend?.virtual?.components?.footprint(...args);
   }
 
   async listComponents(options: Parameters<Driver["listComponents"]>[0] = {}) {

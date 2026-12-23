@@ -15,7 +15,8 @@ function describe(error: unknown): string {
 
 async function update(args: UpdaterArguments): Promise<number> {
   const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
-  const dataDirectory = daemonDataDirectory(resolveSimlockHome(process.env), args.role);
+  const simlockHome = resolveSimlockHome(process.env);
+  const dataDirectory = daemonDataDirectory(simlockHome, args.role);
   const processes = new NodeProcessRunner();
   return runUpdater({
     ...args,
@@ -27,6 +28,8 @@ async function update(args: UpdaterArguments): Promise<number> {
     clock: new SystemClock(),
     packageRoot: fileURLToPath(new URL("../../", import.meta.url)),
     dataDirectory,
+    simlockHome,
+    ownPid: process.pid,
     stdout: process.stdout,
     stderr: process.stderr,
   });

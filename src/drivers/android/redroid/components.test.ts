@@ -13,7 +13,6 @@ import {
   BadDeviceRequestError,
   ComponentNotOwnedError,
   DriverCrashError,
-  DiskSpaceGuard,
   type ComponentInstallProgress,
 } from "../../../driver-api/index.js";
 import { ProcessSpawnError } from "../../../ports/process/index.js";
@@ -213,7 +212,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       const installer = new ComponentInstaller({
         clock,
         decisions: new SerializedDecision(),
-        diskSpace: new DiskSpaceGuard(),
+        keepFreeBytes: () => 0,
         drivers: new DriverCatalog([driver]),
         eventBus: bus,
         filesystem: new MemoryFilesystem(),
@@ -345,7 +344,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       const installer = new ComponentInstaller({
         clock,
         decisions: new SerializedDecision(),
-        diskSpace: new DiskSpaceGuard(),
+        keepFreeBytes: () => 0,
         drivers: new DriverCatalog([driver]),
         eventBus: bus,
         filesystem: new MemoryFilesystem(),

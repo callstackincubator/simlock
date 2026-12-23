@@ -294,6 +294,13 @@ export interface DriverSettleResult {
   readonly reason: "idle" | "cap";
 }
 
+/** why: what an install of one component needs: `bytes` at its most, on the disk `path` is or would be made on. `estimated` when the real size is not known (ADR 0148 §2). */
+export interface ComponentFootprint {
+  readonly path: string;
+  readonly bytes: number;
+  readonly estimated: boolean;
+}
+
 export interface Driver {
   /** why: ADR 0119 §1: a driver whose background settle skips the quiet rule and starts after the seed's first lease; core names no platform for it. */
   readonly settlesSeedsEarly?: boolean;
@@ -323,7 +330,11 @@ export interface Driver {
   /** why: a driver whose set has no owned root (iOS under `default`, ADR 0048 §2) proves a device ours by its durable mark, read again for the `device` given. */
   revalidateRoot(device?: DriverDevice): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
-  findComponent(component: string): Promise<InstalledComponent | undefined>;
+  /** why: a component can name whatever is newest, so a driver may have to ask the vendor which release that is; `signal` ends that read. */
+  findComponent(
+    component: string,
+    options?: { readonly signal: AbortSignal },
+  ): Promise<InstalledComponent | undefined>;
   /** why: the OS version and backend a component supplies, so a model is checked against what the install makes; a driver that leaves it out has each component serve its own id as the version, on no named backend. */
   componentServes?(component: string): { readonly backend?: string; readonly osVersion: string };
   installComponent(
@@ -333,10 +344,11 @@ export interface Driver {
       readonly signal: AbortSignal;
     },
   ): Promise<ComponentInstallResult>;
-  /** why: the disk an install of this component reserves and where; undefined reserves nothing, as a component that lives outside the host's disk. */
+  /** why: ADR 0148 §1: only the driver knows what an install of this component needs, and it may read the vendor's list to answer, so it is asked once, right before an install. An unreadable list answers an estimate; undefined reserves nothing, as a component that lives outside the host's disk. `signal` ends the read. */
   componentFootprint(
     component: string,
-  ): { readonly path: string; readonly bytes: number } | undefined;
+    options: { readonly signal: AbortSignal },
+  ): Promise<ComponentFootprint | undefined>;
   /**
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).
@@ -673,6 +685,8 @@ export interface DriverComponent extends InstalledComponent {
 
 export interface ComponentInstallResult extends InstalledComponent {
   readonly outcome: "installed" | "already-installed";
+  /** why: ADR 0148 §5: the disk an install that ended has kept, less than it needed while it ran. A driver that cannot measure all of it leaves it out, and the whole need stays counted. */
+  readonly keptBytes?: number;
 }
 
 export interface ComponentRemoval {
@@ -961,20 +975,13 @@ export class LicenseNotAcceptedError extends Error {
 }
 
 /**
- * why: A check of free space alone only ever sees the
- * disk at the instant it runs: two installs racing the same preflight (an iOS runtime download
- * and an Android system-image install, or two of either) can each observe enough free space and
- * both proceed, jointly overfilling the volume neither alone would have. A single shared
- * `DiskSpaceGuard` instance, held by `ComponentInstaller` (wired once in `src/daemon/worker-composition.ts`;
- * drivers never see it), fixes that by tracking bytes reserved but not yet released, keyed per
- * path, and checking free space *minus* those outstanding reservations rather than free space
- * alone.
+ * why: two copies of a seed racing the same check of free space can each see enough and together
+ * overfill the volume. One guard counts the bytes reserved but not released, per path, against the
+ * space free now. The Android driver's copies use it; component installs are counted by core's
+ * `InstallSpace`, per disk (ADR 0148 §6).
  *
- * `reserve` resolves or throws synchronously with respect to any other in-flight `reserve` call:
- * the only `await` is `filesystem.diskFree`, and the check-then-record step immediately after it
- * runs to completion before any other queued continuation gets a turn (JS's single-threaded
- * run-to-completion semantics), so two concurrent reservations against the same path can never
- * both observe headroom the other has already claimed.
+ * `reserve` checks and records with no `await` in between, so two concurrent reservations against
+ * the same path can never both be given the same space.
  */
 export class DiskSpaceGuard {
   readonly #outstandingBytesByPath = new Map<string, number>();

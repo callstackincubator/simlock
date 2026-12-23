@@ -1,0 +1,182 @@
+import { describe, expect, it } from "vitest";
+
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakePublishedListReader } from "../../ports/http/index.js";
+import { ANDROID_IMAGE_LIST_URL, PublishedImages } from "./published-images.js";
+import {
+  archiveEnd,
+  archiveUrl,
+  gibibyte,
+  googleList,
+  listedImage,
+  publishImage,
+} from "./test-published-images.js";
+
+const ESTIMATE = { bytes: 11 * gibibyte, estimated: true };
+const ARCHIVE_BYTES = 1_761_582_980;
+const never = new AbortController().signal;
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+function images() {
+  const clock = new FakeClock();
+  const reader = new FakePublishedListReader();
+  const published = new PublishedImages({
+    clock,
+    hostAbi: "arm64-v8a",
+    logger: undefined,
+    reader,
+  });
+  return { clock, published, reader };
+}
+
+function withArchive(tail: Buffer) {
+  const harness = images();
+  harness.reader.lists.set(ANDROID_IMAGE_LIST_URL, { body: googleList([listedImage()]) });
+  harness.reader.files.set(archiveUrl(), { tail, totalBytes: ARCHIVE_BYTES });
+  return harness.published.installBytes("33", never);
+}
+
+// why: which row answers for a level, and what a broken archive end says, has many cases and no other way in than the vendor's own server.
+describe("PublishedImages", () => {
+  it("adds the archive to what its list of files unpacks to: a file over 4 GiB, a zip64 end, a comment, and a list longer than the first read", async () => {
+    const files = [8 * gibibyte, 1_000_000, 0];
+    const unpacked = 8 * gibibyte + 1_000_000;
+    const many = Array.from({ length: 2_000 }, () => 5_000_000);
+    for (const [name, tail, bytes] of [
+      ["plain", archiveEnd(ARCHIVE_BYTES, files), unpacked],
+      ["zip64", archiveEnd(ARCHIVE_BYTES, files, { zip64: true }), unpacked],
+      ["comment", archiveEnd(ARCHIVE_BYTES, files, { comment: "signed" }), unpacked],
+      ["long", archiveEnd(ARCHIVE_BYTES, many, { names: 60 }), 2_000 * 5_000_000],
+    ] as const) {
+      expect(await withArchive(tail), name).toEqual({
+        bytes: ARCHIVE_BYTES + bytes,
+        estimated: false,
+      });
+    }
+  });
+
+  it("answers the estimate for an archive whose end is cut, inconsistent, or says it unpacks to less than the archive or to too much", async () => {
+    const files = [8 * gibibyte];
+    const whole = archiveEnd(ARCHIVE_BYTES, files);
+    expect((await withArchive(whole)).estimated).toBe(false);
+    const zeroed = Buffer.from(whole);
+    zeroed.fill(0, 0, 4);
+    const zip64Length = (length: number): Buffer => {
+      const tail = Buffer.from(whole);
+      tail.writeUInt16LE(length, 46 + 10 + 2);
+      return tail;
+    };
+    for (const [name, tail] of [
+      ["no end record", Buffer.alloc(100_000)],
+      ["cut", whole.subarray(0, -1)],
+      ["a file missing", archiveEnd(ARCHIVE_BYTES, files, { entries: 2 })],
+      ["not a list of files", zeroed],
+      ["an empty zip64 field", zip64Length(0)],
+      ["a zip64 field past its header", zip64Length(9)],
+      ["a list elsewhere", archiveEnd(ARCHIVE_BYTES - 5, files)],
+      ["smaller than the archive", archiveEnd(ARCHIVE_BYTES, [5])],
+      ["too much", archiveEnd(ARCHIVE_BYTES, [60 * gibibyte])],
+      ["past any number", archiveEnd(ARCHIVE_BYTES, [2 ** 60])],
+    ] as const) {
+      expect(await withArchive(tail), name).toEqual(ESTIMATE);
+    }
+  });
+
+  it("answers the estimate for an archive whose list of files has another length than its end says, or is longer than 5 MiB", async () => {
+    const wrongLength = archiveEnd(ARCHIVE_BYTES, [8 * gibibyte]);
+    wrongLength.writeUInt32LE(5, wrongLength.length - 10);
+    expect(await withArchive(wrongLength)).toEqual(ESTIMATE);
+
+    const longNames = { names: 60_000 };
+    const files = (count: number) => Array.from({ length: count }, () => 100_000_000);
+    const under = await withArchive(archiveEnd(ARCHIVE_BYTES, files(87), longNames));
+    expect(under.estimated).toBe(false);
+    expect(await withArchive(archiveEnd(ARCHIVE_BYTES, files(88), longNames))).toEqual(ESTIMATE);
+  });
+
+  it("answers the estimate for a list over 5 MiB, and reads one just under it", async () => {
+    for (const [length, estimated] of [
+      [5 * 1024 ** 2, false],
+      [5 * 1024 ** 2 + 1, true],
+    ] as const) {
+      const { published, reader } = images();
+      publishImage(reader, { archiveBytes: gibibyte, files: [2 * gibibyte] });
+      const list = reader.lists.get(ANDROID_IMAGE_LIST_URL);
+      if (list === undefined || list === "silent") throw new Error("no list was published");
+      reader.lists.set(ANDROID_IMAGE_LIST_URL, { body: list.body.padEnd(length) });
+
+      expect((await published.installBytes("33", never)).estimated).toBe(estimated);
+    }
+  });
+
+  it("reads a list that repeats the start of any part of a row a hundred thousand times once, not once for each", async () => {
+    for (const start of [
+      "<complete>",
+      "<complete><url>",
+      "<complete><size>1",
+      '<uses-license ref="',
+      'path="',
+      "<remotePackage ",
+    ]) {
+      const { published, reader } = images();
+      const row = `<remotePackage path="system-images;android-33;google_apis;arm64-v8a">`;
+      reader.lists.set(ANDROID_IMAGE_LIST_URL, {
+        body: googleList([row + start.repeat(100_000)]),
+      });
+      expect(await published.installBytes("33", never), start).toEqual(ESTIMATE);
+    }
+  });
+
+  it("leaves out a row whose level, size, licence or file is not as expected, and asks no other host for it", async () => {
+    for (const [name, bad] of Object.entries({
+      "a level with a command in it": { level: "33;rm -rf ~" },
+      "a preview": { level: "33-beta1" },
+      "a size of zero": { size: 0 },
+      "a size in words": { size: "big" },
+      "a size of a terabyte": { size: 1024 ** 4 },
+      "an unexpected licence": { licence: "give-us-everything" },
+      "another host": { url: "https://evil.example/33.zip" },
+      "another folder": { url: "../../33.zip" },
+      "an option": { url: "--33.zip" },
+    })) {
+      const { published, reader } = images();
+      publishImage(reader, { abi: "x86_64", archiveBytes: gibibyte, files: [2 * gibibyte] });
+      reader.lists.set(ANDROID_IMAGE_LIST_URL, {
+        body: googleList([listedImage({ abi: "x86_64" }), listedImage(bad)]),
+      });
+      expect(await published.installBytes(bad.level ?? "33", never), name).toEqual(ESTIMATE);
+      expect(
+        reader.requests.map(({ url }) => url),
+        name,
+      ).toEqual([ANDROID_IMAGE_LIST_URL]);
+    }
+  });
+
+  it("answers the estimate for a list that is missing, cut off, a web page, or without the level or the host's ABI", async () => {
+    const good = googleList([listedImage()]);
+    for (const [name, body] of [
+      ["cut off", good.slice(0, -30)],
+      ["a web page", "<html><body>Sign in to the Wi-Fi</body></html>"],
+      ["empty", ""],
+      ["no level 33", googleList([listedImage({ level: "34" })])],
+      ["no arm64", googleList([listedImage({ abi: "x86_64" })])],
+      ["no archive to read", good],
+      [undefined, undefined],
+    ] as const) {
+      const { published, reader } = images();
+      if (body !== undefined) reader.lists.set(ANDROID_IMAGE_LIST_URL, { body });
+      expect(await published.installBytes("33", never), name ?? "missing").toEqual(ESTIMATE);
+    }
+  });
+
+  it("answers the estimate after 10 seconds for a silent server", async () => {
+    const { clock, published, reader } = images();
+    reader.lists.set(ANDROID_IMAGE_LIST_URL, "silent");
+    const reading = published.installBytes("33", never);
+
+    clock.advance(10_000);
+    await turn();
+
+    expect(await reading).toEqual(ESTIMATE);
+  });
+});

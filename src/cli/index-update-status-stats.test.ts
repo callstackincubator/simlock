@@ -234,6 +234,13 @@ describe("simlock update and simlock status", () => {
         stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nUpdate failed (restarting): 0.4.0 did not start: health failed. Rolled back to 0.3.0.\n`,
       },
       {
+        name: "says that the daemon was started again before the update ended",
+        argv: ["update"],
+        script: { first: started(), polls: [lost()], after: [answer({})] },
+        code: 0,
+        stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nsimlock 0.3.0 is running. The daemon was started again before the update to 0.4.0 ended; run simlock status to see which version runs.\n`,
+      },
+      {
         name: "waits through a daemon that answers while it is still starting",
         argv: ["update"],
         script: {

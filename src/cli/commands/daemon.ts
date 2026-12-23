@@ -2,51 +2,37 @@ import { asDaemonRefusal, UsageError } from "../errors.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl, escapeControlLines } from "../escape.js";
 import { callRunningDaemon } from "../daemon-call.js";
-import { stopRunningDaemon } from "../daemon-service.js";
+import { awaitRestart, readRestartRecord } from "../daemon-restart.js";
+import {
+  atBootAccount,
+  installService,
+  outlivesDaemon,
+  refuseWhileUpdating,
+  serviceAccess,
+  startDaemon,
+  stopRunningDaemon,
+  uninstallService,
+  userForHint,
+  type RunningUpdate,
+  type ServiceAccess,
+} from "../daemon-service.js";
+import { followUp } from "../follow-up.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
 import { nameOf, nodeWarningLine, serviceNode } from "../service-node.js";
-import type { StatusGetOutput } from "../../admin/index.js";
-import type {
-  AtBootAccount,
-  ServiceDefinition,
-  ServiceManager,
-} from "../../ports/service/index.js";
+import type { SimlockAdminClient, StatusGetOutput } from "../../admin/index.js";
+import type { ServiceDefinition } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
+import type { RestartRecord } from "../../updater/index.js";
 
 const RESTART_LOST_MESSAGES = {
   timeout: "The daemon did not answer in 30 s. It may still restart.",
   closed: "The daemon closed the connection. It may still restart.",
 };
 
-function serviceAccess(
-  environment: CommandContext["environment"],
-  command: "install" | "uninstall",
-): {
-  readonly manager: ServiceManager;
-  readonly definition: () => Promise<ServiceDefinition>;
-  readonly user: () => string;
-  readonly checkConfig: () => Promise<void>;
-  readonly home: string;
-  readonly windowSettings: () => Promise<readonly string[]>;
-} {
-  const { service } = environment;
-  if (service?.manager === undefined) {
-    throw new UsageError(`daemon ${command} is supported on macOS, Linux and Windows only`);
-  }
-  return {
-    manager: service.manager,
-    definition: service.definition,
-    user: service.user,
-    checkConfig: service.checkConfig,
-    home: service.home,
-    windowSettings: service.windowSettings,
-  };
-}
-
 /** why: ADR 0134 §3: a flag picks the kind of service; without one install keeps the kind that is there. */
 async function wantsAtBoot(
-  access: ReturnType<typeof serviceAccess>,
+  access: ServiceAccess,
   service: ServiceDefinition,
   flags: { readonly atBoot: boolean; readonly atLogin: boolean },
 ): Promise<boolean> {
@@ -56,40 +42,6 @@ async function wantsAtBoot(
   }
   if (flags.atBoot || flags.atLogin) return flags.atBoot;
   return access.manager.isAtBoot(service);
-}
-
-/** why: ADR 0134 §1, §2 and §6: the refusals of a service that starts at boot, all before anything changes. */
-async function atBootAccount(
-  access: ReturnType<typeof serviceAccess>,
-  service: ServiceDefinition,
-): Promise<AtBootAccount> {
-  if (access.manager.manager !== "launchd") {
-    throw new UsageError("--at-boot is supported on macOS only");
-  }
-  if (service.role !== "worker") throw new UsageError("--at-boot installs a worker's service only");
-  const user = access.user();
-  if (user === "root") {
-    throw new UsageError(
-      "Run simlock daemon install --at-boot as the worker's user, not as root; it asks for sudo where it needs it",
-    );
-  }
-  const windows = await access.windowSettings();
-  if (windows.length > 0) {
-    throw new UsageError(
-      `--at-boot needs ${windows.join(" and ")} true: with nobody logged in there is no screen to show devices on`,
-    );
-  }
-  return { user, home: access.home };
-}
-
-/** why: a container run with a uid that has no passwd entry makes the lookup throw; the hint is
- * advice, so install names a placeholder instead of failing after the service is already in place. */
-function userForHint(lookupUser: () => string): string {
-  try {
-    return lookupUser();
-  } catch {
-    return "<user>";
-  }
 }
 
 async function serviceReport(
@@ -181,19 +133,6 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
   return 0;
 }
 
-async function startDaemon(context: CommandContext): Promise<StatusGetOutput> {
-  const { environment, token } = context;
-  const client = await connectDaemonClient(environment, token, {
-    launch: true,
-    untilStarted: true,
-  });
-  try {
-    return await client.getStatus();
-  } finally {
-    await client.close();
-  }
-}
-
 function stoppedLine(environment: CommandContext["environment"]): string {
   return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon stopped";
 }
@@ -202,8 +141,90 @@ function notRunning(environment: CommandContext["environment"]): string {
   return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon not running";
 }
 
+/** why: a stop ends an update that waits for leases (ADR 0042 §6), and no other. A daemon started again during the install knows of none, so then the updater itself is looked for; the stop is done by then, so a failed look says nothing. */
+async function updateNotice(
+  environment: CommandContext["environment"],
+  update: RunningUpdate,
+): Promise<string> {
+  const known = outlivesDaemon(update);
+  const running = known ? update : await environment.service?.updater?.().catch(() => undefined);
+  if (running === undefined) return "";
+  const stage = known ? (update.stage === "installing" ? "installing" : "installed") : "running";
+  return `An update to ${escapeControl(running.to)} is ${stage} and will start the daemon again.\n`;
+}
+
 function runningLines(status: StatusGetOutput): string {
   return `${["Daemon running", ...consoleLines(status.daemon)].join("\n")}\n`;
+}
+
+/** why: a restart that already runs leaves a time with no daemon, or with one that refuses because it stops; the command then waits for that restart, with no connection to it. `undefined` when no daemon runs and none is to come. */
+async function askForRestart(
+  context: CommandContext,
+  before: RestartRecord | undefined,
+): Promise<{ readonly asked?: SimlockAdminClient } | undefined> {
+  let refusal: unknown;
+  try {
+    const asked = await callRunningDaemon(
+      context,
+      RESTART_LOST_MESSAGES,
+      async (client) => {
+        await client.restartDaemon();
+        return client;
+      },
+      { keepOpen: true },
+    );
+    if (asked !== undefined) return { asked };
+  } catch (error: unknown) {
+    if (!(await isLeaving(error))) throw error;
+    refusal = error;
+  }
+  if (before?.live === true || (await readRestartRecord(context))?.live === true) return {};
+  if (refusal !== undefined) throw refusal;
+  return undefined;
+}
+
+async function isLeaving(error: unknown): Promise<boolean> {
+  const { isSimlockError } = await import("../../contract/errors/index.js");
+  return (
+    isSimlockError(error) &&
+    (error.code === "DAEMON_STOPPING" || error.code === "DAEMON_CONNECTION_LOST")
+  );
+}
+
+/** why: Ctrl-C ends the command before the daemon is known to run, so it fails: what a script runs next must not take the daemon for back. */
+async function restartDaemon(
+  context: CommandContext,
+  json: boolean,
+  onRestart: (() => void) | undefined,
+): Promise<number> {
+  const { environment } = context;
+  const write = (value: string): void => {
+    environment.stdout.write(value);
+  };
+  const say = (line: string): void => {
+    if (!json) write(`${line}\n`);
+  };
+  const before = await readRestartRecord(context);
+  const begun = await askForRestart(context, before);
+  if (begun === undefined) {
+    if (json) writeResult(write, { status: "not-running" });
+    say(notRunning(environment));
+    return 0;
+  }
+  const { asked } = begun;
+  if (asked === undefined) onRestart?.();
+  else say("Daemon restarting");
+  const restarted = await awaitRestart(context, asked, before, say);
+  if (restarted.interrupted) {
+    if (json) writeResult(write, { status: "restarting" });
+    say(
+      `Stopped waiting. The restart goes on; run ${followUp(context, "daemon status")} to see it.`,
+    );
+    return 1;
+  }
+  if (json) writeResult(write, { status: "running" });
+  else write(restarted.status === undefined ? "Daemon running\n" : runningLines(restarted.status));
+  return 0;
 }
 
 // fallow-ignore-next-line complexity -- daemon subcommand parsing is a single CLI boundary.
@@ -228,6 +249,11 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   if ((values["at-boot"] || values["at-login"]) && command !== "install") {
     throw new UsageError(`--at-${values["at-boot"] ? "boot" : "login"} applies only to install`);
   }
+  const onRestart = values.json
+    ? undefined
+    : (): void => {
+        environment.stdout.write("A restart is running; waiting for it to end.\n");
+      };
   if (command === "start") {
     const status = await startDaemon(context);
     if (values.json) writeResult((value) => environment.stdout.write(value), { status: "running" });
@@ -235,7 +261,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "install") {
-    const access = serviceAccess(environment, "install");
+    const access = serviceAccess(environment, "daemon install");
     const { manager, definition, user: lookupUser, checkConfig } = access;
     const service = await definition();
     const wanted = await wantsAtBoot(access, service, {
@@ -243,11 +269,16 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       atLogin: values["at-login"] === true,
     });
     await checkConfig();
-    const options = wanted ? { atBoot: await atBootAccount(access, service) } : {};
+    const options = wanted
+      ? { atBoot: await atBootAccount(access, service, "daemon install --at-boot") }
+      : {};
     await manager.prepare(service, "install", options);
-    const stopped = await stopRunningDaemon(environment, token);
-    const installed = await manager.install(service, options);
-    const status = await startDaemon(context);
+    const { installed, status, stopped } = await installService(context, {
+      manager,
+      definition: service,
+      options,
+      onRestart,
+    });
     if (values.json) {
       writeResult((value) => environment.stdout.write(value), {
         status: "installed",
@@ -278,7 +309,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "uninstall") {
-    const { manager, definition } = serviceAccess(environment, "uninstall");
+    const { manager, definition } = serviceAccess(environment, "daemon uninstall");
     const service = await definition();
     const state = await manager.state(service);
     const name = nameOf(state, service);
@@ -297,9 +328,15 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       else environment.stdout.write(`Service not installed: ${service.name}\n`);
       return 0;
     }
+    await refuseWhileUpdating(context);
     await manager.prepare(service, "uninstall");
-    const stopped = await stopRunningDaemon(environment, token);
-    await manager.uninstall(service);
+    const { stopped } = await uninstallService(context, {
+      manager,
+      definition: service,
+      // why: an update that waited for its leases may have begun while the user typed the sudo password, and one may have been asked for while a restart ended.
+      check: () => refuseWhileUpdating(context),
+      onRestart,
+    });
     if (values.json) writeJson("removed", stopped ? { stopped: true } : {});
     else {
       if (stopped) environment.stdout.write("Daemon stopping\n");
@@ -308,24 +345,24 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "stop") {
-    const stopped = await stopRunningDaemon(environment, token);
+    let update: RunningUpdate = null;
+    const stopped = await stopRunningDaemon(environment, token, {
+      onRestart,
+      onUpdate: values.json
+        ? undefined
+        : (running) => {
+            update = running;
+          },
+    });
     const status = stopped ? "stopping" : "not-running";
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
-    else environment.stdout.write(stopped ? "Daemon stopping\n" : `${notRunning(environment)}\n`);
+    else {
+      environment.stdout.write(stopped ? "Daemon stopping\n" : `${notRunning(environment)}\n`);
+      environment.stdout.write(await updateNotice(environment, update));
+    }
     return 0;
   }
-  if (command === "restart") {
-    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGES, (client) =>
-      client.restartDaemon(),
-    );
-    const status = answer === undefined ? "not-running" : "restarting";
-    if (values.json) writeResult((value) => environment.stdout.write(value), { status });
-    else
-      environment.stdout.write(
-        answer === undefined ? `${notRunning(environment)}\n` : "Daemon restarting\n",
-      );
-    return 0;
-  }
+  if (command === "restart") return restartDaemon(context, values.json === true, onRestart);
   if (command === "status") return daemonStatus(context, values.json === true);
   if (command === "logs" && values.follow) {
     if (values.json) throw new UsageError("--follow cannot be combined with --json");
