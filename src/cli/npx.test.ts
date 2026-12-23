@@ -89,6 +89,7 @@ describe.skipIf(process.platform === "win32")("the environment without npm's run
 
   it("drops the folders and files npm worked out for itself, and keeps those of the person, also when npm belongs to another Node", () => {
     const run = {
+      EDITOR: "vi",
       HOME: "/Users/me",
       npm_config_cache: "/Users/me/.npm",
       npm_config_noproxy: "",
@@ -106,6 +107,7 @@ describe.skipIf(process.platform === "win32")("the environment without npm's run
       npm_config_prefix: "/Users/me/.npm-global",
     });
     const own = {
+      EDITOR: "code --wait",
       npm_config_cache: "/cache",
       npm_config_noproxy: "intra.example.com",
       npm_config_userconfig: "/work/npmrc",

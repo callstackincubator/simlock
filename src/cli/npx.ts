@@ -57,6 +57,8 @@ function workedOut(env: NodeJS.ProcessEnv): Readonly<Record<string, (value: stri
     npm_config_userconfig: (value) => value === join(home, ".npmrc"),
     npm_config_cache: (value) =>
       value === (windows ? join(env.LOCALAPPDATA ?? "", "npm-cache") : join(home, ".npm")),
+    // why: npm names the editor it would open when the person names none.
+    editor: (value) => value === "vi" || /\\notepad\.exe$/i.test(value),
     npm_config_noproxy: (value) => ["", env.NO_PROXY, env.no_proxy].includes(value),
   };
 }
