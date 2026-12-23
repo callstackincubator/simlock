@@ -393,17 +393,18 @@ export class DaemonServer {
     }
     this.#stopping = true;
     this.options.beginStop?.();
-    this.options.update?.stop();
-    this.#stopPromise = this.#stop(reason);
+    const updaterLaunched = this.options.update?.stop();
+    this.#stopPromise = this.#stop(reason, updaterLaunched);
     return this.#stopPromise;
   }
 
-  async #stop(reason: string): Promise<void> {
+  async #stop(reason: string, updaterLaunched: Promise<void> | undefined): Promise<void> {
     // why: Awaited first, before anything below: an auxiliary frontend calls the role interfaces
     // directly rather than parking on `#awaitReady`/this method's own teardown order, so it
     // must be shut off before lease/queue teardown begins -- otherwise a request arriving
     // through it mid-stop could run against an engine already being torn down.
     await this.options.stopAuxiliary?.();
+    await updaterLaunched;
     this.#logger.info("Daemon stopping", { reason });
     this.options.eventBus.emit("daemon.stopping", { reason }, "daemon");
     await this.#disposeEngine();

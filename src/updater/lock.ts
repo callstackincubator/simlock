@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonRole } from "../ports/service/index.js";
-import type { Filesystem } from "../ports/filesystem/index.js";
+import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
 
 export interface LiveUpdater {
@@ -39,15 +39,72 @@ function parseLock(contents: string): LiveUpdater | undefined {
   }
 }
 
+interface Lock {
+  /** why: `undefined` for no file. */
+  readonly contents: string | undefined;
+  readonly live: LiveUpdater | undefined;
+}
+
 /** why: the file of a crashed updater stays behind, so it counts only while its pid is an updater; a pid whose command line cannot be read may be one. */
-export async function liveUpdater(ports: UpdaterLockPorts): Promise<LiveUpdater | undefined> {
-  const contents = await ports.filesystem
-    .readFile(join(ports.simlockHome, LOCK_FILE))
-    .catch(() => undefined);
+async function readLock(ports: UpdaterLockPorts): Promise<Lock> {
+  const contents = await readIfThere(ports.filesystem, join(ports.simlockHome, LOCK_FILE));
   const holder = contents === undefined ? undefined : parseLock(contents);
-  if (holder === undefined || !ports.supervisor.isAlive(holder.pid)) return undefined;
+  if (holder === undefined || !ports.supervisor.isAlive(holder.pid)) {
+    return { contents, live: undefined };
+  }
   const line = await ports.supervisor.commandLine(holder.pid);
-  return line === undefined || UPDATER_ENTRY.test(line) ? holder : undefined;
+  const live = line === undefined || UPDATER_ENTRY.test(line) ? holder : undefined;
+  return { contents, live };
+}
+
+async function readIfThere(filesystem: Filesystem, path: string): Promise<string | undefined> {
+  try {
+    return await filesystem.readFile(path);
+  } catch (error: unknown) {
+    if (isMissingPathError(error)) return undefined;
+    throw error;
+  }
+}
+
+export async function liveUpdater(ports: UpdaterLockPorts): Promise<LiveUpdater | undefined> {
+  try {
+    return (await readLock(ports)).live;
+  } catch {
+    return undefined;
+  }
+}
+
+function pause(clock: Clock): Promise<void> {
+  return new Promise((resolve) => {
+    clock.setTimer(POLL_MS, resolve);
+  });
+}
+
+/** why: another updater may have replaced the stale file since it was judged. The rename takes exactly one file, so what was moved can be compared, and a live lock goes back. */
+async function removeStale(
+  filesystem: Filesystem,
+  path: string,
+  aside: string,
+  judged: string,
+): Promise<void> {
+  try {
+    await filesystem.rename(path, aside);
+  } catch (error: unknown) {
+    if (isMissingPathError(error)) return;
+    throw error;
+  }
+  if ((await filesystem.readFile(aside)) === judged) await filesystem.rm(aside);
+  else await filesystem.rename(aside, path);
+}
+
+async function create(filesystem: Filesystem, path: string, own: LiveUpdater): Promise<boolean> {
+  try {
+    await filesystem.writeFileExclusive(path, JSON.stringify(own), { mode: 0o600 });
+    return true;
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
 }
 
 /** why: a daemon started again during an install knows nothing of the updater still running, so the updaters themselves make sure only one installs. The worker and the gateway share one install, so they share the lock. Answers the updater that holds it. */
@@ -59,26 +116,25 @@ export async function takeUpdaterLock(
   const path = join(simlockHome, LOCK_FILE);
   const deadline = clock.now() + ENDING_LIMIT_MS;
   for (;;) {
-    const holder = await liveUpdater(ports);
-    if (holder === undefined) {
-      await filesystem.rm(path);
-      try {
-        await filesystem.writeFileExclusive(path, JSON.stringify(own), { mode: 0o600 });
-        return undefined;
-      } catch (error: unknown) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
-    } else if (clock.now() >= deadline) {
-      return holder;
+    const { contents, live } = await readLock(ports);
+    // why: taken only when it is still there a poll later: another updater that judged the stale file may have moved this one aside meanwhile.
+    if (contents === JSON.stringify(own)) return undefined;
+    if (clock.now() >= deadline) {
+      if (live !== undefined) return live;
+      throw new Error(`${path} could not be taken`);
     }
-    await new Promise<void>((resolve) => {
-      clock.setTimer(POLL_MS, resolve);
-    });
+    if (live === undefined) {
+      if (contents !== undefined) {
+        await removeStale(filesystem, path, `${path}.${String(own.pid)}`, contents);
+      }
+      await create(filesystem, path, own);
+    }
+    await pause(clock);
   }
 }
 
-export async function releaseUpdaterLock(
-  ports: Pick<UpdaterLockPorts, "filesystem" | "simlockHome">,
-): Promise<void> {
-  await ports.filesystem.rm(join(ports.simlockHome, LOCK_FILE));
+export async function releaseUpdaterLock(ports: UpdaterLockPorts, pid: number): Promise<void> {
+  const path = join(ports.simlockHome, LOCK_FILE);
+  const contents = await readIfThere(ports.filesystem, path);
+  if (contents !== undefined && parseLock(contents)?.pid === pid) await ports.filesystem.rm(path);
 }

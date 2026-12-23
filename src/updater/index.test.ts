@@ -829,17 +829,25 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       readonly pipe?: "throws" | "emits";
       readonly uninstalledBeforeStart?: boolean;
       readonly lock?: Held;
+      /** why: updaters that run but hold no lock yet. */
+      readonly others?: readonly { readonly pid: number; readonly line: string }[];
+      readonly filesystem?: MemoryFilesystem;
+      readonly duringInstall?: (filesystem: MemoryFilesystem) => Promise<void>;
     } = {},
   ) => {
     const role = spec.role ?? "worker";
     const clock = new FakeClock(EPOCH);
-    const filesystem = new MemoryFilesystem();
+    const filesystem = spec.filesystem ?? new MemoryFilesystem();
     const dataDirectory = role === "gateway" ? "/home/.simlock/gateway" : "/home/.simlock";
     await filesystem.mkdirp(dataDirectory);
     await filesystem.mkdirp(PACKAGE_ROOT);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
     const supervisor = new FakeProcessSupervisor();
     if (spec.lock !== undefined) await holdLock(spec.lock, { clock, filesystem, supervisor });
+    for (const { pid, line } of spec.others ?? []) {
+      supervisor.markAlive(pid);
+      supervisor.answerCommandLine(pid, line);
+    }
     let running: { health: string; version: string } | undefined;
     const probe: DaemonProbe = {
       stop: async () => {
@@ -854,6 +862,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     const npm = new (class extends FakeNpmCli {
       override async install(what: string): Promise<NpmOutcome> {
         lockDuringInstall.push(JSON.parse(await filesystem.readFile(LOCK)));
+        await spec.duringInstall?.(filesystem);
         return super.install(what);
       }
     })(spec.install === undefined ? {} : { install: spec.install });
@@ -876,6 +885,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     );
     const pipe = new EventEmitter();
     const errors: string[] = [];
+    const lines: string[] = [];
     const exit = await settle(
       runUpdater({
         from: "0.3.0",
@@ -892,7 +902,8 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
         ...HOME,
         dataDirectory,
         stdout: {
-          write: () => {
+          write: (chunk) => {
+            lines.push(chunk);
             if (spec.pipe === "throws") throw new Error("write EPIPE");
             // why: a broken pipe tells of itself after the write returned.
             setImmediate(() => pipe.emit("error", new Error("write EPIPE")));
@@ -906,6 +917,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     return {
       exit,
       errors,
+      lines,
       lockDuringInstall,
       running: running?.version,
       installs: npm.calls.map((call) => call.spec),
@@ -957,6 +969,105 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       errors: ["update to 0.4.0 ended: simlock was uninstalled\n"],
       lockLeft: false,
     });
+  });
+
+  const RESULT = "/home/.simlock/update-result.json";
+  const denied = (path: string) =>
+    Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: "EACCES" });
+  const failedLine = (message: string) =>
+    `${JSON.stringify({ failed: { stage: "installing", message } })}\n`;
+
+  it("reports an install that failed and a lock it cannot take in the result file, and on the pipe alone when that file cannot be written", async () => {
+    const lockMessage = `the update lock could not be taken: ${denied(LOCK).message}`;
+    for (const { name, install, unwritable, message } of [
+      { name: "lock", unwritable: [LOCK], message: lockMessage },
+      { name: "lock and result", unwritable: [LOCK, RESULT], message: lockMessage },
+      {
+        name: "install and result",
+        install: [{ ok: false as const, message: "npm error ENOSPC" }],
+        unwritable: [RESULT],
+        message: "npm error ENOSPC",
+      },
+    ]) {
+      const filesystem = new (class extends MemoryFilesystem {
+        override async writeFileExclusive(path: string, contents: string): Promise<void> {
+          if (unwritable.includes(path)) throw denied(path);
+          await super.writeFileExclusive(path, contents);
+        }
+        override async writeFileAtomic(path: string, contents: string): Promise<void> {
+          if (unwritable.includes(path)) throw denied(path);
+          await super.writeFileAtomic(path, contents);
+        }
+      })();
+      const failed = await orphan({ filesystem, ...(install === undefined ? {} : { install }) });
+      expect(failed, name).toMatchObject({
+        exit: 1,
+        running: undefined,
+        errors: [`update to 0.4.0 failed: ${message}\n`],
+        result: unwritable.includes(RESULT) ? undefined : { stage: "installing", message },
+      });
+      expect(failed.lines.at(-1), name).toBe(failedLine(message));
+    }
+  });
+
+  it("a lock that cannot be released leaves a good update good, and one another updater holds by then stays", async () => {
+    const stuck = await orphan({
+      duringInstall: async (filesystem) => filesystem.defineFailure(LOCK, "EPERM"),
+      filesystem: new (class extends MemoryFilesystem {
+        override exists(path: string): Promise<boolean> {
+          return path === LOCK ? Promise.resolve(true) : super.exists(path);
+        }
+      })(),
+    });
+    expect(stuck).toMatchObject({ exit: 0, running: "0.4.0" });
+
+    const other = JSON.stringify({ pid: 888, role: "worker", to: "0.5.0" });
+    const filesystem = new MemoryFilesystem();
+    const taken = await orphan({
+      filesystem,
+      duringInstall: (files) => files.writeFileAtomic(LOCK, other),
+    });
+    expect(taken.exit).toBe(0);
+    expect(await filesystem.readFile(LOCK)).toBe(other);
+  });
+
+  it("yields to an updater that takes the lock at any moment of its own try", async () => {
+    const other = JSON.stringify({ pid: 888, role: "worker", to: "0.3.9" });
+    for (const moment of ["before the stale file goes", "before its own is made", "after"]) {
+      class Raced extends MemoryFilesystem {
+        #raced = false;
+        async #race(now: string): Promise<void> {
+          if (this.#raced || now !== moment) return;
+          this.#raced = true;
+          await super.writeFileAtomic(LOCK, other);
+        }
+        override async rename(from: string, to: string): Promise<void> {
+          if (from === LOCK) await this.#race("before the stale file goes");
+          await super.rename(from, to);
+        }
+        override async rm(path: string): Promise<void> {
+          if (path === LOCK) await this.#race("before the stale file goes");
+          await super.rm(path);
+        }
+        override async writeFileExclusive(path: string, contents: string): Promise<void> {
+          await this.#race("before its own is made");
+          await super.writeFileExclusive(path, contents);
+          await this.#race("after");
+        }
+      }
+      const filesystem = new Raced();
+      const second = await orphan({
+        filesystem,
+        lock: { pid: 555, line: "/bin/zsh" },
+        others: [{ pid: 888, line: UPDATER_LINE }],
+      });
+      expect(second, moment).toMatchObject({
+        exit: 1,
+        installs: [],
+        errors: ["update to 0.4.0 failed: the update to 0.3.9 is still running\n"],
+      });
+      expect(await filesystem.readFile(LOCK), moment).toBe(other);
+    }
   });
 
   it("installs nothing while another updater of either role runs, waits for one about to end, and takes over from one that crashed", async () => {

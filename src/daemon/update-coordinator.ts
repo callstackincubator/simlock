@@ -44,7 +44,7 @@ export interface UpdateCoordinator {
   restart(): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
-  stop(): void;
+  stop(): Promise<void>;
 }
 
 export interface UpdateCoordinatorOptions {
@@ -119,6 +119,7 @@ class Coordinator implements UpdateCoordinator {
   #stopped = false;
   #earlierUpdater: LiveUpdater | undefined;
   #poll: TimerHandle | undefined;
+  #installing: Promise<void> | undefined;
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
     const leaseEnded = (): void => {
@@ -184,7 +185,12 @@ class Coordinator implements UpdateCoordinator {
     });
   }
 
+  #refuseWhenStopped(): void {
+    if (this.#stopped) throw new DispatchError("DAEMON_STOPPING", "Daemon is stopping");
+  }
+
   async #update(input: UpdateInput): Promise<UpdateOutcome> {
+    this.#refuseWhenStopped();
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     const run = this.#run;
     if (run !== undefined) {
@@ -241,6 +247,8 @@ class Coordinator implements UpdateCoordinator {
     this.#run = run;
     this.#lastFailure = null;
     await this.options.leasing.holdForUpdate();
+    // why: the last await before the updater may start, so it answers for a stop during any of them.
+    this.#refuseWhenStopped();
     eventBus.emit("daemon.update-started", { from, to, forced }, "update-coordinator");
     if (forced || leases === 0) await this.#install(run);
   }
@@ -256,8 +264,14 @@ class Coordinator implements UpdateCoordinator {
     if (run.leases === 0) await this.#install(run);
   }
 
-  async #install(run: Run): Promise<void> {
+  #install(run: Run): Promise<void> {
+    if (this.#stopped) return Promise.resolve();
     run.stage = "installing";
+    this.#installing = this.#launch(run);
+    return this.#installing;
+  }
+
+  async #launch(run: Run): Promise<void> {
     let updater: LaunchedUpdater;
     try {
       updater = await this.options.launcher.launch({
@@ -270,6 +284,7 @@ class Coordinator implements UpdateCoordinator {
         logPath: this.options.logPath,
       });
     } catch (error: unknown) {
+      if (this.#stopped) await this.#leaveFailure(run, describe(error));
       await this.#fail(run, "installing", describe(error));
       return;
     }
@@ -283,9 +298,9 @@ class Coordinator implements UpdateCoordinator {
       const line = parseUpdaterLine(text);
       if (line === undefined) continue;
       if ("failed" in line) {
-        // why: the updater leaves the same failure in the result file for a later daemon; the one that reports it here removes it, so none reports it again.
-        if (!this.#stopped) await this.#removeResultFile();
         await this.#fail(run, line.failed.stage, line.failed.message);
+        // why: the updater leaves the same failure in the result file for a later daemon; the one that reported it here removes it, so none reports it again.
+        if (!this.#stopped) await this.#removeResultFile(this.#lastFailure);
       } else if (this.#run === run) {
         run.stage = line.stage;
       }
@@ -297,9 +312,28 @@ class Coordinator implements UpdateCoordinator {
     }
   }
 
-  async #removeResultFile(): Promise<void> {
+  // why: the stop was told that the update goes on, so the next daemon says that it did not.
+  async #leaveFailure({ from, to }: Run, message: string): Promise<void> {
+    const { clock, dataDirectory, filesystem } = this.options;
+    const failure = { from, to, stage: "installing", message, at: clock.now() };
+    await filesystem
+      .writeFileAtomic(join(dataDirectory, RESULT_FILE), JSON.stringify(failure), { mode: 0o600 })
+      .catch(() => undefined);
+  }
+
+  // why: another updater may have left its own failure there, so only the file of this one goes.
+  async #removeResultFile(reported: UpdateFailure | null): Promise<void> {
     const { filesystem, dataDirectory } = this.options;
-    await filesystem.rm(join(dataDirectory, RESULT_FILE)).catch(() => undefined);
+    const path = join(dataDirectory, RESULT_FILE);
+    try {
+      const written = parseResultFile(await filesystem.readFile(path));
+      const same = (["stage", "from", "to", "message"] as const).every(
+        (key) => written?.[key] === reported?.[key],
+      );
+      if (same) await filesystem.rm(path);
+    } catch {
+      return;
+    }
   }
 
   // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure. A stopping daemon reports none: its status is gone in a moment, and the next daemon reads the result file.
@@ -329,9 +363,11 @@ class Coordinator implements UpdateCoordinator {
     await this.#takeResultFile();
   }
 
-  stop(): void {
+  // why: a stop before `installing` ends the update; from there on the update outlives the daemon, so the stop waits for a launch under way.
+  async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#poll !== undefined) this.options.clock.cancel(this.#poll);
+    await this.#installing?.catch(() => undefined);
   }
 
   // why: that updater reports on the pipe of a daemon that is gone, so its failure is read from the file once it has ended.

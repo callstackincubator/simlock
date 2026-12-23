@@ -260,15 +260,18 @@ describe("CLI: daemon install (#830)", () => {
     readonly exitCode: number;
     readonly output: ReturnType<typeof outputCapture>;
     readonly stops: number;
+    readonly prepares: number;
     readonly serviceManager: FakeServiceManager;
     readonly clock: FakeClock;
   }> {
     const root = join(home, ".simlock");
+    let prepares = 0;
     const clock = new FakeClock(0);
     const serviceManager = new FakeServiceManager({
       ...(options.state === undefined ? {} : { state: options.state }),
       ...(options.manager === undefined ? {} : { manager: options.manager }),
       onPrepare: () => {
+        prepares += 1;
         if (options.refusal !== undefined) throw new ServiceFailedError(options.refusal);
       },
     });
@@ -287,12 +290,12 @@ describe("CLI: daemon install (#830)", () => {
       if (stops > 0) throw new IpcError("connection-refused", "Connection refused", undefined);
       return fakeClient({
         updateDaemon: (async () => {
-          if (options.query === undefined) throw new Error("no query was expected");
+          setImmediate(() => clock.advance(1_000));
+          if (options.query === undefined) return { update: null };
           return options.query();
         }) as never,
         stopDaemon: async () => {
           stops += 1;
-          setImmediate(() => clock.advance(1_000));
           return { stopping: true };
         },
       });
@@ -334,7 +337,7 @@ describe("CLI: daemon install (#830)", () => {
       },
     });
     const exitCode = await runCli(options.argv, environment);
-    return { exitCode, output, stops, serviceManager, clock };
+    return { exitCode, output, stops, prepares, serviceManager, clock };
   }
 
   it('daemon stop with no socket exits 0 and prints Daemon not running; with --json it prints {"status":"not-running"}', async () => {
@@ -357,11 +360,17 @@ describe("CLI: daemon install (#830)", () => {
     expect(JSON.parse(json.output.stdout)).toEqual({ status: "not-running" });
   });
 
-  it("daemon stop says that an update past its wait will start the daemon again, and prints as before for any other answer, a query that fails or never answers, and --json", async () => {
+  it("daemon stop says that an update past its wait will start the daemon again, also when only its updater is left to tell, and prints as before for any other answer, a query that fails or never answers, and --json", async () => {
     const at = (stage: string) => async () => ({ update: { stage, to: "0.7.0", leases: 1 } });
     const notice = (stage: string) =>
       `Daemon stopping\nAn update to 0.7.0 is ${stage} and will start the daemon again.\n`;
-    for (const { name, query, json, stdout } of [
+    for (const { name, query, json, stdout, updatingTo } of [
+      {
+        name: "a daemon started again during the install",
+        query: async () => ({ update: null }),
+        updatingTo: "0.7.0",
+        stdout: notice("running"),
+      },
       { name: "installing", query: at("installing"), stdout: notice("installing") },
       { name: "restarting", query: at("restarting"), stdout: notice("installed") },
       { name: "waiting", query: at("waiting"), stdout: "Daemon stopping\n" },
@@ -383,8 +392,33 @@ describe("CLI: daemon install (#830)", () => {
         running: true,
         socketHeldPolls: 1,
         query,
+        ...(updatingTo === undefined ? {} : { updatingTo }),
       });
       expect(result, name).toMatchObject({ exitCode: 0, stops: 1, output: { stdout, stderr: "" } });
+    }
+  });
+
+  it("daemon uninstall asks the running daemon too: it is refused before the password while an update installs or restarts, and goes on when that daemon says no such thing or nothing", async () => {
+    const state: ServiceState = { state: "installed", path: "/x.plist" };
+    const at = (stage: string) => async () => ({ update: { stage, to: "0.7.0", leases: 1 } });
+    for (const { name, query, refused } of [
+      { name: "installing", query: at("installing"), refused: true },
+      { name: "restarting", query: at("restarting"), refused: true },
+      { name: "waiting", query: at("waiting"), refused: false },
+      { name: "failed", query: () => Promise.reject(new Error("no")), refused: false },
+      { name: "silent", query: () => new Promise<never>(() => undefined), refused: false },
+    ]) {
+      const result = await runWithService({
+        argv: ["daemon", "uninstall"],
+        running: true,
+        socketHeldPolls: 0,
+        state,
+        query,
+      });
+      expect(result, name).toMatchObject(
+        refused ? { exitCode: 1, stops: 0, prepares: 0 } : { exitCode: 0, stops: 1, prepares: 1 },
+      );
+      expect(result.serviceManager.uninstalls, name).toHaveLength(refused ? 0 : 1);
     }
   });
 
@@ -394,7 +428,7 @@ describe("CLI: daemon install (#830)", () => {
       const base = { argv: ["daemon", "uninstall"], running, socketHeldPolls: 0, state };
       expect((await runWithService(base)).serviceManager.uninstalls).toHaveLength(1);
       const refused = await runWithService({ ...base, updatingTo: "0.7.0" });
-      expect(refused).toMatchObject({ exitCode: 1, stops: 0 });
+      expect(refused).toMatchObject({ exitCode: 1, stops: 0, prepares: 0 });
       expect(refused.serviceManager.uninstalls).toEqual([]);
       expect(JSON.parse(refused.output.stderr).error).toEqual({
         code: "DAEMON_UPDATING",

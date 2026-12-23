@@ -23,4 +23,3 @@ Does: the process a daemon starts to install a Simlock version with npm and rest
 
 - **A new daemon that ignores `daemon.stop` is not killed.** Only `--pid` gets SIGKILL, and only when its command line proves it; else the restart fails, or the update rolls back.
 - **A `daemon stop` before a restart's helper has ended may be followed by the helper's start.**
-- **A daemon started again during an install shows no update**, so its `daemon stop` prints no notice.

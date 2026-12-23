@@ -36,6 +36,37 @@ export async function stopRunningDaemon(
   return true;
 }
 
+/** why: what a running daemon says of its update; one that is absent, refuses or does not answer in time says nothing. */
+export async function readRunningUpdate(
+  environment: CliEnvironment,
+  token: string | undefined,
+): Promise<RunningUpdate> {
+  const aborted = new AbortController();
+  // why: the command's own connection says what it falls back to; this one only looks.
+  const quiet = { ...environment, stderr: { write: () => undefined } };
+  let client: Client | undefined;
+  const asked = (async () => {
+    try {
+      const connected = await connectDaemonClient(quiet, token, {
+        launch: false,
+        signal: aborted.signal,
+      });
+      if (aborted.signal.aborted) {
+        void connected.close().catch(() => undefined);
+        return null;
+      }
+      client = connected;
+      return await readUpdate(connected);
+    } catch {
+      return null;
+    }
+  })();
+  const update = await answeredSoon(environment, asked);
+  aborted.abort();
+  void client?.close().catch(() => undefined);
+  return update;
+}
+
 async function readUpdate(client: Client): Promise<RunningUpdate> {
   try {
     return (await client.updateDaemon({ query: true })).update;

@@ -364,7 +364,7 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 
 **Check:** `simlock status` shows `Simlock: 0.7.0`.
 
-If you run `simlock daemon stop` while the update waits for leases, the update ends. Once it installs, it goes on without the daemon: it starts the new version, or puts the old one back if the new one does not start. If the install fails, the daemon stays stopped. If you start the daemon again during the install, it takes leases as usual, and they survive the restart at the end.
+If you run `simlock daemon stop` before the install begins, for example while the update waits for leases, the update ends. Once it installs, it goes on without the daemon: it starts the new version, or puts the old one back if the new one does not start. If the install fails, the daemon stays stopped. If you start the daemon again during the install, it takes leases as usual, and they survive the restart at the end. A second `stop` then prints `An update to 0.7.0 is running and will start the daemon again.`
 
 A release that renames a setting makes the new daemon rewrite `config.json` once it runs, and keep the old file beside it. To go back to an older version, put that file back first: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
 

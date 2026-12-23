@@ -7,7 +7,8 @@ import type { Filesystem } from "../ports/filesystem/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
 
-import { releaseUpdaterLock, takeUpdaterLock } from "./lock.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { releaseUpdaterLock, takeUpdaterLock, type LiveUpdater } from "./lock.js";
 
 export { liveUpdater, type LiveUpdater } from "./lock.js";
 export { createDaemonProbe, socketHeld } from "./probe.js";
@@ -261,7 +262,12 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   options.stdout.on("error", () => undefined);
   writeLine(options, { stage: "installing" });
   const { ownPid: pid, role, to } = options;
-  const other = await takeUpdaterLock(options, { pid, role, to });
+  let other: LiveUpdater | undefined;
+  try {
+    other = await takeUpdaterLock(options, { pid, role, to });
+  } catch (error: unknown) {
+    return failInstall(options, `the update lock could not be taken: ${errorMessage(error)}`);
+  }
   if (other !== undefined) {
     // why: no result file: the other updater may be about to write its own.
     return refuseInstall(options, `the update to ${other.to} is still running`);
@@ -269,7 +275,8 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   try {
     return await installAndReplace(options);
   } finally {
-    await releaseUpdaterLock(options);
+    // why: a lock left behind is stale once this process has ended, so it changes nothing about the update.
+    await releaseUpdaterLock(options, pid).catch(() => undefined);
   }
 }
 
@@ -279,14 +286,16 @@ function refuseInstall(options: UpdateRun, message: string): number {
   return 1;
 }
 
+// why: written even while the pipe works, because a daemon that is stopping may never read it; the daemon that does removes the file. A full disk must not keep the line from it.
+async function failInstall(options: UpdateRun, message: string): Promise<number> {
+  await writeResult(options, "installing", message).catch(() => undefined);
+  return refuseInstall(options, message);
+}
+
 async function installAndReplace(options: UpdateRun): Promise<number> {
   const { npm, probe, to } = options;
   const installed = await npm.install(`simlock@${to}`);
-  if (!installed.ok) {
-    // why: written even while the pipe works, because a daemon that is stopping may never read it; the daemon that does removes the file. A full disk must not keep the line from it.
-    await writeResult(options, "installing", installed.message).catch(() => undefined);
-    return refuseInstall(options, installed.message);
-  }
+  if (!installed.ok) return failInstall(options, installed.message);
   writeLine(options, { stage: "restarting" });
   const { copied, reason } = await replaceDaemon(options);
   if (reason === undefined) {
