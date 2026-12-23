@@ -35,7 +35,6 @@ Leases:
 Fleet rollout:
 
 - State is S1 (`auto-update.json`), written only via `update.autoFile()`; a halt lasts until `resume`.
-- A connected view with no status read yet this session (no `health`) has no known install: it is not counted, held or sent an update, and the gateway's own update waits for its read. A worker one release older sends no install and counts from its first read on.
 - A tick starts nothing after a halt, pause or stop; a disconnected sent worker stays in flight until back or 30 minutes.
 - During its own update, a queuing request fails `DAEMON_UPDATING`.
 

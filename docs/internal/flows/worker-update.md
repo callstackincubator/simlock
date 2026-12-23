@@ -18,7 +18,7 @@ refreshes the view. An unknown id → `UNKNOWN_WORKER`; a disconnected one →
 
 The worker that reports the gateway's `host.install` (ADR 0125 §10) is no counted
 worker: the rollout never makes it the canary or sends it `daemon.update`, and the daily check
-leaves it out of the oldest worker. One sent an update before its `host.install` arrived leaves the
+leaves it out of the oldest worker. A connected view with no status read yet (no `health`) has no known install: the rollout and the daily check (`statusRead` in `src/gateway/fleet-rollout.ts`) neither count, hold nor send it an update, and the gateway's own update waits for the read; a worker one release older sends no install and counts from its first read. One sent an update before its `host.install` arrived leaves the
 rollout's watch (`forgetJoined` in `src/gateway/fleet-rollout.ts`) at the next tick, as the updater stops it. When the gateway's turn comes the rollout holds it until
 idle (released with a `busy` skip after 30 minutes) and starts one updater with
 `withWorker`, which installs once, stops the worker then the gateway, starts the worker then the
