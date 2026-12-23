@@ -194,7 +194,7 @@ On every system:
 - The `Console:` line appears only when HTTP is on.
 - If a daemon already ran, `install` stops it first and prints `Stopped the running daemon; leases are kept.`
 - A config file the CLI refuses stops `install` with exit 2 before anything changes.
-- The service saves `SIMLOCK_HOME`, `PATH`, `JAVA_HOME`, `DEVELOPER_DIR` and the Android SDK variables (such as `ANDROID_HOME`) as they are when you run `install`. Run `simlock daemon install` again after you change one of them, or after you move or upgrade Node or Simlock (for example with nvm or Homebrew).
+- The service saves `SIMLOCK_HOME`, `PATH`, `JAVA_HOME`, `DEVELOPER_DIR` and the Android SDK variables (such as `ANDROID_HOME`) as they are when you run `install`. `simlock setup` writes a changed SDK or JDK folder into the service. Run `simlock daemon install` again after you change `PATH`, or after you move or upgrade Node or Simlock (for example with nvm or Homebrew).
 - `simlock daemon stop` still stops the daemon. The service leaves it stopped until the next command starts it.
 - With a `SIMLOCK_HOME` other than the default folder, the service name gets a short suffix, such as `com.callstack.simlock.worker.3f9c2a`.
 
@@ -343,7 +343,7 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 
 | What | After a restart |
 | --- | --- |
-| Idle devices | Shut down by `daemon stop` or an update; left as they were by a crash or reboot. They boot again when a lease or the warm pool needs them. |
+| Idle devices | Shut down by `daemon stop`, an update or a restart by `simlock setup`; left as they were by a crash or reboot. They boot again when a lease or the warm pool needs them. |
 | A lease whose device still runs | Kept. Its agent goes on renewing it. If its time ran out while no daemon ran, it expires at start. |
 | A lease whose device stopped, as after a reboot | Ends with reason `device-lost`, or as expired if its time had run out. |
 | A lease on a physical device | Kept. It ends as usual: when its time runs out or the device is unplugged. |
@@ -468,7 +468,7 @@ On a gateway, remove the files the message names in `~/.simlock/gateway`, then m
 | --- | --- | --- | --- |
 | `DAEMON_STARTUP_FAILED` | 1 | The daemon did not come up. The message says why. | See [The daemon will not start](/simlock/docs/troubleshooting/worker#the-daemon-will-not-start). |
 | `USAGE` | 2 | `config.json` has a wrong value. The CLI checks it before it starts the daemon, and the message names the key. | Fix the key. See [Change a setting](/simlock/docs/worker/change-a-setting#when-a-value-is-refused). |
-| `SERVICE_FAILED` | 1 | A system command the service needs, such as `launchctl`, `systemctl` or `schtasks`, failed or took longer than 10 seconds. `sudo` got no valid password within 120 seconds. Nobody is logged in at the screen, so a login service cannot start. The old daemon did not stop within 300 seconds. Another daemon started each time the running one was stopped. Or, on macOS, the service's process still runs and answers nothing for 20 seconds. The message says which. | Fix what the message names and run the command again. A failed load removes the service file. |
+| `SERVICE_FAILED` | 1 | A system command the service needs, such as `launchctl`, `systemctl` or `schtasks`, failed or took longer than 10 seconds. `sudo` got no valid password within 120 seconds. Nobody is logged in at the screen, so a login service cannot start. The old daemon did not stop within 300 seconds. Another daemon started each time the running one was stopped. Or, on macOS, the service's process still runs and answers nothing for 20 seconds. The message says which. | Fix what the message names and run the command again. When a change of the service fails, or the daemon does not start with it, the previous service comes back with its saved values. With no previous one, the new service is removed. If `sudo` has no approval any more, that may not work for a service that starts before login: the message then says which file is left and the commands to run. On Windows, a new daemon that answers nothing goes on after the old task is back: end it in Task Manager. |
 | `DAEMON_STOPPING` | 1 | The daemon is shutting down. | Wait a moment and run the command again. |
 
 Flags: [CLI reference](/simlock/docs/reference/cli#simlock-daemon), [`simlock update`](/simlock/docs/reference/cli#simlock-update).

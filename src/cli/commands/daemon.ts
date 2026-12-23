@@ -4,21 +4,24 @@ import { escapeControl, escapeControlLines } from "../escape.js";
 import { callRunningDaemon } from "../daemon-call.js";
 import { awaitRestart, readRestartRecord } from "../daemon-restart.js";
 import {
-  readRunningUpdate,
+  atBootAccount,
+  installService,
+  outlivesDaemon,
+  refuseWhileUpdating,
+  serviceAccess,
+  startDaemon,
   stopRunningDaemon,
-  waitForRestartEnd,
+  uninstallService,
+  userForHint,
   type RunningUpdate,
+  type ServiceAccess,
 } from "../daemon-service.js";
 import { followUp } from "../follow-up.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
 import { nameOf, nodeWarningLine, serviceNode } from "../service-node.js";
 import type { SimlockAdminClient, StatusGetOutput } from "../../admin/index.js";
-import type {
-  AtBootAccount,
-  ServiceDefinition,
-  ServiceManager,
-} from "../../ports/service/index.js";
+import type { ServiceDefinition } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
 import type { RestartRecord } from "../../updater/index.js";
 
@@ -27,34 +30,9 @@ const RESTART_LOST_MESSAGES = {
   closed: "The daemon closed the connection. It may still restart.",
 };
 
-function serviceAccess(
-  environment: CommandContext["environment"],
-  command: "install" | "uninstall",
-): {
-  readonly manager: ServiceManager;
-  readonly definition: () => Promise<ServiceDefinition>;
-  readonly user: () => string;
-  readonly checkConfig: () => Promise<void>;
-  readonly home: string;
-  readonly windowSettings: () => Promise<readonly string[]>;
-} {
-  const { service } = environment;
-  if (service?.manager === undefined) {
-    throw new UsageError(`daemon ${command} is supported on macOS, Linux and Windows only`);
-  }
-  return {
-    manager: service.manager,
-    definition: service.definition,
-    user: service.user,
-    checkConfig: service.checkConfig,
-    home: service.home,
-    windowSettings: service.windowSettings,
-  };
-}
-
 /** why: ADR 0134 §3: a flag picks the kind of service; without one install keeps the kind that is there. */
 async function wantsAtBoot(
-  access: ReturnType<typeof serviceAccess>,
+  access: ServiceAccess,
   service: ServiceDefinition,
   flags: { readonly atBoot: boolean; readonly atLogin: boolean },
 ): Promise<boolean> {
@@ -64,40 +42,6 @@ async function wantsAtBoot(
   }
   if (flags.atBoot || flags.atLogin) return flags.atBoot;
   return access.manager.isAtBoot(service);
-}
-
-/** why: ADR 0134 §1, §2 and §6: the refusals of a service that starts at boot, all before anything changes. */
-async function atBootAccount(
-  access: ReturnType<typeof serviceAccess>,
-  service: ServiceDefinition,
-): Promise<AtBootAccount> {
-  if (access.manager.manager !== "launchd") {
-    throw new UsageError("--at-boot is supported on macOS only");
-  }
-  if (service.role !== "worker") throw new UsageError("--at-boot installs a worker's service only");
-  const user = access.user();
-  if (user === "root") {
-    throw new UsageError(
-      "Run simlock daemon install --at-boot as the worker's user, not as root; it asks for sudo where it needs it",
-    );
-  }
-  const windows = await access.windowSettings();
-  if (windows.length > 0) {
-    throw new UsageError(
-      `--at-boot needs ${windows.join(" and ")} true: with nobody logged in there is no screen to show devices on`,
-    );
-  }
-  return { user, home: access.home };
-}
-
-/** why: a container run with a uid that has no passwd entry makes the lookup throw; the hint is
- * advice, so install names a placeholder instead of failing after the service is already in place. */
-function userForHint(lookupUser: () => string): string {
-  try {
-    return lookupUser();
-  } catch {
-    return "<user>";
-  }
 }
 
 async function serviceReport(
@@ -189,29 +133,12 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
   return 0;
 }
 
-async function startDaemon(context: CommandContext): Promise<StatusGetOutput> {
-  const { environment, token } = context;
-  const client = await connectDaemonClient(environment, token, {
-    launch: true,
-    untilStarted: true,
-  });
-  try {
-    return await client.getStatus();
-  } finally {
-    await client.close();
-  }
-}
-
 function stoppedLine(environment: CommandContext["environment"]): string {
   return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon stopped";
 }
 
 function notRunning(environment: CommandContext["environment"]): string {
   return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon not running";
-}
-
-function outlivesDaemon(update: RunningUpdate): update is NonNullable<RunningUpdate> {
-  return update !== null && update.stage !== "waiting";
 }
 
 /** why: a stop ends an update that waits for leases (ADR 0042 §6), and no other. A daemon started again during the install knows of none, so then the updater itself is looked for; the stop is done by then, so a failed look says nothing. */
@@ -224,20 +151,6 @@ async function updateNotice(
   if (running === undefined) return "";
   const stage = known ? (update.stage === "installing" ? "installing" : "installed") : "running";
   return `An update to ${escapeControl(running.to)} is ${stage} and will start the daemon again.\n`;
-}
-
-/** why: the updater outlives the daemon and starts one when it ends, which would undo the uninstall. The daemon is asked first: its updater is not to be found in the moment after it was started. */
-async function refuseWhileUpdating({ environment, token }: CommandContext): Promise<void> {
-  const told = await readRunningUpdate(environment, token);
-  const update = outlivesDaemon(told) ? told : await environment.service?.updater?.();
-  if (update === undefined) return;
-  const { SimlockError } = await import("../../contract/errors/index.js");
-  throw new SimlockError(
-    "DAEMON_UPDATING",
-    "domain",
-    `An update to ${update.to} is running and starts the daemon again. The service was not removed. Run this again when the update has ended.`,
-    {},
-  );
 }
 
 function runningLines(status: StatusGetOutput): string {
@@ -348,7 +261,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "install") {
-    const access = serviceAccess(environment, "install");
+    const access = serviceAccess(environment, "daemon install");
     const { manager, definition, user: lookupUser, checkConfig } = access;
     const service = await definition();
     const wanted = await wantsAtBoot(access, service, {
@@ -356,11 +269,16 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       atLogin: values["at-login"] === true,
     });
     await checkConfig();
-    const options = wanted ? { atBoot: await atBootAccount(access, service) } : {};
+    const options = wanted
+      ? { atBoot: await atBootAccount(access, service, "daemon install --at-boot") }
+      : {};
     await manager.prepare(service, "install", options);
-    const stopped = await stopRunningDaemon(environment, token, { onRestart });
-    const installed = await manager.install(service, options);
-    const status = await startDaemon(context);
+    const { installed, status, stopped } = await installService(context, {
+      manager,
+      definition: service,
+      options,
+      onRestart,
+    });
     if (values.json) {
       writeResult((value) => environment.stdout.write(value), {
         status: "installed",
@@ -391,7 +309,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "uninstall") {
-    const { manager, definition } = serviceAccess(environment, "uninstall");
+    const { manager, definition } = serviceAccess(environment, "daemon uninstall");
     const service = await definition();
     const state = await manager.state(service);
     const name = nameOf(state, service);
@@ -412,11 +330,13 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     }
     await refuseWhileUpdating(context);
     await manager.prepare(service, "uninstall");
-    await waitForRestartEnd(environment, onRestart);
-    // why: an update that waited for its leases may have begun while the user typed the sudo password, and one may have been asked for while the restart ended.
-    await refuseWhileUpdating(context);
-    const stopped = await stopRunningDaemon(environment, token, { onRestart });
-    await manager.uninstall(service);
+    const { stopped } = await uninstallService(context, {
+      manager,
+      definition: service,
+      // why: an update that waited for its leases may have begun while the user typed the sudo password, and one may have been asked for while a restart ended.
+      check: () => refuseWhileUpdating(context),
+      onRestart,
+    });
     if (values.json) writeJson("removed", stopped ? { stopped: true } : {});
     else {
       if (stopped) environment.stdout.write("Daemon stopping\n");

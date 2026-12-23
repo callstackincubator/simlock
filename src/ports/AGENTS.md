@@ -48,6 +48,7 @@ Files and modes:
 - `launcherFor` (`service/service-launcher.ts`) chooses the start for both: kickstart a
   loaded service, else spawn a daemon.
 - `service/launcher/main.swift` holds the contract with `simlock-daemon`.
+- `service/testing.ts` (`FakeLaunchd`) is a testing entry too.
 - The loopback ports (`TcpProbe`, `TcpStreamConnector`, `TcpListenerFactory`) use `127.0.0.1`
   unless the caller names `::1`.
 

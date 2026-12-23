@@ -521,6 +521,7 @@ export function buildCliEnvironment(
             checkConfig,
             home: service.home,
             nodeVersion: service.nodeVersion,
+            fromNpx: service.mainPath.split(/[\\/]/).includes("_npx"),
             windowSettings: async () => {
               const { loadConfig } = await import("../core/config/index.js");
               const config = await loadConfig({
@@ -675,6 +676,7 @@ export function buildCliEnvironment(
     stdoutBytes: bytesSinkOf(process.stdout, ports.stdout),
     stderrBytes: bytesSinkOf(process.stderr, ports.stderr),
     confirm: ports.confirm ?? confirmTerminal,
+    terminal: ports.terminal,
   };
 }
 
