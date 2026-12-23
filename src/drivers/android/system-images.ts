@@ -30,10 +30,6 @@ import { errorMessage, withStop } from "../../shared/error-message/index.js";
 // loop has already exited and sdkmanager simply never reads them -- so this just needs to be
 // comfortably above the largest real Android SDK license count rather than exact.
 const LICENSE_ACCEPT_ANSWERS = 100;
-// why: Conservative estimate for a system-image download+install -- reserved by `ComponentInstaller`
-// before `sdkmanager --install` ever starts, so a full disk fails fast instead of filling up
-// mid-download.
-export const ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES = 2 * 1024 ** 3;
 
 export class AndroidLicenseNotAcceptedError extends LicenseNotAcceptedError {
   constructor(readonly packageName: string) {
@@ -172,7 +168,17 @@ export class SystemImages {
     }
     const installed = await this.#installedComponent(image);
     const wasThere = before.some((receipt) => sameReceipt(receipt, installed.receipt));
-    return { ...installed, outcome: wasThere ? "already-installed" : "installed" };
+    if (wasThere) return { ...installed, outcome: "already-installed" };
+    const keptBytes = await this.#sizeOf(image);
+    return {
+      ...installed,
+      outcome: "installed",
+      ...(keptBytes === undefined ? {} : { keptBytes }),
+    };
+  }
+
+  #sizeOf(image: SystemImage): Promise<number | undefined> {
+    return this.#filesystem.directorySize(image.path).catch(() => undefined);
   }
 
   async listComponents(): Promise<readonly DriverComponent[]> {
@@ -213,7 +219,7 @@ export class SystemImages {
     ]);
     return Promise.all(
       images.map(async (image): Promise<DriverComponent & { readonly image: SystemImage }> => {
-        const sizeBytes = await this.#filesystem.directorySize(image.path).catch(() => undefined);
+        const sizeBytes = await this.#sizeOf(image);
         const directories = [image.path, relativeImageDirectory(image)];
         return {
           ...(await this.#installedComponent(image)),

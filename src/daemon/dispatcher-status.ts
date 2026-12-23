@@ -3,8 +3,11 @@ import { redactConfig } from "../core/config/index.js";
 import { type DeviceMode } from "../driver-api/index.js";
 import { consoleUrlField } from "../contract/grammar/index.js";
 import {
+  boundedReason,
   fitPlatformCatalog,
   readsEveryLease,
+  type Role,
+  type StatusGateway,
   withoutQuarantineMessages,
 } from "../contract/index.js";
 import { readCapabilities, virtualTagsOf } from "./dispatcher-capabilities.js";
@@ -79,11 +82,13 @@ export class StatusHandlers {
     const host = this.options.hostFacts();
     const load = this.options.load?.();
     const loadField = load === undefined ? {} : { load };
+    const gatewayField = this.#gatewayField(session.role);
     const memoryPressure = this.options.memoryPressure?.();
     // why: while starting, the registry has not been checked against the machine, so what it holds
     // is a claim nobody has looked at; the answer is the daemon, its host and the load reading.
     const history = this.options.eventHistory.status();
-    if (daemon.health === "starting") return { daemon, history, host, ...loadField };
+    if (daemon.health === "starting")
+      return { daemon, ...gatewayField, history, host, ...loadField };
     const capabilities = await readCapabilities(this.options);
     const snapshot = this.options.registry.snapshot;
     const answer = {
@@ -94,6 +99,7 @@ export class StatusHandlers {
       },
       devices: snapshot.devices.map((device) => decorateDevice(this.options, device)),
       daemon,
+      ...gatewayField,
       history,
       host,
       ...loadField,
@@ -106,6 +112,15 @@ export class StatusHandlers {
     };
     return readsEveryLease(session.role) ? answer : withoutQuarantineMessages(answer);
   };
+
+  /** why: the reason can name a host, so only an admin session gets it. */
+  #gatewayField(role: Role): { readonly gateway?: StatusGateway } {
+    const gateway = this.options.gatewayState?.();
+    if (gateway === undefined) return {};
+    const { reason, ...shown } = gateway;
+    if (role !== "admin" || reason === undefined) return { gateway: shown };
+    return { gateway: { ...shown, reason: boundedReason(reason) } };
+  }
 
   #updateFields(): UpdateProgress {
     return (

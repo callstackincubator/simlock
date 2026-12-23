@@ -29,7 +29,7 @@ export function redroidPlatformBackend(backend: RedroidBackend): PlatformBackend
     virtual: {
       components: {
         find: backend.components.findComponent,
-        footprint: () => undefined,
+        footprint: async () => undefined,
         install: backend.components.installComponent,
         list: backend.components.listComponents,
         remove: backend.components.removeComponent,

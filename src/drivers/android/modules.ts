@@ -38,7 +38,7 @@ function avdBackend(driver: AndroidDriver): PlatformBackend {
     virtual: {
       components: {
         find: (component) => driver.findComponent(component),
-        footprint: () => driver.componentFootprint(),
+        footprint: (...args) => driver.componentFootprint(...args),
         install: (...args) => driver.installComponent(...args),
         list: () => driver.listComponents(),
         remove: (receipt, options) => driver.removeComponent(receipt, options),

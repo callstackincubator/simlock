@@ -169,7 +169,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       else say(upToDateMessage(first, args.version));
       return 0;
     }
-    return await finish(await follower.follow(first), context, say, args.json);
+    return finish(await follower.follow(first), first.update?.to, context, say, args.json);
   } catch (error: unknown) {
     if (!(error instanceof GaveUp)) throw error;
     say(`The daemon did not come back; run ${followUp(context, "status")}.`);
@@ -182,6 +182,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
 
 function finish(
   followed: Followed,
+  to: string | undefined,
   context: CommandContext,
   say: (line: string) => void,
   json: boolean,
@@ -202,6 +203,11 @@ function finish(
       failure.stage === "installing"
         ? `Update failed (installing): ${escapeControl(failure.message)}\nsimlock ${escapeControl(failure.from)} is still running and takes leases again.`
         : `Update failed (restarting): ${withStop(reason)} Rolled back to ${escapeControl(failure.from)}.`,
+    );
+  } else if (to !== undefined && answer.version !== to) {
+    // why: a daemon started again during the install knows nothing of the update, which may still end on the new version.
+    say(
+      `simlock ${escapeControl(answer.version)} is running. The daemon was started again before the update to ${escapeControl(to)} ended; run ${followUp(context, "status")} to see which version runs.`,
     );
   } else {
     say(`simlock ${escapeControl(answer.version)} is running`);

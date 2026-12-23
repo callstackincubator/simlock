@@ -16,7 +16,7 @@ import { ComponentBeingRemovedError } from "./errors/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DeviceProvisioner, type DeviceProvisionerOptions } from "./device-provisioner.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { DriverCrashError, BootTimeoutError, DiskSpaceGuard } from "../driver-api/index.js";
+import { DriverCrashError, BootTimeoutError } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { loadTestRegistry } from "./testing.js";
@@ -63,7 +63,7 @@ async function createHarness(
   const components = new ComponentInstaller({
     clock,
     decisions,
-    diskSpace: new DiskSpaceGuard(),
+    keepFreeBytes: () => 0,
     drivers: new DriverCatalog([driver]),
     eventBus,
     filesystem: new MemoryFilesystem(),
