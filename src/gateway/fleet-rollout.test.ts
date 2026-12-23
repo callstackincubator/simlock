@@ -201,9 +201,9 @@ describe("the fleet rollout's health", () => {
       halts: "worker wrk_a disconnected within 10 minutes of updating to 0.12.0",
     },
     {
-      name: "the canary disconnects 10 minutes after it came back",
+      name: "the canary is gone when the tick that ends its 10 minutes runs",
       after: 10 * 60_000,
-      halts: undefined,
+      halts: "worker wrk_a disconnected within 10 minutes of updating to 0.12.0",
     },
     {
       name: "the canary's daemon health fails 5 minutes after it came back",
@@ -298,6 +298,151 @@ describe("the fleet rollout's health", () => {
 
     expect(halts).toHaveLength(1);
     expect(file.record.halted).toBeUndefined();
+  });
+});
+
+// why: the health deadline (30 minutes from the send) and the soak (10 minutes from coming back) are one check of a sent worker, so each state of the worker is crossed with each deadline, a pause or a halt included (ADR 0125 §7).
+describe("the fleet rollout's sent worker, by state and deadline", () => {
+  type Step = readonly [
+    number,
+    "back" | "disconnect" | "fail" | "pause" | "resume" | "halt" | "tick",
+  ];
+  const SOAK_DISCONNECTED = "worker wrk_a disconnected within 10 minutes of updating to 0.12.0";
+  it.each<{ name: string; steps: readonly Step[]; halts?: string; nextSent: boolean }>([
+    {
+      name: "back, seen healthy when the soak ends",
+      steps: [
+        [2, "back"],
+        [12, "tick"],
+      ],
+      nextSent: true,
+    },
+    {
+      name: "back, gone when the soak ends",
+      steps: [
+        [2, "back"],
+        [12, "disconnect"],
+      ],
+      halts: SOAK_DISCONNECTED,
+      nextSent: false,
+    },
+    {
+      name: "back, unhealthy when the soak ends",
+      steps: [
+        [2, "back"],
+        [12, "fail"],
+      ],
+      halts: "worker wrk_a was unhealthy within 10 minutes of updating to 0.12.0",
+      nextSent: false,
+    },
+    {
+      name: "back, paused through the soak, resumed before the 30 minutes",
+      steps: [
+        [2, "back"],
+        [5, "pause"],
+        [15, "resume"],
+      ],
+      nextSent: true,
+    },
+    {
+      name: "back, paused past the 30 minutes, resumed",
+      steps: [
+        [2, "back"],
+        [5, "pause"],
+        [45, "resume"],
+      ],
+      nextSent: true,
+    },
+    {
+      name: "back only while paused, resumed past the 30 minutes",
+      steps: [
+        [5, "pause"],
+        [20, "back"],
+        [45, "resume"],
+      ],
+      nextSent: true,
+    },
+    {
+      name: "not back while paused, resumed past the 30 minutes",
+      steps: [
+        [5, "pause"],
+        [45, "resume"],
+      ],
+      halts: "worker wrk_a was not back on 0.12.0 within 30 minutes",
+      nextSent: false,
+    },
+    {
+      name: "back, halted for another worker, resumed past the 30 minutes",
+      steps: [
+        [2, "back"],
+        [5, "halt"],
+        [45, "resume"],
+      ],
+      nextSent: true,
+    },
+    {
+      name: "back only while halted, resumed past the 30 minutes",
+      steps: [
+        [5, "halt"],
+        [20, "back"],
+        [45, "resume"],
+      ],
+      nextSent: true,
+    },
+    {
+      name: "back, gone while paused within the soak, resumed",
+      steps: [
+        [2, "back"],
+        [5, "pause"],
+        [8, "disconnect"],
+        [15, "resume"],
+      ],
+      halts: SOAK_DISCONNECTED,
+      nextSent: false,
+    },
+    {
+      name: "back first seen after the 30 minutes",
+      steps: [[31, "back"]],
+      halts: "worker wrk_a was not back on 0.12.0 within 30 minutes",
+      nextSent: false,
+    },
+  ])("$name", async ({ steps, halts, nextSent }) => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const next = addWorker(fleet, "wrk_b", "0.11.0");
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 1, file);
+    await rollout.tick();
+    const act: Record<Step[1], () => Promise<void> | void> = {
+      back: () => fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION }),
+      disconnect: () => fleet.workers.disconnected("wrk_a"),
+      fail: () => fleet.workers.refresh("wrk_a", { health: "failed" }),
+      pause: () => rollout.pause(),
+      resume: () => rollout.resume(),
+      tick: () => undefined,
+      halt: () => {
+        file.record = {
+          ...file.record,
+          halted: {
+            to: GATEWAY_VERSION,
+            workerId: "wrk_c",
+            reason: "worker-failed",
+            message: "x",
+            at: 0,
+          },
+        };
+      },
+    };
+    let at = 0;
+    for (const [minute, action] of steps) {
+      fleet.clock.advance((minute - at) * 60_000);
+      at = minute;
+      await act[action]();
+      await rollout.tick();
+    }
+
+    expect(file.record.halted?.message).toBe(halts);
+    expect(next.updateInputs).toEqual(nextSent ? [{ version: GATEWAY_VERSION }] : []);
   });
 });
 
@@ -757,6 +902,31 @@ describe("the fleet rollout's own update failing", () => {
 });
 
 describe("the fleet rollout's operations", () => {
+  it("lists S2's sent workers in status: when each was sent and came back, when the first came back, and how many were sent", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    addWorker(fleet, "wrk_b", "0.11.0", 1);
+    const rollout = rolloutOver(fleet);
+    const sentAt = fleet.clock.now();
+    await rollout.tick();
+
+    expect(rollout.status()).toMatchObject({
+      firstBackAt: null,
+      sentCount: 1,
+      sent: [{ workerId: "wrk_a", at: sentAt, backAt: null }],
+    });
+
+    fleet.clock.advance(3 * 60_000);
+    fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
+    await rollout.tick();
+
+    expect(rollout.status()).toMatchObject({
+      firstBackAt: sentAt + 3 * 60_000,
+      sentCount: 1,
+      sent: [{ workerId: "wrk_a", at: sentAt, backAt: sentAt + 3 * 60_000 }],
+    });
+  });
+
   it("reports its holds, skips and halt in status, and now opens a closed window until pause drops it while resume clears a halt and a pause", async () => {
     const fleet = buildFleet();
     const refusing = addWorker(fleet, "wrk_a", "0.11.0");

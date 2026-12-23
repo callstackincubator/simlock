@@ -143,23 +143,30 @@ async function resolveStep(
   signal?: AbortSignal,
 ): Promise<AutoPick> {
   let first: StepRelease | undefined;
+  let newest: StepRelease | undefined;
   for (const version of candidates.slice(0, MAX_STEP_LOOKUPS)) {
     const read = await readStepRelease(version, npm, signal);
     if (!read.ok) return read;
     const { step } = read;
     if (step === null) continue;
+    newest ??= step;
     if (!isNewerVersion(step.oldestWorker, gatewayRelease)) {
       return first === undefined ? { ok: true, ...step } : { ok: true, ...first, nearer: step };
     }
     if (counted.length === 0) first ??= step;
   }
-  return withoutQualifying(first, candidates[0]);
+  return withoutQualifying(first, newest);
 }
 
-// why: no candidate serves the gateway's own release; with no counted worker the newest is kept anyway for a fleet that is not there yet, else none is a step and the newest is named as blocked.
-function withoutQualifying(first: StepRelease | undefined, newest: string | undefined): AutoPick {
+// why: no candidate serves the gateway's own release; with no counted worker the newest is kept anyway for a fleet that is not there yet, else none is a step and the newest that is not deprecated is named as blocked, with the oldest worker it serves; when every candidate is deprecated nothing is blocked, there is only nothing to step to.
+function withoutQualifying(
+  first: StepRelease | undefined,
+  newest: StepRelease | undefined,
+): AutoPick {
   if (first !== undefined) return { ok: true, ...first };
-  return newest === undefined ? { ok: true, to: null } : { ok: true, to: null, blocked: newest };
+  return newest === undefined
+    ? { ok: true, to: null }
+    : { ok: true, to: null, blocked: newest.to, oldestWorker: newest.oldestWorker };
 }
 
 function unresolved(policy: AutoPolicy, message: string): { ok: false; message: string } {
