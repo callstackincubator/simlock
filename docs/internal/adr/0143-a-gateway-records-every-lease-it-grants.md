@@ -1,8 +1,9 @@
 # 0143. A gateway records every lease it grants
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-23
-- **Issue:** none yet. Messages, limits and test cases belong to the feature that follows.
+- **Issue:** [#2840](https://github.com/callstackincubator/simlock/issues/2840). Messages, limits
+  and test cases belong to its feature.
 - **Narrows:** [ADR 0005][5] §6 (which leases keep a view), §14, §30 and decision 5 (nothing
   about a lease is stored, the index is rebuilt from reports), §22 (which events are
   republished), §27a (where a rebuilt lease's owner is read) and §29 (a lost answer and the
@@ -91,7 +92,7 @@ its own request id with every dispatch. Workers name that id in `lease.granted` 
 
 ### Restarts, losses and moves
 
-| What happens | Records (this ADR) | A signature stored with the lease |
+| What happens | Records (this ADR) | Rejected: a signature stored with the lease |
 | --- | --- | --- |
 | Gateway restart | Known at once | Known when the worker reports |
 | A grant whose answer was lost | Found by request id | Known when the worker reports |
