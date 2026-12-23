@@ -1,8 +1,10 @@
 // why: how the worker of this machine joins the gateway of this machine. `setup-join.ts` writes, tries and
 // puts back the settings as for any gateway; what is added here is the token, which setup makes and nobody sees.
 import type { SimlockAdminClient } from "../admin/index.js";
-import { isLoopbackHost } from "../shared/loopback-host/index.js";
+import { ServiceFailedError } from "../ports/service/index.js";
+import { withStop } from "../shared/error-message/index.js";
 import { askDaemon } from "./daemon-service.js";
+import { followUp } from "./follow-up.js";
 import { InterruptedError } from "./interrupted.js";
 import {
   askGateway,
@@ -14,7 +16,14 @@ import {
   type RunningGateway,
 } from "./setup-gateway.js";
 import {
+  awaitsRestart,
+  busyJoin,
+  isJoinedAs,
+  isOnThisMachine,
+  joinNotes,
+  keepsAddress,
   readJoin,
+  shownAddress,
   type JoinAnswer,
   type JoinChange,
   type JoinOutcome,
@@ -24,6 +33,8 @@ import { readBusy } from "./setup-worker.js";
 import type { CommandContext } from "./tree.js";
 
 const LOOK_LIMIT_MS = 5_000;
+const LIST_LIMIT_MS = 5_000;
+const LIST_EVERY_MS = 200;
 /** why: tells the operator what the token is for, in the list of tokens. */
 const TOKEN_LABEL = "this machine";
 
@@ -31,7 +42,7 @@ export interface OwnJoin {
   readonly worker: CommandContext;
   readonly gateway: CommandContext;
   readonly present: PresentJoin;
-  /** why: whether this gateway had the worker connected when setup began, at whatever address. */
+  /** why: whether this gateway had the worker connected when setup began, at whatever address, on the settings the file still has. */
   readonly connected: boolean;
   readonly label: string | undefined;
 }
@@ -59,7 +70,11 @@ export async function readOwnJoin(
 ): Promise<OwnJoin> {
   const present = await readJoin(worker);
   const connected =
-    before !== undefined && present.url !== undefined && (await isConnected(worker, gateway));
+    before !== undefined &&
+    present.url !== undefined &&
+    (await isConnected(worker, gateway)) &&
+    (await askRunning(worker, async (client) => awaitsRestart(await client.getSettings()))) ===
+      false;
   return { worker, gateway, present, connected, label };
 }
 
@@ -75,10 +90,6 @@ function reaches(present: string, gatewayUrl: string): boolean {
   } catch {
     return false;
   }
-}
-
-function isOnThisMachine(address: string): boolean {
-  return URL.canParse(address) && isLoopbackHost(new URL(address).hostname);
 }
 
 /** why: asked before anything changes, for a worker in use. A gateway that is down cannot say yet, so a loopback join gets the benefit: a join that must change is then refused at its own step. */
@@ -104,42 +115,77 @@ async function knowsToken(
 }
 
 export interface OwnPlan {
-  /** why: what to join with, in this order, before a new token is made: the join that is there first, then its token at the gateway's own address. Empty when the worker belongs to no gateway or to another one. */
-  readonly answers: readonly JoinAnswer[];
   /** why: tokens the gateway ties to this worker, and while one lives it refuses the worker a second. */
   readonly held: readonly string[];
+  /** why: the join the settings file has, a candidate until this gateway says that it has the worker. Absent when the file has none that can lead here. */
+  readonly stay?: JoinAnswer;
+  /** why: the token the worker has, at the gateway's own address. */
+  readonly move?: JoinAnswer;
+  /** why: the worker must start again for the first join that is tried. */
+  readonly restarts: boolean;
 }
 
-/** why: asked when the gateway runs, because one that was stopped cannot say which workers are its own. */
+/** why: asked when the present address cannot be tried or did not lead here, `undefined` when the token is not one of this gateway. */
+async function movedAnswer(
+  { gateway, label, present: { token } }: OwnJoin,
+  url: string,
+): Promise<JoinAnswer | undefined> {
+  if (token === undefined || !(await knowsToken(gateway, url, token))) return undefined;
+  return { url: uplinkOf(url), token, label, sameGateway: true };
+}
+
+/** why: asked when both run, because a gateway that was stopped cannot say which tokens are its worker's. */
 export async function planOwnJoin(
-  { connected, gateway, label, present, worker }: OwnJoin,
-  { fresh, url }: Pick<RunningGateway, "fresh" | "url">,
+  own: OwnJoin,
+  { left, url }: Pick<RunningGateway, "left" | "url">,
 ): Promise<OwnPlan> {
-  const [self] = (await askRunning(worker, (client) => client.listWorkers()))?.workers ?? [];
-  if (self === undefined) throw new Error("The worker does not run");
+  const { gateway, label, present, worker } = own;
+  const seen = await askRunning(worker, async (client) => ({
+    self: (await client.listWorkers()).workers[0],
+    pending: awaitsRestart(await client.getSettings()),
+  }));
+  if (seen?.self === undefined) throw new Error("The worker does not run");
+  const { pending, self } = seen;
   const { tokens } = await askGateway(gateway, (client) => client.listTokens());
   const held = tokens
     .filter(({ role, workerId }) => role === "worker" && workerId === self.id)
     .map(({ id }) => id);
   const { token, url: address } = present;
-  if (token === undefined || address === undefined) return { answers: [], held };
+  // why: a worker that ever was in this gateway has a token here that is tied to it.
+  if (token === undefined || address === undefined || held.length === 0) {
+    return { held, restarts: true };
+  }
+  if (left !== undefined && reaches(address, left)) {
+    const move = await movedAnswer(own, url);
+    return { held, restarts: true, ...(move === undefined ? {} : { move }) };
+  }
   const stay: JoinAnswer = { url: address, token, label };
-  if (reaches(address, url) || (connected && !fresh)) return { answers: [stay], held };
-  if (held.length === 0 || !(await knowsToken(gateway, url, token))) return { answers: [], held };
-  const move: JoinAnswer = { url: uplinkOf(url), token, label, sameGateway: true };
-  // why: a proxy may lead to this gateway again once it is up, while an old port of this machine leads nowhere.
-  return { answers: fresh && !isOnThisMachine(address) ? [stay, move] : [move], held };
+  return { held, stay, restarts: pending || !isJoinedAs(present, stay) };
 }
 
-/** why: the first join that is tried, which is what a person is told before it. */
-export function firstAnswer({ label }: OwnJoin, { answers }: OwnPlan, url: string): JoinAnswer {
-  return answers[0] ?? { url: uplinkOf(url), token: "", label };
+function ownNotes({ present }: OwnJoin, answer: JoinAnswer): readonly string[] {
+  const notes = joinNotes(present, answer);
+  if (present.url === undefined || answer.sameGateway || keepsAddress(present, answer)) {
+    return notes;
+  }
+  return [
+    `This worker leaves the gateway at ${shownAddress(present.url)} and joins this machine's gateway at ${answer.url}.`,
+    ...notes,
+  ];
+}
+
+/** why: what a person is told before the first join is tried. */
+export function firstNotes(own: OwnJoin, plan: OwnPlan, url: string): readonly string[] {
+  const { label } = own;
+  return ownNotes(own, plan.stay ?? plan.move ?? { url: uplinkOf(url), token: "", label });
 }
 
 interface Attempt {
   /** why: what the worker was doing when the person agreed to a restart. */
   readonly busy?: string | undefined;
   readonly stopped?: AbortSignal;
+  /** why: told what a join takes away, before it is tried. */
+  readonly say: (notes: readonly string[]) => void;
 }
 
 export interface OwnOutcome {
@@ -148,14 +194,60 @@ export interface OwnOutcome {
   readonly answer: JoinAnswer;
 }
 
+/** why: false means that the worker is in another gateway, and its tokens here may then go. So a daemon that does not answer, or a worker that lost its connection meanwhile, is an error and not a no. */
+async function listsWorker({ gateway, worker }: OwnJoin, stop: AbortSignal): Promise<boolean> {
+  const { clock } = gateway.environment;
+  const until = clock.now() + LIST_LIMIT_MS;
+  for (;;) {
+    const own = await askRunning(worker, async (client) => ({
+      id: (await client.listWorkers()).workers[0]?.id,
+      state: (await client.getStatus()).gateway?.state,
+    }));
+    const { workers } = await askGateway(gateway, (client) => client.listWorkers());
+    if (workers.some(({ connection, id }) => id === own?.id && connection === "connected")) {
+      return true;
+    }
+    // why: the worker says that it is connected a moment before the gateway lists it.
+    if (stop.aborted) return false;
+    if (clock.now() >= until) {
+      if (own?.state === "connected") return false;
+      throw new Error("The worker lost its connection while setup looked for it at the gateway");
+    }
+    await new Promise<void>((resolve) => clock.setTimer(LIST_EVERY_MS, resolve));
+  }
+}
+
+/** why: no join counts because of its address or its token: only this gateway's own list of workers says that the worker is in it. */
+async function tryJoin(
+  own: OwnJoin,
+  change: JoinChange,
+  answer: JoinAnswer,
+  { say, ...attempt }: Attempt,
+): Promise<OwnOutcome> {
+  say(ownNotes(own, answer));
+  const outcome = await change.join(answer, {
+    ...attempt,
+    readBusy: () => readBusy(own.worker),
+    isIn: (stop) => listsWorker(own, stop),
+  });
+  return { outcome, answer };
+}
+
+/** why: before anything is written or revoked: a revoked token ends the connection that uses it. */
+async function refuseBusy({ worker }: OwnJoin, { busy }: Attempt): Promise<void> {
+  const now = await readBusy(worker);
+  if (now !== undefined && now !== busy) throw new ServiceFailedError(busyJoin(now));
+}
+
 /** why: every way out but a worker that is connected takes back the token made here, also a signal, because the caller holds signals until this ends. */
 async function joinWithNewToken(
-  { gateway, label, present, worker }: OwnJoin,
+  own: OwnJoin,
   change: JoinChange,
   url: string,
-  { answers, held }: OwnPlan,
+  held: readonly string[],
   attempt: Attempt,
 ): Promise<OwnOutcome> {
+  const { gateway, label, present } = own;
   const made = await createToken(gateway, {
     role: "worker",
     label: label ?? present.label ?? TOKEN_LABEL,
@@ -163,38 +255,47 @@ async function joinWithNewToken(
   let joined = false;
   try {
     if (attempt.stopped?.aborted === true) throw new InterruptedError();
-    // why: the worker does not hold these any more, and while one lives the gateway refuses the worker a second.
+    // why: while one of these lives the gateway refuses the worker a second, so they cannot wait for the join to end. The settings that a failed join puts back hold none of them.
     for (const id of held) await askGateway(gateway, (client) => client.revokeToken({ id }));
-    const answer: JoinAnswer = {
-      url: uplinkOf(url),
-      token: made.secret,
-      label,
-      ...(answers.length > 0 ? { sameGateway: true as const } : {}),
-    };
-    const outcome = await change.join(answer, { ...attempt, readBusy: () => readBusy(worker) });
-    joined = outcome.joined;
-    return { outcome, answer };
+    const done = await tryJoin(
+      own,
+      change,
+      { url: uplinkOf(url), token: made.secret, label },
+      attempt,
+    );
+    joined = done.outcome.joined;
+    return done;
   } finally {
     if (!joined) await revokeMade(gateway, made.token.id);
   }
 }
 
+/** why: the settings file may hold the one token this worker can use here, so setup does not revoke it. */
+function withWayOut({ gateway }: OwnJoin, held: readonly string[], last: OwnOutcome): OwnOutcome {
+  const { outcome } = last;
+  if (outcome.joined || outcome.refused !== true) return last;
+  const revoke = held.map((id) => followUp(gateway, `token revoke ${id}`)).join(" and ");
+  const reason = `${withStop(outcome.reason)} To give this worker another token, run ${revoke}, then simlock setup again`;
+  return { ...last, outcome: { ...outcome, reason } };
+}
+
+/** why: the join of the settings file first, then its token at the gateway's own address. A new token is made only when the file has none of this gateway. */
 export async function joinOwnGateway(
   own: OwnJoin,
   change: JoinChange,
   url: string,
-  plan: OwnPlan,
-  attempt: Attempt = {},
+  { held, move: known, stay }: OwnPlan,
+  attempt: Attempt,
 ): Promise<OwnOutcome> {
-  let last: OwnOutcome | undefined;
-  for (const answer of plan.answers) {
-    const outcome = await change.join(answer, {
-      ...attempt,
-      readBusy: () => readBusy(own.worker),
-    });
-    last = { outcome, answer };
-    if (outcome.joined) return last;
+  let move = known;
+  if (stay !== undefined) {
+    const first = await tryJoin(own, change, stay, attempt);
+    if (first.outcome.joined || first.outcome.met === undefined) return first;
+    // why: a token that another gateway takes is that gateway's, and is shown to no other.
+    if (first.outcome.met !== "another-gateway") move = await movedAnswer(own, url);
+    if (move !== undefined && keepsAddress(own.present, move)) return withWayOut(own, held, first);
   }
-  if (last !== undefined && !last.outcome.joined && last.outcome.refused !== true) return last;
-  return joinWithNewToken(own, change, url, plan, attempt);
+  await refuseBusy(own, attempt);
+  if (move === undefined) return joinWithNewToken(own, change, url, held, attempt);
+  return withWayOut(own, held, await tryJoin(own, change, move, attempt));
 }

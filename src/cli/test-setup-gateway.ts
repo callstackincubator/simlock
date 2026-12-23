@@ -3,6 +3,7 @@
 import { join } from "node:path";
 
 import type { SimlockAdminClient, StatusGetOutput } from "../admin/index.js";
+import { consoleUrlField } from "../contract/grammar/index.js";
 import { FakeHttpJsonClient } from "../ports/http/index.js";
 import { IpcError } from "../ports/link/index.js";
 import { FakeTcpListenerFactory } from "../ports/tcp/index.js";
@@ -43,6 +44,8 @@ export class TestOwnGateway implements SecondDaemon {
   /** why: the address of the gateway that runs, which its settings file may no longer name. */
   #port = 0;
   starts = 0;
+  /** why: whether the worker's last dial ended at this gateway, whatever address it used. */
+  #reached = false;
   /** why: false is a gateway that turns this machine's worker away whatever its token. */
   takes = true;
   startFails: Error | undefined;
@@ -99,18 +102,19 @@ export class TestOwnGateway implements SecondDaemon {
     return made;
   }
 
-  async #portOf(): Promise<number> {
-    if (!(await this.mac.filesystem.exists(GATEWAY_CONFIG))) return 4700;
+  async #http(): Promise<{ readonly host: string; readonly port: number }> {
+    const usual = { host: "127.0.0.1", port: 4700 };
+    if (!(await this.mac.filesystem.exists(GATEWAY_CONFIG))) return usual;
     const file = JSON.parse(await this.mac.filesystem.readFile(GATEWAY_CONFIG)) as {
-      http?: { port?: number };
+      http?: { host?: string; port?: number };
     };
-    return file.http?.port ?? 4700;
+    return { ...usual, ...file.http };
   }
 
   async #started(): Promise<void> {
     this.starts += 1;
     this.#up = true;
-    this.#port = await this.#portOf();
+    this.#port = (await this.#http()).port;
     this.answers(`${this.url}/v1/healthz`);
     const { url } = this;
     this.mac.gateways.set(url.replace("http", "ws"), (secret) => {
@@ -129,6 +133,7 @@ export class TestOwnGateway implements SecondDaemon {
     if (!this.takes || other)
       return { state: "refused", reason: "it has another token (HTTP 403)" };
     token.workerId = WORKER_ID;
+    this.#reached = true;
     return { state: "connected" };
   }
 
@@ -147,8 +152,9 @@ export class TestOwnGateway implements SecondDaemon {
         return { ...EMPTY_STATUS, daemon } as unknown as StatusGetOutput;
       }),
       getSettings: answer("settings", async () => ({
-        rows: [],
-        consoleUrl: `http://127.0.0.1:${String(await this.#portOf())}/`,
+        rows: [{ key: "http.host", saved: (await this.#http()).host }] as never,
+        consoleUrl: null,
+        ...consoleUrlField({ enabled: true, ...(await this.#http()) }),
       })),
       listTokens: answer("tokens", async () => ({ tokens: this.tokens.map(view) }) as never),
       createToken: answer("create", async ({ label, role }) => {
@@ -167,7 +173,9 @@ export class TestOwnGateway implements SecondDaemon {
         return { revoked: index >= 0 };
       }),
       listWorkers: answer("workers", async () => {
-        const connected = (await this.mac.running()) && this.mac.gatewayNow() === "connected";
+        this.#reached = false;
+        this.mac.gatewayNow();
+        const connected = (await this.mac.running()) && this.#reached;
         return {
           workers: connected ? [{ id: WORKER_ID, connection: "connected" }] : [],
         } as never;

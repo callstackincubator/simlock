@@ -651,7 +651,17 @@ async function presentUse(context: CommandContext, { url }: PresentJoin): Promis
   if (url !== undefined) {
     return daemonHome.gatewayPresent && isLoopback(url) ? "own-gateway-and-worker" : "gateway";
   }
-  return daemonHome.gatewayPresent && !(await readPlan(context)).used ? "own-gateway" : "agents";
+  return daemonHome.gatewayPresent && !(await isUsed(context)) ? "own-gateway" : "agents";
+}
+
+/** why: this only chooses the answer that is marked, and a gateway alone does not need the worker, so one that setup cannot talk to is reported by the use that needs it. */
+async function isUsed(context: CommandContext): Promise<boolean> {
+  try {
+    return (await readPlan(context)).used;
+  } catch (error: unknown) {
+    if (error instanceof OtherReleaseError) return true;
+    throw error;
+  }
 }
 
 function isLoopback(url: string): boolean {

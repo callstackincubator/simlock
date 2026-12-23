@@ -231,6 +231,8 @@ export interface ServiceChange {
   readonly onRestart?: (() => void) | undefined;
   /** why: the running daemon was stopped for the change, which a change that fails afterwards does not say. */
   readonly onStopped?: (() => void) | undefined;
+  /** why: what must work without the service before its removal counts, so a failure of it, or a signal, does not leave neither. */
+  readonly after?: (() => Promise<void>) | undefined;
 }
 
 interface Changed {
@@ -301,9 +303,10 @@ export function installService(
 }
 
 export function uninstallService(context: CommandContext, change: ServiceChange): Promise<Changed> {
-  const { definition, manager } = change;
+  const { after, definition, manager } = change;
   return changingService(context, change, async (options) => {
     await manager.uninstall(definition, options);
+    await after?.();
     return {};
   });
 }

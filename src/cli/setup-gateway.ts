@@ -8,7 +8,6 @@ import {
 } from "../ports/service/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { errorMessage, withoutFinalStop, withStop } from "../shared/error-message/index.js";
-import { isLoopbackHost } from "../shared/loopback-host/index.js";
 import { callRunningDaemon } from "./daemon-call.js";
 import {
   holdingSignals,
@@ -85,6 +84,8 @@ export interface GatewayAddress {
   readonly url: string;
   /** why: where it will after a restart, which differs when its settings were changed since it started. */
   readonly next: string;
+  /** why: the host it will listen on, which an address for a browser does not say of `0.0.0.0`. */
+  readonly nextHost: string | undefined;
 }
 
 export async function lookAtGateway(gateway: CommandContext): Promise<GatewayAddress | undefined> {
@@ -92,8 +93,13 @@ export async function lookAtGateway(gateway: CommandContext): Promise<GatewayAdd
   return askRunning(gateway, async (client) => {
     const { consoleUrl } = (await client.getStatus()).daemon;
     if (consoleUrl === undefined) throw new Error("The gateway does not say where it answers");
-    const { consoleUrl: next } = await client.getSettings();
-    return { url: plain(consoleUrl), next: plain(next ?? consoleUrl) };
+    const { consoleUrl: next, rows } = await client.getSettings();
+    const host = rows.find(({ key }) => key === "http.host")?.saved;
+    return {
+      url: plain(consoleUrl),
+      next: plain(next ?? consoleUrl),
+      nextHost: typeof host === "string" ? host : undefined,
+    };
   });
 }
 
@@ -124,23 +130,33 @@ async function healthProblem(
 
 export interface RunningGateway {
   readonly url: string;
-  /** why: this run started it or moved it, so a worker that is not connected may still be on its way back. */
-  readonly fresh: boolean;
+  /** why: the address this run took the gateway away from, where no worker finds it any more. */
+  readonly left: string | undefined;
   readonly result: StepResult;
 }
 
-/** why: a restart that cannot end well must not take down a gateway that works. Only a loopback port can be tried from here. */
+/** why: `URL` leaves out the port that http has by itself. */
+function portOf(url: string): number {
+  const { port } = new URL(url);
+  return port === "" ? 80 : Number(port);
+}
+
+/** why: a restart that cannot end well must not take down a gateway that works, so its next address is opened once before the stop, as the gateway will. On the port it has now that would only meet the gateway itself. */
 async function refuseTakenPort(
   { environment }: CommandContext,
-  { next, url }: GatewayAddress,
+  { next, nextHost, url }: GatewayAddress,
 ): Promise<void> {
-  const wanted = new URL(next);
-  const port = Number(wanted.port);
-  if (wanted.port === new URL(url).port || port === 0 || !isLoopbackHost(wanted.hostname)) return;
-  const listener = await environment.tcpListeners.listen(port);
-  if (listener !== undefined) return listener.close();
+  const port = portOf(next);
+  if (nextHost === undefined || port === portOf(url) || port === 0) return;
+  let why = "Another program holds";
+  try {
+    const listener = await environment.tcpListeners.listen(port, nextHost);
+    if (listener !== undefined) return await listener.close();
+  } catch (error: unknown) {
+    why = `This machine cannot open (${withoutFinalStop(errorMessage(error))})`;
+  }
   throw new ServiceFailedError(
-    `Another program holds port ${wanted.port}, which the gateway's settings name now, so the gateway was not restarted and still answers at ${url}. Free the port, or set another: simlock --gateway config set http.port <port>`,
+    `${why} port ${String(port)} on ${nextHost}, which the gateway's settings name now, so the gateway was not restarted and still answers at ${url}. Free the port, or set another: simlock --gateway config set http.port <port>`,
   );
 }
 
@@ -188,7 +204,7 @@ export async function runGateway(
   const stopped = before !== undefined && (moves || restarted || present === undefined);
   return {
     url: now.url,
-    fresh: before === undefined || before.url !== now.url,
+    left: before === undefined || before.url === now.url ? undefined : before.url,
     result: {
       outcome: before === undefined || stopped ? "done" : "unchanged",
       reason: whereItAnswers(before, now, stopped),
@@ -316,9 +332,9 @@ export async function changeGatewayStart(
     if (start === "login") await installService(gateway, { manager, definition, onStopped });
     else {
       const check = (): Promise<void> => refuseWhileUpdating(gateway);
-      await uninstallService(gateway, { manager, definition, check, onStopped });
-      // why: no agent starts a gateway, so one that ran keeps running without its service.
-      if (running !== undefined) await startAgain(gateway, running);
+      // why: no agent starts a gateway, so one that ran keeps running without its service, or keeps the service.
+      const after = running === undefined ? undefined : () => startAgain(gateway, running);
+      await uninstallService(gateway, { manager, definition, check, onStopped, after });
     }
   } catch (error: unknown) {
     const other = await asOtherRelease(gateway, error);
