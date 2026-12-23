@@ -2,6 +2,7 @@
 // behaves the same, and Ctrl-C ends each of them the same way.
 import type { Clock } from "../ports/clock/index.js";
 import type { Terminal, TerminalColors, TerminalSession } from "../ports/host/index.js";
+import { InterruptedError } from "./interrupted.js";
 
 const SPINNER = ["⠋", "⠙", "⠸", "⠴", "⠦", "⠇"];
 const SPINNER_MS = 85;
@@ -14,14 +15,6 @@ const ACCENT: Readonly<Record<Exclude<TerminalColors, "none">, string>> = {
   "256": "38;5;208",
   truecolor: "38;2;255;122;26",
 };
-
-/** why: Ctrl-C at a question. Nothing after it runs. */
-export class InterruptedError extends Error {
-  constructor() {
-    super("Interrupted");
-    this.name = "InterruptedError";
-  }
-}
 
 export interface Choice<T> {
   readonly value: T;
@@ -306,6 +299,7 @@ export class Prompts {
 
   /** why: another program asks here, so nothing is drawn over it and none of its keys are read. */
   async release(ask: () => Promise<void>): Promise<void> {
+    const before = this.#interrupted;
     this.#draw([]);
     this.#released = true;
     try {
@@ -313,7 +307,8 @@ export class Prompts {
     } finally {
       this.#released = false;
     }
-    this.#stopIfInterrupted();
+    // why: a Ctrl-C from before the question already waits for the work under way, which this password may be there to undo.
+    if (!before) this.#stopIfInterrupted();
   }
 
   close(): void {

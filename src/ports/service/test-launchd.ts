@@ -68,6 +68,8 @@ export class SkippingClock implements Clock {
   cancel(): void {}
 }
 
+type Environment = Readonly<Record<string, string>>;
+
 interface Job {
   readonly plist: string;
   socket: string | undefined;
@@ -75,6 +77,8 @@ interface Job {
   /** why: how many more looks a job that was told to stop still runs for. */
   ending: number | undefined;
   bootedOut: boolean;
+  /** why: what the process that runs was given, which a file that was rewritten since does not show. */
+  environment: Environment;
 }
 
 const answer = (code: number, stdout = "", stderr = ""): ProcessResult => ({
@@ -100,7 +104,7 @@ export class FakeLaunchd implements ProcessRunner {
   /** why: runs before a load is answered, so a test can refuse one load and not the next. */
   onLoad: () => void = () => undefined;
   /** why: false is a daemon that ends or hangs before it has a socket. */
-  answers: () => Promise<boolean> = async () => true;
+  answers: (environment: Environment) => Promise<boolean> = async () => true;
   /** why: what `sudo` does with a password: takes it, refuses it, is stopped at its limit with none typed, or takes it and remembers nothing. */
   sudo: "accepts" | "refuses" | "times-out" | "forgets" = "accepts";
   /** why: whether an approval holds now, which is all `sudo -n` goes by. */
@@ -111,7 +115,7 @@ export class FakeLaunchd implements ProcessRunner {
   atScreen = true;
   onPasswordPrompt: () => void = () => undefined;
   /** why: runs when launchd starts a job, before its daemon answers, so a test sees what the files held then. */
-  onStart: () => Promise<void> = async () => undefined;
+  onStart: (environment: Environment) => Promise<void> = async () => undefined;
   readonly #jobs = new Map<string, Job>();
   #nextPid = 100;
 
@@ -152,6 +156,15 @@ export class FakeLaunchd implements ProcessRunner {
     return this.#jobs.get(target)?.pid !== undefined;
   }
 
+  isLoaded(target: string): boolean {
+    return this.#jobs.has(target);
+  }
+
+  /** why: the variables of the process that runs, `undefined` when none does. */
+  environmentOf(target: string): Environment | undefined {
+    return this.isRunning(target) ? this.#jobs.get(target)?.environment : undefined;
+  }
+
   /** why: launchd ends every job of a login session with it, and answers for none of them after. */
   async logOut(): Promise<void> {
     for (const target of this.#jobs.keys()) {
@@ -180,6 +193,13 @@ export class FakeLaunchd implements ProcessRunner {
     const version = this.nodeVersions.get(command);
     if (version !== undefined) return answer(0, `v${version}\n`);
     const anyone: Record<string, () => Promise<ProcessResult>> = {
+      // why: the user may signal a process of their own in either domain, and the launcher then ends with 0, so launchd starts no other.
+      kill: async () => {
+        const [target] = [...this.#jobs].find(([, { pid }]) => String(pid) === args[1]) ?? [];
+        if (target === undefined) return answer(1, "", "kill: no such process");
+        await this.stopJob(target);
+        return answer(0);
+      },
       id: async () => answer(0, args[0] === "-Gn" ? `${this.groups}\n` : "staff\n"),
       launchctl: () => this.#launchctl(args, root),
       lsregister: async () => answer(0),
@@ -230,7 +250,14 @@ export class FakeLaunchd implements ProcessRunner {
     ) {
       return answer(5, "", "Bootstrap failed: 5: Input/output error");
     }
-    const job = { plist, socket: undefined, pid: undefined, ending: undefined, bootedOut: false };
+    const job: Job = {
+      plist,
+      socket: undefined,
+      pid: undefined,
+      ending: undefined,
+      bootedOut: false,
+      environment: {},
+    };
     this.#jobs.set(name, job);
     return this.#start(job);
   }
@@ -268,17 +295,23 @@ export class FakeLaunchd implements ProcessRunner {
     const plist = parsePlist(await this.filesystem.readFile(job.plist)) as {
       ProgramArguments: string[];
       StandardOutPath: string;
+      EnvironmentVariables?: Environment;
     };
     const [program = "", node = ""] = plist.ProgramArguments;
     const file = program.replace(/Simlock\.app\/.*$/, "service.json");
     const launched = file !== program;
-    this.startedNodes.push(
-      launched ? (JSON.parse(await this.filesystem.readFile(file)) as { node: string }).node : node,
-    );
-    await this.onStart();
+    const saved = launched
+      ? (JSON.parse(await this.filesystem.readFile(file)) as {
+          node: string;
+          environment: Environment;
+        })
+      : { node, environment: plist.EnvironmentVariables ?? {} };
+    this.startedNodes.push(saved.node);
+    job.environment = saved.environment;
+    await this.onStart(saved.environment);
     job.pid = this.#nextPid;
     this.#nextPid += 1;
-    if (!(await this.answers())) return answer(0);
+    if (!(await this.answers(saved.environment))) return answer(0);
     job.socket = `${dirname(plist.StandardOutPath)}/daemon.sock`;
     await this.filesystem.writeFileAtomic(job.socket, "");
     return answer(0);

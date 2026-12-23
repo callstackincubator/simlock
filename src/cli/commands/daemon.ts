@@ -4,11 +4,13 @@ import { escapeControl, escapeControlLines } from "../escape.js";
 import { callRunningDaemon } from "../daemon-call.js";
 import {
   atBootAccount,
+  installService,
   outlivesDaemon,
   refuseWhileUpdating,
   serviceAccess,
   startDaemon,
   stopRunningDaemon,
+  uninstallService,
   userForHint,
   type RunningUpdate,
   type ServiceAccess,
@@ -193,9 +195,11 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       ? { atBoot: await atBootAccount(access, service, "daemon install --at-boot") }
       : {};
     await manager.prepare(service, "install", options);
-    const stopped = await stopRunningDaemon(environment, token);
-    const installed = await manager.install(service, options);
-    const status = await startDaemon(context);
+    const { installed, status, stopped } = await installService(context, {
+      manager,
+      definition: service,
+      options,
+    });
     if (values.json) {
       writeResult((value) => environment.stdout.write(value), {
         status: "installed",
@@ -247,10 +251,12 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     }
     await refuseWhileUpdating(context);
     await manager.prepare(service, "uninstall");
-    // why: an update that waited for its leases may have begun while the user typed the sudo password.
-    await refuseWhileUpdating(context);
-    const stopped = await stopRunningDaemon(environment, token);
-    await manager.uninstall(service);
+    const { stopped } = await uninstallService(context, {
+      manager,
+      definition: service,
+      // why: an update that waited for its leases may have begun while the user typed the sudo password.
+      check: () => refuseWhileUpdating(context),
+    });
     if (values.json) writeJson("removed", stopped ? { stopped: true } : {});
     else {
       if (stopped) environment.stdout.write("Daemon stopping\n");

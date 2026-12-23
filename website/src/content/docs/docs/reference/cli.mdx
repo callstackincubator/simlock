@@ -233,7 +233,7 @@ The wizard and `--as` restart an idle worker, so it finds tools you installed si
 
 When `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `JAVA_HOME` or `DEVELOPER_DIR` names another folder than the service has, they write the new one into the service first. A service that starts before login gets it only after a yes, or with `--start-at-boot`. A login service gets it only while you are logged in at the screen, so not over SSH alone. A worker that is in use, for example one with a lease or a waiting request, is not restarted, and its service is not changed.
 
-When a change of the service fails, the previous service comes back with its saved values. If that fails too, the message says that the service is gone and how to install it again, and the command exits 1.
+When a change of the service fails, or the worker does not start with it, the previous service comes back with its saved values. If that fails too, for example because `sudo` has no approval any more, the message says what is left and what to run, and the command exits 1. Ctrl-C during a change waits until the change, or putting the service back, has ended. The command then exits 130. `daemon install` and `daemon uninstall` do the same.
 
 With `--as` and `--json`, the report has one entry per step. `outcome` is `done`, `unchanged`, `skipped` or `failed`:
 

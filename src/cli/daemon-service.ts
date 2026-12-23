@@ -1,7 +1,15 @@
 import { connectDaemonClient } from "./connect.js";
 import { UsageError } from "./errors.js";
 import type { StatusGetOutput } from "../admin/index.js";
-import type { AtBootAccount, ServiceDefinition, ServiceManager } from "../ports/service/index.js";
+import type {
+  AtBootAccount,
+  InstalledService,
+  ServiceDefinition,
+  ServiceInstallOptions,
+  ServiceManager,
+} from "../ports/service/index.js";
+import { InterruptedError } from "./interrupted.js";
+import { errorMessage, withoutFinalStop } from "../shared/error-message/index.js";
 import type { CommandContext } from "./tree.js";
 import type { CliEnvironment, CliServiceAccess } from "./types.js";
 
@@ -112,6 +120,116 @@ export async function stopRunningDaemon(
   }
   await waitForDaemonGone(environment);
   return true;
+}
+
+/** why: a service that is half changed is worse than a late stop, so a signal waits for the change or its undoing to end. A service that could not be put back is the more important answer. */
+export async function holdingSignals<T>(
+  { signals, stderr }: CliEnvironment,
+  work: () => Promise<T>,
+): Promise<T> {
+  let stopped = false;
+  const stop = (): void => {
+    if (!stopped) {
+      stderr.write(
+        `${JSON.stringify({ notice: "Stopping when the change under way has ended." })}\n`,
+      );
+    }
+    stopped = true;
+  };
+  signals.on("SIGINT", stop);
+  signals.on("SIGTERM", stop);
+  try {
+    const value = await work();
+    if (stopped) throw new InterruptedError();
+    return value;
+  } catch (cause: unknown) {
+    const { ServiceLostError } = await import("../ports/service/index.js");
+    if (!stopped || cause instanceof InterruptedError || cause instanceof ServiceLostError) {
+      throw cause;
+    }
+    throw new InterruptedError({ cause });
+  } finally {
+    signals.off("SIGINT", stop);
+    signals.off("SIGTERM", stop);
+  }
+}
+
+export interface ServiceChange {
+  readonly manager: ServiceManager;
+  readonly definition: ServiceDefinition;
+  readonly options?: ServiceInstallOptions;
+  /** why: the last refusal, asked when the service is known and nothing is written yet. */
+  readonly check?: () => Promise<void>;
+}
+
+interface Changed {
+  readonly stopped: boolean;
+}
+
+/** why: every change of a service runs here, so `daemon install`, `daemon uninstall` and `setup` undo a failed one alike: nothing is written before `check`, and the worker's start is part of the change. */
+async function changingService<T>(
+  context: CommandContext,
+  { check, definition, manager, options }: ServiceChange,
+  change: () => Promise<T>,
+): Promise<T & Changed> {
+  const { environment, token } = context;
+  const { restoring } = await import("../ports/service/index.js");
+  let stopped = false;
+  return holdingSignals(environment, async () => {
+    try {
+      return await restoring(manager, definition, options?.approval, async () => {
+        await check?.();
+        await manager.stage(definition, options);
+        stopped = await stopRunningDaemon(environment, token);
+        return { ...(await change()), stopped };
+      });
+    } catch (error: unknown) {
+      if (stopped) await startAgain(context, error);
+      throw error;
+    }
+  });
+}
+
+/** why: a daemon this command stopped runs again, whatever failed, and one that does not start is part of what happened. */
+async function startAgain(context: CommandContext, change: unknown): Promise<void> {
+  const quiet = { ...context.environment, stderr: { write: () => undefined } };
+  try {
+    await startDaemon({ ...context, environment: quiet });
+  } catch (error: unknown) {
+    const { ServiceFailedError, ServiceLostError } = await import("../ports/service/index.js");
+    if (change instanceof ServiceLostError) return;
+    throw new ServiceFailedError(
+      `${withoutFinalStop(errorMessage(change))}. The service is as it was, but its daemon did not start again: ${errorMessage(error)}`,
+      { cause: change },
+    );
+  }
+}
+
+export function installService(
+  context: CommandContext,
+  change: ServiceChange,
+): Promise<Changed & { readonly installed: InstalledService; readonly status: StatusGetOutput }> {
+  const { definition, manager, options } = change;
+  return changingService(context, change, async () => {
+    const installed = await manager.install(definition, options);
+    try {
+      return { installed, status: await startDaemon(context) };
+    } catch (error: unknown) {
+      // why: on Windows a daemon outlives its task (ADR 0086 §4), so only its own stop ends one that is slow to start; one that answers nothing cannot be ended here.
+      if (manager.manager === "task-scheduler") {
+        await stopRunningDaemon(context.environment, context.token).catch(() => undefined);
+      }
+      throw error;
+    }
+  });
+}
+
+export function uninstallService(context: CommandContext, change: ServiceChange): Promise<Changed> {
+  const { definition, manager, options } = change;
+  return changingService(context, change, async () => {
+    await manager.uninstall(definition, options);
+    return {};
+  });
 }
 
 /** why: what a running daemon says of its update; one that is absent, refuses or does not answer in time says nothing. */

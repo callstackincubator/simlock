@@ -28,15 +28,16 @@ export {
   LaunchdServiceManager,
   productionServiceManager,
   type AtBootAccount,
+  type InstalledService,
   type ServiceDefinition,
   type ServiceInstallOptions,
   type ServiceManager,
   serviceDefinition,
-  SystemdServiceManager,
   type ServiceManagerName,
   type ServiceState,
   type SudoApproval,
 } from "./service-manager.js";
+export { SystemdServiceManager } from "./systemd-service.js";
 export { TaskSchedulerServiceManager } from "./task-scheduler-service.js";
 export { restoring, ServiceFailedError, ServiceLostError } from "./service-restore.js";
 export { FakeNpmCli, NodeNpmCli, type NpmCli, type NpmOutcome } from "./npm-cli.js";

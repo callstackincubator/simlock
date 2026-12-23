@@ -19,7 +19,8 @@ import { errorMessage, withStop } from "../shared/error-message/index.js";
 import { writeDoctorFindings } from "./commands/doctor.js";
 import { userForHint } from "./daemon-service.js";
 import { escapeControl as esc } from "./escape.js";
-import { InterruptedError, Prompts, type Choice } from "./prompts.js";
+import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
+import { Prompts, type Choice } from "./prompts.js";
 import {
   checkMachine,
   installCommand,
@@ -40,7 +41,6 @@ import {
 } from "./setup-worker.js";
 import type { CommandContext } from "./tree.js";
 
-const INTERRUPTED_EXIT_CODE = 130;
 const PLATFORM_NAMES: Readonly<Record<Platform, string>> = { ios: "iOS", android: "Android" };
 const COLUMN = 9;
 const STARTS: Readonly<Record<Start, string>> = {
@@ -57,9 +57,9 @@ interface Visit {
   readonly summary: (readonly [name: string, value: string])[];
   readonly flags: string[];
   failed: boolean;
-  /** why: the service this run took away and could not put back, until another one stands. */
+  /** why: the service this run changed and could not put back, until a later change stands. */
   lost: { readonly start: Start; readonly saved: SavedDaemon | undefined } | undefined;
-  /** why: the person said no to the new folders. */
+  /** why: the person said no to the new folders, or a service was lost while they were written. */
   declined: boolean;
   /** why: new folders the service does not have; the closing command, run here, would write them. */
   left: readonly FolderChange[];
@@ -116,13 +116,17 @@ const LOST_TITLES: Readonly<Record<ServiceLostError["remains"], string>> = {
   gone: "The service is gone",
   "not-loaded": "The service is not running any more",
   new: "The service is not as it was",
+  both: "The old service is back, but the new one is still there",
 };
 
 /** why: a service that is lost must not be told as one that was left alone. */
 function serviceFailure(visit: Visit, plan: WorkerPlan, error: unknown): void {
   const lost = error instanceof ServiceLostError ? error.remains : undefined;
-  if (lost === "new") visit.failed = true;
-  else if (lost !== undefined) visit.lost = { start: plan.start, saved: plan.saved };
+  if (lost !== undefined) {
+    visit.lost ??= { start: plan.start, saved: plan.saved };
+    // why: a new folder may be what did not work, so the next try is with the values the service had.
+    visit.declined = true;
+  }
   visit.prompts.failure(
     lost === undefined ? "The service was not changed" : LOST_TITLES[lost],
     esc(withStop(errorMessage(error))),
@@ -315,10 +319,16 @@ async function applyStart(visit: Visit, plan: WorkerPlan, start: Start): Promise
   prompts.gap();
 }
 
+/** why: after a failed restore, or for a service that starts nothing, the same answer still has something to do, unless there is nothing to take away. */
+function needsChange({ lost }: Visit, plan: WorkerPlan, start: Start): boolean {
+  if (start !== plan.start) return true;
+  return plan.busy === undefined && (!plan.sound || (lost !== undefined && start !== "never"));
+}
+
 /** why: false brings the question back: the service is as it was, and another answer may work. */
 async function tookStart(visit: Visit, plan: WorkerPlan, start: Start): Promise<boolean> {
   try {
-    if (start !== plan.start || (!plan.sound && plan.busy === undefined)) {
+    if (needsChange(visit, plan, start)) {
       await applyStart(visit, plan, start);
       visit.lost = undefined;
       visit.left = visit.declined ? plan.changes : [];
@@ -341,8 +351,7 @@ async function startStep(visit: Visit, used: boolean): Promise<void> {
   for (;;) {
     const { declined, lost } = visit;
     const plan = await readPlan(context, { lost: lost?.saved, keepFolders: declined });
-    const missing = used ? lost?.start : "login";
-    const present = plan.start === "never" ? (missing ?? "never") : plan.start;
+    const present = lost?.start ?? (plan.start === "never" && !used ? "login" : plan.start);
     const start = await prompts.select(
       "When should Simlock start?",
       await startChoices(context, plan),
@@ -530,7 +539,10 @@ export async function runWizard(outer: CommandContext, terminal: Terminal): Prom
   } catch (error: unknown) {
     if (!(error instanceof InterruptedError)) throw error;
     const { lost } = visit;
-    const last = lost === undefined ? "Nothing more was changed." : "The service is not back.";
+    if (error.cause !== undefined) {
+      prompts.failure("The service was not changed", esc(withStop(errorMessage(error.cause))));
+    }
+    const last = lost === undefined ? "Nothing more was changed." : "The service is not as it was.";
     prompts.say("", `Stopped. ${last}`, "");
     return lost === undefined ? INTERRUPTED_EXIT_CODE : 1;
   } finally {

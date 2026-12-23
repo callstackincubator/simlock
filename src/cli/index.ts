@@ -4,6 +4,8 @@
 import { COMMANDS, resolveCommand, type CommandModule } from "./tree.js";
 import { errorExitCode, UsageError, withHelpHint, writeError } from "./errors.js";
 import type { DaemonFlag } from "../ports/service/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
 import type { TokenSource } from "./token-source.js";
 import type { CliEnvironment, Output, RemoteFarm } from "./types.js";
 
@@ -378,6 +380,13 @@ async function answersAlone(rest: readonly string[], stdout: Output): Promise<bo
   return true;
 }
 
+/** why: a stop that was asked for is no error, but what failed before it is said. */
+function stopped(write: (value: string) => unknown, { cause }: InterruptedError): number {
+  const notice = cause === undefined ? "Stopped." : `Stopped. ${errorMessage(cause)}`;
+  write(`${JSON.stringify({ notice })}\n`);
+  return INTERRUPTED_EXIT_CODE;
+}
+
 export async function runCli(
   argv: readonly string[],
   environment?: CliEnvironment,
@@ -420,11 +429,9 @@ export async function runCli(
       ...insecure,
     });
   } catch (error: unknown) {
-    await writeError(
-      (value) => (environment?.stderr ?? process.stderr).write(value),
-      error,
-      await gatewayHintFor(resolved, flag, remote, error),
-    );
+    const write = (value: string) => (environment?.stderr ?? process.stderr).write(value);
+    if (error instanceof InterruptedError) return stopped(write, error);
+    await writeError(write, error, await gatewayHintFor(resolved, flag, remote, error));
     return await errorExitCode(error);
   }
 }

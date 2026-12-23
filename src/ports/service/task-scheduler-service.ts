@@ -178,6 +178,10 @@ export class TaskSchedulerServiceManager implements ServiceManager {
     // why: nothing here can refuse before the change itself.
   }
 
+  async stage(): Promise<void> {
+    // why: the daemon outlives its task, so nothing starts another one before `install`.
+  }
+
   async install(definition: ServiceDefinition): Promise<InstalledService> {
     const { filesystem } = this.options;
     await ensureLog(filesystem, definition.logPath);
@@ -218,6 +222,11 @@ export class TaskSchedulerServiceManager implements ServiceManager {
         } else if (now.code !== 0 || now.stdout !== before.stdout) {
           await this.register(definition, before.stdout.replace(/^\uFEFF/, "").trimStart());
         }
+      },
+      remains: async () => {
+        const now = await this.query(definition);
+        if (now.code !== 0) return { remains: "gone" };
+        return { remains: now.stdout === before.stdout ? "not-loaded" : "new" };
       },
     };
   }

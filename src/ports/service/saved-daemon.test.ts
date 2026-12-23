@@ -74,6 +74,7 @@ describe("saved", () => {
       const definition = definitionFor("systemd", role);
       const filesystem = new MemoryFilesystem();
       const manager = new SystemdServiceManager({
+        clock: new FakeClock(0),
         filesystem,
         runner: new ScriptedProcessRunner([
           { match: { command: "systemctl", args: ["--user", "daemon-reload"] }, result: done() },
@@ -160,6 +161,7 @@ describe("startChoices", () => {
   it("on Linux and Windows offers a start at login only, and refuses it with no session", async () => {
     const linux = (code: number) =>
       new SystemdServiceManager({
+        clock: new FakeClock(0),
         filesystem: new MemoryFilesystem(),
         runner: new ScriptedProcessRunner([
           {

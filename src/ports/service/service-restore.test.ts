@@ -7,6 +7,7 @@ import {
   LaunchdServiceManager,
   restoring,
   serviceDefinition,
+  type ServiceDefinition,
   type ServiceInstallOptions,
   ServiceLostError,
   type ServiceManagerName,
@@ -65,71 +66,66 @@ describe.skipIf(process.platform === "win32")("a change of a macOS service that 
   const before = definitionOf("launchd", "old");
   const after = definitionOf("launchd", "new");
 
-  it("brings back the service that was there, with its kind of start, its Node, its copy of the launcher and every value, and runs it", async () => {
-    const { name } = before;
-    const login = { label: "login", options: LOGIN, job: `gui/501/${name}`, state: {} };
-    const boot = {
-      label: "boot",
-      options: BOOT,
-      job: `system/${name}.u501`,
-      state: { atBoot: true },
-    };
-    const launchers = [["old", "new"], ["old"], ["new"], []];
-    const cases = [login, boot].flatMap((from) =>
-      [login, boot].flatMap((to) => launchers.map((copies) => ({ from, to, copies }))),
-    );
-    // why: a LaunchDaemon on the launcher keeps its plist, so nothing is loaded and nothing can fail.
-    const loads = cases.filter(
-      ({ copies, from, to }) => from !== boot || to !== boot || copies.length < 2,
-    );
-    for (const { copies, from, to } of loads) {
-      const label = `${from.label} to ${to.label}, launcher in ${copies.join(" and ")}`;
-      const { filesystem, launchd, manager } = await mac(copies);
-      await manager.install(before, from.options);
-      const files = await filesOf(filesystem);
-
-      let tries = 0;
-      launchd.onLoad = () => {
-        tries += 1;
-        launchd.refusesLoads = tries === 1;
-      };
-      const install = manager.install(after, to.options);
-      await expect(install, label).rejects.toThrow("bootstrap");
-      await expect(install, label).rejects.not.toBeInstanceOf(ServiceLostError);
-      expect(await filesOf(filesystem), label).toEqual(files);
-      expect(await manager.state(before), label).toMatchObject(from.state);
-      expect(launchd.isRunning(from.job), label).toBe(true);
-      expect(launchd.startedNodes.at(-1), label).toBe("/opt/old/node");
-    }
-  });
-
-  it("brings it back when the service was written and the step after it fails, and takes a first service away again", async () => {
-    const { filesystem, launchd, manager } = await mac();
-    const none = await filesOf(filesystem);
-    const broken = async (options: ServiceInstallOptions) => {
+  /** why: `daemon install` as the command runs it, without the daemon's own part. */
+  const changed = (
+    { filesystem, launchd, manager }: Awaited<ReturnType<typeof mac>>,
+    options: ServiceInstallOptions,
+  ) =>
+    restoring(manager, after, options.approval, async () => {
+      await manager.stage(after, options);
+      for (const job of [`gui/501/${after.name}`, `system/${after.name}.u501`]) {
+        await launchd.stopJob(job);
+      }
       await manager.install(after, options);
-      throw new Error("The worker did not start");
-    };
-    for (const options of [LOGIN, BOOT]) {
-      const first = restoring(manager, after, undefined, () => broken(options));
-      await expect(first).rejects.toThrow("The worker did not start");
-      expect(await manager.saved(after)).toBeUndefined();
-      const { [after.logPath]: _log, ...files } = (await filesOf(filesystem)) as Record<
-        string,
-        string
-      >;
-      expect(files).toEqual(none);
-    }
+      await manager.start(after);
+      if (!(await filesystem.exists(`${HOME}/.simlock/daemon.sock`))) {
+        throw new Error("The daemon answered nothing");
+      }
+    });
 
-    await manager.install(before, LOGIN);
-    const files = await filesOf(filesystem);
-    const second = restoring(manager, after, undefined, () => broken(BOOT));
-    await expect(second).rejects.toThrow("The worker did not start");
-    expect(await filesOf(filesystem)).toEqual(files);
-    expect(launchd.isRunning(`gui/501/${before.name}`)).toBe(true);
+  it("brings back the Node and the copy of the launcher too, for a load and for a start that fail, whichever of the two copies of Simlock has a launcher", async () => {
+    const { name } = before;
+    const login = { label: "login", options: LOGIN, job: `gui/501/${name}` };
+    const boot = { label: "boot", options: BOOT, job: `system/${name}.u501` };
+    const ways = [
+      { from: login, to: login },
+      { from: login, to: boot },
+      { from: boot, to: login },
+      { from: boot, to: boot },
+    ];
+    const cases = [["old", "new"], ["old"], ["new"], []].flatMap((copies) =>
+      ways.flatMap(({ from, to }) => [
+        // why: a LaunchDaemon on the launcher stays loaded, so no load can fail.
+        ...(from === boot && to === boot && copies.length === 2
+          ? []
+          : [{ copies, from, to, fault: "bootstrap" }]),
+        { copies, from, to, fault: "answered nothing" },
+      ]),
+    );
+    for (const { copies, fault, from, to } of cases) {
+      const label = `${from.label} to ${to.label}, ${fault}, launcher in ${copies.join(" and ")}`;
+      const host = await mac(copies);
+      await host.manager.install(before, from.options);
+      const files = await filesOf(host.filesystem);
+      let tries = 0;
+      host.launchd.onLoad = () => {
+        tries += 1;
+        host.launchd.refusesLoads = fault === "bootstrap" && tries === 1;
+      };
+      host.launchd.answers = async ({ ANDROID_HOME }) =>
+        fault === "bootstrap" || ANDROID_HOME === "/sdk/old";
+
+      const change = changed(host, to.options);
+      await expect(change, label).rejects.toThrow(fault);
+      await expect(change, label).rejects.not.toBeInstanceOf(ServiceLostError);
+      expect(await filesOf(host.filesystem), label).toEqual(files);
+      expect(host.launchd.environmentOf(from.job), label).toMatchObject({ PATH: "/old/bin" });
+      expect(host.launchd.startedNodes.at(-1), label).toBe("/opt/old/node");
+      expect(host.launchd.isLoaded((from === login ? boot : login).job), label).toBe(false);
+    }
   });
 
-  it("touches nothing for a password that is refused, also when the service was not loaded", async () => {
+  it("asks once for a password that is refused and touches nothing, also when the service was not loaded", async () => {
     const { launchd, manager } = await mac();
     await manager.install(before, BOOT);
     await launchd.run("sudo", ["-n", "/bin/launchctl", "bootout", `system/${before.name}.u501`]);
@@ -137,52 +133,61 @@ describe.skipIf(process.platform === "win32")("a change of a macOS service that 
     launchd.approved = false;
     launchd.sudo = "refuses";
     const from = launchd.commands.length;
-    await expect(manager.install(after, LOGIN)).rejects.toThrow("incorrect password");
+    const change = restoring(manager, after, undefined, () => manager.install(after, LOGIN));
+    await expect(change).rejects.toThrow("incorrect password");
     expect(launchd.commands.slice(from).filter((line) => line === "sudo -v")).toHaveLength(1);
     expect(await manager.isAtBoot(before)).toBe(true);
   });
 
-  it("says that the service is lost, how to install it again and why, when putting it back fails too", async () => {
-    const { launchd, manager } = await mac();
-    await manager.install(before, LOGIN);
-    launchd.refusesLoads = true;
-    const lost = await manager.install(after, LOGIN).catch((error: unknown) => error);
-    expect(lost).toBeInstanceOf(ServiceLostError);
+  it("says that the old service is there and does not run, and keeps its values for the next try, when launchd takes neither", async () => {
+    const host = await mac();
+    await host.manager.install(before, LOGIN);
+    host.launchd.refusesLoads = true;
+    const lost = await changed(host, LOGIN).catch((error: unknown) => error);
     expect(lost).toMatchObject({ remains: "not-loaded", name: "ServiceFailedError" });
-    expect(String(lost)).toContain("is not loaded any more: putting it back failed too");
-    expect(String(lost)).toMatch(/To install it again: simlock daemon install$/);
-    expect(await manager.saved(before), "its values wait for the next try").toMatchObject({
+    expect(String(lost)).toContain("is in place but does not run: starting it failed too");
+    expect(String(lost)).toMatch(/To install it again: simlock daemon install --at-login$/);
+    expect(await host.manager.saved(before)).toMatchObject({
       command: "/opt/old/node",
       environment: { PATH: "/old/bin" },
     });
-
-    const other = await mac();
-    await other.manager.install(before, BOOT);
-    other.launchd.onLoad = () => {
-      other.launchd.refusesLoads = true;
-      other.launchd.approved = false;
-      other.launchd.sudo = "refuses";
-    };
-    const gone = await other.manager.install(after, LOGIN).catch((error: unknown) => error);
-    expect(gone).toMatchObject({ remains: "gone" });
-    expect(String(gone)).toContain("is gone: putting it back failed too");
-    expect(String(gone)).toMatch(/simlock daemon install --at-boot$/);
   });
 
-  it("puts a removed service back when its removal fails half way", async () => {
-    const { filesystem, launchd, manager } = await mac();
-    await manager.install(before, BOOT);
-    const files = await filesOf(filesystem);
-    const run = launchd.run.bind(launchd);
-    let refusals = 0;
-    launchd.run = async (command, args, options) => {
-      if (args[1] !== "/bin/rm" || refusals > 0) return run(command, args, options);
-      refusals += 1;
-      return { code: 1, stdout: "", stderr: "rm: denied" };
+  it("still says what failed first and that the service is lost when launchd answers nothing any more", async () => {
+    const host = await mac();
+    await host.manager.install(before, LOGIN);
+    const run = host.launchd.run.bind(host.launchd);
+    let hangs = false;
+    host.launchd.run = async (command, args, options) => {
+      hangs ||= args[0] === "bootstrap";
+      return hangs ? { code: null, stdout: "", stderr: "" } : run(command, args, options);
     };
-    await expect(manager.uninstall(before)).rejects.toThrow("rm: denied");
-    expect(await filesOf(filesystem)).toEqual(files);
-    expect(launchd.isRunning(`system/${before.name}.u501`)).toBe(true);
+    const lost = await changed(host, LOGIN).catch((error: unknown) => error);
+    expect(lost).toBeInstanceOf(ServiceLostError);
+    expect(String(lost)).toMatch(/launchctl bootstrap .* did not finish within 10 s\. The service/);
+  });
+
+  it("says that the new worker still runs when neither root nor its own signal ends it, and starts no other beside a login worker that runs", async () => {
+    const host = await mac([]);
+    await host.manager.install(before, LOGIN);
+    host.launchd.answers = async ({ ANDROID_HOME }) => {
+      if (ANDROID_HOME === "/sdk/old") return true;
+      host.launchd.approved = false;
+      host.launchd.sudo = "refuses";
+      host.launchd.stopTakes = Number.POSITIVE_INFINITY;
+      return false;
+    };
+    const lost = await changed(host, BOOT).catch((error: unknown) => error);
+    expect(lost).toMatchObject({ remains: "both" });
+    expect(String(lost)).toContain(
+      "u501.plist, and its worker still runs. It would start a second",
+    );
+
+    const starts = host.launchd.startedNodes.length;
+    expect(await host.manager.state(before)).toMatchObject({ path: before.path });
+    await host.manager.start(before);
+    expect(host.launchd.commands.at(-1)).toBe(`launchctl kickstart gui/501/${before.name}`);
+    expect(host.launchd.startedNodes).toHaveLength(starts);
   });
 });
 
@@ -203,45 +208,124 @@ function runnerOf(
 }
 
 describe("a change of a service that fails on the other systems", () => {
-  it("brings back the systemd unit and turns it on again, and says so when it cannot", async () => {
-    const [before, after] = [definitionOf("systemd", "old"), definitionOf("systemd", "new")];
-    const filesystem = new MemoryFilesystem();
-    let enabled = false;
-    let refusals = 0;
-    const calls: string[] = [];
-    const manager = new SystemdServiceManager({
-      filesystem,
-      runner: runnerOf((_command, args) => {
-        const verb = args[1] ?? "";
-        calls.push(verb);
-        if (verb === "is-enabled") return enabled ? ok("enabled\n") : no();
-        if (verb === "enable" && refusals > 0) {
-          refusals -= 1;
-          enabled = false;
+  /** why: systemd as `man systemctl` states it: it runs the unit it loaded last, `--now` does nothing to a unit that is active, and one that is told to stop takes its time. */
+  function fakeSystemd(filesystem: MemoryFilesystem, path: string) {
+    const state = {
+      enabled: false,
+      loaded: undefined as string | undefined,
+      /** why: the unit the process that runs was started from. */
+      runs: undefined as string | undefined,
+      stopping: 0,
+      stopTakes: 0,
+      refusals: 0,
+    };
+    const start = async (): Promise<ProcessResult> => {
+      state.runs ??= state.loaded;
+      return ok();
+    };
+    const verbs: Record<string, (now: boolean) => ProcessResult | Promise<ProcessResult>> = {
+      "is-enabled": () => (state.enabled ? ok("enabled\n") : no()),
+      "is-active": () => {
+        if (state.stopping > 0) {
+          state.stopping -= 1;
+          if (state.stopping === 0) state.runs = undefined;
+          return { code: 3, stdout: "deactivating\n", stderr: "" };
+        }
+        return state.runs === undefined
+          ? { code: 3, stdout: "inactive\n", stderr: "" }
+          : ok("active\n");
+      },
+      "daemon-reload": async () => {
+        state.loaded = (await filesystem.exists(path))
+          ? await filesystem.readFile(path)
+          : undefined;
+        return ok();
+      },
+      enable: (now) => {
+        if (state.refusals > 0) {
+          state.refusals -= 1;
           return no();
         }
-        if (verb === "enable" || verb === "disable") enabled = verb === "enable";
+        state.enabled = true;
+        return now ? start() : ok();
+      },
+      disable: (now) => {
+        state.enabled = false;
+        if (now) state.runs = undefined;
         return ok();
-      }),
+      },
+      start,
+      stop: () => {
+        state.stopping = state.stopTakes + 1;
+        return ok();
+      },
+    };
+    const runner = runnerOf((_command, args) => {
+      const run = verbs[args[1] ?? ""];
+      if (run === undefined) throw new Error(`Unexpected: ${args.join(" ")}`);
+      return run(args.includes("--now"));
     });
+    return { state, runner };
+  }
 
-    refusals = 1;
-    await expect(manager.install(after)).rejects.toThrow("enable --now");
-    expect(await manager.saved(after), "a first unit is gone again").toBeUndefined();
+  async function linux() {
+    const [before, after] = [definitionOf("systemd", "old"), definitionOf("systemd", "new")];
+    const filesystem = new MemoryFilesystem();
+    const { runner, state } = fakeSystemd(filesystem, before.path);
+    const clock = new SkippingClock();
+    const manager = new SystemdServiceManager({ filesystem, runner, clock });
+    const install = (definition: ServiceDefinition, then: () => void = () => undefined) =>
+      restoring(manager, definition, undefined, async () => {
+        await manager.install(definition);
+        then();
+      });
+    return { after, before, clock, filesystem, install, manager, state };
+  }
 
-    await manager.install(before);
-    const text = await filesystem.readFile(before.path);
-    refusals = 1;
-    await expect(manager.install(after)).rejects.not.toBeInstanceOf(ServiceLostError);
-    expect(await filesystem.readFile(before.path)).toBe(text);
-    expect({ enabled, last: calls.slice(-2) }).toEqual({
-      enabled: true,
-      last: ["daemon-reload", "enable"],
-    });
+  const hangs = (): never => {
+    throw new Error("The worker did not start");
+  };
 
-    refusals = 2;
-    await expect(manager.install(after)).rejects.toMatchObject({ remains: "not-loaded" });
-    expect(await filesystem.readFile(before.path)).toBe(text);
+  it("on Linux ends a worker that runs with the new values, however long its stop takes, and starts the old unit", async () => {
+    for (const { stopTakes, refusals } of [
+      { stopTakes: 0, refusals: 0 },
+      { stopTakes: 3_000, refusals: 0 },
+      { stopTakes: 0, refusals: 1 },
+    ]) {
+      const { after, before, clock, filesystem, install, state } = await linux();
+      await install(before);
+      const text = await filesystem.readFile(before.path);
+      state.runs = undefined;
+      Object.assign(state, { stopTakes, refusals });
+      const change = install(after, hangs);
+      await expect(change).rejects.toThrow(refusals === 0 ? "did not start" : "enable --now");
+      await expect(change).rejects.not.toBeInstanceOf(ServiceLostError);
+      expect(await filesystem.readFile(before.path)).toBe(text);
+      expect(state).toMatchObject({ enabled: true, runs: text });
+      expect(clock.now()).toBeGreaterThanOrEqual(stopTakes * 100);
+    }
+  });
+
+  it("on Linux takes a first unit away with its worker, and names what is left when systemd refuses the old one or never ends the new worker", async () => {
+    const first = await linux();
+    await expect(first.install(first.after, hangs)).rejects.toThrow("The worker did not start");
+    expect(first.state).toMatchObject({ enabled: false, runs: undefined });
+    expect(await first.manager.saved(first.after)).toBeUndefined();
+
+    const refused = await linux();
+    await refused.install(refused.before);
+    refused.state.runs = undefined;
+    refused.state.refusals = 2;
+    const lost = await refused.install(refused.after).catch((error: unknown) => error);
+    expect(lost).toMatchObject({ remains: "not-loaded" });
+    expect(String(lost)).toMatch(/To install it again: simlock daemon install$/);
+
+    const stuck = await linux();
+    stuck.state.stopTakes = Number.POSITIVE_INFINITY;
+    const stays = await stuck.install(stuck.after, hangs).catch((error: unknown) => error);
+    expect(stays).toMatchObject({ remains: "new" });
+    expect(String(stays)).toContain("did not stop within 330 s");
+    expect(String(stays)).toMatch(/To take it away: simlock daemon uninstall$/);
   });
 
   it("registers the Windows task again as it was when the step after its change fails", async () => {

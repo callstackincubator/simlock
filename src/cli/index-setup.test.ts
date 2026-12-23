@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
 import { FakeServiceManager, SystemdServiceManager } from "../ports/service/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { BOOT_PLIST, HOME, LOGIN_PLIST, TestMac } from "./test-setup.js";
 
@@ -525,7 +526,7 @@ describe.skipIf(process.platform === "win32")("simlock setup without its questio
         result: ok,
       },
     ]);
-    const real = new SystemdServiceManager({ filesystem, runner });
+    const real = new SystemdServiceManager({ filesystem, runner, clock: new FakeClock(0) });
     expect(await real.startChoices()).toEqual({ atLogin: {} });
 
     const mac = await TestMac.create({ manager: new FakeServiceManager({ manager: "systemd" }) });

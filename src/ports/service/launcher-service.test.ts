@@ -8,6 +8,7 @@ import {
   serviceDefinition,
   type ServiceDefinition,
 } from "./service-manager.js";
+import { restoring } from "./service-restore.js";
 import { FakeLaunchd, parsePlist, SkippingClock } from "./test-launchd.js";
 
 const home = "/Users/me";
@@ -75,6 +76,7 @@ async function daemonInstall(
   const before = launchd.commands.length;
   const options = atBoot ? { atBoot: account } : {};
   await manager.prepare(definition, "install", options);
+  await manager.stage(definition, options);
   await launchd.stopJob(atBoot ? `system/${bootName}` : `gui/501/${definition.name}`);
   await manager.install(definition, options);
   await manager.start(definition);
@@ -370,7 +372,7 @@ describe.skipIf(process.platform === "win32")(
       const definition = definitionFor(newNode);
       const options = { atBoot: account };
 
-      await host.manager.prepare(definition, "install", options);
+      await host.manager.stage(definition, options);
       await host.launchd.stopJob(`system/${bootName}`);
       await host.manager.start(definition);
       await host.manager.install(definition, options);
@@ -406,7 +408,10 @@ describe.skipIf(process.platform === "win32")(
         const host = await mac();
         host.launchd.refusesLoads = true;
 
-        await expect(daemonInstall(host, definitionFor(), atBoot)).rejects.toThrow("bootstrap");
+        const install = () => daemonInstall(host, definitionFor(), atBoot);
+        await expect(restoring(host.manager, definitionFor(), undefined, install)).rejects.toThrow(
+          "bootstrap",
+        );
 
         expect(await host.manager.state(definitionFor())).toEqual({ state: "not-installed" });
         expect(await host.filesystem.exists(folder)).toBe(false);

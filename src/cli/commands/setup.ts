@@ -10,6 +10,7 @@ import { ServiceFailedError } from "../../ports/service/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { atBootAccount, userForHint } from "../daemon-service.js";
 import { escapeControl } from "../escape.js";
+import { InterruptedError } from "../interrupted.js";
 import {
   checkMachine,
   installCommand,
@@ -22,6 +23,7 @@ import {
 import {
   busyMessage,
   changeStart,
+  lookAtWorker,
   prepareStart,
   readPlan,
   refreshWorker,
@@ -160,6 +162,7 @@ type WorkerReport = { readonly as: "worker"; readonly steps: readonly Step[] } &
 >;
 
 function failed(error: unknown): StepResult {
+  if (error instanceof InterruptedError) throw error;
   return { outcome: "failed", reason: errorMessage(error) };
 }
 
@@ -195,11 +198,13 @@ async function machineStep(
   context: CommandContext,
   service: StepResult,
 ): Promise<{ readonly result: StepResult; readonly check?: MachineCheck }> {
-  // why: a service step that wrote or tried to has started the worker with what this machine has now, and a failed write is not tried again.
+  // why: a service step that wrote has started the worker with what this machine has now. One that failed is not tried again, and only the worker itself shows whether it runs.
   const result =
-    service.outcome === "done" || service.outcome === "failed"
+    service.outcome === "done"
       ? { outcome: "done" as const }
-      : await refreshWithoutAsking(context).catch(failed);
+      : await (service.outcome === "failed" ? lookAtWorker : refreshWithoutAsking)(context).catch(
+          failed,
+        );
   try {
     const check = await checkMachine(context, { listVersions: true });
     writeDoctorFindings(context.environment, check.report);

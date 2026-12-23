@@ -64,8 +64,9 @@ describe.skipIf(process.platform === "win32")("simlock setup when a service chan
   it("leaves the service, its start and its values as they were and the worker running, for a load that fails and for a worker that does not start", async () => {
     for (const start of ["login", "boot"] as const) {
       for (const fault of ["load", "start"] as const) {
-        // why: with the launcher a new folder of a LaunchDaemon loads nothing.
-        const mac = await macWith(start, { launcher: start === "login" });
+        // why: with the launcher a new folder of a LaunchDaemon loads nothing, so only its start can fail.
+        const launcher = start === "login" || fault === "start";
+        const mac = await macWith(start, { launcher });
         const label = `${start}, ${fault}`;
         const before = await serviceFiles(mac);
         if (fault === "load") refuseLoads(mac, 1);
@@ -88,27 +89,6 @@ describe.skipIf(process.platform === "win32")("simlock setup when a service chan
     }
   });
 
-  it("leaves the old kind of start when moving to the other one fails, by flags too", async () => {
-    for (const [from, to] of [
-      ["login", "boot"],
-      ["boot", "login"],
-    ] as const) {
-      for (const fault of ["load", "start"] as const) {
-        const mac = await macWith(from);
-        const label = `${from} to ${to}, ${fault}`;
-        const before = await serviceFiles(mac);
-        if (fault === "load") refuseLoads(mac, 1);
-        else mac.diesWith = "/sdk/new";
-        const moved = await mac.run([...AS_WORKER, `--start-at-${to}`, "--json"]);
-        expect(moved.code, label).toBe(1);
-        expect(stepOf(moved.stdout, "service")?.outcome, label).toBe("failed");
-        expect(stepOf(moved.stdout, "machine")?.outcome, label).toBe("done");
-        expect(await serviceFiles(mac), label).toEqual(before);
-        expect(await mac.running(), label).toBe(true);
-      }
-    }
-  });
-
   it("says that the service is gone and exits 1 when it cannot be put back, and a retry in the same visit installs it with the values it had", async () => {
     const visitOf = async (last: readonly ScriptedAnswer[]) => {
       const mac = await macWith("boot");
@@ -122,8 +102,8 @@ describe.skipIf(process.platform === "win32")("simlock setup when a service chan
       let prompts = 0;
       mac.launchd.onPasswordPrompt = () => {
         prompts += 1;
-        // why: putting the service back is tried twice, and the third is for the retry.
-        if (prompts > 2) {
+        // why: putting the service back asks once, and the second is for the retry.
+        if (prompts > 1) {
           mac.launchd.sudo = "accepts";
           mac.launchd.onLoad = () => (mac.launchd.refusesLoads = false);
         }
@@ -142,7 +122,7 @@ describe.skipIf(process.platform === "win32")("simlock setup when a service chan
 
     const stopped = await visitOf([[START, "ctrl-c"]]);
     expect(stopped.visit.code).toBe(1);
-    expect(stopped.visit.terminal.screen).toContain("Stopped. The service is not back.");
+    expect(stopped.visit.terminal.screen).toContain("Stopped. The service is not as it was.");
 
     const again = await visitOf([[START, "enter"], ...AGENTS]);
     expect(again.visit.terminal.screen).toContain("Simlock is ready.");

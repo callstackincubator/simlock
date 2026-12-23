@@ -1,5 +1,6 @@
 // why: a Mac as `simlock setup` meets it: the real service manager over `FakeLaunchd`, and a worker
 // that, like the real one, looks for its tools once, when it starts, with the variables it is given.
+import { EventEmitter } from "node:events";
 import { dirname, join } from "node:path";
 
 import type { DoctorReport, StatusGetOutput } from "../admin/index.js";
@@ -65,6 +66,12 @@ export class TestMac {
   diesWith: string | undefined;
   updating: { readonly to: string } | undefined;
   readonly clock = new FakeClock(0);
+  /** why: other programs send these to the command. */
+  readonly signals = new EventEmitter();
+  /** why: a worker that answers and is not ready within the limit. */
+  startFails: Error | undefined;
+  /** why: runs when a command asks the worker to stop. */
+  onStop: () => void = () => undefined;
   toolAnswer: ToolOutcome = { outcome: "exited", code: 0, stderr: "" };
   readonly toolRuns: string[] = [];
   /** why: the Android folder each start of the worker was given, in order. */
@@ -75,8 +82,9 @@ export class TestMac {
   #android = false;
 
   private constructor(readonly options: MacOptions) {
-    this.launchd.onStart = () => this.#lookForTools();
-    this.launchd.answers = async () => !(await this.#dies());
+    this.launchd.onStart = (environment) => this.#lookForTools(environment);
+    this.launchd.answers = async ({ ANDROID_HOME }) =>
+      this.diesWith === undefined || ANDROID_HOME !== this.diesWith;
     this.shell = { PATH: "/usr/bin", ...options.shell };
     this.manager =
       options.manager ??
@@ -124,28 +132,28 @@ export class TestMac {
     return [`gui/501/${name}`, `system/${name}.u501`];
   }
 
+  /** why: a worker that runs without a service. */
+  get spawned(): boolean {
+    return this.#spawned;
+  }
+
   /** why: as the CLI sees it: a daemon that gave up its socket is gone, also while its process ends. */
   async running(): Promise<boolean> {
     return this.#spawned || (await this.filesystem.exists(join(ROOT, "daemon.sock")));
   }
 
-  async #dies(): Promise<boolean> {
-    const { ANDROID_HOME } = (await this.savedVariables()) ?? this.shell;
-    return this.diesWith !== undefined && ANDROID_HOME === this.diesWith;
-  }
-
   async #start(): Promise<void> {
     if ((await this.manager.state(this.definition())).state === "installed") {
       await this.manager.start(this.definition());
-      if (await this.#dies()) throw new Error("The worker did not start");
       if (await this.running()) return;
+      // why: a fake manager starts nothing, so the test's own worker stands for the service's.
+      if (this.options.manager === undefined) throw new Error("The worker did not start");
     }
     this.#spawned = true;
-    await this.#lookForTools();
+    await this.#lookForTools(this.shell);
   }
 
-  async #lookForTools(): Promise<void> {
-    const { ANDROID_HOME } = (await this.savedVariables()) ?? this.shell;
+  async #lookForTools({ ANDROID_HOME }: Readonly<Record<string, string>>): Promise<void> {
     this.startedWith.push(ANDROID_HOME);
     const folder = ANDROID_HOME ?? join(HOME, "Library", "Android", "sdk");
     this.#android = await this.filesystem.exists(folder);
@@ -189,6 +197,7 @@ export class TestMac {
       }),
       updateDaemon: async () => ({ update: null }) as never,
       stopDaemon: async () => {
+        this.onStop();
         this.#spawned = false;
         for (const job of this.#jobs) await this.launchd.stopJob(job);
         return { stopping: true };
@@ -200,6 +209,7 @@ export class TestMac {
     const { manager } = this;
     return {
       clock: this.clock,
+      signals: this.signals as unknown as CliEnvironment["signals"],
       hostPlatform: manager.manager === "launchd" ? "darwin" : "linux",
       filesystem: this.filesystem,
       homeDirectory: HOME,
@@ -218,6 +228,7 @@ export class TestMac {
         await resolveCredential();
         // why: a service that was just loaded has started the worker by itself.
         if (!(await this.running())) await this.#start();
+        if (this.startFails !== undefined) throw this.startFails;
         return this.#client();
       },
       daemonEndpointPresent: async () => this.running(),

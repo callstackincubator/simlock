@@ -1189,6 +1189,10 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       match: { command: "launchctl", args: ["print", `gui/501/${name}`] },
       result: done(113),
     };
+    const noBoot = {
+      match: { command: "launchctl", args: ["print", `system/${name}.u501`] },
+      result: done(113),
+    };
     const screen = { match: { command: "launchctl", args: ["print", "gui/501"] }, result: done(0) };
     const bootstrap = { command: "launchctl", args: ["bootstrap", "gui/501", plist] };
     const failedLoad = await run({
@@ -1197,14 +1201,15 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       script: [
         screen,
         { ...gone, result: done(0) },
+        noBoot,
         bootout,
         gone,
         {
           match: bootstrap,
           result: done(5, "Bootstrap failed: 5: Input/output error\nsecond line"),
         },
-        bootout,
         gone,
+        noBoot,
         { match: bootstrap, result: done(0) },
       ],
     });
@@ -1217,7 +1222,18 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
 
     const stuckLoad = await run({
       argv: ["daemon", "install"],
-      script: [screen, bootout, gone, { match: bootstrap, result: done(null) }],
+      script: [
+        screen,
+        gone,
+        noBoot,
+        bootout,
+        gone,
+        { match: bootstrap, result: done(null) },
+        { ...gone, result: done(0) },
+        noBoot,
+        bootout,
+        gone,
+      ],
     });
     expect(stuckLoad.exitCode).toBe(1);
     expect(errorOf(stuckLoad.stderr)).toEqual({
@@ -1261,6 +1277,15 @@ describe("CLI: daemon service on Windows (#1698)", () => {
   const mainPath = "/opt/simlock/dist/daemon/main.js";
   const sid = "S-1-5-21-1-2-3-1001";
   const done = { code: 0, stdout: "", stderr: "" };
+
+  /** why: every change first notes the task that is there, so that a failure can put it back. */
+  const queried = (name: string, result: typeof done) => ({
+    match: {
+      command: "cmd.exe",
+      args: ["/d", "/c", `chcp 65001 >nul && schtasks /query /tn ${name} /xml`],
+    },
+    result,
+  });
 
   async function runWindowsCli(options: {
     readonly argv: readonly string[];
@@ -1307,6 +1332,7 @@ describe("CLI: daemon service on Windows (#1698)", () => {
       backup: (definition) => tasks.backup(definition),
       startChoices: () => tasks.startChoices(),
       prepare: () => tasks.prepare(),
+      stage: () => tasks.stage(),
       install: async (definition) => {
         const installed = await tasks.install(definition);
         if (options.startAfterInstall === true) await startDaemon();
@@ -1361,12 +1387,15 @@ describe("CLI: daemon service on Windows (#1698)", () => {
     const xmlPath = join(dataDirectory, "service-task.xml");
     const filesystem = new MemoryFilesystem();
     let written: { readonly text: string; readonly encoding: string } | undefined;
+    const asked = queried(name, { ...done, code: 1 });
+    const fails = options.whoami !== undefined || options.create !== undefined;
     const runner = new ScriptedProcessRunner([
+      asked,
       {
         match: { command: "whoami", args: ["/user", "/fo", "csv", "/nh"] },
         result: options.whoami ?? { ...done, stdout: `"desktop\\me","${sid}"\r\n` },
       },
-      ...(options.whoami === undefined || options.whoami.code === 0
+      ...(options.whoami === undefined
         ? [
             {
               match: { command: "schtasks", args: ["/end", "/tn", name] },
@@ -1387,6 +1416,7 @@ describe("CLI: daemon service on Windows (#1698)", () => {
             },
           ]
         : []),
+      ...(fails ? [asked] : []),
     ]);
     const { exitCode, output } = await runWindowsCli({
       argv: options.argv,
@@ -1438,6 +1468,7 @@ describe("CLI: daemon service on Windows (#1698)", () => {
     expect(output.stderr).toBe("");
     expect(exitCode).toBe(0);
     expect(runner.calls.map((call) => [call.command, call.args[0]])).toEqual([
+      ["cmd.exe", "/d"],
       ["whoami", "/user"],
       ["schtasks", "/end"],
       ["schtasks", "/create"],
@@ -1530,14 +1561,20 @@ describe("CLI: daemon service on Windows (#1698)", () => {
         argv: ["daemon", "uninstall"],
         state: taskState,
         daemonRunning: true,
-        script: [{ match: { command: "schtasks", args: deleteArgs }, result: done }],
+        script: [
+          queried(name, done),
+          { match: { command: "schtasks", args: deleteArgs }, result: done },
+        ],
         stdout: `Daemon stopping\nService removed: ${name} (task-scheduler)\n`,
       },
       {
         label: "task installed, no daemon",
         argv: ["daemon", "uninstall"],
         state: taskState,
-        script: [{ match: { command: "schtasks", args: deleteArgs }, result: done }],
+        script: [
+          queried(name, done),
+          { match: { command: "schtasks", args: deleteArgs }, result: done },
+        ],
         stdout: `Service removed: ${name} (task-scheduler)\n`,
       },
       {
@@ -1566,10 +1603,12 @@ describe("CLI: daemon service on Windows (#1698)", () => {
       argv: ["daemon", "uninstall"],
       role: "worker",
       runner: new ScriptedProcessRunner([
+        queried(name, done),
         {
           match: { command: "schtasks", args: deleteArgs },
           result: { code: 1, stdout: "", stderr: "ERROR: The system cannot find the file." },
         },
+        queried(name, done),
       ]),
       filesystem: new MemoryFilesystem(),
       state: taskState,

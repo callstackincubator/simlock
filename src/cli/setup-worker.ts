@@ -4,24 +4,29 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import type { StatusGetOutput } from "../admin/index.js";
 import {
-  restoring,
   ServiceFailedError,
   type ServiceDefinition,
   type SavedDaemon,
   type ServiceInstallOptions,
+  type ServiceState,
   type SudoApproval,
 } from "../ports/service/index.js";
 import { connectDaemonClient } from "./connect.js";
 import {
   atBootAccount,
+  holdingSignals,
+  installService,
   outlivesDaemon,
   refuseWhileUpdating,
   serviceAccess,
   startDaemon,
   stopRunningDaemon,
+  uninstallService,
   type ServiceAccess,
 } from "./daemon-service.js";
 import { asDaemonRefusal } from "./errors.js";
+import { InterruptedError } from "./interrupted.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import type { CommandContext } from "./tree.js";
 
 export const START_AT_BOOT = "setup --as worker --start-at-boot";
@@ -45,7 +50,7 @@ export interface FolderChange {
 
 export interface WorkerPlan {
   readonly start: Start;
-  /** why: false when the service is there but would not start a worker, so the same answer still has something to do. */
+  /** why: false when the service is there but would start no worker or two, so the same answer still has something to do. */
   readonly sound: boolean;
   /** why: whether a worker ever ran here, so that starting only when needed is an answer and not just what a new machine does. */
   readonly used: boolean;
@@ -148,6 +153,16 @@ function toWrite(
   };
 }
 
+function startOf(state: ServiceState): Start {
+  if (state.state === "not-installed") return "never";
+  return state.atBoot === true ? "boot" : "login";
+}
+
+/** why: a login service that is not loaded because nobody is at the screen has nothing wrong with it. */
+function starts(state: ServiceState["state"], nobodyThere: boolean): boolean {
+  return state === "installed" || (state === "not-loaded" && nobodyThere);
+}
+
 export async function readPlan(
   context: CommandContext,
   options: {
@@ -162,13 +177,13 @@ export async function readPlan(
   const fresh = await current();
   const worker = await readWorker(context);
   const state = await manager.state(fresh);
-  const saved = (await manager.saved(fresh)) ?? options.lost;
+  // why: what is there after a failed restore may hold the values that did not work.
+  const saved = options.lost ?? (await manager.saved(fresh));
   const changes =
     saved === undefined ? [] : await folderChanges(context, fresh.environment, saved.environment);
   const written =
     options.keepFolders === true ? {} : Object.fromEntries(changes.map((c) => [c.name, c.to]));
-  const start =
-    state.state === "not-installed" ? "never" : (await manager.isAtBoot(fresh)) ? "boot" : "login";
+  const start = startOf(state);
   const unwritable =
     start === "login" && (changes.length > 0 || state.state === "not-loaded")
       ? (await manager.startChoices(fresh)).atLogin.refused
@@ -176,9 +191,10 @@ export async function readPlan(
   return {
     start,
     sound:
-      state.state === "installed" ||
       state.state === "not-installed" ||
-      (state.state === "not-loaded" && unwritable !== undefined),
+      // why: a login service beside a file that starts another one before login is a change that was not undone.
+      ((await manager.isAtBoot(fresh)) === (start === "boot") &&
+        starts(state.state, unwritable !== undefined)),
     saved,
     unwritable,
     used:
@@ -216,7 +232,7 @@ async function installOptions(
   return { approval, atBoot };
 }
 
-/** why: the password and every refusal come here, while the worker still runs and the service is as it was. */
+/** why: the password and every refusal come here, while the worker still runs. It writes nothing. */
 export async function prepareStart(
   context: CommandContext,
   plan: WorkerPlan,
@@ -243,22 +259,17 @@ export async function changeStart(
   const options = await installOptions(context, plan, start, approval);
   await refuseWhileBusy(context);
   await prepareStart(context, plan, start, approval);
-  if (start === "never") await refuseWhileUpdating(context);
-  await refuseWhileBusy(context);
+  const check = async (): Promise<void> => {
+    if (start === "never") await refuseWhileUpdating(context);
+    await refuseWhileBusy(context);
+  };
+  const change = { manager, definition, options, check };
   try {
-    // why: around the start too, because a new service whose worker does not start is no better than one that did not load.
-    await restoring(manager, definition, approval, async () => {
-      await stopRunningDaemon(context.environment, context.token);
-      if (start === "never") await manager.uninstall(definition, options);
-      else {
-        await manager.install(definition, options);
-        await startDaemon(context);
-      }
-    });
+    await (start === "never" ? uninstallService : installService)(context, change);
   } catch (error: unknown) {
-    // why: the worker ran before this step, and the reason to report is the step's own.
-    await startDaemon(context).catch(() => undefined);
-    throw error;
+    if (error instanceof ServiceFailedError || error instanceof InterruptedError) throw error;
+    // why: a worker that does not start with the new service is a change of the service that failed, and not a machine that was not checked.
+    throw new ServiceFailedError(errorMessage(error), { cause: error });
   }
 }
 
@@ -278,7 +289,7 @@ function oldFolders(changes: readonly FolderChange[]): string {
 function howToWrite({ start, unwritable }: WorkerPlan): string {
   return start === "login" && unwritable !== undefined
     ? "To write it, log in at the screen and run simlock setup there"
-    : `To write it: simlock ${START_AT_BOOT}`;
+    : `To write it: simlock setup --as worker --start-at-${start}`;
 }
 
 function leftAlone(plan: WorkerPlan, busy: string): StepResult {
@@ -287,6 +298,15 @@ function leftAlone(plan: WorkerPlan, busy: string): StepResult {
     outcome: "skipped",
     reason: `The worker was not restarted, so its answer may be old: ${busy}.${old}`,
   };
+}
+
+/** why: after a service step that failed. What was there runs again, so it is started only when it does not, and no other restart breaks it. */
+export async function lookAtWorker(context: CommandContext): Promise<StepResult> {
+  const plan = await readPlan(context);
+  if (plan.busy !== undefined) return leftAlone(plan, plan.busy);
+  if (!plan.running) await holdingSignals(context.environment, () => startDaemon(context));
+  if (plan.changes.length === 0) return { outcome: "done" };
+  return { outcome: "skipped", reason: `The worker runs, but ${oldFolders(plan.changes)}` };
 }
 
 /** why: a worker looks for its tools only when it starts, and no answer of it says what it found then, so it starts again before anyone asks it what this machine has. */
@@ -305,8 +325,10 @@ export async function refreshWorker(
   // why: the plan may be as old as a question a person thought about.
   const late = (await readWorker(context)).busy;
   if (late !== undefined) return leftAlone(plan, late);
-  if (running) await stopRunningDaemon(context.environment, context.token);
-  await startDaemon(context);
+  await holdingSignals(context.environment, async () => {
+    if (running) await stopRunningDaemon(context.environment, context.token);
+    await startDaemon(context);
+  });
   if (changes.length === 0) return { outcome: running ? "unchanged" : "done", ...restarted };
   const first = running ? `${RESTARTED}, but ` : "The worker was started, but ";
   return {
