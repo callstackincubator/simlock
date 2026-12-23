@@ -262,6 +262,8 @@ describe("CLI: daemon install (#830)", () => {
     /** why: a restart asked for just before the stop names itself only after it, and starts the daemon again. */
     readonly restartUndoesStop?: boolean;
     readonly updatingSince?: number;
+    /** why: a daemon that lost the race to start takes the socket once the stopped one is gone. */
+    readonly replacedBy?: "one more" | "ever more";
     /** why: an update that waited for its leases begins while the user types the sudo password. */
     readonly updatingFromPrepare?: string;
   }): Promise<{
@@ -297,10 +299,18 @@ describe("CLI: daemon install (#830)", () => {
         throw new SimlockError("FORBIDDEN", "protocol", "The admin token was rejected", {});
       }
       // why: a stopping daemon refuses new connections while it still holds its socket.
-      if (stops > 0 && !(options.restartUndoesStop === true && stops === 1)) {
+      const again =
+        options.replacedBy === "ever more" ||
+        ((options.restartUndoesStop === true || options.replacedBy === "one more") && stops === 1);
+      if (stops > 0 && !again) {
         throw new IpcError("connection-refused", "Connection refused", undefined);
       }
+      let lost: (() => void) | undefined;
       return fakeClient({
+        onConnectionLost: (listener) => {
+          lost = () => listener(new SimlockError("DAEMON_CONNECTION_LOST", "transport", "", {}));
+          return () => undefined;
+        },
         updateDaemon: (async () => {
           setImmediate(() => clock.advance(1_000));
           if (options.query === undefined) return { update: null };
@@ -309,6 +319,7 @@ describe("CLI: daemon install (#830)", () => {
         stopDaemon: async () => {
           stops += 1;
           stoppedAt = clock.now();
+          if (options.replacedBy !== undefined) lost?.();
           return { stopping: true };
         },
       });
@@ -320,6 +331,8 @@ describe("CLI: daemon install (#830)", () => {
       connectExistingAdmin,
       daemonEndpointPresent: async () => {
         if (stops === 0) return options.running;
+        if (options.replacedBy === "ever more") return true;
+        if (options.replacedBy === "one more" && stops === 1) return true;
         polls += 1;
         return polls <= options.socketHeldPolls;
       },
@@ -459,6 +472,16 @@ describe("CLI: daemon install (#830)", () => {
         stdout: "A restart is running; waiting for it to end.\nDaemon stopping\n",
       },
     });
+  });
+
+  it("daemon stop also stops a daemon that takes the socket when the stopped one is gone, and fails when daemons keep coming", async () => {
+    const stop = { argv: ["daemon", "stop"], running: true, socketHeldPolls: 0 };
+    const once = await runWithService({ ...stop, replacedBy: "one more" });
+    expect(once).toMatchObject({ exitCode: 0, stops: 2, output: { stdout: "Daemon stopping\n" } });
+    expect(once.clock.now()).toBeLessThan(10_000);
+    const ever = await runWithService({ ...stop, replacedBy: "ever more" });
+    expect(ever.exitCode).toBe(1);
+    expect(ever.output.stderr).toContain("Another daemon started each time");
   });
 
   it("daemon uninstall is refused when an update begins while it waits for a restart to end", async () => {

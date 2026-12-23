@@ -5,8 +5,10 @@ const STOP_LIMIT_MS = 300_000;
 const STOP_POLL_MS = 100;
 const UPDATE_ANSWER_LIMIT_MS = 1_000;
 const RESTART_POLL_MS = 100;
-/** why: one stop, and one more for the restart that began beside it; a third covers a second restart. */
-const STOP_ROUNDS = 3;
+/** why: a daemon frees its socket in the moment after it has closed its connections, so one still held this long after is another daemon's. */
+const FREED_LIMIT_MS = 1_000;
+/** why: one stop, and one for each daemon that a restart or another command started beside it; more than a few means something keeps starting them. */
+const STOP_ROUNDS = 5;
 /** why: past the restart helper's own limits, so this ends only a wait for one that is stuck. */
 const RESTART_END_LIMIT_MS = 15 * 60_000;
 
@@ -31,35 +33,45 @@ export async function stopRunningDaemon(
   let stopped = false;
   for (let round = 0; round < STOP_ROUNDS; round += 1) {
     await waitForRestartEnd(environment, onRestart);
-    stopped = (await stopOnce(environment, token, onUpdate)) || stopped;
+    const outcome = await stopOnce(environment, token, onUpdate);
+    stopped ||= outcome !== "absent";
     // why: a restart asked for just before this stop names itself only once its helper runs, and starts a daemon if its own stop was accepted beside this one.
-    if (!(await restartRuns(environment))) break;
+    if (outcome !== "replaced" && !(await restartRuns(environment))) return stopped;
   }
-  return stopped;
+  return notStopped("Another daemon started each time the running one was stopped.");
+}
+
+async function notStopped(message: string): Promise<never> {
+  const { SimlockError } = await import("../contract/errors/index.js");
+  throw new SimlockError("SERVICE_FAILED", "domain", message, {});
 }
 
 async function stopOnce(
   environment: CliEnvironment,
   token: string | undefined,
   onUpdate: ((update: RunningUpdate) => void) | undefined,
-): Promise<boolean> {
+): Promise<"absent" | "gone" | "replaced"> {
   let client;
   try {
     client = await connectDaemonClient(environment, token, { launch: false });
   } catch (error: unknown) {
-    if (await environment.isDaemonAbsent(error)) return false;
+    if (await environment.isDaemonAbsent(error)) return "absent";
     throw error;
   }
+  let endedAt: number | undefined;
+  client.onConnectionLost(() => {
+    endedAt ??= environment.clock.now();
+  });
   try {
     // why: asked beside the stop and not before it, so a daemon that answers late or not at all never holds the stop up.
     const asked = onUpdate === undefined ? undefined : readUpdate(client);
     await client.stopDaemon();
     if (asked !== undefined) onUpdate?.(await answeredSoon(environment, asked));
+    // why: a stopping daemon keeps its connections to its end, so this one says when that daemon, and not another, is gone.
+    return await waitForDaemonGone(environment, () => endedAt);
   } finally {
     await client.close();
   }
-  await waitForDaemonGone(environment);
-  return true;
 }
 
 /** why: a restart's helper starts a daemon after the stop it asked for, so a stop beside it would be undone. */
@@ -148,19 +160,18 @@ export async function answeredSoon<T>(
 }
 
 /** why: a stopping daemon holds its socket until it has drained, so a stop is done only when the
- * socket is gone; a new daemon started earlier would meet the closing one. */
-async function waitForDaemonGone(environment: CliEnvironment): Promise<void> {
+ * socket is gone; a new daemon started earlier would meet the closing one. A daemon that lost a race
+ * to start may take the socket the moment it is free, and was never asked to stop: `replaced`. */
+async function waitForDaemonGone(
+  environment: CliEnvironment,
+  endedAt: () => number | undefined,
+): Promise<"gone" | "replaced"> {
   const deadline = environment.clock.now() + STOP_LIMIT_MS;
   while (await environment.daemonEndpointPresent()) {
-    if (environment.clock.now() >= deadline) {
-      const { SimlockError } = await import("../contract/errors/index.js");
-      throw new SimlockError(
-        "SERVICE_FAILED",
-        "domain",
-        "The running daemon did not stop within 300 s.",
-        {},
-      );
-    }
+    const now = environment.clock.now();
+    if (now - (endedAt() ?? now) >= FREED_LIMIT_MS) return "replaced";
+    if (now >= deadline) return notStopped("The running daemon did not stop within 300 s.");
     await environment.sleep(STOP_POLL_MS);
   }
+  return "gone";
 }
