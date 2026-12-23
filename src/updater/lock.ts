@@ -97,12 +97,13 @@ async function removeStale(
   else await filesystem.rename(aside, path);
 }
 
-async function claim(
+async function claimIfFree(
   filesystem: Filesystem,
   path: string,
   own: LiveUpdater,
-  stale: string | undefined,
+  { contents: stale, live }: Lock,
 ): Promise<void> {
+  if (live !== undefined) return;
   if (stale !== undefined) await removeStale(filesystem, path, `${path}.${String(own.pid)}`, stale);
   try {
     await filesystem.writeFileExclusive(path, JSON.stringify(own), { mode: 0o600 });
@@ -135,12 +136,11 @@ export async function takeUpdaterLock(
     }
     // why: taken only when it is still there a poll later: another updater that judged the stale file may have moved this one aside meanwhile.
     if (contents === JSON.stringify(own)) return undefined;
-    if (clock.now() >= deadline) {
-      if (live !== undefined || lastTry) return live ?? cannotTake(path);
-      // why: a lock that comes free just before the limit is still tried once.
-      lastTry = true;
-    }
-    if (live === undefined) await claim(filesystem, path, own, contents);
+    if (live !== undefined && clock.now() >= deadline) return live;
+    if (lastTry) cannotTake(path);
+    // why: a lock that comes free just before the limit is still tried once.
+    lastTry = clock.now() >= deadline;
+    await claimIfFree(filesystem, path, own, { contents, live });
     await pause(clock);
   }
 }
