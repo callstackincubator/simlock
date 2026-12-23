@@ -113,7 +113,7 @@ First decisions 1, 2 and 5, which change no contract. Then 3 and 4, in one proto
 
 - **Refuse to start without `http.exposure: "behind-tls-proxy"` or `"insecure"`.** Reaches everyone, but Simlock
   cannot check the answer, so it becomes a line people copy. Existing setups could keep starting through
-  the *pinned default* of ADR 0141 (PR #2814) §7, but a container that keeps no `state.db` has
+  the *pinned default* of [ADR 0141][141] §7, but a container that keeps no `state.db` has
   no pin and would stop at an update.
 - **Private webhook addresses only with `allowPrivate: true`.** It can be done without breaking anyone:
   existing destinations get the key as a pinned default, names included. New ones, set only on the
@@ -126,3 +126,4 @@ First decisions 1, 2 and 5, which change no contract. Then 3 and 4, in one proto
 [33]: 0033-a-sign-in-proxy-is-a-second-way-to-sign-in-and-auth-is-one-module.md
 [40]: 0040-every-http-route-is-declared-once-and-the-openapi-document-is-built-from-the-declarations.md
 [81]: 0081-a-remote-caller-speaks-the-daemon-protocol-over-one-websocket-path-with-its-tokens-identity.md
+[141]: 0141-a-command-run-for-a-remote-caller-is-boxed-in-to-its-lease.md
