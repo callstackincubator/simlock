@@ -1,7 +1,8 @@
 # 0148. A worker reads what Apple and Google publish to know a component's size and what can be installed
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-23
+- **Accepted:** by the maintainer on 2026-12-23
 - **Issue:** [#2820](https://github.com/callstackincubator/simlock/issues/2820). Shapes, limits, messages and cases are there, not here.
 - **Narrows:** [ADR 0010](0010-components-have-one-owner-in-the-core.md) §2
   (the driver states the disk an install needs as a fixed estimate) and its
