@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import { AppDatabaseWatch } from "./app-database.js";
 import {
   type ComponentInstallProgress,
+  type ComponentFootprint,
   type ComponentInstallResult,
   type ComponentReceipt,
   type ComponentRemoval,
@@ -73,6 +74,7 @@ import { IosPhysicalHandler } from "./physical.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
 import { sourcesSetFor } from "./source-data.js";
 import {
+  cameraAdvisoriesFor,
   configuredDeviceRoot,
   configuredDeviceSet,
   createInputFor,
@@ -85,7 +87,8 @@ import { parseManagedDevices } from "./simctl-parse.js";
 
 import { type IosDriverData, iosDriverData, requireIosPlatform } from "./simulator-data.js";
 import { IOS_PASSTHROUGH_TOOLS, passthroughCommand } from "./passthrough-rules.js";
-import { IOS_RUNTIME_MIN_FREE_BYTES } from "./runtime-images.js";
+import { PublishedRuntimes } from "./published-runtimes.js";
+import { IOS_RUNTIME_ASSET_ROOT } from "./runtime-images.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 
 const DEFAULT_FULL_BOOT_TIMEOUT_MS = 300_000;
@@ -129,13 +132,35 @@ function createTimeoutOf(options: IosSimctlDriverOptions): number {
   return options.config?.simulator?.createTimeoutMs ?? COMMAND_TIMEOUT_MS;
 }
 
+async function refuseOppositeSetLeftovers(
+  options: IosSimctlDriverOptions,
+  deviceSet: "default" | "simlock",
+): Promise<void> {
+  if (deviceSet === "default") {
+    await refuseOwnSetLeftovers(options.filesystem, join(options.simlockHome, "devices", "ios"));
+    return;
+  }
+  await refuseDefaultSourcesLeftovers(
+    options.filesystem,
+    join(options.simlockHome, "devices", "ios-sources"),
+  );
+  if (options.coreSimulatorRoot !== undefined) {
+    await refuseXcodeSetLeftovers(
+      options.filesystem,
+      xcodeDeviceSetPath(options),
+      options.instanceId,
+    );
+  }
+}
+
 export class IosSimctlDriver implements Driver {
   readonly platform = "ios" as const;
   readonly defaultModels = IOS_DEFAULT_MODELS;
   readonly #clock: Clock;
   readonly #logger: Logger | undefined;
-  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #publishedRuntimes: PublishedRuntimes;
   readonly #processRunner: ProcessRunner;
+  readonly #cameraAdvisories: () => Promise<readonly DriverAdvisory[]>;
   readonly #physical: IosPhysicalHandler;
   readonly #simctl: Simctl;
   readonly #boot: SimulatorBoot;
@@ -148,6 +173,7 @@ export class IosSimctlDriver implements Driver {
   readonly #seeds: Seeds;
   readonly #appDatabase: AppDatabaseWatch;
   readonly #deviceRoot: string;
+  readonly #cleanupOnly: boolean;
   readonly #rootOptions: EnsureOwnedRootOptions | undefined;
   readonly #slim: SlimOptions | undefined;
   readonly #fullBootTimeoutMs: number;
@@ -164,13 +190,17 @@ export class IosSimctlDriver implements Driver {
     options: IosSimctlDriverOptions,
     deviceRoot: string,
     rootOptions: EnsureOwnedRootOptions | undefined,
+    cleanupOnly: boolean,
   ) {
     this.#clock = options.clock;
+    this.#cleanupOnly = cleanupOnly;
     this.#logger = options.logger;
-    this.#componentFootprint = {
-      bytes: IOS_RUNTIME_MIN_FREE_BYTES,
-      path: options.coreSimulatorRoot ?? ".",
-    };
+    this.#publishedRuntimes = new PublishedRuntimes({
+      clock: options.clock,
+      logger: options.logger,
+      processRunner: options.processRunner,
+      reader: options.publishedLists,
+    });
     this.#bootLine = new BootLine({
       clock: options.clock,
       limit: options.config?.simulator?.maxConcurrentBoots ?? 1,
@@ -254,6 +284,7 @@ export class IosSimctlDriver implements Driver {
       boot: this.#boot,
       bootLine: this.#bootLine,
       clock: options.clock,
+      cleanupOnly,
       createTimeoutMs: createTimeoutOf(options),
       slimBoot: this.#slimBoot,
       database: options.database,
@@ -266,7 +297,7 @@ export class IosSimctlDriver implements Driver {
       logger: options.logger,
       logsRoot: options.logsRoot,
       marks: this.#marks,
-      ownsDeviceSet: rootOptions !== undefined,
+      rootOptions,
       seedTurns: this.#seedTurns,
       simctl: this.#simctl,
       sourcesSet: sourcesSetFor(options.simlockHome, deviceRoot, rootOptions !== undefined),
@@ -276,8 +307,10 @@ export class IosSimctlDriver implements Driver {
       options,
       deviceRoot,
       rootOptions !== undefined,
-      (udid) => this.#physical.osVersion(udid),
+      (udid) => this.#physical.phoneFacts(udid),
     );
+    this.#cameraAdvisories = () =>
+      cameraAdvisoriesFor(options, () => this.#physical.attachedPhones());
     this.input = createInputFor(options, deviceRoot, rootOptions !== undefined);
     this.#offerSettle(options.processTable);
     this.deviceTcp = createIosDeviceTcpFor(options, this.#sandboxTunnelsFor(options));
@@ -365,7 +398,21 @@ export class IosSimctlDriver implements Driver {
    * the fail-closed path -- the caller skips iOS entirely rather than falling back to the
    * machine's default device set (safety rule 9).
    */
-  static async create(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
+  static create(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
+    return this.#create(options, false);
+  }
+
+  static async createForCleanup(options: IosSimctlDriverOptions): Promise<Driver> {
+    const driver = await this.#create(options, true);
+    return Object.assign(driver, {
+      cleanupInterruptedSources: () => driver.#seeds.cleanupInterruptedSources(),
+    });
+  }
+
+  static async #create(
+    options: IosSimctlDriverOptions,
+    cleanupOnly: boolean,
+  ): Promise<IosSimctlDriver> {
     const deviceSet = configuredDeviceSet(options);
     if (options.config?.sandbox?.enabled === true) {
       await assertSandboxPlatform(options, deviceSet);
@@ -374,25 +421,15 @@ export class IosSimctlDriver implements Driver {
         simlockHome: options.simlockHome,
       });
     }
+    if (!cleanupOnly) await refuseOppositeSetLeftovers(options, deviceSet);
     if (deviceSet === "default") {
-      await refuseOwnSetLeftovers(options.filesystem, join(options.simlockHome, "devices", "ios"));
-      return new IosSimctlDriver(options, xcodeDeviceSetPath(options), undefined);
-    }
-    await refuseDefaultSourcesLeftovers(
-      options.filesystem,
-      join(options.simlockHome, "devices", "ios-sources"),
-    );
-    if (options.coreSimulatorRoot !== undefined) {
-      await refuseXcodeSetLeftovers(
-        options.filesystem,
-        xcodeDeviceSetPath(options),
-        options.instanceId,
-      );
+      return new IosSimctlDriver(options, xcodeDeviceSetPath(options), undefined, cleanupOnly);
     }
     const rootOptions: EnsureOwnedRootOptions = {
       filesystem: options.filesystem,
       idGenerator: options.idGenerator,
       instanceId: options.instanceId,
+      mustExist: cleanupOnly,
       path: configuredDeviceRoot(options),
       platform: "ios",
       ...(options.uid === undefined ? {} : { uid: options.uid }),
@@ -400,7 +437,7 @@ export class IosSimctlDriver implements Driver {
     };
     const deviceRoot = await ensureOwnedRoot(rootOptions);
 
-    const driver = new IosSimctlDriver(options, deviceRoot, rootOptions);
+    const driver = new IosSimctlDriver(options, deviceRoot, rootOptions, cleanupOnly);
     await driver.#releaseLeftoverGrants();
     return driver;
   }
@@ -416,8 +453,19 @@ export class IosSimctlDriver implements Driver {
    * inside this set, since between then and startup the path can have become a symlink, or
    * a `mv` can have left the user's own device set standing where this one was.
    */
-  async revalidateRoot(): Promise<void> {
-    if (this.#rootOptions === undefined) return;
+  async revalidateRoot(device?: DriverDevice): Promise<void> {
+    if (this.#rootOptions === undefined) {
+      // why: Xcode's set has no owned root (ADR 0048 §2): the proof for one of its simulators is its durable mark, read again here and never trusted from the listing.
+      if (
+        device !== undefined &&
+        !(await this.#marks.isMarkedByThisInstance(iosDriverData(device).udid))
+      ) {
+        throw new Error(
+          `Refusing to delete ${iosDriverData(device).udid}: its durable mark does not name this instance`,
+        );
+      }
+      return;
+    }
     await ensureOwnedRoot(this.#rootOptions);
   }
 
@@ -425,12 +473,23 @@ export class IosSimctlDriver implements Driver {
     return this.#catalog.resolveSpec(request);
   }
 
-  componentFootprint(): { readonly path: string; readonly bytes: number } {
-    return this.#componentFootprint;
+  async componentFootprint(
+    component: string,
+    options: { readonly signal: AbortSignal },
+  ): Promise<ComponentFootprint> {
+    return {
+      ...(await this.#publishedRuntimes.installBytes(component, options.signal)),
+      path: IOS_RUNTIME_ASSET_ROOT,
+    };
   }
 
-  async findComponent(component: string): Promise<InstalledComponent | undefined> {
-    const found = await this.#components.findComponent(component);
+  async findComponent(
+    component: string,
+    options: { readonly signal: AbortSignal } = { signal: new AbortController().signal },
+  ): Promise<InstalledComponent | undefined> {
+    const found = await this.#components.findComponent(component, (named) =>
+      this.#publishedRuntimes.releaseOf(named, options.signal),
+    );
     // why: a runtime found installed that no Simlock install put there (Xcode did) is one a kept catalog may not list yet.
     if (found !== undefined) this.#catalog.forgetCatalog();
     return found;
@@ -638,6 +697,7 @@ export class IosSimctlDriver implements Driver {
     const data = iosDriverData(device);
     const strays = await this.#jailBoot?.programsInFolder(data.udid);
     await this.#simctl.bestEffortShutdown(data.udid);
+    if (this.#cleanupOnly) await this.revalidateRoot(device);
     await this.#simctl.delete(data.udid);
     if (strays !== undefined) this.#jailBoot?.killRunning(strays);
     await this.#forgetJail(data.udid);
@@ -761,6 +821,10 @@ export class IosSimctlDriver implements Driver {
     return { devices, processes };
   }
 
+  oldestRuntime(model: string): Promise<string | undefined> {
+    return this.#catalog.oldestRuntime(model);
+  }
+
   listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry> {
     return this.#catalog.listCatalog(options);
   }
@@ -783,6 +847,7 @@ export class IosSimctlDriver implements Driver {
       ...(await this.#catalog.slimAdvisories()),
       ...(await this.#simulatorAppAdvisories()),
       ...this.#deviceHub.advisories(),
+      ...(await this.#cameraAdvisories()),
     ];
   }
 
@@ -854,6 +919,7 @@ export type { IosSimctlDriverOptions } from "./driver-options.js";
 export { supportsPersistentSlim, type SlimmedFact, type SlimSkippedFact } from "./slim-boot.js";
 export { type IosDriverConfig, defaultIosDeviceRoot, iosDriverConfig } from "./definition.js";
 export { iosDeviceDataTable } from "./device-data.js";
+export { IOS_DOWNLOAD_FLOOR_VERSION } from "./runtime-versions.js";
 export { iosSourceDataOwner } from "./source-data.js";
 export { iosPrerequisites } from "./prerequisites.js";
 export { labelsFor, SLIM_CATEGORIES, slimSignature } from "./slim-labels.js";

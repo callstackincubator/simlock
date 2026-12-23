@@ -180,18 +180,21 @@ what the routine landed.
 
 ## What `deliver` does, and when it stops
 
-`deliver` writes no code. It hands each stage to a fresh general worker with a
+`deliver` writes no code. It hands each stage to a general worker with a
 [generated assignment](../../.agents/skills/deliver/references/launch.md) and
-reasons only over the report each returns. The implementer works one user journey at a time.
+reasons only over the report each returns. On T3 the builder is resumed for
+the rest of a build and for fixes, and an auditor for the rest of its audit;
+an audit never goes to the builder, and a review always starts fresh. The implementer works one user journey at a time.
 A single integration test can prove several Tests lines. It runs existing
 proof, extends the closest scenario or adds a failing example for a gap
 before implementing the behaviour. A focused unit test earns its place
 when it catches a distinct fault the journey would miss. Strict areas
-still protect every path ([testing rules](agent-rules/testing.md)).
+also protect each path whose loss does harm ([testing rule 3](agent-rules/testing.md)).
 Standalone T3 bugs and tasks default to [journey mode](../../.agents/skills/deliver/t3.md).
 The builder self-audits. One fresh verifier checks the outcome and affected
-claims. A spelling or formatting correction on documentation pages can
-finish with author checks alone. A factual correction gets independent
+claims. A diff of website documentation pages, or a spelling or formatting
+correction on other documentation pages, can finish with author checks
+alone. A factual correction to those other pages gets independent
 verification even if the diff contains only documentation. The planner
 holds a documentation repair that grows into production changes.
 Consequential work gets full review. Explicit shadow trials retain the
@@ -350,7 +353,7 @@ A release is cut by hand from the Release workflow
 `auto` (`feature` when a commit since the last tag is a `feat` or a
 breaking change, else `patch`). There is no semantic versioning. The run
 checks that main's CI passed on the commit, builds both packages (`simlock`
-and `@simlock/e2e`, one version) on macOS so both iOS capture programs ship,
+and `@simlock/e2e`, one version) on macOS so the three iOS capture programs ship,
 pushes the release commit (both `package.json` files, `CHANGELOG.md`), the
 tag `v0.X.Y` and, after the tag, a `chore(release): record` commit that
 records the release for the fleet window (ADR 0126; `plan` and the CI check

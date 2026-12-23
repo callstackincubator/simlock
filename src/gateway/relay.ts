@@ -2,12 +2,13 @@
 // channel wait and the wait for the head (a file upload's counts from its body's end, and its body is bounded by silence),
 // and an idle bound covers the response body, which may be a live stream that runs as long as someone reads it; the link bounds the channels open to a worker (ADR 0028).
 
-import { isRelayFramingHeader, relayHeaderPairs } from "../contract/relay/index.js";
+import { relayHeaderPairs } from "../contract/relay/index.js";
 import { isSimlockError, type AnySimlockError } from "../contract/errors/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { LinkChannel } from "../link/index.js";
 import { type Clock, SystemClock, type TimerHandle } from "../ports/clock/index.js";
 import { isUplinkLost, liveClient, type WorkerDirectory } from "./fleet-ports.js";
+import { callerHead, type RelayExpects } from "./relay-answer.js";
 import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 
@@ -27,6 +28,7 @@ export interface GatewayRelayCall {
   readonly leaseId?: string;
   /** why: a file upload may run as long as bytes keep coming; its request body is bounded by silence, and the head deadline counts from the body's end. */
   readonly upload?: { readonly name: string; readonly silenceMs: number };
+  readonly expects?: RelayExpects;
 }
 
 export interface TwoWayRelay {
@@ -47,7 +49,7 @@ type RelayMethod = Parameters<GatewayWorkerClient["relayRequest"]>[0]["method"];
 const TWO_WAY_SILENCE_MS = 15_000;
 // why: the relay reads the worker's direction itself, so a module that reads slowly does not make a live worker look silent; the link holds what is beyond this.
 const TWO_WAY_READ_AHEAD_BYTES = 64 * 1024;
-const NO_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
+const NO_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205]);
 
 export class GatewayRelay {
   constructor(private readonly options: GatewayRelayOptions) {}
@@ -99,21 +101,6 @@ interface ExchangeInit {
   readonly reject: (error: unknown) => void;
   readonly twoWay: boolean;
   readonly workerId: string;
-}
-
-function callerHeaders(headers: readonly (readonly [string, string])[]): Headers | undefined {
-  const result = new Headers();
-  try {
-    for (const [name, value] of headers) {
-      // why: the gateway frames its own response, so a worker's framing headers must not reach the caller.
-      if (isRelayFramingHeader(name)) continue;
-      result.append(name, value);
-    }
-  } catch {
-    // why: `Headers` refuses a value above U+00FF that the push schema lets through.
-    return undefined;
-  }
-  return result;
 }
 
 class Exchange {
@@ -316,15 +303,13 @@ class Exchange {
 
   #onHead(status: number, headers: readonly (readonly [string, string])[]): void {
     if (this.#done) return;
-    if (this.#headed) {
-      this.#invalid();
-      return;
-    }
-    const responseHeaders = callerHeaders(headers);
-    if (responseHeaders === undefined) {
-      this.#invalid();
-      return;
-    }
+    const head = callerHead(status, headers, this.init.call.expects);
+    if (this.#headed || head.kind === "invalid") this.#invalid();
+    else if (head.kind === "redirect") this.#refuseRedirect(status);
+    else this.#answer(status, head.headers);
+  }
+
+  #answer(status: number, responseHeaders: Headers): void {
     this.#headed = true;
     // why: once the head is in, the body is bounded by silence, not by the deadline, so a live stream is not cut.
     if (this.#timer !== undefined) this.init.clock.cancel(this.#timer);
@@ -348,6 +333,12 @@ class Exchange {
       { highWaterMark: 0 },
     );
     this.init.resolve(new Response(stream, { headers: responseHeaders, status }));
+  }
+
+  #refuseRedirect(status: number): void {
+    const message = `worker ${this.init.workerId} answered the relayed request with status ${String(status)}`;
+    this.init.resolve(Response.json({ error: { code: "INTERNAL", message } }, { status: 502 }));
+    this.#abandon();
   }
 
   // why: a 2xx head opens the two directions; a refusal has no writer, so the gateway's direction ends here and the refusal is answered as a one-way body.

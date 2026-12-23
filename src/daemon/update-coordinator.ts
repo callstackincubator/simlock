@@ -6,18 +6,19 @@ import type { EventBus } from "../bus/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
 import { updateFailureSchema, type UpdateFailure, type UpdateState } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
-import { checkInstall } from "../updater/index.js";
+import { checkInstall, liveUpdater, type LiveUpdater } from "../updater/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Settings } from "./settings.js";
 import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
-import type { Clock } from "../ports/clock/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type {
   DaemonRole,
   LaunchedUpdater,
   NpmCli,
   UpdaterLauncher,
 } from "../ports/service/index.js";
-import { errorMessage } from "../shared/error-message/index.js";
+import type { ProcessSupervisor } from "../ports/supervision/index.js";
+import { errorMessage, withStop } from "../shared/error-message/index.js";
 
 export interface UpdateInput {
   readonly version?: string | undefined;
@@ -43,6 +44,7 @@ export interface UpdateCoordinator {
   restart(): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
+  stop(): Promise<void>;
 }
 
 export interface UpdateCoordinatorOptions {
@@ -55,6 +57,7 @@ export interface UpdateCoordinatorOptions {
   readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
   readonly clock: Clock;
   readonly filesystem: Filesystem;
+  readonly supervisor: Pick<ProcessSupervisor, "isAlive" | "commandLine">;
   readonly otherRoleRunning: () => Promise<boolean>;
   readonly version: string;
   readonly packageRoot: string;
@@ -67,6 +70,7 @@ export interface UpdateCoordinatorOptions {
 
 const MESSAGE_MAX = 2000;
 const RESULT_FILE = "update-result.json";
+const UPDATER_POLL_MS = 2_000;
 
 // why: a line on the updater's pipe is wire input, so only these two shapes are read and anything else is dropped.
 const updaterLineSchema = z.union([
@@ -112,6 +116,10 @@ class Coordinator implements UpdateCoordinator {
   #unannounced: UpdateFailure | undefined;
   #calls: Promise<unknown> = Promise.resolve();
   #restarting = false;
+  #stopped = false;
+  #earlierUpdater: LiveUpdater | undefined;
+  #poll: TimerHandle | undefined;
+  #installing: Promise<void> | undefined;
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
     const leaseEnded = (): void => {
@@ -153,7 +161,7 @@ class Coordinator implements UpdateCoordinator {
     if (fileProblem !== undefined) {
       throw new DispatchError(
         "BAD_REQUEST",
-        `config.json does not load: ${fileProblem}. The daemon was not restarted.`,
+        `config.json does not load: ${withStop(fileProblem)} The daemon was not restarted.`,
       );
     }
     const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
@@ -177,7 +185,12 @@ class Coordinator implements UpdateCoordinator {
     });
   }
 
+  #refuseWhenStopped(): void {
+    if (this.#stopped) throw new DispatchError("DAEMON_STOPPING", "Daemon is stopping");
+  }
+
   async #update(input: UpdateInput): Promise<UpdateOutcome> {
+    this.#refuseWhenStopped();
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     const run = this.#run;
     if (run !== undefined) {
@@ -234,6 +247,8 @@ class Coordinator implements UpdateCoordinator {
     this.#run = run;
     this.#lastFailure = null;
     await this.options.leasing.holdForUpdate();
+    // why: the last await before the updater may start, so it answers for a stop during any of them.
+    this.#refuseWhenStopped();
     eventBus.emit("daemon.update-started", { from, to, forced }, "update-coordinator");
     if (forced || leases === 0) await this.#install(run);
   }
@@ -249,8 +264,14 @@ class Coordinator implements UpdateCoordinator {
     if (run.leases === 0) await this.#install(run);
   }
 
-  async #install(run: Run): Promise<void> {
+  #install(run: Run): Promise<void> {
+    if (this.#stopped) return Promise.resolve();
     run.stage = "installing";
+    this.#installing = this.#launch(run);
+    return this.#installing;
+  }
+
+  async #launch(run: Run): Promise<void> {
     let updater: LaunchedUpdater;
     try {
       updater = await this.options.launcher.launch({
@@ -263,6 +284,7 @@ class Coordinator implements UpdateCoordinator {
         logPath: this.options.logPath,
       });
     } catch (error: unknown) {
+      if (this.#stopped) await this.#leaveFailure(run, describe(error));
       await this.#fail(run, "installing", describe(error));
       return;
     }
@@ -277,6 +299,8 @@ class Coordinator implements UpdateCoordinator {
       if (line === undefined) continue;
       if ("failed" in line) {
         await this.#fail(run, line.failed.stage, line.failed.message);
+        // why: the updater leaves the same failure in the result file for a later daemon; the one that reported it here removes it, so none reports it again.
+        if (!this.#stopped) await this.#removeResultFile(this.#lastFailure);
       } else if (this.#run === run) {
         run.stage = line.stage;
       }
@@ -288,9 +312,33 @@ class Coordinator implements UpdateCoordinator {
     }
   }
 
-  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure.
+  // why: the stop was told that the update goes on, so the next daemon says that it did not.
+  async #leaveFailure({ from, to }: Run, message: string): Promise<void> {
+    const { clock, dataDirectory, filesystem } = this.options;
+    const failure = { from, to, stage: "installing", message, at: clock.now() };
+    await filesystem
+      .writeFileAtomic(join(dataDirectory, RESULT_FILE), JSON.stringify(failure), { mode: 0o600 })
+      .catch(() => undefined);
+  }
+
+  // why: another updater may have left its own failure there, so only the file of this one goes.
+  async #removeResultFile(reported: UpdateFailure | null): Promise<void> {
+    const { filesystem, dataDirectory } = this.options;
+    const path = join(dataDirectory, RESULT_FILE);
+    try {
+      const written = parseResultFile(await filesystem.readFile(path));
+      const same = (["stage", "from", "to", "message"] as const).every(
+        (key) => written?.[key] === reported?.[key],
+      );
+      if (same) await filesystem.rm(path);
+    } catch {
+      return;
+    }
+  }
+
+  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure. A stopping daemon reports none: its status is gone in a moment, and the next daemon reads the result file.
   async #fail(run: Run, stage: UpdateFailure["stage"], message: string): Promise<void> {
-    if (this.#run !== run) return;
+    if (this.#run !== run || this.#stopped) return;
     const { from, to } = run;
     this.#run = undefined;
     this.#lastFailure = {
@@ -308,7 +356,39 @@ class Coordinator implements UpdateCoordinator {
     );
   }
 
+  // why: an updater an earlier daemon started may still install; it is looked for before the file is read, so a failure it writes in between is not missed.
   async readResultFile(): Promise<void> {
+    const updater = await liveUpdater(this.options);
+    if (updater?.role === this.options.role) this.#earlierUpdater = updater;
+    await this.#takeResultFile();
+  }
+
+  // why: a stop before `installing` ends the update; from there on the update outlives the daemon, so the stop waits for a launch under way.
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    if (this.#poll !== undefined) this.options.clock.cancel(this.#poll);
+    await this.#installing?.catch(() => undefined);
+  }
+
+  // why: that updater reports on the pipe of a daemon that is gone, so its failure is read from the file once it has ended.
+  #awaitEarlierUpdater(earlier: LiveUpdater): void {
+    if (this.#stopped) return;
+    this.#poll = this.options.clock.setTimer(UPDATER_POLL_MS, () => {
+      void this.#readAfter(earlier).catch(() => undefined);
+    });
+  }
+
+  async #readAfter(earlier: LiveUpdater): Promise<void> {
+    if ((await liveUpdater(this.options))?.pid === earlier.pid) {
+      this.#awaitEarlierUpdater(earlier);
+      return;
+    }
+    if (this.#stopped) return;
+    await this.#takeResultFile();
+    this.#announceFailure();
+  }
+
+  async #takeResultFile(): Promise<void> {
     const { filesystem, dataDirectory } = this.options;
     const path = join(dataDirectory, RESULT_FILE);
     let contents: string;
@@ -327,6 +407,11 @@ class Coordinator implements UpdateCoordinator {
 
   // why: the failure is set while the daemon converges but announced only once the daemon serves, because a subscriber's `events.subscribe` is parked until then and would miss it.
   announceResultFile(): void {
+    this.#announceFailure();
+    if (this.#earlierUpdater !== undefined) this.#awaitEarlierUpdater(this.#earlierUpdater);
+  }
+
+  #announceFailure(): void {
     const failure = this.#unannounced;
     if (failure === undefined) return;
     this.#unannounced = undefined;

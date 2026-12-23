@@ -31,4 +31,9 @@ async function run(
   return 0;
 }
 
-export { run };
+// why: its stdin is the MCP protocol.
+function stdinReader(): string {
+  return "simlock mcp";
+}
+
+export { run, stdinReader };

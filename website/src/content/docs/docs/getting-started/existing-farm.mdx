@@ -72,13 +72,13 @@ An agent token reaches the whole worker, not only one device. A command run on a
    simlock release <lease-id>
    ```
 
-   `simlock adb` and `simlock simctl` run on the worker that holds the lease, on the lease that `SIMLOCK_AGENT_ID` took. Leave the device out; Simlock fills it in. Without `SIMLOCK_AGENT_ID`, each command is its own requester: `simlock lease` prints a notice, and later commands need `--lease <id>`.
+   `simlock adb` and `simlock simctl` run on the worker that holds the lease, on the lease that `SIMLOCK_AGENT_ID` took. For common commands like `simctl install` and `adb shell getprop`, leave the device out. See [Run commands](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url) for commands that need an explicit UDID. Without `SIMLOCK_AGENT_ID`, each command is its own requester: `simlock lease` prints a notice, and later commands need `--lease <id>`.
 
 </Steps>
 
 **Check:** `simlock adb shell getprop ro.build.version.release` prints the Android version, and after the release `simlock status` lists no lease of yours.
 
-Every command runs on the farm with the token's role and starts no daemon on your machine. `--url` and `--token` do the same as the variables, for one command. `--local` or `--gateway` beats `SIMLOCK_URL`, to reach a daemon on this machine instead. Full rules: [Remote mode](/simlock/docs/reference/cli#remote-mode).
+Every command runs on the farm with the token's role and starts no daemon on your machine. `--url` and `--token-file <path>` do the same as the variables, for one command. `--local` or `--gateway` beats `SIMLOCK_URL`, to reach a daemon on this machine instead. Full rules: [Remote mode](/simlock/docs/reference/cli#remote-mode).
 
 ## Things to know
 
@@ -94,7 +94,7 @@ For an agent that uses MCP, give the server the same URL and token: see [Give yo
 
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `No token: pass --token or set SIMLOCK_TOKEN` (`USAGE`) | 2 | A farm URL with no token. | Set `SIMLOCK_TOKEN`. |
+| `No token: pass --token-file or --token, or set SIMLOCK_TOKEN` (`USAGE`) | 2 | A farm URL with no token. | Set `SIMLOCK_TOKEN`, or pass `--token-file`. |
 | `UNAUTHENTICATED` | 1 | The farm does not know the token: a typo, a revoked or expired token, or a worker's token sent to the gateway. | Ask the operator for a token made on this farm. |
 | `REMOTE_UNREACHABLE` | 1 | The farm does not answer. | Check `SIMLOCK_URL` and that the farm is reachable from your machine. |
 | `REQUESTER_ALREADY_LEASED` | 13 | This requester already holds a lease. | Release it, or give each agent its own `SIMLOCK_AGENT_ID`. |

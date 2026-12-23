@@ -2,6 +2,7 @@
 // component into the router's own load and break the lazy command tree.
 import type { SimlockAdminClient } from "../admin/index.js";
 import type { EventEnvelope } from "../bus/index.js";
+import type { DriverConfigEntry, ModuleConfigEntry } from "../core/config/index.js";
 import type { PassthroughCommand } from "../client/index.js";
 import type { RunTool } from "../instructions/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -13,6 +14,7 @@ import type {
   ServiceManager,
 } from "../ports/service/index.js";
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
+import type { StdinLine, Terminal } from "../ports/host/index.js";
 import type { HttpJsonClient, HttpStreamClient } from "../ports/http/index.js";
 import type { TcpListenerFactory, TcpStreamConnector } from "../ports/tcp/index.js";
 import type { WebSocketClientConnector } from "../ports/websocket/index.js";
@@ -20,14 +22,17 @@ import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch } from "../ports/supervision/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
+import type { RestartRecord } from "../updater/index.js";
 
 export interface Signals {
-  on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
-  off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  on(signal: "SIGHUP" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  off(signal: "SIGHUP" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
 }
 
 export interface Output {
   write(value: string): unknown;
+  /** why: a stream says so of a terminal that is gone, and ends the process when nobody listens. */
+  on?(event: "error", listener: () => void): unknown;
 }
 
 /** why: the CLI's own shape for "start the stdio MCP server and run until it closes";
@@ -52,6 +57,8 @@ export interface ServiceSetup {
   readonly root: string;
   readonly nodePath: string;
   readonly mainPath: string;
+  /** why: #2788: the Node this command runs, which a service installed with an older one is compared with; absent, `process.versions.node`. */
+  readonly nodeVersion?: string;
 }
 
 export interface CliServiceAccess {
@@ -62,9 +69,21 @@ export interface CliServiceAccess {
   readonly definition: () => Promise<ServiceDefinition>;
   /** why: install checks the config the daemon will load before it registers a service that would restart a daemon refusing it. */
   readonly checkConfig: () => Promise<void>;
+  /** why: ADR 0134 §1: the home a LaunchDaemon gives the daemon, which launchd would not set. */
+  readonly home: string;
+  /** why: ADR 0134 §6: the settings that show devices in a window; that needs the screen, so `install --at-boot` refuses them. */
+  readonly windowSettings: () => Promise<readonly string[]>;
+  /** why: the update this role's updater runs right now, also with no daemon; `uninstall` waits for its end. Absent where no process can be looked up. */
+  readonly updater?: () => Promise<{ readonly to: string } | undefined>;
+  /** why: what the helper of this role's last restart left: a stop waits for a live one, and `restart` for its end. Absent where no process can be looked up. */
+  readonly restart?: () => Promise<RestartRecord | undefined>;
+  /** why: #2788: the Node this command runs; absent, `process.versions.node`. */
+  readonly nodeVersion?: string | undefined;
+  /** why: a copy in npm's npx cache goes away with it, and a service would record its path. */
+  readonly fromNpx?: boolean;
 }
 
-/** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is `--token` else `SIMLOCK_TOKEN`, and may be missing. */
+/** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is what `--token` or `--token-file` gave, else `SIMLOCK_TOKEN`, and may be missing. */
 export interface RemoteFarm {
   readonly url: string;
   readonly token: string | undefined;
@@ -116,8 +135,21 @@ export interface CliEnvironment {
   readonly readAdminTokenFile: () => Promise<string | undefined>;
   readonly sleep: (milliseconds: number) => Promise<void>;
   readonly readConfigFile: () => Promise<unknown>;
-  readonly writeConfigFile: (contents: Record<string, unknown>) => Promise<void>;
-  readonly validateConfig: (merged: Record<string, unknown>) => Promise<void>;
+  /** why: ADR 0132: the file goes through the one writer; `carried` keeps the text `readConfigFile` last read in a backup first, and the answer says where. */
+  readonly writeConfigFile: (
+    contents: Record<string, unknown>,
+    saved?: { readonly carried: boolean },
+  ) => Promise<{ readonly backup?: { readonly path: string; readonly kept: boolean } } | void>;
+  /** why: `read` is the file as it was read and the change's keys, so a refusal can say where the file sets a value (I6). */
+  readonly validateConfig: (
+    merged: Record<string, unknown>,
+    read?: { readonly original: unknown; readonly keys: readonly string[] },
+  ) => Promise<void>;
+  /** why: the driver and module entries whose migrations a change carries over. */
+  readonly configMigrationEntries: () => Promise<{
+    readonly driverSections: readonly DriverConfigEntry[];
+    readonly modules: readonly ModuleConfigEntry[];
+  }>;
   readonly service?: CliServiceAccess;
   readonly readLogFile?: () => Promise<string>;
   readonly followLogFile?: () => Promise<void>;
@@ -134,6 +166,8 @@ export interface CliEnvironment {
   /** why: a remote `simlock adb` writes the command's stderr as the bytes it wrote, as a local passthrough does. */
   readonly stderrBytes: (bytes: Uint8Array) => unknown;
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
+  /** why: `simlock setup` asks its questions here, key by key; absent, nobody can answer. */
+  readonly terminal?: Terminal | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   /** why: `simlock tunnel` reaches a worker or gateway over HTTP and WebSocket, not the daemon's socket; each port loads its adapter on first use. */
   readonly webSocket: WebSocketClientConnector;
@@ -147,12 +181,16 @@ export interface CliEnvironment {
   readonly tcpListeners: TcpListenerFactory;
   /** why: `simlock tunnel emulator adb` runs the caller's own adb; absent, adb is not found. */
   readonly processRunner?: ProcessRunner | undefined;
+  /** why: `simlock device allow-camera` asks macOS for this program's Camera permission, so it runs the very file the daemon runs. */
+  readonly usbCaptureProgram?: string | undefined;
   /** why: the commands that may be the caller's adb, in the order they are tried: `adb` on the PATH, then each Android SDK folder's `platform-tools`. */
   readonly adbCandidates?: readonly string[] | undefined;
-  /** why: `SIMLOCK_URL` and `SIMLOCK_TOKEN` name the farm every command reaches, and the credential it sends, when no `--url` or `--token` does. */
+  /** why: `SIMLOCK_URL` and `SIMLOCK_TOKEN` name the farm every command reaches, and the credential it sends, when no `--url`, `--token` or `--token-file` does. */
   readonly tunnelUrl?: string;
   readonly tunnelToken?: string;
   readonly readStdin?: () => Promise<string>;
+  /** why: `--token -` takes one line and leaves the rest of stdin to the tool a passthrough runs. */
+  readonly stdinLine: StdinLine;
 }
 
 export interface CliEnvironmentPorts {
@@ -173,8 +211,11 @@ export interface CliEnvironmentPorts {
   readonly stderr?: Output;
   readonly stdout?: Output;
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
+  /** why: `simlock setup` asks its questions here, key by key; absent, nobody can answer. */
+  readonly terminal?: Terminal | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   readonly readStdin?: () => Promise<string>;
+  readonly stdinLine?: StdinLine;
   readonly parentPid?: number;
   readonly webSocket?: WebSocketClientConnector;
   readonly httpJson?: HttpJsonClient;
@@ -183,4 +224,5 @@ export interface CliEnvironmentPorts {
   readonly tcpStreams?: TcpStreamConnector;
   readonly tcpListeners?: TcpListenerFactory;
   readonly processRunner?: ProcessRunner;
+  readonly usbCaptureProgram?: string;
 }

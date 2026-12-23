@@ -3,10 +3,14 @@ import { RuntimeMissingError, DriverCrashError } from "../../driver-api/index.js
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { FakePublishedListReader } from "../../ports/http/index.js";
 import { IosSimctlDriver } from "./index.js";
+import { appleList, publishAppleList } from "./test-published-runtimes.js";
 import { memorySourceDatabase } from "./testing.js";
 import { deviceRoot, sourcesSetPath, simctl, instanceId } from "./test-slim.js";
 import {
+  assetInfoPlist,
+  IOS_RUNTIME_ASSET_ROOT,
   UNSCOPED_LEGACY_CALLS,
   createDriver,
   listFixture,
@@ -52,7 +56,15 @@ describe("IosSimctlDriver", () => {
       return { match: listInvocation, result: { code: 0, stderr: "", stdout } };
     }
 
-    function imagesListed(images: readonly { build: string; id: string; runtime: string }[]) {
+    function imagesListed(
+      images: readonly {
+        build: string;
+        id: string;
+        runtime: string;
+        path?: string;
+        sizeBytes?: number;
+      }[],
+    ) {
       const stdout = JSON.stringify(
         Object.fromEntries(
           images.map((image) => [
@@ -60,6 +72,8 @@ describe("IosSimctlDriver", () => {
             {
               build: image.build,
               identifier: image.id,
+              path: image.path,
+              sizeBytes: image.sizeBytes,
               runtimeIdentifier: image.runtime,
               state: "Ready",
             },
@@ -67,6 +81,18 @@ describe("IosSimctlDriver", () => {
         ),
       );
       return { match: runtimeListInvocation, result: { code: 0, stderr: "", stdout } };
+    }
+
+    function driverReading(runner: ScriptedProcessRunner, publishedLists: FakePublishedListReader) {
+      return createDriver(
+        runner,
+        new FakeClock(),
+        new MemoryFilesystem(),
+        undefined,
+        undefined,
+        undefined,
+        { publishedLists },
+      );
     }
 
     function xcodebuild(args: readonly string[], extra: object = {}) {
@@ -102,6 +128,39 @@ describe("IosSimctlDriver", () => {
       });
       const xcodebuildCall = runner.calls.find((call) => call.command === "xcodebuild");
       expect(xcodebuildCall?.options).toEqual({ lineEnd: "carriage-return-too" });
+    });
+
+    it("reports what an install kept: the download macOS keeps, once for a runtime that also shows an image inside it, and nothing when no download is seen", async () => {
+      const cryptex =
+        "/Library/Developer/CoreSimulator/Cryptex/Images/bundle/SimRuntimeBundle-N/Restore/r.dmg";
+      const mounted = `${IOS_RUNTIME_ASSET_ROOT}/new.asset/AssetData/r.dmg`;
+      for (const [name, image, download, keptBytes] of [
+        ["mounted from the download", { path: mounted, sizeBytes: 40 }, "22G86", 50],
+        ["an image inside the download", { path: cryptex, sizeBytes: 40 }, "22G86", 50],
+        ["another build's download", { path: mounted, sizeBytes: 40 }, "22G87", undefined],
+      ] as const) {
+        const filesystem = new MemoryFilesystem();
+        const bundle = `${IOS_RUNTIME_ASSET_ROOT}/new.asset`;
+        await filesystem.mkdirp(`${bundle}/AssetData`);
+        const plist = assetInfoPlist("18.6", download);
+        await filesystem.writeFileAtomic(`${bundle}/Info.plist`, plist);
+        await filesystem.writeFileAtomic(`${bundle}/AssetData/r.dmg`, "x".repeat(50));
+        const runner = new ScriptedProcessRunner([
+          listed(listFixture),
+          imagesListed(imagesBefore),
+          xcodebuild(["-downloadPlatform", "iOS", "-buildVersion", "18.6"]),
+          listed(listFixtureAfterDownload),
+          imagesListed([
+            ...imagesBefore,
+            { build: "22G86", id: "N", runtime: imagesAfter[2]?.runtime ?? "", ...image },
+          ]),
+        ]);
+        const driver = await createDriver(runner, new FakeClock(), filesystem);
+
+        expect((await install(driver, "18.6")).keptBytes, name).toBe(
+          keptBytes === undefined ? undefined : keptBytes + plist.length,
+        );
+      }
     });
 
     it("reports already-installed when the runtime the installer leaves was there before it ran", async () => {
@@ -173,7 +232,7 @@ describe("IosSimctlDriver", () => {
         listed(listFixture),
         imagesListed(imagesBefore),
         xcodebuild(["-downloadPlatform", "iOS", "-buildVersion", "18.6"], {
-          result: { code: 1, stderr: "no network", stdout: "" },
+          result: { code: 1, stderr: "no network\n", stdout: "" },
         }),
       ]);
       const driver = await createDriver(runner);
@@ -181,7 +240,9 @@ describe("IosSimctlDriver", () => {
       const result = await install(driver, "18.6").catch((error: unknown) => error);
 
       expect(result).toBeInstanceOf(DriverCrashError);
-      expect((result as Error).message).toContain("no network");
+      expect((result as Error).message).toBe(
+        "xcodebuild -downloadPlatform iOS -buildVersion 18.6 failed: no network",
+      );
     });
 
     it("fails with a non-downloadable RuntimeMissingError when Apple no longer offers the version", async () => {
@@ -276,21 +337,39 @@ describe("IosSimctlDriver", () => {
       },
     );
 
-    it("tells the requester to name an exact release when the download of a bare major fails", async () => {
-      const runner = new ScriptedProcessRunner([
-        listed(listFixture),
-        imagesListed(imagesBefore),
-        xcodebuild(["-downloadPlatform", "iOS", "-buildVersion", "18"], {
-          result: { code: 1, stderr: "no such build", stdout: "" },
-        }),
-      ]);
-      const driver = await createDriver(runner);
+    // why: #2585: no recording holds a failed `xcodebuild -downloadPlatform`, so its output is typed, in the three endings a process's output can have here.
+    it.each([
+      ["ends with no stop", { stderr: "no such build", stdout: "" }, "failed: no such build. Pass"],
+      [
+        "ends with a period",
+        { stderr: "The operation couldn't be completed.", stdout: "" },
+        "failed: The operation couldn't be completed. Pass",
+      ],
+      [
+        "ends with a newline, on stdout",
+        { stderr: "", stdout: "no such build\n" },
+        "failed: no such build. Pass",
+      ],
+    ])(
+      "tells the requester to name an exact release when the download of a bare major fails, with one period between xcodebuild's output and the advice when the output %s",
+      async (_case, output, join) => {
+        const runner = new ScriptedProcessRunner([
+          listed(listFixture),
+          imagesListed(imagesBefore),
+          xcodebuild(["-downloadPlatform", "iOS", "-buildVersion", "18"], {
+            result: { code: 1, ...output },
+          }),
+        ]);
+        const driver = await createDriver(runner);
 
-      const result = await install(driver, "18").catch((error: unknown) => error);
+        const result = await install(driver, "18").catch((error: unknown) => error);
 
-      expect(result).toBeInstanceOf(DriverCrashError);
-      expect((result as Error).message).toMatch(/tried 18.*no such build.*pass --os <version>/);
-    });
+        expect(result).toBeInstanceOf(DriverCrashError);
+        expect((result as Error).message).toBe(
+          `Could not download a default iOS runtime (tried 18): xcodebuild -downloadPlatform iOS -buildVersion 18 ${join} --os <version> to request an exact release.`,
+        );
+      },
+    );
 
     it("names the image whose build matches the runtime's when two images provide one runtime identifier", async () => {
       const twoBuilds = JSON.stringify({
@@ -353,7 +432,7 @@ describe("IosSimctlDriver", () => {
       expect(error).toBeInstanceOf(DriverCrashError);
     });
 
-    it("finds an installed version with its receipt, and nothing for latest, a bare major or a missing version", async () => {
+    it("finds an installed version with its receipt, and nothing for a missing version, with no command but simctl", async () => {
       const runner = new ScriptedProcessRunner([
         listed(listFixture),
         imagesListed(imagesBefore),
@@ -371,28 +450,88 @@ describe("IosSimctlDriver", () => {
         serves: { osVersion: "26.5" },
         version: "26.5",
       });
-      await expect(driver.findComponent("latest")).resolves.toBeUndefined();
-      await expect(driver.findComponent("26")).resolves.toBeUndefined();
       await expect(driver.findComponent("18.6")).resolves.toBeUndefined();
       expect(runner.calls.map((call) => call.command)).not.toContain("xcodebuild");
     });
 
-    it("states 8 GiB on the configured CoreSimulator volume as the footprint of one install", async () => {
+    it("finds latest installed when a runtime of the installed SDK's version is there, a patch of it too, and reads no list for it", async () => {
+      for (const [sdkVersion, there, version] of [
+        ["26.5\n", "26.5", "26.5"],
+        ["26.5\n", "26.5.1", "26.5.1"],
+        ["26.4\n", "26.5", undefined],
+        ["26.6\n", "26.5", undefined],
+        ["not a version\n", "26.5", undefined],
+      ] as const) {
+        const publishedLists = new FakePublishedListReader();
+        const runner = new ScriptedProcessRunner([
+          listed(listFixture.replaceAll('"26.5"', JSON.stringify(there))),
+          imagesListed(imagesBefore),
+          xcodebuild(["-version", "-sdk", "iphonesimulator", "SDKVersion"], {
+            result: { code: 0, stderr: "", stdout: sdkVersion },
+          }),
+        ]);
+        const driver = await driverReading(runner, publishedLists);
+
+        expect((await driver.findComponent("latest"))?.version, `${sdkVersion}${there}`).toBe(
+          version,
+        );
+        expect(publishedLists.requests).toEqual([]);
+      }
+    });
+
+    it("finds a bare major installed when its newest listed release is there, or any release of it when no list names one, and reads no list when none is", async () => {
+      for (const [name, component, list, version, reads] of [
+        ["the newest", "26", ["26.4", "26.5", "27.0"], "26.5", 1],
+        ["an older one", "26", ["26.5", "26.10"], undefined, 1],
+        ["no list", "26", undefined, "26.5", 1],
+        ["a list without the major", "26", ["27.0"], "26.5", 1],
+        ["none of the major", "19", ["19.0"], undefined, 0],
+      ] as const) {
+        const publishedLists = new FakePublishedListReader();
+        if (list !== undefined) publishAppleList(publishedLists);
+        const rows = (list ?? []).map((listedVersion) => ({ version: listedVersion }));
+        const runner = new ScriptedProcessRunner([
+          listed(listFixture),
+          imagesListed(imagesBefore),
+          {
+            match: { args: ["-convert", "json", "-o", "-", "-"], command: "/usr/bin/plutil" },
+            result: { code: 0, stderr: "", stdout: appleList(rows) },
+          },
+        ]);
+        const driver = await driverReading(runner, publishedLists);
+
+        expect((await driver.findComponent(component))?.version, name).toBe(version);
+        expect(publishedLists.requests, name).toHaveLength(reads);
+      }
+    });
+
+    it("states the size in Apple's list, on the disk macOS keeps runtimes on, as the footprint of one install", async () => {
+      const publishedLists = new FakePublishedListReader();
+      publishAppleList(publishedLists);
       const driver = await IosSimctlDriver.create({
         database: await memorySourceDatabase(),
         clock: new FakeClock(),
-        coreSimulatorRoot: "/Users/agent/Library/Developer/CoreSimulator",
         driverConfig: { deviceRoot },
         filesystem: new MemoryFilesystem(),
         idGenerator: { generate: () => "device-1" },
         instanceId,
-        processRunner: new ScriptedProcessRunner([]),
+        processRunner: new ScriptedProcessRunner([
+          {
+            match: { args: ["-convert", "json", "-o", "-", "-"], command: "/usr/bin/plutil" },
+            result: { code: 0, stderr: "", stdout: appleList([{ version: "18.5" }]) },
+          },
+        ]),
+        publishedLists,
         simlockHome: "/home/.simlock",
       });
+      expect(publishedLists.requests).toEqual([]);
 
-      expect(driver.componentFootprint()).toEqual({
+      await expect(
+        driver.componentFootprint("18.5", { signal: new AbortController().signal }),
+      ).resolves.toEqual({
         bytes: 8 * 1024 ** 3,
-        path: "/Users/agent/Library/Developer/CoreSimulator",
+        estimated: false,
+        path: "/System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime",
       });
     });
   });

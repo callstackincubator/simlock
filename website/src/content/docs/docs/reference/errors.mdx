@@ -23,7 +23,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | 10 | `QUEUE_TIMEOUT`, `EXEC_TIMEOUT`, `DOWNLOAD_TIMEOUT` | Timed out. |
 | 11 | `NO_CAPACITY`, `DEVICE_BUSY`, `COMPONENT_BUSY`, `DOWNLOAD_FAILED` | Busy; retry later. |
 | 12 | `NO_DRIVER`, `CAPABILITY_MISSING`, `RUNTIME_MISSING`, `UNKNOWN_MODEL`, `MODE_UNAVAILABLE`, `ROTATION_UNSUPPORTED`, `INSUFFICIENT_DISK_SPACE`, `LICENSE_NOT_ACCEPTED`, `DOWNLOADS_DISABLED`, `COMPONENT_NOT_OWNED`, `COMPONENT_IN_USE`, `UNKNOWN_BASELINE`, `BASELINE_STALE`, `BASELINE_IN_USE`, `DEVICE_NOT_ENROLLABLE`, `UNKNOWN_DEVICE`, `HISTORY_NOT_KEPT`, `UNKNOWN_WORKER`, `UNKNOWN_ALERT_DESTINATION` | Resource, runtime, or driver unavailable. |
-| 13 | `REQUESTER_ALREADY_LEASED`, `LEASE_ID_TAKEN`, `LEASE_ENDED` | Lease or requester conflict. |
+| 13 | `REQUESTER_ALREADY_LEASED`, `LEASE_ID_TAKEN`, `LEASE_ENDED`, `EXEC_LEASE_ENDED` | Lease or requester conflict. |
 | 14 | `TUNNEL_LEASE_ENDED` | Held lease ended by the daemon (expired, idle, killed, or device lost). |
 | 15 | — | `component install` on a gateway failed on at least one worker. |
 | 16 | `ADMISSION_DENIED`, `ADMISSION_FAILED`, `LOCAL_LEASES_DENIED` | Refused by admission policy or `gateway.localLeases: "deny"`. |
@@ -35,7 +35,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
 | `NO_CAPACITY` | 11 | 503 | No capacity available with `--no-wait`, or no eligible gateway worker. | Retry later or omit `--no-wait`. |
-| `DAEMON_UPDATING` | 1 | 503 | Daemon is updating and not accepting new leases. | Retry once the daemon restarts. |
+| `DAEMON_UPDATING` | 1 | 503 | Daemon is updating and not accepting new leases, or `daemon uninstall` ran during an update. | Retry once the update has ended. |
 | `QUEUE_TIMEOUT` | 10 | 500 | Timed out waiting in the queue. | Raise `--timeout` or inspect `simlock list --requests`. |
 | `REQUESTER_ALREADY_LEASED` | 13 | 409 | Requester already reached `lease.maxPerRequester`. | Release the existing lease or use separate agent IDs. |
 | `LEASE_ID_TAKEN` | 13 | 409 | `--lease-id` is already active or queued. | Use a new ID. |
@@ -46,10 +46,10 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `PROVISION_FAILED` | 1 | 500 | Creating or booting the device failed. | Check `simlock daemon logs` and run `simlock doctor`. |
 | `MODE_UNAVAILABLE` | 12 | 422 | Requested iOS mode is disabled or unsupported on this OS version. | Request a supported `--mode`. |
 | `UNKNOWN_MODEL` | 12 | 422 | Model is unknown or virtual devices are disabled for this platform. | Check `simlock catalog`. |
-| `RUNTIME_MISSING` | 12 | 422 | Requested OS version or Android image tag is not installed, or the Android SDK has no system image for the level. | Pass `--allow-download`, install it, or pick an installed OS. |
+| `RUNTIME_MISSING` | 12 | 422 | Requested OS version or Android image tag is not installed, or the Android SDK has no system image for the level. When a worker's refusal includes an install command, the gateway relays it as `simlock --gateway component install <platform> <component> --worker <id>`. | Pass `--allow-download`, install it, or pick an installed OS. |
 | `NO_DRIVER` | 12 | 422 | Platform is unsupported on this host or prerequisites are missing. | Run `simlock doctor`, install missing tools, and restart. |
 | `LOCAL_LEASES_DENIED` | 16 | 403 | Worker only accepts leases through its gateway. | Point `SIMLOCK_URL` and `SIMLOCK_TOKEN` at the gateway. |
-| `CAPABILITY_MISSING` | 12 | 422 | No worker has all requested `--requires` capabilities or tags. | Request fewer capabilities or enable/tag a worker. |
+| `CAPABILITY_MISSING` | 12 | 422 | No worker has all requested `--requires` capabilities or tags, or `simlock device allow-camera` did not get the Camera permission. | Request fewer capabilities or enable/tag a worker; for the Camera, do what the message says. |
 | `UNKNOWN_LEASE` | 1 | 404 | Lease does not exist or has already ended. | Take a new lease. |
 | `BAD_REQUEST` | 2 | 400 | Invalid flag combination or parameter value. | Fix the value named in the error message. |
 | `CANCELLED` | 1 | 499 | A waiting lease request was cancelled, by you or by someone else. | None unless unintended. |
@@ -61,7 +61,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `DOWNLOAD_FAILED` | 11 | 502 | A download broke part way. | Run it again. |
 | `DOWNLOAD_TIMEOUT` | 10 | 504 | Component install exceeded `downloads.timeoutMs`. | Retry or raise `downloads.timeoutMs`. |
 | `DOWNLOADS_DISABLED` | 12 | 403 | `downloads.policy` is `never`. | Update `downloads.policy` or install manually. |
-| `INSUFFICIENT_DISK_SPACE` | 12 | 422 | Not enough free disk space for the component or file. | Free space or remove unused components. |
+| `INSUFFICIENT_DISK_SPACE` | 12 | 422 | Not enough free disk space for the component or file. A component must also leave `diskPressure.freeBytesThreshold` free. | Free space, remove unused components, or lower `diskPressure.freeBytesThreshold`. |
 | `LICENSE_NOT_ACCEPTED` | 12 | 422 | Android SDK licenses are not accepted. | Run `sdkmanager --licenses` or set `downloads.acceptAndroidLicenses`. |
 | `COMPONENT_NOT_OWNED` | 12 | 409 | Simlock did not install this component. | Remove it with the platform's own tool. |
 | `COMPONENT_IN_USE` | 12 | 409 | A device still uses this component. | Delete those devices first. |
@@ -100,9 +100,10 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
-| `PASSTHROUGH_REFUSED` | 2 | 422 | Destructive verb, disallowed flag, or non-lease device target. | Drop the refused verb/flag as named in the message. |
+| `PASSTHROUGH_REFUSED` | 2 | 422 | Destructive verb, disallowed flag, missing device operand, or non-lease device target. | Do what the message says: drop the refused verb or flag, or name your lease's UDID. |
 | `UNKNOWN_PASSTHROUGH_TOOL` | 2 | 422 | Unsupported device tool. | Use `simctl` or `adb`. |
 | `EXEC_TIMEOUT` | 10 | 504 | Remote command exceeded `exec.timeoutMs`. | Split the command or raise `exec.timeoutMs`. |
+| `EXEC_LEASE_ENDED` | 13 | 409 | The lease ended while its remote command ran, so the command was stopped. | Take a new lease and renew it while the command runs. |
 | `ROTATION_UNSUPPORTED` | 12 | 422 | Lease is not an iPhone or iPad simulator. | Rotate a supported iOS simulator. |
 | `INPUT_UNAVAILABLE` | 1 | 503 | Simulator input helper could not start. | Retry; check `simlock daemon logs` if it repeats. |
 
@@ -126,8 +127,8 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
-| `DAEMON_STARTUP_FAILED` | 1 | 503 | Daemon failed to start or timed out. | Check `simlock daemon logs` and fix the error. |
-| `DAEMON_CONNECTION_LOST` | 1 | 503 | Local daemon connection dropped mid-command. | Restart the daemon; renew active leases if needed. |
+| `DAEMON_STARTUP_FAILED` | 1 | 503 | Daemon failed to start, or to come back after `daemon restart`, or timed out. | Check `simlock daemon logs` and fix the error. |
+| `DAEMON_CONNECTION_LOST` | 1 | 503 | Local daemon connection dropped mid-command. | Once the daemon is back, [check and recover the lease](#recover-a-lease-manually). |
 | `REMOTE_UNREACHABLE` | 1 | 503 | Remote worker or gateway could not be reached. | Check the URL and network. |
 | `UNAUTHENTICATED` | 1 | 401 | Missing, invalid, expired, or revoked token. | Pass a valid token. |
 | `FORBIDDEN` | 1 | 403 | Role lacks permission or lease belongs to another requester. | Use an admin/operator token or act on your own lease. |
@@ -141,11 +142,11 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `INTERNAL` | 1 | 500 | Unexpected internal error. | Check `simlock daemon logs`. |
 | `DOCTOR_UNAVAILABLE` | 1 | 503 | Daemon cannot run `doctor`. | Check `simlock daemon logs`. |
 | `NUKE_UNAVAILABLE` | 1 | 503 | Daemon cannot run `nuke`. | Check `simlock daemon logs`. |
-| `GATEWAY_NOT_PRESENT` | 2 | 404 | `--gateway` passed on a machine without a gateway. | Start a gateway or drop `--gateway`. |
+| `GATEWAY_NOT_PRESENT` | 2 | 404 | `--gateway` passed on a machine without a gateway, except to the `daemon` subcommands `start`, `stop`, `restart`, `status`, `install` and `uninstall`, and to `config set`, `mcp`, `instructions` and `setup`. | Start a gateway or drop `--gateway`. |
 | `UNSUPPORTED_IN_GATEWAY_MODE` | 2 | 501 | Worker-only command sent to a gateway. | Run against a worker (or pass `--worker` for `component install`). |
 | `UNSUPPORTED_IN_WORKER_MODE` | 2 | 501 | Gateway-only command sent to a worker. | Run with `--gateway`. |
-| `WORKER_NOT_CONNECTED` | 2 | 409 | Named worker is offline. | Wait for it to reconnect (`simlock worker list`). |
-| `UNKNOWN_WORKER` | 12 | 404 | Worker ID not found on the gateway. | Check `simlock worker list`. |
+| `WORKER_NOT_CONNECTED` | 2 | 409 | Named worker is offline or did not answer a worker update within 90 seconds. | Check the worker with `simlock --gateway worker list`. |
+| `UNKNOWN_WORKER` | 12 | 404 | Worker ID not found on the gateway. | Check the ID with `simlock --gateway worker list`. |
 | `WORKER_CONNECTED` | 2 | 409 | Cannot remove a connected worker. | Drain and stop it first. |
 | `WORKER_UNREACHABLE` | 1 | 503 | Serving worker is disconnected. | Check worker health and connectivity. |
 | `RELAY_TARGET_MISSING` | 1 | 503 | Worker does not run the requested optional module. | Enable the module on the worker or upgrade it. |
@@ -153,6 +154,12 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `ALERT_SEND_FAILED` | 1 | 502 | Alert webhook returned non-2xx or failed. | Check the destination URL and receiver. |
 | `HISTORY_NOT_KEPT` | 12 | 422 | Requested stats window predates stored history. | Request a newer window. |
 | `HISTORY_UNAVAILABLE` | 1 | 503 | Event/usage history could not be opened. | Check `simlock daemon logs`. |
+
+### Recover a lease manually
+
+Once the daemon you leased from is reachable again, run `simlock status` to find the lease ID. If the lease is still active, run `simlock lease renew <lease-id>` to keep it or `simlock release <lease-id>` to end it. If the lease has expired and you still need a device, request a new lease.
+
+For a lease taken through a gateway on this machine, use `simlock --gateway status`, `simlock --gateway lease renew <lease-id>`, or `simlock --gateway release <lease-id>` with the ID from the gateway. For a remote connection, use the same URL and credentials you used to take the lease.
 
 ## Updating Simlock
 
@@ -169,7 +176,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `USAGE` | CLI | exit 2 | Bad flag, missing argument, or unknown command. | Run with `--help`. |
 | `SETUP_REFUSED` | CLI | exit 2 | A file or symlink blocks the `simlock` skill directory. | Move it aside and re-run `simlock setup`. |
 | `SETUP_MCP_FAILED` | CLI | exit 1 | Skill installed, but `mcp add` failed or timed out. | Run the tool's `mcp add` command manually. |
-| `SERVICE_FAILED` | CLI | exit 1 | OS service manager failed or timed out. | Fix the error shown and retry. |
+| `SERVICE_FAILED` | CLI | exit 1 | The OS service manager failed or timed out, `sudo` got no valid password, or nobody is logged in at the screen for a macOS login service. | Fix the error shown and retry. |
 | `UNSUPPORTED_MEDIA_TYPE` | HTTP | 415 | Missing `Content-Type: application/json`. | Add the JSON header. |
 | `NO_LEASE` | MCP | tool error | Device tool called without an active session lease. | Call `lease_simulator` first. |
 | `UNKNOWN_LEASE_REQUEST` | HTTP | 404 | Lease request ID not found. | Check the ID returned when creating the request. |

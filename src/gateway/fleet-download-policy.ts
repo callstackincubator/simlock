@@ -16,7 +16,7 @@ export function refuseDownload(
   waiter: FleetWaiter,
   verdict: Rejection,
   downloads: GatewayDownloads,
-  workerId: string | undefined,
+  workerId: string | null | undefined,
 ): DispatchError | undefined {
   const { request } = waiter;
   const platform = request.platform;
@@ -31,8 +31,16 @@ export function refuseDownload(
       verdict.details,
     );
   }
-  const command = installCommand(waiter, osVersion, workerId);
+  // why: every worker that lacks the runtime has `downloads.policy: "never"`, which refuses an install however the request is sent, so no command and no retry advice could help; the reason is the policy's, never `no-wait`, which a retry without `--no-wait` could not clear.
   const never = neverInstallsBecause(waiter);
+  if (workerId === null) {
+    return new DispatchError(
+      verdict.code,
+      `${missing}: downloads are disabled on every worker that could run it now`,
+      { ...verdict.details, ...(never === undefined ? { reason: "gateway-policy" } : {}) },
+    );
+  }
+  const command = installCommand(waiter, osVersion, workerId);
   if (never !== undefined) {
     return new DispatchError(
       verdict.code,
@@ -45,13 +53,12 @@ export function refuseDownload(
   const details = (reason: "gateway-policy" | "no-wait") => ({ ...verdict.details, reason });
   if (allowed) {
     // why: a request that may not wait cannot wait for an install, so the policy is checked first and this is what is left.
-    return waiter.options.noWait === true
-      ? new DispatchError(
-          verdict.code,
-          `${missing}: this gateway installs it only for a request that may wait; send it again without --no-wait`,
-          details("no-wait"),
-        )
-      : undefined;
+    if (waiter.options.noWait !== true) return undefined;
+    return new DispatchError(
+      verdict.code,
+      `${missing}: this gateway installs it only for a request that may wait; send it again without --no-wait`,
+      details("no-wait"),
+    );
   }
   const policy =
     downloads.policy === "never"

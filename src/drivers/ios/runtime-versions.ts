@@ -10,17 +10,21 @@ export const LATEST_COMPONENT = "latest";
 
 // why: `xcodebuild -downloadPlatform iOS -buildVersion` only reaches back to iOS 16.0 (Xcode
 // 16.1+); older runtimes must be installed through Xcode itself. The gateway copies this floor in
-// `belowIosDownloadFloor` (gateway/fleet-download-policy.ts).
+// `belowIosDownloadFloor` (gateway/fleet-download-policy.ts); the worker composition hands it to the seed handler.
 const IOS_DOWNLOAD_FLOOR: readonly [number, number, number] = [16, 0, 0];
 
+export const IOS_DOWNLOAD_FLOOR_VERSION = `${IOS_DOWNLOAD_FLOOR[0]}.${IOS_DOWNLOAD_FLOOR[1]}`;
+
+/** why: `what` says what is missing and `remedy` how to download it, apart, so a worker whose downloads policy is `never` can give the policy in the remedy's place. */
 export function missingRuntime(
   osVersion: string,
-  message: string,
+  what: string,
+  remedy: string,
   component: string,
 ): RuntimeMissingError {
   return belowDownloadFloor(component)
     ? new IosDownloadFloorError(component)
-    : new IosRuntimeMissingError(osVersion, message, component);
+    : new IosRuntimeMissingError(osVersion, what, component).withRemedy("; ", remedy);
 }
 
 export function belowDownloadFloor(component: string): boolean {
@@ -28,9 +32,17 @@ export function belowDownloadFloor(component: string): boolean {
 }
 
 class IosRuntimeMissingError extends RuntimeMissingError {
-  constructor(osVersion: string, message: string, component: string) {
+  constructor(osVersion: string, what: string, component: string) {
     super("ios", osVersion, { component });
-    this.message = message;
+    this.message = what;
+  }
+}
+
+/** why: a refusal no download could fix, so it carries no component and the caller is told nothing to install. */
+export class IosDeviceTypeNotIosError extends RuntimeMissingError {
+  constructor(model: string, requested = "default") {
+    super("ios", requested);
+    this.message = `No installed runtime pairs with ${model}; Simlock installs iOS runtimes only, and this device type needs another platform's`;
   }
 }
 
@@ -57,6 +69,8 @@ export class IosRuntimeUnpairedError extends RuntimeMissingError {
 }
 
 export class IosDownloadFloorError extends RuntimeMissingError {
+  override readonly installableByHand = true;
+
   constructor(requested: string) {
     super("ios", requested, { downloadable: false });
     this.message =
@@ -80,12 +94,22 @@ export function runtimeForComponent(
 ): Runtime | undefined {
   const available = catalog.runtimes.filter((runtime) => runtime.isAvailable);
   if (component === LATEST_COMPONENT) return newestRuntime(available);
-  if (!component.includes(".")) {
-    return newestRuntime(
-      available.filter((runtime) => runtime.version.split(".")[0] === component),
-    );
-  }
+  if (!component.includes(".")) return newestInstalledOf(catalog, component);
   return findInstalledRuntime(catalog, component);
+}
+
+/** why: `26` covers `26.4`, and the SDK's `26.4` covers the runtime `26.4.1` that Apple serves for it. */
+export function isReleaseOf(version: string, named: string): boolean {
+  return version === named || version.startsWith(`${named}.`);
+}
+
+/** why: the newest installed release of what the SDK runs, or of a major. */
+export function newestInstalledOf(catalog: SimctlCatalog, named: string): Runtime | undefined {
+  return newestRuntime(
+    catalog.runtimes.filter(
+      (runtime) => runtime.isAvailable && isReleaseOf(runtime.version, named),
+    ),
+  );
 }
 
 export function findInstalledRuntime(catalog: SimctlCatalog, version: string): Runtime | undefined {
@@ -131,6 +155,11 @@ export function pairedVersions(
 
 function decodeVersionTriple(encoded: number): readonly [number, number, number] {
   return [(encoded >> 16) & 0xff, (encoded >> 8) & 0xff, encoded & 0xff];
+}
+
+/** why: the oldest runtime the device type's own range reaches. */
+export function oldestRuntimeVersion(deviceType: DeviceType): string {
+  return formatDecodedVersion(deviceType.minRuntimeVersion);
 }
 
 function formatDecodedVersion(encoded: number): string {

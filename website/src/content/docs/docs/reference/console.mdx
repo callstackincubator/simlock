@@ -71,7 +71,7 @@ Browse baselines by platform, status or search. The console does not create or r
 
 ## Screens
 
-Watch up to four running devices side by side. Watching starts a stream; stopping or leaving the page ends it. The page remembers selected screens in its address.
+Watch up to four running devices side by side. Watching starts a stream; stopping or leaving the page ends it. The page remembers selected screens in its address. A watched screen stays until you select **Stop watching**: when its device stops running it says why the lease ended, and once the worker no longer lists the device it says the device is gone.
 
 ## Activity
 
@@ -79,7 +79,10 @@ Activity lists recent events, with filters for kind, worker and problems. Select
 
 ## Usage
 
-Usage summarizes requests, grants, waits, lease duration and device incidents for the selected range.
+Usage summarizes requests, grants, waits, lease duration and device incidents for the selected range. **Use over the range** also shows two counts when they are above zero:
+
+- **Declined**: how many times a worker turned down a gateway's request. A gateway shows the total for its workers, so one request can count more than once.
+- **Probes** (on a worker only): the gateway requests it took in. A request refused on arrival counts only as declined.
 
 ## Settings
 

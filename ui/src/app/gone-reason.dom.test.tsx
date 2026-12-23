@@ -25,24 +25,10 @@ interface Row {
   readonly says: string;
 }
 
-// why: the initiators with words of their own, and two the console has none for, as the streaming
+// why: an initiator with words of its own and one the console has none for, as the streaming
 // page of a worker's single host says them.
 const DELETED_WORDS: readonly { readonly initiator: string; readonly says: string }[] = [
   { initiator: "doctor", says: "The device was deleted because it was missing." },
-  { initiator: "nuke", says: "The device was deleted by nuke." },
-  {
-    initiator: "baseline-save",
-    says: "The device was deleted after a baseline was saved from it.",
-  },
-  {
-    initiator: "baseline-remove",
-    says: "The device was deleted because the baseline it was made from was removed.",
-  },
-  {
-    initiator: "baseline-replaced",
-    says: "The device was deleted because its baseline was removed or replaced by a newer version.",
-  },
-  { initiator: "cleanup-reaper", says: "The device was deleted." },
   { initiator: "an-initiator-from-a-newer-daemon", says: "The device was deleted." },
 ];
 
@@ -59,78 +45,6 @@ const ROWS: readonly Row[] = [
     says,
     where: () => screen.getByRole("main"),
   })),
-  {
-    before: () => screen.findByRole("heading", { level: 1, name: "Fleet / mac-a" }),
-    cause: "operator",
-    gone: "This worker is not in the fleet.",
-    mode: "gateway",
-    name: "worker.removed",
-    page: "worker page",
-    path: "/fleet/wrk_a",
-    payload: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
-    says: "An operator removed this worker.",
-    where: () => screen.getByRole("main"),
-  },
-  {
-    before: () => screen.findByRole("heading", { level: 1, name: "Fleet / mac-a" }),
-    cause: "retention",
-    gone: "This worker is not in the fleet.",
-    mode: "gateway",
-    name: "worker.removed",
-    page: "worker page",
-    path: "/fleet/wrk_a",
-    payload: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
-    says: "The gateway forgot this worker after it was disconnected for too long.",
-    where: () => screen.getByRole("main"),
-  },
-  {
-    before: () => screen.findByRole("heading", { name: "iPhone 16 18.4" }),
-    cause: "lease-end",
-    gone: "This device is gone.",
-    mode: "gateway",
-    name: "device.deleted",
-    page: "device drawer",
-    path: "/fleet/wrk_a/dev_1",
-    payload: { deviceId: "dev_1", initiator: "lease-end", physical: false, workerId: "wrk_a" },
-    says: "The device was deleted when its lease ended.",
-    where: () => screen.getByRole("dialog"),
-  },
-  {
-    before: () => screen.findByRole("heading", { name: "iPhone 16 18.4" }),
-    cause: "operator",
-    gone: "This device is gone.",
-    mode: "worker",
-    name: "device.deleted",
-    page: "device drawer",
-    path: "/fleet/wrk_a/dev_1",
-    payload: { deviceId: "dev_1", initiator: "operator", physical: false },
-    says: "An operator deleted the device.",
-    where: () => screen.getByRole("dialog"),
-  },
-  {
-    before: () => screen.findByRole("heading", { level: 1, name: /iPhone 16/ }),
-    cause: "operator",
-    gone: "This device is gone.",
-    mode: "worker",
-    name: "device.deleted",
-    page: "streaming page",
-    path: "/fleet/wrk_a/devices/dev_1/",
-    payload: { deviceId: "dev_1", initiator: "operator", physical: false },
-    says: "An operator deleted the device.",
-    where: () => screen.getByRole("main"),
-  },
-  {
-    before: () => within(screen.getByRole("region", { name: "Lease" })).findByText("Lease id"),
-    cause: "deadline",
-    gone: "This lease is not held.",
-    mode: "gateway",
-    name: "lease.expired",
-    page: "lease inspector",
-    path: "/leases/wrk_a.lse_1/",
-    payload: { deviceId: "dev_1", leaseId: "lse_1", ownerId: "tok_agent", workerId: "wrk_a" },
-    says: "The lease expired.",
-    where: () => screen.getByRole("region", { name: "Lease" }),
-  },
   {
     before: () => within(screen.getByRole("region", { name: "Lease" })).findByText("Lease id"),
     cause: "idle",

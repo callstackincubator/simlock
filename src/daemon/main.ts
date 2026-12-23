@@ -32,13 +32,14 @@ import {
   driversWithDefaults,
   driverConfigEntries,
 } from "../driver-registry/index.js";
-import { createConfigSettings, type Settings } from "./settings.js";
+import { createConfigSettings, logMigrations, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
+import { createTokenConnections } from "../http/token-connections.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
 import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
@@ -71,6 +72,7 @@ import {
 } from "../ports/storage/index.js";
 import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";
 import {
+  onLauncherGone,
   productionServiceManager,
   serviceDefinition,
   NodeNpmCli,
@@ -254,7 +256,12 @@ async function composeDaemon(
     role,
     systemStats,
   };
-  const { config: loadedConfig, defaulted } = await loadConfigWithDefaults({
+  const {
+    config: loadedConfig,
+    defaulted,
+    renamed: renamedSettings,
+    dropped: droppedSettings,
+  } = await loadConfigWithDefaults({
     ...layerOptions,
     configPath,
     filesystem,
@@ -274,6 +281,7 @@ async function composeDaemon(
       }),
     });
   // why: the logger needs the config's log level, so what the config load found to warn about is told once the logger exists.
+  logMigrations(logger, { renamed: renamedSettings, dropped: droppedSettings });
   for (const message of configWarnings) logger.warn(message);
   if (dataDirectoryWarning !== undefined) logger.warn(dataDirectoryWarning);
   const processRunner = processRunnerFor(config.log.level, baseProcessRunner, logger, clock);
@@ -298,7 +306,9 @@ async function composeDaemon(
     filesystem,
     layerOptions,
     live,
+    logger,
     role,
+    version,
     running: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
   });
   const eventHistory = openEventHistory({
@@ -343,8 +353,13 @@ async function composeDaemon(
     enabled: config.update.check,
   });
   onVersionCheck(versionCheck);
+  let historyOutcome: Promise<void> = Promise.resolve();
+  const historyStarted = (outcome: Promise<void>): void => {
+    historyOutcome = outcome;
+  };
+  let daemon: DaemonServer;
   if (role === "gateway") {
-    return startGatewayDaemon({
+    daemon = await startGatewayDaemon({
       auth,
       clock,
       config,
@@ -352,6 +367,7 @@ async function composeDaemon(
       eventBus,
       eventHistory,
       filesystem,
+      historyStarted,
       ...(options.gatewayRelay === undefined ? {} : { gatewayRelay: options.gatewayRelay }),
       ...(options.fileSilenceMs === undefined ? {} : { fileSilenceMs: options.fileSilenceMs }),
       ...(options.gatewayUplinks === undefined ? {} : { gatewayUplinks: options.gatewayUplinks }),
@@ -363,6 +379,7 @@ async function composeDaemon(
       npm,
       optionalModules: moduleDefinitions,
       processRunner,
+      processSupervisor,
       settings,
       socketPath,
       state,
@@ -371,40 +388,59 @@ async function composeDaemon(
       versionCheck,
       ...(options.webhookPoster === undefined ? {} : { webhookPoster: options.webhookPoster }),
     });
+  } else {
+    daemon = await composeWorker(
+      {
+        auth,
+        clock,
+        config,
+        dataDirectory,
+        defaulted,
+        deviceDataTables,
+        eventBus,
+        eventHistory,
+        filesystem,
+        historyStarted,
+        hostSystem,
+        idGenerator,
+        ipc,
+        logger,
+        moduleDefinitions,
+        npm,
+        processRunner,
+        processSupervisor,
+        role,
+        settings,
+        socketPath,
+        state,
+        systemStats,
+        tcpProbe,
+        upgradeRouter: createUpgradeRouter,
+        uplinkConnector: () => new WebSocketUplinkConnector(),
+        version,
+        versionCheck,
+      },
+      options,
+      onWorkerLock,
+    );
   }
-  return composeWorker(
-    {
-      auth,
-      clock,
-      config,
-      dataDirectory,
-      defaulted,
-      deviceDataTables,
-      eventBus,
-      eventHistory,
-      filesystem,
-      hostSystem,
-      idGenerator,
-      ipc,
-      logger,
-      moduleDefinitions,
-      npm,
-      processRunner,
-      processSupervisor,
-      role,
-      settings,
-      socketPath,
-      state,
-      systemStats,
-      tcpProbe,
-      upgradeRouter: createUpgradeRouter,
-      uplinkConnector: () => new WebSocketUplinkConnector(),
-      version,
-      versionCheck,
-    },
-    options,
-    onWorkerLock,
-  );
+  // why: ADR 0132 §4: the file is rewritten once the daemon runs, so the call waits for the history and does not hold the start up.
+  void migrateOnceRunning(daemon, historyOutcome, settings, logger);
+  return daemon;
+}
+
+/** why: `startDaemon` resolves for a daemon that is already stopping (a stop sent during the startup read, a refused history), and a start that fails must leave the user's file as it was, so the rewrite looks at `stopping` after the history has answered. */
+async function migrateOnceRunning(
+  daemon: DaemonServer,
+  historyOutcome: Promise<void>,
+  settings: Settings,
+  logger: Logger,
+): Promise<void> {
+  await historyOutcome;
+  if (daemon.stopping) return;
+  await settings.migrate().catch((error: unknown) => {
+    logger.warn(`config.json was not rewritten: ${errorMessage(error)}`);
+  });
 }
 
 interface GatewayDaemonOptions {
@@ -417,6 +453,8 @@ interface GatewayDaemonOptions {
   readonly fileSilenceMs?: number;
   readonly eventHistory: EventHistoryHandle;
   readonly filesystem: Filesystem;
+  /** why: told the history's start once the socket is claimed, so `startDaemon` can wait on it before it rewrites `config.json`. */
+  readonly historyStarted: (outcome: Promise<void>) => void;
   readonly gatewayRelay?: (relay: GatewayRelay) => void;
   readonly gatewayUplinks?: (uplinks: WebSocketUplinkListenerFactory) => void;
   readonly hostSystem: HostSystem;
@@ -428,6 +466,7 @@ interface GatewayDaemonOptions {
   readonly optionalModules: readonly OptionalModuleDefinition<unknown>[];
   /** why: runs the gateway's admission command (ADR 0074 §1). */
   readonly processRunner: ProcessRunner;
+  readonly processSupervisor: ProcessSupervisor;
   readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
@@ -587,6 +626,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       filesystem,
       ipc: options.ipc,
       npm: options.npm,
+      processSupervisor: options.processSupervisor,
       role: "gateway",
       settings: options.settings,
       version: options.version,
@@ -596,15 +636,17 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     leasing: { holdForUpdate: async () => {}, releaseUpdateHold: async () => {} },
     registry: { snapshot: { leases: [] } },
   });
+  const tokenConnections = createTokenConnections();
   const gatewayDispatcher = new GatewayDispatcher({
     awaitReady: () => Promise.resolve(),
     clock,
     errorCode: classifyError,
     closeUplinksForToken: (tokenId) => gatewayService.closeLinksForToken(tokenId),
-    closeSessionsForToken: (tokenId) => daemon.closeSessionsForToken(tokenId),
+    closeConnectionsForToken: (tokenId) => tokenConnections.closeForToken(tokenId),
     config,
     coordinator: fleetCoordinator,
     directory: gatewayService,
+    eventBus,
     eventHistory,
     health: () => daemon.health,
     version: options.version,
@@ -684,10 +726,12 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     },
     onSocketClaimed: () => {
       socketClaimed = true;
-      startHistory(
-        eventHistory,
-        logger,
-        stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+      options.historyStarted(
+        startHistory(
+          eventHistory,
+          logger,
+          stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+        ),
       );
       void startHttpFrontend().then(
         () => resolveHttpStarted?.(),
@@ -728,6 +772,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       },
       answerDownloadsEarly: false,
       auth,
+      tokenConnections,
     });
     const gateway = new HttpGateway(app, {
       clock,
@@ -853,6 +898,7 @@ function currentServiceCheckHost(): ServiceCheckHost {
       runner: new NodeProcessRunner(),
       filesystem: new NodeFilesystem(),
       uid: process.getuid?.() ?? 0,
+      clock: new SystemClock(),
     }),
     root: resolveSimlockHome(),
     home: homedir(),
@@ -887,9 +933,23 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   if (role === undefined) {
     logFatalStart(undefined, "Unknown daemon arguments", { argv });
   } else {
-    // why: one SIGTERM handler for both phases: before the daemon is up there is nothing to stop, so it exits 0 at once; after, it stops with reason `signal` and exits 0.
     let running: Awaited<ReturnType<typeof startDaemon>> | undefined;
     let removeAdminSecret: (() => Promise<void>) | undefined;
+    let stopping = false;
+    // why: one handler for both phases: before the daemon is up there is nothing to stop, so it exits 0 at once; after, it stops with reason `signal` and exits 0. It is asked more than once when a launcher passes SIGTERM on and then ends, so it stays installed: a second SIGTERM with no handler would end the process mid-stop.
+    const stop = (): void => {
+      if (stopping) return;
+      stopping = true;
+      if (running === undefined) {
+        // why: the credential is written before startup finishes; a daemon exiting now must not leave it behind.
+        void (removeAdminSecret?.() ?? Promise.resolve()).finally(() => process.exit(0));
+        return;
+      }
+      void running.stop("signal").finally(() => process.exit(0));
+    };
+    process.on("SIGTERM", stop);
+    // why: before the start, which runs programs that must not get the launcher's variable.
+    onLauncherGone(process.env, stop);
     void startDaemon({
       role,
       ...productionServiceCheck(role),
@@ -911,14 +971,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
         // why: a start that lost the claim leaves its drivers to the live daemon, so a child one of them spawned (Simlock's adb server) can still hold this process open with nothing to serve; the line above is written synchronously.
         process.exit();
       });
-    process.once("SIGTERM", () => {
-      if (running === undefined) {
-        // why: the credential is written before startup finishes; a daemon exiting now must not leave it behind.
-        void (removeAdminSecret?.() ?? Promise.resolve()).finally(() => process.exit(0));
-        return;
-      }
-      void running.stop("signal").finally(() => process.exit(0));
-    });
   }
 }
 

@@ -175,6 +175,22 @@ describe("openStateDatabase refusals", () => {
     expect(await refusal(failing, failingOwners)).toBe(
       `gamma in ${join(failing, STATE_DB_NAME)} could not move from version 1 to 2: no such table: nowhere. Upgrade Simlock, or move state.db away.`,
     );
+    const stopped = await newDirectory();
+    expect(
+      await refusal(stopped, [
+        owners[0]!,
+        {
+          migrations: [
+            "CREATE TABLE gamma (x INTEGER) STRICT",
+            "CREATE TRIGGER stop BEFORE INSERT ON gamma BEGIN SELECT RAISE(ABORT, 'refused here.'); END; INSERT INTO gamma VALUES (1)",
+          ],
+          name: "gamma",
+          version: 2,
+        },
+      ]),
+    ).toBe(
+      `gamma in ${join(stopped, STATE_DB_NAME)} could not move from version 1 to 2: refused here. Upgrade Simlock, or move state.db away.`,
+    );
     const afterwards = await sqlite.open(join(failing, STATE_DB_NAME), { readOnly: true });
     expect(afterwards.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).toEqual(
       [],
@@ -182,56 +198,53 @@ describe("openStateDatabase refusals", () => {
     afterwards.close();
   });
 
-  it(
-    "a lock held past 5 s at open, at the quick_check, at BEGIN IMMEDIATE and in a migration step gives the lock message, not the damage one",
-    { timeout: 30_000 },
-    async () => {
-      const directory = await newDirectory();
-      const path = join(directory, STATE_DB_NAME);
-      const lockMessage = `${path} is locked by another process. Stop the other Simlock daemon using it, then start again.`;
-      (await open(directory)).close();
-      const refusal = async (opener: SqliteOpener, folder: string = directory): Promise<string> => {
-        try {
-          (
-            await openStateDatabase({
-              dataDirectory: folder,
-              filesystem: new NodeFilesystem(),
-              logger: new NoopLogger(),
-              oldFiles: [],
-              owners,
-              sqlite: opener,
-              upgradeStep: "",
-            })
-          ).close();
-        } catch (error: unknown) {
-          return (error as Error).message;
-        }
-        return "opened";
-      };
-      const lockedAt = (sql: string) =>
-        new ProbeSqliteOpener({
-          fault: (call) => {
-            if (call.kind !== "open" && call.sql.startsWith(sql)) {
-              throw Object.assign(new Error("database is locked"), { errcode: 5 });
-            }
-          },
-        });
+  it("a lock held past the busy timeout at open, at the quick_check, at BEGIN IMMEDIATE and in a migration step gives the lock message, not the damage one", async () => {
+    const directory = await newDirectory();
+    const path = join(directory, STATE_DB_NAME);
+    const lockMessage = `${path} is locked by another process. Stop the other Simlock daemon using it, then start again.`;
+    (await open(directory)).close();
+    const refusal = async (opener: SqliteOpener, folder: string = directory): Promise<string> => {
+      try {
+        (
+          await openStateDatabase({
+            busyTimeoutMs: 50,
+            dataDirectory: folder,
+            filesystem: new NodeFilesystem(),
+            logger: new NoopLogger(),
+            oldFiles: [],
+            owners,
+            sqlite: opener,
+            upgradeStep: "",
+          })
+        ).close();
+      } catch (error: unknown) {
+        return (error as Error).message;
+      }
+      return "opened";
+    };
+    const lockedAt = (sql: string) =>
+      new ProbeSqliteOpener({
+        fault: (call) => {
+          if (call.kind !== "open" && call.sql.startsWith(sql)) {
+            throw Object.assign(new Error("database is locked"), { errcode: 5 });
+          }
+        },
+      });
 
-      expect(await refusal(lockedAt("PRAGMA quick_check"))).toBe(lockMessage);
-      expect(await refusal(lockedAt("BEGIN IMMEDIATE"))).toBe(lockMessage);
-      expect(await refusal(lockedAt("CREATE TABLE runs"), await newDirectory())).toBe(
-        `${join(directories.at(-1)!, STATE_DB_NAME)} is locked by another process. Stop the other Simlock daemon using it, then start again.`,
-      );
+    expect(await refusal(lockedAt("PRAGMA quick_check"))).toBe(lockMessage);
+    expect(await refusal(lockedAt("BEGIN IMMEDIATE"))).toBe(lockMessage);
+    expect(await refusal(lockedAt("CREATE TABLE runs"), await newDirectory())).toBe(
+      `${join(directories.at(-1)!, STATE_DB_NAME)} is locked by another process. Stop the other Simlock daemon using it, then start again.`,
+    );
 
-      const holder = await sqlite.open(path, { readOnly: false });
-      holder.exec("PRAGMA locking_mode=EXCLUSIVE");
-      holder.exec("BEGIN EXCLUSIVE");
-      const message = await refusal(sqlite);
-      holder.exec("COMMIT");
-      holder.close();
-      expect(message).toBe(lockMessage);
-    },
-  );
+    const holder = await sqlite.open(path, { readOnly: false });
+    holder.exec("PRAGMA locking_mode=EXCLUSIVE");
+    holder.exec("BEGIN EXCLUSIVE");
+    const message = await refusal(sqlite);
+    holder.exec("COMMIT");
+    holder.close();
+    expect(message).toBe(lockMessage);
+  });
 
   it("reads the versions inside the write transaction, so two daemons starting at once migrate once", async () => {
     const directory = await newDirectory();

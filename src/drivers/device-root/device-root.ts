@@ -33,6 +33,7 @@ export interface EnsureOwnedRootOptions {
   readonly idGenerator: IdGenerator;
   readonly instanceId: string;
   readonly path: string;
+  readonly mustExist?: boolean;
   /** why: staging directories carry the writer's pid so startup can tell a dead writer's leftover from a live one's. */
   readonly pid?: number;
   readonly platform: Platform;
@@ -58,7 +59,7 @@ export async function ensureOwnedRoot(options: EnsureOwnedRootOptions): Promise<
 
   const context: RootContext = { ...options, root: resolve(options.path) };
 
-  if (await createRoot(context)) {
+  if (options.mustExist !== true && (await createRoot(context))) {
     // why: A root is never trusted on the strength of "we think we just made it": the checks
     // cost one `lstat`, and they close the window in which what was published is not what
     // is about to be used.
@@ -139,10 +140,13 @@ async function validateRootDirectory(context: RootContext): Promise<void> {
   const details = await pathDetails(context, root, "it");
 
   if (details === undefined) {
-    // why: The root existed a moment ago (that is why creation stood down, or the rename that
-    // published it succeeded) and is gone now. Creating it here would be the second
-    // attempt this function promises never to make.
-    throw rejected(context, "missing-marker", "it disappeared while it was being validated");
+    // why: Cleanup must leave a missing root untouched. Startup may already have published it
+    // or seen an existing one, and does not retry if it vanishes during validation.
+    const reason =
+      context.mustExist === true
+        ? "it does not exist"
+        : "it disappeared while it was being validated";
+    throw rejected(context, "missing-marker", reason);
   }
 
   if (details.kind === "symlink") {

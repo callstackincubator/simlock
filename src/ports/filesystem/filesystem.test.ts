@@ -154,6 +154,40 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
     expect((await filesystem.stat(file)).identity).not.toBe(original);
   });
 
+  it("says a file is writable until its write permission goes, follows a link, and says no for a path with nothing there", async () => {
+    // why: a root account writes any file, so the permission cases only mean something to another user.
+    const ordinaryUser = name === "memory filesystem" || process.getuid?.() !== 0;
+    const filesystem = create();
+    await filesystem.mkdirp(temporaryDirectory);
+    const file = `${temporaryDirectory}/config.json`;
+    const linked = `${temporaryDirectory}/link.json`;
+    await filesystem.writeFileAtomic(file, "{}");
+    await link(filesystem, linked, file);
+
+    expect(await filesystem.isWritable(file)).toBe(true);
+    expect(await filesystem.isWritable(linked)).toBe(true);
+    expect(await filesystem.isWritable(`${temporaryDirectory}/none.json`)).toBe(false);
+    if (ordinaryUser && !posixOnly(name)) {
+      await filesystem.chmod(file, 0o444);
+      expect(await filesystem.isWritable(file)).toBe(false);
+      expect(await filesystem.isWritable(linked)).toBe(false);
+    }
+  });
+
+  it("says no for a file a deny rule locks, and leaves its content as it was", async () => {
+    // why: only macOS has `chmod +a`; the ACL is the one case the mode bits cannot show.
+    if (name !== "node filesystem" || process.platform !== "darwin" || process.getuid?.() === 0)
+      return;
+    const filesystem = create();
+    await filesystem.mkdirp(temporaryDirectory);
+    const file = `${temporaryDirectory}/locked.json`;
+    await filesystem.writeFileAtomic(file, "{}");
+    await promisify(execFile)("chmod", ["+a", "everyone deny write", file]);
+
+    expect(await filesystem.isWritable(file)).toBe(false);
+    expect(await readFile(file, "utf8")).toBe("{}");
+  });
+
   it("creates nested directories idempotently", async () => {
     const filesystem = create();
     const directory = `${temporaryDirectory}/devices/ready`;
@@ -492,6 +526,24 @@ describe("NodeFilesystem.directorySize", () => {
 
     failWith("EACCES");
     await expect(filesystem.directorySize(root)).rejects.toMatchObject({ code: "EACCES" });
+  });
+});
+
+describe("NodeFilesystem.diskAt", () => {
+  it("gives two folders of one disk one id, and a folder that does not exist yet its nearest existing parent's disk", async () => {
+    const filesystem = new NodeFilesystem();
+    await filesystem.mkdirp(`${temporaryDirectory}/one`);
+    await filesystem.writeFileAtomic(`${temporaryDirectory}/file`, "");
+
+    const disk = await filesystem.diskAt(temporaryDirectory);
+
+    expect(disk).toEqual({
+      freeBytes: expect.any(Number) as number,
+      id: String((await stat(temporaryDirectory)).dev),
+    });
+    for (const path of ["one", "one/not/there", "file/below"]) {
+      expect((await filesystem.diskAt(`${temporaryDirectory}/${path}`)).id, path).toBe(disk.id);
+    }
   });
 });
 

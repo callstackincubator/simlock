@@ -42,6 +42,15 @@ describe("report-guard.mjs", () => {
     expect(stop("hardware-verifier", "PR: #456  Hardware: pass\nRan: e2e/x.test.ts")).toBe("");
   });
 
+  it("accepts selective audit probes but still requires the audit and outstanding proof", () => {
+    const report = "issue: 7  branch: task/7  pr: 9  mode: audit\nAssessment: complete";
+    const audit = report + "\naudit: stale 0  replaced 0  donewhen 2/2  covered 0/0";
+    expect(stop("implementer", audit)).toBe("");
+    expect(stop("implementer", audit + "  probed 23/28")).toBe("");
+    expect(stop("implementer", report)).toContain("audit:");
+    expect(stop("implementer", audit.replace("2/2", "1/2"))).toContain("Done when");
+  });
+
   it("blocks a stage agent that stops with an interim message instead of its report", () => {
     const output = stop(
       "implementer",

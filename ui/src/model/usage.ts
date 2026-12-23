@@ -91,7 +91,7 @@ function durationRow(name: string, samples: Samples, text: (ms: number | null) =
 }
 
 function useLines(totals: Figures): readonly UsageLine[] {
-  const { queue, utilisation } = totals;
+  const { declined, probes = 0, queue, utilisation } = totals;
   const { ram, slots } = utilisation;
   return [
     {
@@ -110,6 +110,9 @@ function useLines(totals: Figures): readonly UsageLine[] {
       label: "Queue",
       text: `peak ${figure(queue.peakDepth)}, mean ${figure(queue.meanDepth, 1)}`,
     },
+    // why: shown only when there are some, as `simlock stats` prints them.
+    ...(declined === 0 ? [] : [{ label: "Declined", text: formatCount(declined) }]),
+    ...(probes === 0 ? [] : [{ label: "Probes", text: formatCount(probes) }]),
   ];
 }
 

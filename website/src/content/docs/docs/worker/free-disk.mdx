@@ -65,7 +65,7 @@ simlock config set idle.deleteAfterMs 14400000
 | --- | --- | --- |
 | `idle.shutdownAfterMs` | How long a booted device nobody leases stays booted. | `600000` (10 min) |
 | `idle.deleteAfterMs` | How long a shut-down device stays on disk. | `3600000` (60 min) |
-| `diskPressure.freeBytesThreshold` | Free space below which shut-down devices are deleted after `idle.shutdownAfterMs` instead. | `10737418240` (10 GiB) |
+| `diskPressure.freeBytesThreshold` | Free space below which shut-down devices are deleted after `idle.shutdownAfterMs` instead. An install of a runtime or image that would leave less is refused. | `10737418240` (10 GiB) |
 
 **Check:** `simlock config get idle` shows your values.
 
@@ -147,10 +147,10 @@ Use `simlock nuke` when leases or devices are stuck and you want to start over o
 - shuts down every simulator and emulator Simlock created;
 - makes the warm pool forget what it learned, so it does not boot those devices again by itself. Your `warmPool.targets` stay.
 
-With `--delete-devices` it also deletes every simulator and emulator Simlock created, every seed and every baseline. The next lease of each kind makes its seed again, and Simlock settles it again in the background. It never touches devices Simlock did not create, and never deletes or unenrols a physical device.
+With `--delete-devices` it also deletes every simulator and emulator Simlock created, their seeds and baselines. The next lease of each kind makes its seed again, and Simlock settles it again in the background. It never touches devices Simlock did not create, and never deletes or unenrols a physical device.
 
 <Aside type="danger" title="Nuke ends every lease on this machine">
-Every agent holding a device here loses it at once, mid-task. With `--delete-devices`, every device Simlock created is deleted with its apps and data, and every seed and baseline with it. There is no undo. Tell the agents using this machine first.
+Every agent holding a device here loses it at once, mid-task. With `--delete-devices`, every device Simlock created is deleted with its apps and data, along with its seeds and baselines. There is no undo. Tell the agents using this machine first.
 </Aside>
 
 ```sh
@@ -176,7 +176,7 @@ In a script, pass `--yes`. Without a terminal and without `--yes`, the command s
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| `INSUFFICIENT_DISK_SPACE` on an install or lease | Less free disk than the download needs. | Free space as above, then try again. |
+| `INSUFFICIENT_DISK_SPACE` on an install or lease | The download would leave less than `diskPressure.freeBytesThreshold` free. | Free space as above, or lower that setting, then try again. |
 | `disk.pressure-detected` events | Free space dropped below `diskPressure.freeBytesThreshold`. Simlock already deletes shut-down devices sooner. | Free space as above. |
 | `UNSUPPORTED_IN_GATEWAY_MODE`, exit 2 | You ran `cleanup` or `nuke` on a gateway. | Run it on each worker. |
 | `FORBIDDEN` | The session lacks the admin role. | Run it on the worker as the user that runs the daemon. |

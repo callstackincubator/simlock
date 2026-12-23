@@ -12,8 +12,8 @@ Does: one interface per external API, each with a Node adapter and a fake.
   CLI and MCP environment builders), and injected.
 - A port is as small as its callers need. What the bytes mean is the caller's business
   (`TcpProbe.send` knows nothing of adb).
-- Every wait an adapter makes is bounded (architecture rule 11). One is not: `copyTree`'s
-  fallback that runs no child process, where `timeoutMs` bounds nothing.
+- Every adapter wait is bounded (architecture rule 11), but `copyTree`'s childless fallback
+  and a read awaiting its writer (`NodeStdinLine`, a pipe's `openFile`).
 - Each composition root that copies or clones a tree hands `NodeFilesystem` its own `ProcessRunner`.
 - `cloneTree` (ADR 0104) runs `/usr/bin/perl` for one `clonefileat` call, macOS only; elsewhere it
   rejects. Its caller falls back to a slower copy, never to `copyTree`.
@@ -22,8 +22,7 @@ Does: one interface per external API, each with a Node adapter and a fake.
 
 Families:
 
-- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `http`, `ids`, `keys`, `link`, `logging`, `process`, `service`, `stats`, `storage`, `supervision`, `tcp`, `websocket`, `ws-uplink`. Each has an index file, the only file another family or module imports, and its tests and files sit beside it. There is no index above the families: a file names the family that holds what it uses, so a change to one family reruns only the tests that load it. `http/testing.ts` (`FakeWebhookPoster`) and `process/testing.ts` (`ScriptedProcessRunner`, `ScriptedProcessExpectation`) are the two other entries: only a test, a `test-*.ts` helper or another testing entry imports one, and the index holds no fake of the runner.
-- A file imports a file of another family through that family's index, never its internal file (the dependency rules fail it; `src/lint-rules.test.ts` holds the case).
+- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `http`, `ids`, `keys`, `link`, `logging`, `process`, `service`, `stats`, `storage`, `supervision`, `tcp`, `websocket`, `ws-uplink`. Each has an index, the only file another family or module imports (`src/lint-rules.test.ts` holds it), and its tests and files sit beside it. There is no index above the families, so a change to one reruns only the tests that load it. `http/testing.ts` (`FakeWebhookPoster`) and `process/testing.ts` (`ScriptedProcessRunner`, `ScriptedProcessExpectation`) are the two other entries: only a test, a `test-*.ts` helper or another testing entry imports one, and the index holds no fake of the runner.
 
 Lazy loading:
 
@@ -42,11 +41,13 @@ Files and modes:
   log `NodeDaemonLauncher` pre-creates, and a database `NodeSqliteOpener` opens for writing (SQLite
   gives `-wal` and `-shm` the main file's mode). The data directory gets `DATA_DIRECTORY_MODE`.
 - `mkdirp` with a `mode` gives exactly that mode to every directory it creates, parents included,
-  past the umask. It never changes a directory that exists.
-- `resolveDaemonHome` is the one place the choice between the worker's and the gateway's folder
-  lives. The CLI and the MCP server call it; a daemon never does, it derives its folder from its role.
-- `launcherFor` (`service/service-launcher.ts`) is the one start choice for the CLI and the MCP server:
-  kickstart a loaded service, else spawn a daemon.
+  past the umask. It never changes an existing one.
+- `resolveDaemonHome` alone chooses between the worker's and the gateway's folder. The CLI and the
+  MCP server call it; a daemon derives its folder from its role.
+- `launcherFor` (`service/service-launcher.ts`) chooses the start for both: kickstart a
+  loaded service, else spawn a daemon.
+- `service/launcher/main.swift` holds the contract with `simlock-daemon`.
+- `service/testing.ts` (`FakeLaunchd`) is a testing entry too.
 - The loopback ports (`TcpProbe`, `TcpStreamConnector`, `TcpListenerFactory`) use `127.0.0.1`
   unless the caller names `::1`.
 
@@ -70,6 +71,7 @@ Windows:
 
 ## Known gaps
 
+- **`diskAt` counts two APFS volumes of one container as two disks**, though they share free space.
 - **Another local account can take the daemon's pipe on Windows.** The pipe's name is
   predictable. An account that creates it before the daemon starts receives the CLI's `hello`,
   with any `--token` or `SIMLOCK_ADMIN_TOKEN`, and answers in the daemon's place. Accepted for

@@ -175,6 +175,7 @@ export interface FakeArtifact {
   readonly size: number;
   // why: "size" states the size up front, "none" leaves the header off, any other string is sent as given (for a malformed one).
   readonly contentLength: "size" | "none" | string;
+  readonly disposition?: string;
 }
 
 export class FakeAgentDevice implements AgentDeviceUpstream {
@@ -205,6 +206,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   artifactBodyCancelled = false;
   artifactRequests = 0;
   #artifact: FakeArtifact | undefined;
+  #cutUpload = false;
   // why: the headers the proxy sent the daemon with each upload preflight, so a test can see which of the caller's credentials reached it.
   readonly preflightHeaders: Record<string, string>[] = [];
   baseUrl = "http://127.0.0.1:47001";
@@ -412,6 +414,12 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     this.artifactBodyCancelled = false;
   }
 
+  // why: agent-device answers an upload that ended before its whole size with 308 and the bytes it holds, and the client sends the rest from there.
+  // fallow-ignore-next-line unused-class-member -- called by the gateway's upload tests.
+  cutNextUpload(): void {
+    this.#cutUpload = true;
+  }
+
   #artifactResponse(): Response {
     const artifact = this.#artifact;
     if (artifact === undefined) return new Response("Not found", { status: 404 });
@@ -441,6 +449,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     if (artifact.contentLength === "size") headers.set("content-length", String(artifact.size));
     else if (artifact.contentLength !== "none")
       headers.set("content-length", artifact.contentLength);
+    if (artifact.disposition !== undefined)
+      headers.set("content-disposition", artifact.disposition);
     return new Response(body, { headers, status: 200 });
   }
 
@@ -527,6 +537,14 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     if (url.pathname.startsWith("/upload/direct/")) {
       this.requests.push({ method: request.method, path: url.pathname, tenant: tenantHeader });
       await this.#keepUpload(request);
+      if (this.#cutUpload) {
+        this.#cutUpload = false;
+        const stored = Buffer.byteLength(this.uploads.at(-1) ?? "");
+        return new Response(null, {
+          headers: { range: `bytes=0-${String(stored - 1)}`, "x-upload-offset": String(stored) },
+          status: 308,
+        });
+      }
       return Response.json({ ok: true });
     }
     const leaseHeader = request.headers.get("x-agent-device-lease-id") ?? undefined;

@@ -15,7 +15,7 @@ import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Logger } from "../../ports/logging/index.js";
-import type { ProcessHandle, ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessTable } from "../../ports/supervision/index.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
 import {
@@ -39,6 +39,7 @@ import type { DeviceTable } from "./device-table.js";
 import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
 import { HostGpuRefused, type AdapterTrial, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
+import { waitForGuestWrites } from "./guest-writes.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { activeJobs, savedKindOf } from "./seed-readings.js";
 import { SeedTurns } from "./seed-turns.js";
@@ -72,6 +73,11 @@ const JOBS_READ_TIMEOUT_MS = 10_000;
 const SAVE_EXIT_POLL_INTERVAL_MS = 1_000;
 // why: adb shell sync and reboot -p have no limit of their own; a wedged adbd would hold the kind's lock.
 const SEED_SHELL_TIMEOUT_MS = 60_000;
+
+/** why: on API 26 adbd dies before it reports `reboot -p`'s exit status, so adb exits 255 with nothing printed though the emulator powers off (#2697); the exit wait that follows decides whether it did. */
+function endedByPowerOff({ code, stderr, stdout }: ProcessResult): boolean {
+  return code === 255 && stderr === "" && stdout === "";
+}
 
 interface SeedRecord {
   readonly configHash: string;
@@ -430,7 +436,7 @@ export class Seeds {
   }
 
   /**
-   * why: a clean power-off keeps what the operator prepared, where a kill loses it (spike, 2026-11-02).
+   * why: a clean power-off keeps what the operator prepared, where a kill loses it (spike, 2026-11-02), once Android has written what was changed just before the save (`waitForGuestWrites`, #2749).
    * Ownership is proved first, since a device found after a restart may name another emulator's port
    * (#52); an emulator that stays up past the limit is sent `emu kill`, and the save goes on once it is
    * gone. One with no process handle that is still running after that is refused (#2358).
@@ -440,21 +446,20 @@ export class Seeds {
     state: DeviceState,
     deviceId: string,
   ): Promise<void> {
-    if (!(await this.#ownership.serialIsOwn(data))) {
-      throw new DriverCrashError(
-        `Android device ${deviceId} cannot be saved: ${data.serial} is not its emulator`,
-      );
-    }
+    await this.#ownership.refuseSaveOfAnother(data, deviceId);
     const watched = state.handle === undefined ? await this.#emulatorPids(data) : undefined;
-    for (const command of ["sync", "reboot -p"]) {
-      await this.#adbTools.runOrThrow(
-        this.#adb,
-        ["-s", data.serial, "shell", ...command.split(" ")],
-        {
-          timeoutMs: SEED_SHELL_TIMEOUT_MS,
-        },
-      );
-    }
+    await waitForGuestWrites(this.#adbTools, this.#adb, data.serial, this.#logger, () =>
+      this.#ownership.refuseSaveOfAnother(data, deviceId),
+    );
+    // why: the last wait may outlive the emulator too, and a power-off by serial would end the one that took its port.
+    await this.#ownership.refuseSaveOfAnother(data, deviceId);
+    await this.#adbTools.runOrThrow(this.#adb, ["-s", data.serial, "shell", "sync"], {
+      timeoutMs: SEED_SHELL_TIMEOUT_MS,
+    });
+    await this.#adbTools.runOrThrow(this.#adb, ["-s", data.serial, "shell", "reboot", "-p"], {
+      accepts: endedByPowerOff,
+      timeoutMs: SEED_SHELL_TIMEOUT_MS,
+    });
     if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS, watched))) {
       if (!(await this.#ownership.serialIsOwn(data))) {
         throw new DriverCrashError(
@@ -1170,6 +1175,7 @@ export class Seeds {
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
       });
       await this.#adbTools.runOrThrow(this.#adb, ["-s", booted.serial, "shell", "reboot", "-p"], {
+        accepts: endedByPowerOff,
         signal,
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
       });

@@ -2,6 +2,9 @@ import { createHash, randomFillSync } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { tarOf } from "../test-support/tar.js";
 import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
@@ -149,6 +152,47 @@ class LowDiskFilesystem extends NodeFilesystem {
   override diskFree(): Promise<number> {
     return Promise.resolve(5 * 1024 ** 3);
   }
+}
+
+// why: a disk that takes one piece per `takeOne`, so a test sees what an upload holds while the disk lags.
+class SteppedDiskFilesystem extends NodeFilesystem {
+  #allow: (() => void)[] = [];
+  #took: (() => void)[] = [];
+  takeOne(): Promise<void> {
+    return new Promise((resolve) => {
+      this.#took.push(resolve);
+      this.#allow.shift()?.();
+    });
+  }
+  override writeFileStream(
+    path: string,
+    body: ReadableStream<Uint8Array>,
+    options: { readonly mode?: number } = {},
+  ) {
+    const reader = body.getReader();
+    const stepped = new ReadableStream<Uint8Array>(
+      {
+        pull: async (controller) => {
+          if (this.#took.length === 0) {
+            await new Promise<void>((resolve) => this.#allow.push(resolve));
+          }
+          const piece = await reader.read();
+          if (piece.done) controller.close();
+          else controller.enqueue(piece.value);
+          this.#took.shift()?.();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return super.writeFileStream(path, stepped, options);
+  }
+}
+
+// why: V8 frees when it likes, so only a forced collection tells a piece still held from one not freed yet.
+function collectGarbage(): void {
+  setFlagsFromString("--expose-gc");
+  (runInNewContext("gc") as () => void)();
+  setFlagsFromString("--no-expose-gc");
 }
 
 // why: comparing megabytes with `toEqual` walks them one by one and takes seconds; their digests say the same.
@@ -423,6 +467,53 @@ describe("a lease's files on a worker", () => {
       running.finish();
       expect((await runningRequest).status).toBe(201);
     }
+  });
+
+  it("an upload to a slow disk asks its sender for no more than a few pieces past what the disk took, and lets go of each piece once it is written", async () => {
+    const disk = new SteppedDiskFilesystem();
+    const rig = await filesRig({ filesystem: disk });
+    const pieceBytes = 64 * 1024;
+    const pieces = 60;
+    const fewPieces = 8;
+    const sent: WeakRef<Uint8Array>[] = [];
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent.length === pieces) {
+            controller.close();
+            return;
+          }
+          const piece = new Uint8Array(pieceBytes).fill(sent.length);
+          sent.push(new WeakRef(piece));
+          controller.enqueue(piece);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const uploading = rig.app.request("/v1/leases/lse_1/files/big.bin", {
+      body,
+      duplex: "half",
+      headers: agentAuth,
+      method: "PUT",
+    } as RequestInit);
+
+    for (let taken = 1; taken <= pieces; taken += 1) {
+      await disk.takeOne();
+      expect(sent.length).toBeLessThanOrEqual(taken + fewPieces);
+    }
+    // why: `deref` and a new WeakRef keep their target for the rest of the turn.
+    await nextTurn();
+    collectGarbage();
+    expect(sent.filter((piece) => piece.deref() !== undefined).length).toBeLessThanOrEqual(
+      fewPieces,
+    );
+
+    await disk.takeOne();
+    expect((await uploading).status).toBe(201);
+    const stored = await readFile(join(rig.leaseFolder, "big.bin"));
+    expect(sha256(stored)).toBe(
+      sha256(Buffer.concat(sent.map((_, index) => Buffer.alloc(pieceBytes, index)))),
+    );
   });
 
   it("a lease holder lists the lease's files and deletes one", async () => {

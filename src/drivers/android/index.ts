@@ -9,6 +9,7 @@ import {
   type LegacyDevice,
   type DriverAdvisory,
   type ComponentInstallProgress,
+  type ComponentFootprint,
   type ComponentInstallResult,
   type ComponentReceipt,
   type ComponentRemoval,
@@ -41,6 +42,7 @@ import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
 import { type ScreenCapture } from "../../driver-api/io/screen/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { PublishedListReader } from "../../ports/http/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
@@ -88,11 +90,8 @@ import {
   type DeviceProfileSource,
   type DeviceProfileSourceDiagnostic,
 } from "./device-profile-source.js";
-import {
-  ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES,
-  SystemImages,
-  systemImagePackage,
-} from "./system-images.js";
+import { SystemImages, systemImagePackage } from "./system-images.js";
+import { PublishedImages } from "./published-images.js";
 import { createAndroidDeviceInput } from "./input/index.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
 import {
@@ -117,6 +116,7 @@ export {
   REFUSED_ADB_SEQUENCES,
   REFUSED_ADB_VERB,
 } from "./passthrough-rules.js";
+import { withStop } from "../../shared/error-message/index.js";
 
 const DEFAULT_BOOT_TIMEOUT_MS = 300_000;
 // why: how long a lease waits for a ready emulator to answer adb before its grant (#2112); an emulator that dropped off adb is announced again and answers in seconds, so the boot timeout would only stall the request.
@@ -156,6 +156,8 @@ export interface AndroidDriverOptions {
   readonly onDiagnostic?: (diagnostic: AndroidDriverDiagnostic) => void;
   readonly processRunner: ProcessRunner;
   readonly processSupervisor: ProcessSupervisor;
+  /** why: reads Google's list of system images (ADR 0148); with none given every install reserves the estimate. */
+  readonly publishedLists?: PublishedListReader | undefined;
   /** why: a settle judges its copy idle from the copy's own process tree (ADR 0090); with none given the driver offers no `settleSeed`. */
   readonly processTable?: ProcessTable | undefined;
   /** why: Windows reads the process table through a PowerShell child, so a settle polls it less often there; the host's own unless a test says otherwise. */
@@ -229,7 +231,7 @@ export class AndroidDriver implements Driver {
   readonly #defaultImageTag: string | undefined;
   readonly #hostAbi: string;
   readonly #seeds: Seeds;
-  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #publishedImages: PublishedImages;
   readonly screenCapture: ScreenCapture | undefined;
   settleSeed?: NonNullable<Driver["settleSeed"]>;
   readonly input: DeviceInputFactory | undefined;
@@ -338,7 +340,12 @@ export class AndroidDriver implements Driver {
       ownership: this.#ownership,
       register: (consolePort) => this.#emulator.register(consolePort),
     });
-    this.#componentFootprint = { bytes: ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES, path: sdk.root };
+    this.#publishedImages = new PublishedImages({
+      clock: options.clock,
+      hostAbi: options.hostAbi,
+      logger: options.logger,
+      reader: options.publishedLists,
+    });
     const deviceTarget = this.#deviceTargetFor(options, sdk.adb, adbServerPort);
     const targetFor = this.#screenTargetFor(options, deviceTarget);
     this.screenCapture = this.#screenCaptureFor(options, targetFor);
@@ -891,7 +898,7 @@ export class AndroidDriver implements Driver {
     return [
       {
         code: "host-gpu-not-usable",
-        message: `Android emulators on this worker draw on the CPU, because the host GPU check failed with ${answer.emulatorVersion}: ${answer.detail}. An emulator whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.`,
+        message: `Android emulators on this worker draw on the CPU, because the host GPU check failed with ${answer.emulatorVersion}: ${withStop(answer.detail)} An emulator whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.`,
       },
     ];
   }
@@ -953,8 +960,14 @@ export class AndroidDriver implements Driver {
     return this.#systemImages.toolVersions();
   }
 
-  componentFootprint(): { readonly path: string; readonly bytes: number } {
-    return this.#componentFootprint;
+  async componentFootprint(
+    component: string,
+    options: { readonly signal: AbortSignal },
+  ): Promise<ComponentFootprint> {
+    return {
+      ...(await this.#publishedImages.installBytes(component, options.signal)),
+      path: this.#sdk.root,
+    };
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
@@ -1074,6 +1087,7 @@ export function hostAbiFor(architecture: string): string {
   return architecture === "arm64" ? "arm64-v8a" : "x86_64";
 }
 
+export { PublishedImages } from "./published-images.js";
 export { androidDeviceDataTable } from "./device-data.js";
 export { androidSourceDataOwner } from "./source-data.js";
 export { androidPrerequisites } from "./prerequisites.js";

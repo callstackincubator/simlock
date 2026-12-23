@@ -25,8 +25,8 @@ A session with an operator token has the **admin** role, the role every page mea
 - **A token works only on the daemon that made it.** A gateway's tokens do not work on its workers, and a worker's tokens do not work on the gateway.
 - **The secret is shown once**, when the token is made. A lost secret cannot be shown again: make a new token and revoke the old one.
 - **A wrong role answers `403 FORBIDDEN`. An unknown, revoked or expired token answers `401 UNAUTHENTICATED`.**
-- **A token can expire.** `simlock token create --expires-in 7d` makes an agent, viewer or operator token that stops working at that time; a worker token cannot expire. Past it, the token answers `401 UNAUTHENTICATED` with a message that says it expired, and a session or screen stream opened with it ends then. `token list` shows `expiresAt`, and an expired token stays listed until you revoke it. A token made without the flag never expires.
-- **Revoking takes effect on the next request.** It also closes the token's open connections. Leases made with a revoked agent token stay until their TTL runs out or an operator releases them; the agent can no longer renew or release them.
+- **A token can expire.** `simlock token create --expires-in 7d` makes an agent, viewer or operator token that stops working at that time; a worker token cannot expire. Past it, the token answers `401 UNAUTHENTICATED` with a message that says it expired, and a session, an event or screen stream, or an input or tunnel socket opened with it ends then. `token list` shows `expiresAt`, and an expired token stays listed until you revoke it. A token made without the flag never expires.
+- **Revoking takes effect on the next request.** It also closes the token's open connections: sessions, event, screen and command output streams, and input and tunnel sockets. A command already running goes on. Leases made with a revoked agent token stay until their TTL runs out or an operator releases them; the agent can no longer renew or release them.
 - **A worker token is pinned to the first worker that joins with it.** Another machine trying it is refused, and the worker cannot join with a second token while the first is valid. Revoking it closes that worker's connection.
 - **A label** on a token shows wherever its leases are listed, such as the console's **Held by** column.
 
@@ -52,7 +52,7 @@ An agent that you do not fully trust does not need your token. The owner of a le
 
 - It can read, renew, release and rotate that lease, and use its screen stream, input, tunnels and files, over HTTP and the remote CLI, on a worker and through a gateway. The MCP tools act only on a lease their own session was granted, so they cannot use a handed-over one.
 - It is refused `exec`, every other lease (even the owner's), new leases, another handover and every admin route, with `FORBIDDEN`. `/v1/agent-device/*` is open to it, held to that lease: see [Open a handed-over lease](/simlock/docs/using-devices/agent-device#open-a-handed-over-lease).
-- It stops working when the lease ends, whoever ends it, and when the token that owns the lease is revoked or expires. An open session with it is closed at its next call. A later lease under the same id does not revive it.
+- It stops working when the lease ends, whoever ends it, and when the token that owns the lease is revoked or expires. An open session with it is closed at its next call after the lease ends, and at once when the owner's token is revoked. A later lease under the same id does not revive it.
 - A gateway makes and checks its own handover credentials; a worker behind it never sees one.
 
 ## Sign-in proxy
@@ -61,6 +61,7 @@ A gateway or worker can trust a sign-in proxy, such as Cloudflare Access, for pe
 
 ## Use it
 
+- [Security model](/simlock/docs/concepts/security-model): what each credential reaches, and a deployment checklist.
 - [Give agents and people access](/simlock/docs/gateway/access): make, list and revoke tokens; admin commands from the CLI.
 - [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy)
 - [Use an existing farm](/simlock/docs/getting-started/existing-farm): lease with an agent token.

@@ -15,7 +15,7 @@ import { UPLINK_PATH } from "../link/index.js";
 
 export type LeaseSocketOutcome =
   | { readonly response: Response }
-  | { readonly accept: LeaseSocketAccept };
+  | { readonly accept: LeaseSocketAccept; readonly expiresAt?: number };
 
 export interface UpgradeRouterOptions {
   readonly uplinks?: {
@@ -67,7 +67,7 @@ export function createUpgradeRouter(options: UpgradeRouterOptions): {
       );
     } else if (LEASE_SOCKET_PATH.test(path)) {
       void upgradeSocket(options.leaseSocket, sockets, request, socket, head, (outcome, client) =>
-        outcome.accept(wrap(client, clock)),
+        outcome.accept(wrap(client, clock, outcome.expiresAt)),
       );
     } else {
       respondAndDestroy(socket, 404, "Not Found");
@@ -172,21 +172,45 @@ function keepAlive(client: WebSocket, clock: Clock): void {
   });
 }
 
-function wrap(client: WebSocket, clock: Clock): LeaseSocket {
+// why: ADR 0081 §2: a socket opened by an identity with an expiry (a proxy JWT, or a token made with one) ends then, as HTTP streams do.
+function closeAtExpiry(
+  client: WebSocket,
+  clock: Clock,
+  expiresAt: number | undefined,
+  close: (code: number, reason: string) => void,
+): void {
+  if (expiresAt === undefined) return;
+  client.once(
+    "close",
+    setTimerAt(clock, expiresAt, () => close(4001, "identity expired")),
+  );
+}
+
+function wrap(client: WebSocket, clock: Clock, expiresAt: number | undefined): LeaseSocket {
   const closeListeners: (() => void)[] = [];
-  keepAlive(client, clock);
-  client.on("error", () => undefined);
-  client.once("close", () => {
+  let closed = false;
+  const ended = (): void => {
+    if (closed) return;
+    closed = true;
     for (const listener of closeListeners) listener();
-  });
+  };
+  // why: a peer that never answers the close holds the socket for the 30 s ws waits, so the module lets go of the device now and hears nothing more from it.
+  const close = (code: number, reason: string): void => {
+    client.close(code, reason);
+    ended();
+  };
+  keepAlive(client, clock);
+  closeAtExpiry(client, clock, expiresAt, close);
+  client.on("error", () => undefined);
+  client.once("close", ended);
   return {
-    close: (code, reason) => client.close(code, reason),
+    close,
     onClose: (listener) => {
       closeListeners.push(listener);
     },
     onMessage: (listener) => {
       client.on("message", (data: RawData, isBinary: boolean) => {
-        if (isBinary) listener(bytesOf(data));
+        if (isBinary && !closed) listener(bytesOf(data));
       });
     },
     send: (data) => {
@@ -207,11 +231,7 @@ function wrapSession(
   const errorListeners = new Set<(error: Error) => void>();
   let closed = false;
   keepAlive(client, clock);
-  // why: ADR 0081 §2: a session opened by an identity with an expiry (a proxy JWT, or a token made with one) ends then, as HTTP streams do.
-  if (expiresAt !== undefined) {
-    const cancelExpiry = setTimerAt(clock, expiresAt, () => client.close(4001, "identity expired"));
-    client.once("close", cancelExpiry);
-  }
+  closeAtExpiry(client, clock, expiresAt, (code, reason) => client.close(code, reason));
   client.on("message", (data: RawData, isBinary: boolean) => {
     // why: once the socket is closing (revoked, expired, refused) a peer that has not answered the close yet is served no more, for the 30 s ws waits.
     if (client.readyState !== client.OPEN) return;

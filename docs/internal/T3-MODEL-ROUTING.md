@@ -95,10 +95,9 @@ coordinator's profile from the journal.
 The [T3 capture hook](../../.agents/scripts/t3-capture.mjs) saves raw catalogs
 and bound results under the issuing clone's private journal. It binds
 only a matching assignment. The host still owns delegation and completion
-wakes. The planner leaves a rejected checklist uncommitted. For a completed
-task follow [recovery](../../.agents/skills/deliver/t3.md#recovery-and-accounting).
-Same-task correction requires a host that can continue the task and return
-a fresh result.
+wakes. The planner refuses an implementer's incomplete checklist before it
+reads GitHub and asks the worker that wrote it for one correction. After a
+second refusal follow [recovery](../../.agents/skills/deliver/t3.md#recovery-and-accounting).
 
 Use `model-router.mjs parent <caps> --route <profile>` for a thread's
 `modelSelection`. `--role dispatch` selects the scheduled worker. For a
@@ -134,15 +133,19 @@ feature integration. A hardware obligation expands the journey to full.
 
 For full checks, after audit and before independent review, a fresh
 agent tries the promised user journey and recovery without reading the
-diff or the builder's narrative. Another inventories affected claims
-including unchanged references. The writer compares them with observed
-behaviour and the approved promise. For stale instructions the writer
-supplies replacement copy. For broken behaviour it returns a reproducer.
-The guarded implementer owns the commit in either case.
+diff or the builder's narrative. That same agent then finds affected
+claims, including unchanged references, and checks them against observed
+behaviour. It supplies all replacement copy together or a reproducer
+for broken behaviour. Unrelated drift stays a note. Pending legacy
+checks can finish under their original contract.
 
-A push or stack sync invalidates approval of the old head. After the
-specialists check the new commit, a reviewer checks the delta from the
-last reviewed commit and any required device checks run again. The
+On the same base, a change confined to Markdown, comments or tests
+can reuse behavioural observations. A fresh verifier checks the delta,
+including affected claims and changed tests. Missing evidence, changes
+to production or a new base require full probes. Every approval still
+pins the current head. Later reviewers use the patch from the last
+reviewed commit. A changed base requires full coverage. Required device
+checks run again. The
 planner preserves an outstanding review round and parks after two
 unsuccessful quality repairs. Missing proof parks.
 The owner advises on consequential choices. The parent verifies and
@@ -177,6 +180,11 @@ retain their original report transport.
 Local assignments and gates use revision-bound reports on routed runs.
 One issue lock serializes updates. Pending work resumes by ID. A requested
 repair survives interruption until the matching report arrives.
+
+A build, fix or audit continues the thread of the last one of its kind when
+the parent, profile, model and kit commit are the same and the worker did not
+report `context: exhausted`. It is still an attempt of its own, with its own
+ID, task and usage. `previousWorker` in `model-router.mjs` holds the rule.
 
 The private journal saves intent before launch, binds one task ID and
 records terminal results. Acceptance requires a matching attempt, stage,
@@ -324,7 +332,7 @@ run: pass  ci: unchecked
 issue: 7  branch: task/7  pr: 9  mode: audit  head: 1111111
 Assessment: complete
 tests: 2/2  cycles: 2/2
-audit: stale 0  replaced 0  donewhen 2/2  probed 2/2  covered 0/0
+audit: stale 0  replaced 0  donewhen 2/2  probed 2  covered 0/0
 hardware: none
 run: pass  ci: unchecked
 ```

@@ -408,6 +408,7 @@ describe("IosSimctlDriver", () => {
       ]);
       const filesystem = new MemoryFilesystem();
       await plantManagedDevice(filesystem);
+      await filesystem.mkdirp("/Devices/sources");
       await plantSeedClone(filesystem);
       await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       const driver = await createDriver(runner, new FakeClock(now), filesystem, database);
@@ -1053,6 +1054,7 @@ describe("IosSimctlDriver", () => {
       const from = plant === undefined ? driverData.udid : baselineUdid;
       await filesystem.mkdirp(overridesFolder(from));
       await filesystem.writeFileAtomic(overridesPath(from), overridesPlist({ "a.b": true }));
+      await filesystem.mkdirp("/Devices/sources");
       await filesystem.mkdirp(join(logsRoot, baselineUdid));
       await filesystem.mkdirp(bystander);
       const runner = new ScriptedProcessRunner(steps);

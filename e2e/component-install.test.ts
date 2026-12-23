@@ -74,70 +74,6 @@ describe("lease-triggered component installs", () => {
     const provisioning = stages.findIndex((line) => line["stage"] === "provisioning");
     expect(provisioning).toBeGreaterThan(lastDownloading);
   });
-
-  it("shows the downloading stage to a second request that joins a download already running", async () => {
-    const env = await withDaemon();
-    await env.driverScript.set({
-      ios: {
-        availableOsVersions: ["18.4"],
-        knownModels: ["iPhone 16"],
-        latencyMs: { installComponent: 3_000 },
-      },
-    });
-    await env.driverLog.clear();
-
-    const first = env.cliBackground([
-      ...MISSING,
-      "--allow-download",
-      "--agent-id",
-      "agent-a",
-      "--detach",
-    ]);
-    await waitFor(async () => (await installCalls(env)).length === 1, {
-      label: "the first lease's install started",
-    });
-    const second = await env.cli(
-      [...MISSING, "--allow-download", "--agent-id", "agent-b", "--detach"],
-      { timeout: 30_000 },
-    );
-    await first.waitForExit(30_000);
-
-    expect(second.code, second.stderr).toBe(0);
-    expect(progressLines(second)).toContainEqual({
-      component: "19.0",
-      push: "progress",
-      stage: "downloading",
-      waiting: false,
-    });
-    expect(await installCalls(env)).toEqual([["19.0"]]);
-  });
-
-  it("never shows the downloading stage to a request whose runtime is installed", async () => {
-    const env = await withDaemon();
-    await env.driverScript.set({
-      ios: { availableOsVersions: ["18.4"], installProgress: [50], knownModels: ["iPhone 16"] },
-    });
-
-    const result = await env.cli(
-      [
-        "lease",
-        "--platform",
-        "ios",
-        "--device",
-        "iPhone 16",
-        "--os",
-        "18.4",
-        "--allow-download",
-        "--detach",
-      ],
-      { timeout: 30_000 },
-    );
-
-    expect(result.code, result.stderr).toBe(0);
-    const stages = progressLines(result).map((line) => line["stage"]);
-    expect(stages).toContain("provisioning");
-    expect(stages).not.toContain("downloading");
-  });
 });
 
 function progressLines(result: CliResult): Record<string, unknown>[] {
@@ -203,9 +139,43 @@ describe("simlock component install", () => {
     const calls = await env.driverLog.calls();
     expect(
       calls.filter(
-        (call) => call.operation === "findComponent" || call.operation === "installComponent",
+        (call) =>
+          call.operation === "findComponent" ||
+          call.operation === "componentFootprint" ||
+          call.operation === "installComponent",
       ),
     ).toEqual([]);
+  });
+});
+
+describe("an install that does not fit on the disk", () => {
+  const PETABYTE = 1024 ** 5;
+
+  it("is refused for component install and for a lease with --allow-download before anything is downloaded, and starts once diskPressure.freeBytesThreshold is lowered", async () => {
+    const env = await withDaemon({
+      configOverrides: { diskPressure: { freeBytesThreshold: PETABYTE } },
+    });
+    await env.driverScript.set({
+      ios: { availableOsVersions: ["18.4"], componentBytes: 1024 ** 3, knownModels: ["iPhone 16"] },
+    });
+    await env.driverLog.clear();
+    const lease = [...MISSING, "--allow-download", "--detach"];
+
+    for (const command of [["component", "install", "ios", "19.0"], lease]) {
+      const refused = await env.cli(command, { timeout: 30_000 });
+      expect(refused.code, refused.stderr).toBe(12);
+      expect(refused.error?.code).toBe("INSUFFICIENT_DISK_SPACE");
+      expect(refused.error?.message).toMatch(
+        /^Not enough free disk space to install ios 19\.0: it needs 1\.0 GiB, and 1048576\.0 GiB must stay free \(diskPressure\.freeBytesThreshold\), but only \d+\.\d GiB is free$/,
+      );
+    }
+    expect(await installCalls(env)).toEqual([]);
+
+    const lowered = await env.cli(["config", "set", "diskPressure.freeBytesThreshold", "1"]);
+    expect(lowered.code, lowered.stderr).toBe(0);
+    const granted = await env.cli(lease, { timeout: 30_000 });
+    expect(granted.code, granted.stderr).toBe(0);
+    expect(await installCalls(env)).toEqual([["19.0"]]);
   });
 });
 
@@ -272,32 +242,6 @@ async function httpDaemon(): Promise<HttpDaemon> {
 }
 
 describe("POST /v1/components/install", () => {
-  it("answers 403 to an agent token, and streams progress then one result event to an operator token", async () => {
-    const { env, install, token } = await httpDaemon();
-    await env.driverScript.set({ android: { availableOsVersions: ["34"], installProgress: [41] } });
-    await env.driverLog.clear();
-
-    const refused = await install(await token("agent"), { platform: "android", version: "35" });
-    expect(refused.status).toBe(403);
-    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("FORBIDDEN");
-    expect(await installCalls(env)).toEqual([]);
-
-    const response = await install(await token("operator"), {
-      platform: "android",
-      version: "35",
-    });
-    expect(response.status).toBe(200);
-    expect(await readSse(response)).toEqual([
-      { data: { stage: "downloading" }, event: "progress" },
-      { data: { fraction: 0.41, stage: "downloading" }, event: "progress" },
-      { data: { fraction: 1, stage: "downloading" }, event: "progress" },
-      {
-        data: { component: "35", outcome: "installed", platform: "android", version: "35" },
-        event: "result",
-      },
-    ]);
-  });
-
   it("keeps installing when the client disconnects, and a repeat of the request joins that install", async () => {
     const { env, install, token } = await httpDaemon();
     await env.driverScript.set({

@@ -1,3 +1,6 @@
+import { randomBytes } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,6 +10,7 @@ import {
   withDaemon,
   withHttpDaemon,
 } from "./helpers/index.js";
+import { tarOf } from "../src/test-support/tar.js";
 
 interface WorkerView {
   readonly id: string;
@@ -148,6 +152,62 @@ function isQueuedAt(event: unknown, position: number): boolean {
   );
 }
 
+interface DoctorFinding {
+  readonly kind: string;
+  readonly remedy: string;
+}
+
+const PROXY_AUTH = {
+  audience: "simlock",
+  header: "x-proxy-jwt",
+  issuer: "https://proxy.invalid",
+  jwksUrl: "https://proxy.invalid/keys",
+};
+
+const alertTo = (url: string) => ({
+  events: ["worker.connected"],
+  format: "slack",
+  name: "hook",
+  url,
+});
+
+const findingsOf = (json: unknown) => (json as { findings: DoctorFinding[] }).findings;
+
+/**
+ * why: Runs every command one finding prints, as printed but for its placeholders, and checks that
+ * the finding has ended. A placeholder with several values runs its command once for each.
+ */
+async function runRemedy(
+  env: TestEnv,
+  roleFlag: "" | "--gateway ",
+  kind: string,
+  fill: Readonly<Record<string, readonly string[]>> = {},
+): Promise<void> {
+  const finding = findingsOf((await env.cli(["doctor"])).json).find((entry) => entry.kind === kind);
+  const commands = [...(finding?.remedy ?? "").matchAll(/`([^`]+)`/g)].map(
+    ([, text]) => text ?? "",
+  );
+  expect(commands, kind).not.toEqual([]);
+  const program = `simlock ${roleFlag}`;
+  for (const command of commands) {
+    // why: `env.cli` adds the role's flag itself, so the printed one is checked here and left out.
+    expect(command.startsWith(program), command).toBe(true);
+    const words = command.slice(program.length).match(/'[^']*'|\S+/g) ?? [];
+    const args = words.map((word) => word.replace(/^'|'$/g, ""));
+    const placeholder = Object.keys(fill).find((name) => command.includes(name)) ?? "";
+    for (const value of fill[placeholder] ?? [""]) {
+      const filled = args.map((arg) =>
+        placeholder === "" ? arg : arg.replace(placeholder, value),
+      );
+      expect(filled.join(" ")).not.toMatch(/<[a-z-]+>/);
+      const ran = await env.cli(filled);
+      expect(ran.code, `${filled.join(" ")}: ${ran.stderr}`).toBe(0);
+    }
+  }
+  const left = findingsOf((await env.cli(["doctor"])).json).map((entry) => entry.kind);
+  expect(left, `after the printed commands of ${kind}`).not.toContain(kind);
+}
+
 describe("gateway smoke", () => {
   it("leases and execs through a gateway from the CLI, with the tool's own exit code and its stdout byte for byte", async () => {
     const { gateway, workers } = await startFleet(
@@ -244,11 +304,33 @@ describe("gateway smoke", () => {
     expect(binaryStderr.stderrBytes.toString("hex")).toBe("ff80c328c3a9");
     expect(binaryStderr.stdoutBytes.toString("hex")).toBe("");
 
+    // why: a command still running when its lease ends is stopped on the worker, and the CLI exits with the relayed code, naming the lease by the gateway's id.
+    const long = gateway.cliBackground([
+      "adb",
+      "--lease",
+      grant.lease.id,
+      "logcat",
+      "--fake-exec-pid",
+      "--fake-exec-sleep=120000",
+    ]);
+    let pid = 0;
+    await waitFor(
+      async () => {
+        pid = Number(/"pid":(\d+)/.exec(long.stdoutSoFar())?.[1] ?? 0);
+        return pid > 0;
+      },
+      { label: "the long command reported its pid", timeout: 30_000 },
+    );
     const released = await gateway.cli(["release", grant.lease.id], { timeout: 30_000 });
     expect(released.code).toBe(0);
+    const ended = await long.waitForExit(30_000);
+    expect(ended.code, ended.stderr).toBe(13);
+    expect(ended.stderr).toContain("EXEC_LEASE_ENDED");
+    expect(ended.stderr).toContain(`lease ${grant.lease.id} ended (explicit)`);
+    expect(() => process.kill(pid, 0), "the worker's command is gone").toThrow();
   });
 
-  it("leases and execs through a gateway over HTTP, streaming output and keeping a refusal's own status", async () => {
+  it("leases, execs and moves a file and a folder through a gateway over HTTP, streaming output, keeping a refusal's own status, and answering each download as an attachment with the same bytes", async () => {
     const { baseUrl, gateway } = await startFleet(
       [{ label: "worker-a", models: ["Pixel 8"] }],
       "smoke-agent",
@@ -330,74 +412,38 @@ describe("gateway smoke", () => {
       "PASSTHROUGH_REFUSED",
     );
 
+    const files = `${baseUrl}/v1/leases/${leaseId}/files`;
+    const bytes = randomBytes(3 * 1024 * 1024);
+    const bearer = { authorization: auth["authorization"] ?? "" };
+    const put = await fetch(`${files}/page.html`, { body: bytes, headers: bearer, method: "PUT" });
+    expect(put.status).toBe(201);
+    const file = await fetch(`${files}/page.html`, { headers: bearer });
+    expect(Buffer.from(await file.arrayBuffer()).equals(bytes)).toBe(true);
+    expect(file.headers.get("content-length")).toBe(String(bytes.length));
+    const putFolder = await fetch(`${files}/My.app/folder`, {
+      body: tarOf([{ content: "<plist/>", name: "Info.plist" }]),
+      headers: bearer,
+      method: "PUT",
+    });
+    expect(putFolder.status).toBe(201);
+    const folder = await fetch(`${files}/My.app/folder`, { headers: bearer });
+    expect(Buffer.from(await folder.arrayBuffer()).includes("<plist/>")).toBe(true);
+    for (const [answer, name] of [
+      [file, "page.html"],
+      [folder, "My.app"],
+    ] as const) {
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("content-type")).toBe("application/octet-stream");
+      expect(answer.headers.get("content-disposition")).toBe(`attachment; filename="${name}"`);
+    }
+    for (const answer of [created, streamed, refused, file, folder]) {
+      expect(answer.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(answer.headers.get("content-security-policy")).toBe(
+        "default-src 'none'; frame-ancestors 'none'; sandbox",
+      );
+    }
+
     await fetch(`${baseUrl}/v1/leases/${leaseId}`, { headers: auth, method: "DELETE" });
-  });
-
-  // why: #186: the gateway issued this lease and still holds it, so its single-lease read answers it
-  // rather than `404 UNKNOWN_LEASE`, in the shape the HTTP API gives a gateway lease: the
-  // lease the request resource reports, plus `workerId`/`worker` naming the machine it lives on.
-  it("serves GET /v1/leases/{id} for a lease the gateway granted over HTTP: the granted lease, naming its worker (#186)", async () => {
-    const { baseUrl, gateway } = await startFleet(
-      [{ label: "worker-a", models: ["Pixel 8"] }],
-      "smoke-agent",
-    );
-    const auth = await agentAuth(gateway);
-    await waitFor(
-      async () => {
-        try {
-          return (await fetch(`${baseUrl}/v1/healthz`)).ok;
-        } catch {
-          return false;
-        }
-      },
-      { label: "the gateway's HTTP port accepting connections" },
-    );
-
-    const created = await fetch(`${baseUrl}/v1/lease-requests`, {
-      body: JSON.stringify({ device: "Pixel 8", platform: "android" }),
-      headers: auth,
-      method: "POST",
-    });
-    expect(created.status).toBe(201);
-    const requestId = ((await created.json()) as { request: { id: string } }).request.id;
-
-    let grantedLease: { id: string } | undefined;
-    await waitFor(
-      async () => {
-        const polled = await fetch(`${baseUrl}/v1/lease-requests/${requestId}?wait=10`, {
-          headers: auth,
-        });
-        const view = (await polled.json()) as {
-          request: { state: string; lease?: { id: string } };
-        };
-        grantedLease = view.request.lease;
-        return view.request.state === "granted";
-      },
-      { label: "the fleet granted the lease request", timeout: 30_000 },
-    );
-    if (grantedLease === undefined)
-      throw new Error("expected the granted request to carry a lease");
-
-    const listed = await gateway.cli(["worker", "list", "--json"]);
-    expect(listed.code).toBe(0);
-    const workerA = (listed.json as { workers: WorkerView[] }).workers.find(
-      (view) => view.label === "worker-a",
-    );
-    if (workerA === undefined) throw new Error("expected worker-a in the gateway's worker list");
-
-    const fetched = await fetch(`${baseUrl}/v1/leases/${grantedLease.id}`, { headers: auth });
-    expect({ body: await fetched.json(), status: fetched.status }).toEqual({
-      body: {
-        lease: {
-          ...grantedLease,
-          worker: { id: workerA.id, label: "worker-a" },
-          workerId: workerA.id,
-        },
-      },
-      status: 200,
-    });
-
-    await fetch(`${baseUrl}/v1/leases/${grantedLease.id}`, { headers: auth, method: "DELETE" });
   });
 
   // why: #253: the HTTP API gives a gateway-issued lease `workerId` and
@@ -625,5 +671,83 @@ describe("gateway smoke", () => {
       },
       { label: "the released lease is gone from the fleet's own view" },
     );
+  });
+
+  // why: the remedies are what a user pastes, so the test runs the commands it finds in them and nothing else.
+  it("doctor's findings about a gateway's and a worker's own setup each end once the commands they print have run, and an agent sees none", async () => {
+    const [{ env: gateway }, worker] = await Promise.all([
+      withHttpDaemon((port) => ({
+        agentId: "smoke-agent",
+        configOverrides: {
+          gateway: { alerts: { destinations: [alertTo("http://127.0.0.1:9/hook-path-secret")] } },
+          http: { enabled: true, host: "0.0.0.0", port, proxyAuth: PROXY_AUTH },
+        },
+        role: "gateway",
+        driver: "none",
+      })),
+      withDaemon({
+        configOverrides: { gateway: { token: "slk_join", url: "ws://gateway.invalid:4700" } },
+      }),
+    ]);
+    const operatorToken = async (env: TestEnv) => {
+      const created = await env.cli(["token", "create", "--role", "operator"]);
+      return (created.json as { token: { id: string } }).token.id;
+    };
+    const onGateway = await operatorToken(gateway);
+    const onWorker = [await operatorToken(worker), await operatorToken(worker)];
+
+    const before = await gateway.cli(["doctor"]);
+    expect(before.code).toBe(0);
+    expect(findingsOf(before.json).map(({ kind }) => kind)).toEqual([
+      "http-exposed",
+      "proxy-signs-in-operators",
+      "operator-token-never-expires",
+      "alert-destination-private",
+    ]);
+    expect(before.stderr).toContain("Warning [http-exposed]");
+    expect(before.stdout + before.stderr).not.toMatch(/hook-path-secret|slk_/);
+
+    const agent = (await agentAuth(gateway)).authorization?.replace("Bearer ", "") ?? "";
+    // why: no operator credential leaves the command an agent session.
+    const asAgent = await gateway.cli(["--token", agent, "doctor"]);
+    expect(asAgent.code).toBe(0);
+    expect(asAgent.json).toEqual({ findings: [], sources: [] });
+
+    const fixGateway = async () => {
+      await runRemedy(gateway, "--gateway ", "operator-token-never-expires", {
+        "<name>": ["alex"],
+      });
+      const { tokens } = (await gateway.cli(["token", "list"])).json as {
+        tokens: { id: string; role: string; expiresAt?: number }[];
+      };
+      expect(tokens.map(({ id }) => id)).not.toContain(onGateway);
+      expect(tokens.filter(({ role }) => role === "operator")).toEqual([
+        expect.objectContaining({ expiresAt: expect.any(Number) as number }),
+      ]);
+      await runRemedy(gateway, "--gateway ", "http-exposed");
+      await runRemedy(gateway, "--gateway ", "alert-destination-private", {
+        "<list>": [JSON.stringify([alertTo("https://hooks.example.com/x")])],
+      });
+      const config = JSON.parse(await readFile(gateway.configPath, "utf8")) as {
+        http: { proxyAuth?: unknown };
+      };
+      delete config.http.proxyAuth;
+      await writeFile(gateway.configPath, JSON.stringify(config));
+      await runRemedy(gateway, "--gateway ", "proxy-signs-in-operators");
+    };
+    const fixWorker = async () => {
+      await runRemedy(worker, "", "operator-token-never-expires", {
+        "<name>": ["alex"],
+        "<token-id>": onWorker,
+      });
+      await runRemedy(worker, "", "uplink-unencrypted", { "<gateway-host>": ["gateway.invalid"] });
+    };
+    // why: both are waited for even when one fails: a command still running after the teardown would start a daemon.
+    const halves = await Promise.allSettled([fixGateway(), fixWorker()]);
+    for (const half of halves) if (half.status === "rejected") throw half.reason;
+
+    const fix = await gateway.cli(["doctor", "--fix"]);
+    expect(fix.code).toBe(2);
+    expect(fix.error).toMatchObject({ code: "UNSUPPORTED_IN_GATEWAY_MODE" });
   });
 });

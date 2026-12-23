@@ -294,6 +294,13 @@ export interface DriverSettleResult {
   readonly reason: "idle" | "cap";
 }
 
+/** why: what an install of one component needs: `bytes` at its most, on the disk `path` is or would be made on. `estimated` when the real size is not known (ADR 0148 §2). */
+export interface ComponentFootprint {
+  readonly path: string;
+  readonly bytes: number;
+  readonly estimated: boolean;
+}
+
 export interface Driver {
   /** why: ADR 0119 §1: a driver whose background settle skips the quiet rule and starts after the seed's first lease; core names no platform for it. */
   readonly settlesSeedsEarly?: boolean;
@@ -303,6 +310,8 @@ export interface Driver {
   readonly nameForLease?:
     | ((device: VirtualDriverDevice, label: string) => Promise<void>)
     | undefined;
+  /** why: the oldest runtime version the model's own range reaches, installed or not, so a refusal can tell a range the model pairs below from one no runtime of it could fill; `undefined` for an unknown model. */
+  oldestRuntime?(model: string): Promise<string | undefined>;
   /** why: ADR 0105 §4: a driver that can keep a lease's needs on answers whether a slim boot on this worker turns off a service of any of them, so a ready device is booted again only then. */
   readonly slimTurnsOff?: ((needs: readonly string[]) => boolean) | undefined;
   /** why: ADR 0061 §4: the words that refuse `baseline save` for a device of a backend that keeps no sources, asked before the lease ends so the lease goes on; absent or `undefined` saves. */
@@ -318,9 +327,14 @@ export interface Driver {
    * `doctor --purge-orphans` would destroy them. Only the driver can re-run the check,
    * because only it knows how its root was built (architecture rule 2).
    */
-  revalidateRoot(): Promise<void>;
+  /** why: a driver whose set has no owned root (iOS under `default`, ADR 0048 §2) proves a device ours by its durable mark, read again for the `device` given. */
+  revalidateRoot(device?: DriverDevice): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
-  findComponent(component: string): Promise<InstalledComponent | undefined>;
+  /** why: a component can name whatever is newest, so a driver may have to ask the vendor which release that is; `signal` ends that read. */
+  findComponent(
+    component: string,
+    options?: { readonly signal: AbortSignal },
+  ): Promise<InstalledComponent | undefined>;
   /** why: the OS version and backend a component supplies, so a model is checked against what the install makes; a driver that leaves it out has each component serve its own id as the version, on no named backend. */
   componentServes?(component: string): { readonly backend?: string; readonly osVersion: string };
   installComponent(
@@ -330,10 +344,11 @@ export interface Driver {
       readonly signal: AbortSignal;
     },
   ): Promise<ComponentInstallResult>;
-  /** why: the disk an install of this component reserves and where; undefined reserves nothing, as a component that lives outside the host's disk. */
+  /** why: ADR 0148 §1: only the driver knows what an install of this component needs, and it may read the vendor's list to answer, so it is asked once, right before an install. An unreadable list answers an estimate; undefined reserves nothing, as a component that lives outside the host's disk. `signal` ends the read. */
   componentFootprint(
     component: string,
-  ): { readonly path: string; readonly bytes: number } | undefined;
+    options: { readonly signal: AbortSignal },
+  ): Promise<ComponentFootprint | undefined>;
   /**
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).
@@ -358,6 +373,8 @@ export interface Driver {
   /** why: ready sources only; a source being made is never listed (ADR 0061 §1). */
   listSources(): Promise<readonly DriverSource[]>;
   destroySource(sourceId: string): Promise<void>;
+  /** why: a refused driver lists sources without deleting interrupted makes. Nuke retries those explicitly. */
+  cleanupInterruptedSources?(): Promise<void>;
   /**
    * why: the pid of the virtual device's topmost process in `processes`, so core can add up the CPU of its tree; pure, no I/O. `undefined` when none or more than one process fits, and a throw is read as `undefined`. A driver without it shows no CPU figure.
    */
@@ -661,6 +678,8 @@ export interface DriverComponent extends InstalledComponent {
 
 export interface ComponentInstallResult extends InstalledComponent {
   readonly outcome: "installed" | "already-installed";
+  /** why: ADR 0148 §5: the disk an install that ended has kept, less than it needed while it ran. A driver that cannot measure all of it leaves it out, and the whole need stays counted. */
+  readonly keptBytes?: number;
 }
 
 export interface ComponentRemoval {
@@ -747,8 +766,11 @@ function runtimeMissingFor(platform: Platform, osVersion: string): string {
 }
 
 export class RuntimeMissingError extends Error {
+  /** why: a runtime no download supplies may still be one the platform's own tools install, so advice can tell that from a request nothing meets. */
+  readonly installableByHand: boolean = false;
   readonly downloadable: boolean;
   readonly component?: string;
+  #beforeRemedy: string | undefined;
 
   constructor(
     readonly platform: Platform,
@@ -772,9 +794,32 @@ export class RuntimeMissingError extends Error {
     if (component !== undefined) {
       const joiner =
         this.message === runtimeMissingFor(this.platform, this.osVersion) ? ": " : ", or ";
-      this.message += `${joiner}install it with simlock component install ${this.platform} ${component}`;
+      this.withRemedy(
+        joiner,
+        `install it with simlock component install ${this.platform} ${component}`,
+      );
     }
     return this;
+  }
+
+  /** why: the one wording of the policy as the reason a download cannot supply the runtime; the daemon's seed refusal reads it here, not a copy (architecture rule 10). */
+  static readonly DOWNLOADS_DISABLED =
+    '(downloads are disabled by configuration: downloads.policy is "never")';
+
+  /** why: a driver's own remedy for a download it cannot start (`--allow-download`) is kept apart from what the refusal says is missing, so `RuntimeMissingError.withDownloadsDisabled` can put the policy in the remedy's place. */
+  withRemedy(joiner: string, remedy: string): this {
+    this.#beforeRemedy ??= this.message;
+    this.message += `${joiner}${remedy}`;
+    return this;
+  }
+
+  /** why: a worker whose downloads policy is `never` refuses `component install` and a download, so the refusal gives that reason in place of the remedy it would otherwise end with; a refusal no download could supply is left as it is. */
+  static withDownloadsDisabled(error: RuntimeMissingError): void {
+    if (error.message.endsWith(RuntimeMissingError.DOWNLOADS_DISABLED)) return;
+    if (error.downloadable || error.#beforeRemedy !== undefined) {
+      error.message = `${error.#beforeRemedy ?? error.message} ${RuntimeMissingError.DOWNLOADS_DISABLED}`;
+      error.#beforeRemedy = undefined;
+    }
   }
 }
 
@@ -923,20 +968,13 @@ export class LicenseNotAcceptedError extends Error {
 }
 
 /**
- * why: A check of free space alone only ever sees the
- * disk at the instant it runs: two installs racing the same preflight (an iOS runtime download
- * and an Android system-image install, or two of either) can each observe enough free space and
- * both proceed, jointly overfilling the volume neither alone would have. A single shared
- * `DiskSpaceGuard` instance, held by `ComponentInstaller` (wired once in `src/daemon/worker-composition.ts`;
- * drivers never see it), fixes that by tracking bytes reserved but not yet released, keyed per
- * path, and checking free space *minus* those outstanding reservations rather than free space
- * alone.
+ * why: two copies of a seed racing the same check of free space can each see enough and together
+ * overfill the volume. One guard counts the bytes reserved but not released, per path, against the
+ * space free now. The Android driver's copies use it; component installs are counted by core's
+ * `InstallSpace`, per disk (ADR 0148 §6).
  *
- * `reserve` resolves or throws synchronously with respect to any other in-flight `reserve` call:
- * the only `await` is `filesystem.diskFree`, and the check-then-record step immediately after it
- * runs to completion before any other queued continuation gets a turn (JS's single-threaded
- * run-to-completion semantics), so two concurrent reservations against the same path can never
- * both observe headroom the other has already claimed.
+ * `reserve` checks and records with no `await` in between, so two concurrent reservations against
+ * the same path can never both be given the same space.
  */
 export class DiskSpaceGuard {
   readonly #outstandingBytesByPath = new Map<string, number>();

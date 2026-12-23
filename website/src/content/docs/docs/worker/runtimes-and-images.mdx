@@ -15,7 +15,7 @@ Every iOS simulator needs an iOS runtime on the machine, and every Android emula
 ## Before you start
 
 - Installing and removing need the admin role, such as your own terminal on the worker. An agent session gets `FORBIDDEN`. Anyone can list.
-- Free disk: about 8 GiB for an iOS runtime, 2 GiB for an Android image.
+- Free disk: what the runtime or image needs, plus the 10 GiB Simlock keeps free. That is about 14 to 21 GiB to install one. See [How much disk an install needs](#how-much-disk-an-install-needs).
 - iOS 16.0 is the oldest runtime Simlock can install. Install older ones from Xcode.
 - On a gateway, install on its workers instead: see [Maintain workers](/simlock/docs/gateway/maintain-workers).
 
@@ -67,13 +67,25 @@ Platform: ios
 
 </Steps>
 
-**Check:** `outcome` is `installed`, or `already-installed` if it was there already, so running the command twice is safe. `simlock catalog` lists the new runtime, and agents can lease it at once.
+**Check:** `outcome` is `installed`, or `already-installed` if it was there already, so running the command twice is safe, even on a full disk. `simlock catalog` lists the new runtime, and agents can lease it at once.
 
 - **Time.** An install gets `downloads.timeoutMs` (20 minutes by default), including time spent waiting its turn.
 - **One download per platform at a time.** A second install prints `{"stage":"waiting"}` and waits. A lease or install that needs a component already downloading waits for that download. A gateway that installs a runtime for a lease asks the worker the same way, so its install shares the queue.
 - **Stopping the daemon cancels an install.** Run the command again afterwards.
 - **A Redroid image** installs as `redroid-<API level>`, for example `simlock component install android redroid-34`: see [Run Redroid devices on Linux or Colima](/simlock/docs/worker/redroid).
 - **Another Android image tag**, such as `google_apis_playstore`, installs with `sdkmanager`. An Android lease with `--image-tag` uses only an image of that tag that is already installed.
+
+### How much disk an install needs
+
+Simlock reads the size from Apple or Google before it downloads anything. An iOS runtime takes 7 to 10 GiB. An Android image takes 4 to 11 GiB while it installs, because its download and the unpacked image can be on the disk together.
+
+- **Room stays free.** An install starts only if it would leave `diskPressure.freeBytesThreshold` (10 GiB by default) free. This is checked once, before the download. On a small disk, lower it: `simlock config set diskPressure.freeBytesThreshold 5368709120` keeps 5 GiB. It applies at once.
+- **Installs on one disk count each other**, iOS and Android too. One that does not fit beside a running install is refused at once and does not wait. The message names the running install.
+- **Without the size**, for example with no network or for a version that is not in the list, Simlock counts 10 GiB for iOS and 11 GiB for Android, and a refusal says it is an estimate.
+- **On iOS, `latest` and a version with no minor number**, such as `26`, count as installed when the release they mean is there: for `latest`, the one your Xcode runs; for `26`, the newest 26 release Apple lists. If the list cannot be read, any installed 26 release counts.
+- **A Redroid image is not checked**, because it is stored by the container engine.
+
+What a worker sends to Apple and Google is in the [security model](/simlock/docs/concepts/security-model#what-a-worker-asks-apple-and-google).
 
 ## Decide when Simlock may download
 
@@ -97,16 +109,10 @@ simlock daemon start
 
 **Check:** `simlock config get downloads.policy` prints `"never"`.
 
-A lease that needs a component it may not download fails with `RUNTIME_MISSING`, and the message says what is missing:
+A lease for an exact OS version or a Redroid image that is not installed, and that Simlock could download, fails with `RUNTIME_MISSING`, and the message says what is missing and that downloads are disabled by configuration (an exact iOS version below 16.0 keeps its install-manually message under `never`):
 
 ```text
-iOS 26.0 is not installed; pass --allow-download (or set downloads.policy) to download it
-```
-
-When the missing component is a Redroid image, or the lease names a device class and an exact OS version and the missing component has a name, the message ends with the command that installs it:
-
-```text
-Runtime missing for android 34: install it with simlock component install android redroid-34
+iOS 26.0 is not installed (downloads are disabled by configuration: downloads.policy is "never")
 ```
 
 The warm pool never downloads anything.
@@ -195,7 +201,7 @@ On iOS, the result's `residue` field names what can stay behind:
 
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `INSUFFICIENT_DISK_SPACE` | 12 | Less free disk than the install needs. Nothing was downloaded. The message says how much is needed and free. | [Free disk space](/simlock/docs/worker/free-disk), then install again. |
+| `INSUFFICIENT_DISK_SPACE` | 12 | The install would leave less than `diskPressure.freeBytesThreshold` free. Nothing was downloaded. The message says how much it needs, how much is free and what must stay free. | [Free disk space](/simlock/docs/worker/free-disk) or lower that setting, then install again. |
 | `RUNTIME_MISSING` | 12 | The Android SDK has no system image for that level. The message names the package. | Install a level the SDK offers. |
 | `DOWNLOAD_FAILED` | 11 | The download broke part way. | Run the install again. |
 | `DOWNLOAD_TIMEOUT` | 10 | The install took longer than `downloads.timeoutMs`, waiting included. | Run it again; the download may be further along. Or raise `downloads.timeoutMs`. |

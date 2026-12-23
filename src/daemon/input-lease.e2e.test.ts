@@ -453,6 +453,31 @@ describe("a lease's input socket", () => {
     },
   );
 
+  it("closes an expiring token's socket with 4001 at its expiry, and leaves one of a token with no expiry open", async () => {
+    const clock = new FakeClock(Date.now());
+    const { daemon, holder, inputUrl } = await standalone({ clock });
+    const expiring = await daemon.dispatch(
+      "token.create",
+      { expiresInMs: 60_000, label: "a day's work", role: "operator" },
+      admin,
+    );
+    // why: opened late in the token's life, so no ping falls due before the expiry.
+    clock.advance(55_000);
+    const ending = await openInput(inputUrl(), expiring.secret);
+    const lasting = await openInput(inputUrl(), holder);
+    await vi.waitFor(() => expect(tags(ending)).toEqual([0x83, 0x82]), { timeout: 10_000 });
+
+    clock.advance(4_999);
+    await expectAdmitted(inputUrl(), expiring.secret);
+    expect(ending.closed).toBeUndefined();
+    clock.advance(1);
+    await vi.waitFor(
+      () => expect(ending.closed).toEqual({ code: 4001, reason: "identity expired" }),
+      { timeout: 10_000 },
+    );
+    expect(lasting.closed).toBeUndefined();
+  });
+
   it(
     "closes the socket when the client misses its pong, the worker stops, or the daemon stops",
     { timeout: 60_000 },

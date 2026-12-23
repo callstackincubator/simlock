@@ -82,6 +82,7 @@ function exportRows(state, key) {
       outcome,
       report,
       resultHash,
+      combined,
       target,
       formatError,
     }) => ({
@@ -98,6 +99,7 @@ function exportRows(state, key) {
       ended,
       outcome,
       resultHash,
+      combined,
       target: { model: target.model },
       formatError,
       usage: totals.get(id),
@@ -107,18 +109,26 @@ function exportRows(state, key) {
   return { key, receipts, digest: revision(receipts) };
 }
 
+function validReceipt(row, stage) {
+  if (!row?.report) return false;
+  if (stage === "combined")
+    return (
+      row.stage === "acceptance" && row.combined && row.report.claims && row.outcome === "pass"
+    );
+  return row.stage === (stage === "copy" ? "verify" : stage);
+}
+
 function checkReceipts(rows, state, head, base) {
   const q = state.quality;
-  for (const stage of ["acceptance", "discovery", "docs", "verify", "copy"]) {
+  for (const stage of ["combined", "acceptance", "discovery", "docs", "verify", "copy"]) {
     if (!q[stage]) continue;
     const row = rows.find((r) => r.id === q[stage]);
     if (
-      !row?.report ||
+      !validReceipt(row, stage) ||
       row.head !== head ||
       row.base !== base ||
       row.pr !== state.pr ||
-      row.branch !== state.branch ||
-      row.stage !== (stage === "copy" ? "verify" : stage)
+      row.branch !== state.branch
     )
       throw new Error("missing pinned receipt for " + stage);
   }

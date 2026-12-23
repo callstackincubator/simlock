@@ -375,6 +375,14 @@ describe("the Inbox's update failed item", () => {
       { label: "Stage", value: "installing" },
       { label: "When", value: "2 min ago" },
     ]);
+    const stopped = worker({
+      id: "wrk/1",
+      label: "mac-mini-1",
+      lastUpdateFailure: { ...failure, message: "EACCES: permission denied.\n" },
+    });
+    expect(shownOf(pageOf([stopped], "wrk/1/update-failed")).what).toBe(
+      "The update of mac-mini-1 to 0.4.0 failed while installing: EACCES: permission denied. It runs 0.3.0 again.",
+    );
     expect(
       pageOf([worker({ drained: true, lastUpdateFailure: null })]).rows.map((row) => row.key),
     ).toEqual(["wrk_1/drained"]);

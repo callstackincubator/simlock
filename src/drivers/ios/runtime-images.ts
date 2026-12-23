@@ -6,17 +6,13 @@ import {
 } from "../../driver-api/index.js";
 import { isRecord, type Runtime } from "./simctl-parse.js";
 import { LATEST_COMPONENT } from "./runtime-versions.js";
-
-// why: Conservative estimate for a simulator runtime download+install (~7 GB observed, rounded up
-// with headroom) -- reserved by `ComponentInstaller` before `xcodebuild -downloadPlatform` ever
-// starts, so a full disk fails fast instead of filling up mid-download.
-export const IOS_RUNTIME_MIN_FREE_BYTES = 8 * 1024 ** 3;
+import { withStop } from "../../shared/error-message/index.js";
 
 // why: Where macOS's own asset daemon keeps every simulator runtime it has ever downloaded, one
 // `<uuid>.asset` bundle per build. `simctl runtime delete` only unregisters a runtime from
-// CoreSimulator; the bundle it was mounted from stays here, marked never-collected, spending
-// the same free space `IOS_RUNTIME_MIN_FREE_BYTES` measures. Nothing Simlock may do can
-// reclaim it (issue #79), so the driver only ever reads this path.
+// CoreSimulator; the bundle it was mounted from stays here, marked never-collected, and an
+// install's space is reserved on this disk. Nothing Simlock may do can reclaim it (issue #79),
+// so the driver only ever reads this path.
 export const IOS_RUNTIME_ASSET_ROOT =
   "/System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime";
 
@@ -98,15 +94,22 @@ function isByteCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-export function runtimeReceipt(
+export function imageOf(
   runtime: Runtime,
   images: readonly RuntimeImage[],
-): ComponentReceipt {
-  const image = images.find(
+): RuntimeImage | undefined {
+  return images.find(
     (candidate) =>
       candidate.runtimeIdentifier === runtime.identifier &&
       (runtime.build === undefined || candidate.build === runtime.build),
   );
+}
+
+export function runtimeReceipt(
+  runtime: Runtime,
+  images: readonly RuntimeImage[],
+): ComponentReceipt {
+  const image = imageOf(runtime, images);
   return image === undefined
     ? { build: runtime.build ?? "", runtime: runtime.identifier }
     : imageReceipt(image);
@@ -198,7 +201,7 @@ export function withBareMajorHint(component: string, error: unknown): unknown {
   if (component === LATEST_COMPONENT || component.includes(".")) return error;
   if (!(error instanceof DriverCrashError)) return error;
   return new DriverCrashError(
-    `Could not download a default iOS runtime (tried ${component}): ${error.message}; ` +
-      `pass --os <version> to request an exact release`,
+    `Could not download a default iOS runtime (tried ${component}): ${withStop(error.message)} ` +
+      `Pass --os <version> to request an exact release.`,
   );
 }

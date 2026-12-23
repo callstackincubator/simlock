@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 
 import type { SimlockAdminClient } from "../../admin/index.js";
 import { asUsageIfRefused, UsageError } from "../errors.js";
+import { followUp } from "../follow-up.js";
 import { resolveRemoteLeaseId } from "../remote-lease.js";
 import { connectDaemonClient } from "../connect.js";
 import type { CommandContext } from "../tree.js";
@@ -14,8 +15,9 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
 async function runPassthrough(
   tool: "simctl" | "adb",
   args: readonly string[],
-  { environment, token }: CommandContext,
+  context: CommandContext,
 ): Promise<number> {
+  const { environment, token } = context;
   const { leaseFlag, sendStdin, rest } = extractLeadingFlags(args);
   const client = await connectDaemonClient(environment, token);
   let viaExec: boolean;
@@ -29,7 +31,7 @@ async function runPassthrough(
   }
   if (viaExec) {
     try {
-      return await runRemotePassthrough(tool, rest, environment, client, leaseFlag, sendStdin);
+      return await runRemotePassthrough(tool, rest, context, client, leaseFlag, sendStdin);
     } finally {
       await client.close();
     }
@@ -60,13 +62,14 @@ async function runPassthrough(
 async function runRemotePassthrough(
   tool: "simctl" | "adb",
   args: readonly string[],
-  environment: CommandContext["environment"],
+  context: CommandContext,
   client: SimlockAdminClient,
   leaseFlag: string | undefined,
   sendStdin: boolean,
 ): Promise<number> {
+  const { environment } = context;
   try {
-    const leaseId = leaseFlag ?? (await resolveRemoteLeaseId(client, environment));
+    const leaseId = leaseFlag ?? (await resolveRemoteLeaseId(client, context));
     const stdin = sendStdin ? await environment.readStdin?.() : "";
     const requesterId = client.role === "admin" ? environment.requesterId : undefined;
     const { exitCode } = await client.exec(
@@ -86,7 +89,7 @@ async function runRemotePassthrough(
         },
       },
     );
-    await hintAtLocalPath(args, exitCode, environment);
+    await hintAtLocalPath(args, exitCode, context, leaseFlag);
     return exitCode;
   } catch (error: unknown) {
     throw await asUsageIfRefused(error);
@@ -97,8 +100,10 @@ async function runRemotePassthrough(
 async function hintAtLocalPath(
   args: readonly string[],
   exitCode: number,
-  environment: CommandContext["environment"],
+  context: CommandContext,
+  leaseFlag: string | undefined,
 ): Promise<void> {
+  const { environment } = context;
   if (exitCode === 0 || environment.remote === undefined) return;
   for (const argument of args) {
     const exists = await environment.filesystem
@@ -106,7 +111,9 @@ async function hintAtLocalPath(
       .then(() => true)
       .catch(() => false);
     if (!exists) continue;
-    const notice = `${argument} is on this machine, but the command ran on the worker; upload it with \`simlock files put ${argument}\` and name it by its file name`;
+    const lease = leaseFlag === undefined ? "" : ` --lease ${leaseFlag}`;
+    const upload = followUp(context, `files put ${argument}${lease}`);
+    const notice = `${argument} is on this machine, but the command ran on the worker; upload it with \`${upload}\` and name it by its file name`;
     environment.stderr.write(`${JSON.stringify({ notice })}\n`);
     return;
   }
@@ -145,4 +152,8 @@ function extractLeadingFlags(args: readonly string[]): {
   return { leaseFlag, sendStdin, rest: args.slice(index) };
 }
 
-export { run };
+function stdinReader(argv: readonly string[], path: readonly string[]): string | undefined {
+  return extractLeadingFlags(argv).sendStdin ? `simlock ${path.join(" ")} --stdin` : undefined;
+}
+
+export { run, stdinReader };

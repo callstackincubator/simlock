@@ -269,6 +269,19 @@ describe("Dispatcher: baseline.save failure", () => {
       admin,
     );
     expect(saved.baseline.version).toBe(1);
+
+    const stopped = await dispatcher.dispatch("lease.request", request, session());
+    driver.failOn("saveSource", 3, new Error("disk full.\n"));
+    const stoppedError = await dispatcher
+      .dispatch("baseline.save", { leaseId: stopped.lease.id, name: "second" }, admin)
+      .then(
+        () => undefined,
+        (rejected: unknown) => rejected,
+      );
+    expect(stoppedError).toMatchObject({
+      code: "BASELINE_SAVE_FAILED",
+      message: `baseline second was not saved: disk full. Lease ${stopped.lease.id} has ended.`,
+    });
   });
 });
 

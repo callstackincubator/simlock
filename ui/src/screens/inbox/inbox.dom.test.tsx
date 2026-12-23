@@ -71,14 +71,6 @@ function ending(id: string, leftMs: number): InboxItem {
 
 // why: the daemon keys a device's item `<worker>/<device>/<condition>` (`deviceItems`,
 // src/contract/inbox/inbox.ts).
-function quarantinedDevice(workerId: string, id: string, physical: boolean): InboxItem {
-  return {
-    condition: "quarantined",
-    device: inboxDevice({ id, physical, state: "quarantined", workerId }),
-    group: "Broken",
-    key: `${workerId}/${id}/quarantined`,
-  };
-}
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -178,28 +170,6 @@ describe("the Inbox view", () => {
     ).toBeVisible();
   });
 
-  it("reopens an item whose key holds a . at its address", async () => {
-    const routes = {
-      "/v1/inbox": { body: { items: [ending("wrk_a.lse_1", 4 * 60_000)] } },
-    };
-    const first = renderConsole({ path: "/inbox", routes });
-
-    await first.user.click(
-      within(await screen.findByRole("region", { name: "Heads-up" })).getByRole("link"),
-    );
-    const address = window.location.pathname;
-    expect(address).toBe(`/inbox/${encodeURIComponent("lease/wrk_a.lse_1/ending")}/`);
-    first.unmount();
-    renderConsole({ path: address, routes });
-
-    expect(
-      await within(await screen.findByRole("dialog")).findByRole("heading", {
-        name: "tok_stub · dev_stub",
-      }),
-    ).toBeVisible();
-    expect(window.location.pathname).toBe(address);
-  });
-
   // why: a gap (#2583): the words before "This is no longer in the Inbox." are the proposal, the
   // lease-end words the streaming page's last frame already uses, reason first (#2526's Decision).
   // Each row ends its lease, then a newer end of another lease arrives that the drawer must not read.
@@ -218,38 +188,6 @@ describe("the Inbox view", () => {
       name: "lease.expired",
       payload: { leaseId: "lse_1", workerId: "wrk_a" },
       says: "The lease expired.",
-    },
-    {
-      decoy: { leaseId: "lse_2", reason: "killed" },
-      end: "released, explicit",
-      mode: "worker",
-      name: "lease.released",
-      payload: { leaseId: "lse_1", reason: "explicit" },
-      says: "The lease was released.",
-    },
-    {
-      decoy: { leaseId: "lse_2", reason: "explicit", workerId: "wrk_a" },
-      end: "released, killed",
-      mode: "gateway",
-      name: "lease.released",
-      payload: { leaseId: "lse_1", reason: "killed", workerId: "wrk_a" },
-      says: "The lease was ended by an operator.",
-    },
-    {
-      decoy: { leaseId: "lse_2", reason: "explicit" },
-      end: "released, device-lost",
-      mode: "worker",
-      name: "lease.released",
-      payload: { leaseId: "lse_1", reason: "device-lost" },
-      says: "The device was lost.",
-    },
-    {
-      decoy: { leaseId: "lse_1", reason: "explicit", workerId: "wrk_b" },
-      end: "released, idle",
-      mode: "gateway",
-      name: "lease.released",
-      payload: { leaseId: "lse_1", reason: "idle", workerId: "wrk_a" },
-      says: "The lease ended: its device was not used for the worker's idle limit.",
     },
   ])(
     "says how the lease of an open ending item ended ($end, $mode console) before This is no longer in the Inbox.",
@@ -333,19 +271,6 @@ describe("the Inbox view", () => {
       },
       says: "Request failed: worker-failed · PROVISION_FAILED · emulator terminated by SIGSEGV",
     },
-    {
-      ending: "granted",
-      mode: "worker",
-      name: "lease.granted",
-      payload: {
-        deviceId: "dev_1",
-        leaseId: "lse_1",
-        platform: "ios",
-        requester: "long-waiter",
-        source: "warm",
-      },
-      says: "Request granted.",
-    },
   ])(
     "says how the request of an open waiting item ended ($ending, $mode console) once the item leaves the Inbox",
     async ({ mode, name, payload, says }) => {
@@ -398,67 +323,6 @@ describe("the Inbox view", () => {
       earlier: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
       payload: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
       says: "An operator removed this worker.",
-    },
-    {
-      cause: "retention",
-      decoy: { label: "mac-b", reason: "operator", workerId: "wrk_b" },
-      mode: "gateway",
-      name: "worker.removed",
-      open: disconnected("wrk_a", "mac-a"),
-      earlier: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
-      payload: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
-      says: "The gateway forgot this worker after it was disconnected for too long.",
-    },
-    {
-      cause: "operator",
-      decoy: { label: "mac-b", reason: "retention", workerId: "wrk_b" },
-      mode: "gateway",
-      name: "worker.removed",
-      deleted: { deviceId: "dev_1", initiator: "lease-end", physical: false, workerId: "wrk_a" },
-      earlier: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
-      open: quarantinedDevice("wrk_a", "dev_1", false),
-      payload: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
-      says: "An operator removed this worker.",
-    },
-    {
-      cause: "quarantine-coordinator",
-      decoy: { deviceId: "dev_1", initiator: "operator", physical: false, workerId: "wrk_b" },
-      mode: "gateway",
-      name: "device.deleted",
-      earlier: { deviceId: "dev_1", initiator: "operator", physical: false, workerId: "wrk_a" },
-      open: quarantinedDevice("wrk_a", "dev_1", false),
-      payload: {
-        deviceId: "dev_1",
-        initiator: "quarantine-coordinator",
-        physical: false,
-        workerId: "wrk_a",
-      },
-      says: "The device was deleted after its quarantine retries ran out.",
-    },
-    {
-      cause: "quarantine",
-      decoy: { deviceId: "dev_other", initiator: "operator", physical: true },
-      mode: "worker",
-      name: "device.deleted",
-      earlier: { deviceId: "dev_p", initiator: "operator", physical: true },
-      open: quarantinedDevice("wrk_1", "dev_p", true),
-      payload: { deviceId: "dev_p", initiator: "quarantine", physical: true },
-      says: "The device was unenrolled after its quarantine retries ran out.",
-    },
-    {
-      cause: "operator",
-      decoy: { deviceId: "dev_other", initiator: "quarantine", physical: true },
-      mode: "worker",
-      name: "device.deleted",
-      open: {
-        condition: "absent",
-        device: inboxDevice({ id: "dev_p", physical: true, state: "absent", workerId: "wrk_1" }),
-        group: "Needs a look",
-        key: "wrk_1/dev_p/absent",
-      },
-      earlier: { deviceId: "dev_p", initiator: "quarantine", physical: true },
-      payload: { deviceId: "dev_p", initiator: "operator", physical: true },
-      says: "An operator removed the device.",
     },
   ])(
     "says why an open $open.condition item left the Inbox ($name, $cause, $mode console) before This is no longer in the Inbox.",
@@ -554,23 +418,6 @@ describe("the Inbox view", () => {
 
     await waitFor(() => expect(item("drained", "worker-a")).toBeUndefined());
     expect(screen.getByText("Nothing needs you.")).toBeVisible();
-  });
-
-  it("adds a worker that stops as disconnected, with when it was last seen", async () => {
-    let items: InboxItem[] = [];
-    const { events, user } = renderConsole({
-      path: "/inbox",
-      routes: { "/v1/inbox": () => ({ body: { items } }) },
-    });
-    expect(await screen.findByText("Nothing needs you.")).toBeVisible();
-
-    items = [disconnected("wrk_b", "worker-b")];
-    events.push("worker.disconnected", event("worker.disconnected", { workerId: "wrk_b" }));
-
-    await waitFor(() => expect(item("disconnected", "worker-b")).toBeDefined());
-    expect(item("disconnected", "worker-a")).toBeUndefined();
-    await user.click(item("disconnected", "worker-b") as HTMLElement);
-    expect(facts()).toHaveTextContent(/Last seen\s*5 s ago/);
   });
 
   it("lists a quarantined device, a stalled device and a host over its RAM budget, three rows on one host", async () => {

@@ -14,7 +14,7 @@ the title's `Z`; no workflow promotes tasks. Each `depends-outside
 #<d>` line on an open issue is a `Waiting:` line of the run summary (step 4),
 and a `B` line (a missing number, a cycle) parks the feature.
 
-- **On T3**, give the first runnable task `--feature <N>`. Wait for the
+- Give every task claim `--feature <N>`. **On T3**, wait for the
   single advanced-tier plan before starting the other tasks. Reuse its attempt
   ID with `--feature <N> --plan <id>` on every later task. Check the
   milestone order against runnable and serialize shared writers. A plan
@@ -43,7 +43,14 @@ and a `B` line (a missing number, a cycle) parks the feature.
   task to move the other.
 - Both at the hardware check: the second `hardware-verifier` waits for the
   lane's lock (rule 16).
-- After each `gh pr ready`, run `runnable.mjs` again.
+- After marking the tip ready, follow the printed `--advance` command with
+  the owner's capabilities file. It checks the ready tip and the live
+  graph, claims the next available task and returns its first action
+  using the same plan, profile and new base. Follow that action immediately
+  in this thread. Run it once per freed slot within the agreed limits.
+  If another task joined above this one, sync first and continue from
+  the ready tip. On `stack`, check for unfinished or parked tasks before
+  integration. Without a routed plan, run `runnable.mjs` after each ready PR.
 - A task parks: keep delivering the tasks that do not depend on it. The
   stack stays open and nothing merges; the maintainer decides.
 

@@ -842,4 +842,39 @@ describe("simlock doctor on a worker with a host GPU answer", () => {
     expect((await again.advisories()).filter(({ code }) => code === advisoryCode)).toEqual([]);
     expect(usable.versionReads()).toBe(readsBefore);
   });
+
+  // why: #2585: the kept reason ends with the last line of the emulator's log; both lines are ones emulator 37.2.13 wrote to an `emulator.log` on a worker.
+  it.each([
+    [
+      "ends with a period",
+      "USER_INFO    | Snapshots have been disabled by the user, save request is ignored.",
+      "its log ends: USER_INFO    | Snapshots have been disabled by the user, save request is ignored. An emulator",
+    ],
+    [
+      "ends with no stop",
+      "ERROR        | Failed to restore previous context: 12297",
+      "its log ends: ERROR        | Failed to restore previous context: 12297. An emulator",
+    ],
+  ])(
+    "puts exactly one period between the reason and the advice when the log line the reason quotes %s",
+    async (_case, lastLine, join) => {
+      const world = await hostGpuWorld();
+      world.host.launchBehaviour = (args) =>
+        gpuOf(args) === "host"
+          ? { ends: "exits", log: trialLog("emulator: starting", lastLine) }
+          : {};
+      const made = world.driver.provision(await world.specOf("34"));
+      await advanceUntil(world.clock, made, { stepMs: 1_000, withinMs: 600_000 });
+      await made;
+
+      const reopened = await world.start(["after"], {});
+
+      expect((await reopened.advisories()).filter(({ code }) => code === advisoryCode)).toEqual([
+        {
+          code: advisoryCode,
+          message: `Android emulators on this worker draw on the CPU, because the host GPU check failed with Android emulator version 36.1.9: the emulator exited (code 1) before it named a graphics adapter; ${join} whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.`,
+        },
+      ]);
+    },
+  );
 });

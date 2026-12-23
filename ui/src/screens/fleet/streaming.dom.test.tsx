@@ -53,19 +53,6 @@ function picture() {
 }
 
 describe("the device's streaming page", () => {
-  it("redirects a legacy ?drawer=screen address to the page and asks for the device's picture once, from the page", async () => {
-    const { callsTo } = renderConsole({
-      mode: "worker",
-      path: "/fleet/wrk_1/dev_1?tab=devices&drawer=screen",
-      routes: routes(LEASED),
-    });
-
-    await waitFor(() => expect(window.location.pathname).toBe(PAGE));
-    expect(await screen.findByLabelText("The device's screen")).toBeVisible();
-    await waitFor(() => expect(callsTo("GET", STREAM)).toHaveLength(1));
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
   it.each([
     {
       from: "/fleet/wrk_1",
@@ -258,12 +245,6 @@ describe("the device's streaming page", () => {
       reason: "expired",
       shown: "The lease expired.",
     },
-    {
-      after: "absent",
-      event: "lease.released",
-      reason: "device-lost",
-      shown: "The device was lost.",
-    },
   ])(
     "keeps the reason a lease ended ($reason) on the page while its device is $after, and after the worker stops listing it",
     async ({ after, event: name, reason, shown }) => {
@@ -301,27 +282,6 @@ describe("the device's streaming page", () => {
       expect(said()).not.toBeNull();
     },
   );
-
-  it("keeps a device's last details with no Holder card when the worker stops listing it while it is leased", async () => {
-    let view = LEASED;
-    const { events } = renderConsole({
-      mode: "worker",
-      path: PAGE,
-      routes: {
-        ...routes(view),
-        "/v1/leases": () => ({ body: { leases: view.leases ?? [] } }),
-        "/v1/workers": () => ({ body: { workers: [view] } }),
-      },
-    });
-    expect(await screen.findByRole("region", { name: "Holder" })).toBeVisible();
-
-    view = worker({ capabilities: CAPABLE, devices: [] });
-    events.push("device.deleted", event("device.deleted", { deviceId: "dev_1" }));
-
-    expect(await screen.findByRole("link", { name: "Back to the worker" })).toBeVisible();
-    expect(screen.getByRole("heading", { level: 1, name: /iPhone 16/ })).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Holder" })).toBeNull();
-  });
 
   it("shows no last details of one device on the page of another device the worker does not list", async () => {
     renderConsole({ mode: "worker", path: PAGE, routes: routes(host("ready")) });

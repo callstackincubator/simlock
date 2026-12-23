@@ -70,7 +70,7 @@ async function folderOf(context: CommandContext, flag: unknown): Promise<Folder>
   else {
     const client = await connectDaemonClient(environment, context.token);
     try {
-      leaseId = await resolveRemoteLeaseId(client, environment);
+      leaseId = await resolveRemoteLeaseId(client, context);
     } finally {
       await client.close();
     }

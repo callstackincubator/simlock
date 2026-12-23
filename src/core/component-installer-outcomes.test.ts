@@ -110,7 +110,7 @@ describe("ComponentInstaller", () => {
     expect(installs(harness.ios)).toEqual(["27.0"]);
   });
 
-  it("answers already-installed for an installed component with no reservation, no event and no install, even on a full disk", async () => {
+  it("answers already-installed for an installed component reading no size, with no event and no install, even on a full disk", async () => {
     const harness = await createHarness({
       drivers: (clock) => [
         new FakeDriver({
@@ -128,7 +128,7 @@ describe("ComponentInstaller", () => {
       version: "26.5",
     });
     expect(installs(harness.ios)).toEqual([]);
-    expect(harness.reservations).toEqual([]);
+    expect(harness.ios.calls.map((call) => call.operation)).toEqual(["findComponent"]);
     expect(harness.events).toEqual([]);
     expect(harness.registry.snapshot.components).toEqual([]);
   });

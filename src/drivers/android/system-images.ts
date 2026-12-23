@@ -23,17 +23,13 @@ import type { SystemImage } from "./data.js";
 import { type DeviceProfile } from "./device-profile-source.js";
 import { apiRangeMisfit, fits, isAtdImage, misfitReason } from "./image-fit.js";
 import type { AndroidSdkPaths } from "./sdk-paths.js";
-import { errorMessage } from "../../shared/error-message/index.js";
+import { errorMessage, withStop } from "../../shared/error-message/index.js";
 
 // why: `sdkmanager --licenses` prompts once per outstanding license with a bare `y/N`. Answering
 // more times than there are real licenses is harmless -- the extra `y`s land after the prompt
 // loop has already exited and sdkmanager simply never reads them -- so this just needs to be
 // comfortably above the largest real Android SDK license count rather than exact.
 const LICENSE_ACCEPT_ANSWERS = 100;
-// why: Conservative estimate for a system-image download+install -- reserved by `ComponentInstaller`
-// before `sdkmanager --install` ever starts, so a full disk fails fast instead of filling up
-// mid-download.
-export const ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES = 2 * 1024 ** 3;
 
 export class AndroidLicenseNotAcceptedError extends LicenseNotAcceptedError {
   constructor(readonly packageName: string) {
@@ -172,7 +168,17 @@ export class SystemImages {
     }
     const installed = await this.#installedComponent(image);
     const wasThere = before.some((receipt) => sameReceipt(receipt, installed.receipt));
-    return { ...installed, outcome: wasThere ? "already-installed" : "installed" };
+    if (wasThere) return { ...installed, outcome: "already-installed" };
+    const keptBytes = await this.#sizeOf(image);
+    return {
+      ...installed,
+      outcome: "installed",
+      ...(keptBytes === undefined ? {} : { keptBytes }),
+    };
+  }
+
+  #sizeOf(image: SystemImage): Promise<number | undefined> {
+    return this.#filesystem.directorySize(image.path).catch(() => undefined);
   }
 
   async listComponents(): Promise<readonly DriverComponent[]> {
@@ -213,7 +219,7 @@ export class SystemImages {
     ]);
     return Promise.all(
       images.map(async (image): Promise<DriverComponent & { readonly image: SystemImage }> => {
-        const sizeBytes = await this.#filesystem.directorySize(image.path).catch(() => undefined);
+        const sizeBytes = await this.#sizeOf(image);
         const directories = [image.path, relativeImageDirectory(image)];
         return {
           ...(await this.#installedComponent(image)),
@@ -346,12 +352,12 @@ export class SystemImages {
       )
     ) {
       return new DriverCrashError(
-        `Downloading ${packageName} failed: ${result.stderr.trim().replace(/\.$/, "")}. Run the command again.`,
+        `Downloading ${packageName} failed: ${withStop(result.stderr.trimStart())} Run the command again.`,
         { downloadFailed: true },
       );
     }
     return new DriverCrashError(
-      `${this.#sdk.sdkmanager} --install ${packageName} ${failed}: ${result.stderr || result.stdout}`,
+      `${this.#sdk.sdkmanager} --install ${packageName} ${failed}: ${(result.stderr || result.stdout).trimEnd()}`,
     );
   }
 
@@ -367,7 +373,7 @@ export class SystemImages {
     });
     if (result.code !== 0) {
       throw new DriverCrashError(
-        `${this.#sdk.sdkmanager} --licenses failed: ${result.stderr || result.stdout}`,
+        `${this.#sdk.sdkmanager} --licenses failed: ${(result.stderr || result.stdout).trimEnd()}`,
       );
     }
   }
