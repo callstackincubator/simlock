@@ -171,7 +171,8 @@ export class FakeSimslim implements ProcessRunner {
     args: readonly string[],
     fault: Exclude<Fault, "endless" | "hangs" | "not-executable"> | undefined,
   ): Promise<ProcessResult> {
-    if (typeof fault === "object" && name !== "on") return fault;
+    if (name === "on") return this.#on(args, fault);
+    if (typeof fault === "object") return fault;
     switch (name) {
       case "version":
         return printed(RECORDED.version);
@@ -179,36 +180,42 @@ export class FakeSimslim implements ProcessRunner {
         return printed(RECORDED.profiles);
       case "doctor":
         return printed(RECORDED.doctorList);
-      case "on": {
-        const udid = args[1]!;
-        const state = this.stateOf?.(udid) ?? "Shutdown";
-        if (state !== "Shutdown") {
-          return failed(
-            `simulator must be shut down to be slimmed without a boot (it is ${state})`,
-          );
-        }
-        if (fault !== "no-op") {
-          const off = desiredOff(args);
-          const entries = [...managed].map((label) => [label, off.has(label)] as const);
-          await this.setServices(udid, Object.fromEntries(entries));
-        }
-        await this.onWritten?.(udid);
-        return typeof fault === "object"
-          ? fault
-          : printed(
-              "Done. The simulator is still shut down; its next boot comes up slim. `simslim verify` confirms it once booted.\n",
-            );
-      }
-      case "verify": {
-        const state = this.stateOf?.(args[1]!) ?? "Booted";
-        return state === "Booted"
-          ? this.#verify(args[1]!, desiredOff(args))
-          : failed(`simulator must be booted to read its state (it is ${state})`);
-      }
+      case "verify":
+        return this.#verify(args);
     }
   }
 
-  async #verify(udid: string, desired: ReadonlySet<string>): Promise<ProcessResult> {
+  async #on(
+    args: readonly string[],
+    fault: ProcessResult | "no-op" | undefined,
+  ): Promise<ProcessResult> {
+    const udid = args[1]!;
+    const state = this.stateOf?.(udid) ?? "Shutdown";
+    if (state !== "Shutdown") {
+      return failed(`simulator must be shut down to be slimmed without a boot (it is ${state})`);
+    }
+    if (fault !== "no-op") {
+      const off = desiredOff(args);
+      const entries = [...managed].map((label) => [label, off.has(label)] as const);
+      await this.setServices(udid, Object.fromEntries(entries));
+    }
+    await this.onWritten?.(udid);
+    return typeof fault === "object"
+      ? fault
+      : printed(
+          "Done. The simulator is still shut down; its next boot comes up slim. `simslim verify` confirms it once booted.\n",
+        );
+  }
+
+  async #verify(args: readonly string[]): Promise<ProcessResult> {
+    const udid = args[1]!;
+    const state = this.stateOf?.(udid) ?? "Booted";
+    return state === "Booted"
+      ? this.#compare(udid, desiredOff(args))
+      : failed(`simulator must be booted to read its state (it is ${state})`);
+  }
+
+  async #compare(udid: string, desired: ReadonlySet<string>): Promise<ProcessResult> {
     const services = await this.services(udid);
     const missing = [...desired].filter((label) => services.get(label) !== true).sort();
     const extra = [...managed]
@@ -244,7 +251,7 @@ function desiredOff(args: readonly string[]): ReadonlySet<string> {
   return off;
 }
 
-export interface SimslimRig {
+interface SimslimRig {
   readonly program: FakeSimslim;
   readonly simslim: Simslim;
 }

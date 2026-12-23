@@ -85,6 +85,18 @@ function createTimeoutOf(options: IosServices): number {
   return simctlConfigOf(options.config).simulator?.createTimeoutMs ?? COMMAND_TIMEOUT_MS;
 }
 
+/** why: the backend's settings with their defaults, so the constructor only wires. */
+function settingsOf(options: IosServices) {
+  const { full, sandbox, simulator, slim } = simctlConfigOf(options.config);
+  const fullBootTimeoutMs = full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
+  return {
+    fullBootTimeoutMs,
+    maxConcurrentBoots: simulator?.maxConcurrentBoots ?? 1,
+    sandboxed: sandbox?.enabled === true,
+    slimBootTimeoutMs: slim?.bootTimeoutMs ?? fullBootTimeoutMs,
+  };
+}
+
 /** why: ADR 0131 I12: the simulators of the platform's device set: their boots, slimming, sandbox, seeds and runtimes. */
 export class SimctlBackend {
   readonly #clock: Clock;
@@ -116,7 +128,8 @@ export class SimctlBackend {
 
   constructor(options: IosServices, { cleanupOnly }: { readonly cleanupOnly: boolean }) {
     const { deviceRoot, rootOptions } = options;
-    const config = simctlConfigOf(options.config);
+    const settings = settingsOf(options);
+    const overridesRoot = options.launchdOverridesRoot ?? DEFAULT_OVERRIDES_ROOT;
     this.#clock = options.clock;
     this.#cleanupOnly = cleanupOnly;
     this.#logger = options.logger;
@@ -128,7 +141,7 @@ export class SimctlBackend {
     });
     this.#bootLine = new BootLine({
       clock: options.clock,
-      limit: config.simulator?.maxConcurrentBoots ?? 1,
+      limit: settings.maxConcurrentBoots,
       logger: options.logger,
     });
     this.#processRunner = options.processRunner;
@@ -164,7 +177,7 @@ export class SimctlBackend {
       clock: options.clock,
       filesystem: options.filesystem,
       logger: options.logger,
-      overridesRoot: options.launchdOverridesRoot ?? DEFAULT_OVERRIDES_ROOT,
+      overridesRoot,
       processRunner: options.processRunner,
     });
     this.#deviceRoot = deviceRoot;
@@ -174,8 +187,8 @@ export class SimctlBackend {
       logger: options.logger,
     });
     this.#rootOptions = rootOptions;
-    this.#fullBootTimeoutMs = config.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
-    this.#sandboxed = config.sandbox?.enabled === true;
+    this.#fullBootTimeoutMs = settings.fullBootTimeoutMs;
+    this.#sandboxed = settings.sandboxed;
     this.#jailBoot = this.#jailBootFor(options, deviceRoot);
     this.#jailGrants = this.#jailGrantsFor(options);
     this.#simlockHome = options.simlockHome;
@@ -194,8 +207,8 @@ export class SimctlBackend {
       logger: options.logger,
       onSlimmed: options.onSlimmed,
       onSlimSkipped: options.onSlimSkipped,
-      overridesRoot: options.launchdOverridesRoot ?? DEFAULT_OVERRIDES_ROOT,
-      slimBootTimeoutMs: config.slim?.bootTimeoutMs ?? this.#fullBootTimeoutMs,
+      overridesRoot,
+      slimBootTimeoutMs: settings.slimBootTimeoutMs,
       slimming: options.slimming,
     });
     this.#seeds = new Seeds({

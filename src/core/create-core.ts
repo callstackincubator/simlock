@@ -458,7 +458,7 @@ export function createCore(options: CoreOptions): Core {
   });
   const doctor = new Doctor({
     baselines,
-    ...(options.backendTags === undefined ? {} : { backendTags: options.backendTags }),
+    backendTags: options.backendTags,
     // why: Without this, a backgrounded reclaim -- which holds its device in `reclaiming` for a full
     // erase, and is now how every release purges -- reads as a stalled transition.
     claims,
@@ -470,13 +470,11 @@ export function createCore(options: CoreOptions): Core {
     eventBus: options.eventBus,
     leaseExpirer: { expire: async (leaseId) => port("leaseExpirer").expire(leaseId) },
     iosModes,
-    ...(options.platformAdvisories === undefined
-      ? {}
-      : { platformAdvisories: options.platformAdvisories }),
+    platformAdvisories: options.platformAdvisories,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
-    ...(options.optionalModules === undefined ? {} : { optionalModules: options.optionalModules }),
+    optionalModules: options.optionalModules,
     prerequisiteChecks: options.prerequisiteChecks ?? [],
-    ...(options.serviceCheck === undefined ? {} : { serviceCheck: options.serviceCheck }),
+    serviceCheck: options.serviceCheck,
     quarantine,
     registry,
     warmPool: {

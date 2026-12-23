@@ -86,14 +86,19 @@ const NONE_WRONG = { stillOn: [], wronglyOff: [] };
 /** why: every command the daemon ran on this simulator, from its debug log: a slim one is written once, booted once and checked once, and simslim is told not to boot. */
 async function slimmingCommands(env: TestEnv, udid: string): Promise<string[]> {
   const log = await readFile(env.logPath, "utf8");
-  return log.split("\n").flatMap((line) => {
-    if (!line.includes(udid)) return [];
-    const { fields } = JSON.parse(line) as { fields?: { args?: string[]; code?: number } };
-    const args = fields?.args;
-    if (args === undefined || fields?.code !== 0) return [];
-    if (args.includes("on")) return [args.includes("--no-boot") ? "on --no-boot" : "on"];
-    return args.includes("verify") ? ["verify"] : args.includes("boot") ? ["boot"] : [];
-  });
+  return log
+    .split("\n")
+    .filter((line) => line.includes(udid))
+    .flatMap((line) => {
+      const { fields } = JSON.parse(line) as { fields?: { args?: string[]; code?: number } };
+      return fields?.code === 0 ? slimmingStep(fields.args ?? []) : [];
+    });
+}
+
+function slimmingStep(args: readonly string[]): readonly string[] {
+  if (args.includes("on")) return [args.includes("--no-boot") ? "on --no-boot" : "on"];
+  if (args.includes("verify")) return ["verify"];
+  return args.includes("boot") ? ["boot"] : [];
 }
 
 const SLIMMED_IN_ONE_BOOT = ["on --no-boot", "boot", "verify"];

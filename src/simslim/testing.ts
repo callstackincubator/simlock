@@ -10,5 +10,5 @@ export {
   slimServicesOf,
   startFakeSimslim,
 } from "./test-simslim.js";
-export type { Fault, SimslimRig, SimslimRigOptions } from "./test-simslim.js";
+export type { Fault, SimslimRigOptions } from "./test-simslim.js";
 export { SIMSLIM_VERSION } from "./answers.js";

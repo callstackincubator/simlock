@@ -11,7 +11,7 @@ import {
   SIMSLIM_VERSION,
   type VerifyAnswer,
 } from "./answers.js";
-import { type SimslimSettings, type SimslimWarning, SlimLists } from "./lists.js";
+import { type SimslimSettings, type SimslimWarning, SlimLists, type SlimPlan } from "./lists.js";
 import { failureText, type ProgramOutcome, SimslimProgram } from "./program.js";
 import { setUnmanagedServices } from "./settings-file.js";
 
@@ -274,46 +274,56 @@ function failureOf(outcome: ProgramOutcome): string | undefined {
   return outcome.result.code === 0 ? undefined : failureText(outcome.result);
 }
 
-/** why: the outcome table of #2703. `on` that exited 0 proves nothing, so the row is chosen by what `verify` answered, and a failed `on` only takes the proof away. */
+type Differs = Extract<VerifyAnswer, { readonly kind: "differs" }>;
+
+interface JudgedPlan extends SlimPlan {
+  /** why: what went wrong before the boot; `undefined` when `on` worked. */
+  readonly failed: string | undefined;
+}
+
+/** why: the outcome table of #2703, a row per answer of `verify`, since an `on` that exited 0 proves nothing; a failed `on` only takes the proof away. */
 function judge(
   answer: VerifyAnswer | { readonly kind: "none"; readonly why: string },
-  plan: {
-    readonly failed: string | undefined;
-    readonly strict: boolean;
-    readonly askedFor: ReadonlySet<string>;
-    readonly turnsNothingOff: boolean;
-    readonly nothingOffDetail: string | undefined;
-  },
+  plan: JudgedPlan,
   duration: () => number,
 ): SlimVerdict {
-  const { askedFor, failed, strict } = plan;
-  if (answer.kind === "differs") {
-    const detail = joined(failed, differenceText(answer));
-    const off = answer.wronglyOff.filter((label) => askedFor.has(label));
-    return strict && off.length > 0
-      ? { detail: joined(detail, `off although asked for: ${off[0] ?? ""}`), kind: "refused" }
-      : { detail, kind: "full" };
+  switch (answer.kind) {
+    case "matches":
+      return plan.failed === undefined ? proven(plan, duration) : unproven(plan, plan.failed);
+    case "differs":
+      return different(plan, answer);
+    case "none":
+      return unproven(plan, joined(plan.failed, `simslim could not check it: ${answer.why}`));
   }
-  const unproven =
-    answer.kind === "none" ? joined(failed, `simslim could not check it: ${answer.why}`) : failed;
-  if (unproven !== undefined && strict) return { detail: unproven, kind: "refused" };
-  if (plan.turnsNothingOff) {
-    const detail = [plan.nothingOffDetail, unproven].filter((part) => part !== undefined);
-    return detail.length === 0 ? { kind: "full" } : { detail: detail.join("; "), kind: "full" };
-  }
-  return unproven === undefined
-    ? { durationMs: duration(), kind: "slimmed" }
-    : { detail: unproven, kind: "slim" };
+}
+
+function proven(plan: JudgedPlan, duration: () => number): SlimVerdict {
+  if (!plan.turnsNothingOff) return { durationMs: duration(), kind: "slimmed" };
+  const { nothingOffDetail: detail } = plan;
+  return detail === undefined ? { kind: "full" } : { detail, kind: "full" };
+}
+
+function unproven(plan: JudgedPlan, detail: string): SlimVerdict {
+  if (plan.strict) return { detail, kind: "refused" };
+  return plan.turnsNothingOff
+    ? { detail: joined(plan.nothingOffDetail, detail), kind: "full" }
+    : { detail, kind: "slim" };
+}
+
+/** why: a lease is refused only for a service it asked to keep; any other difference leaves it a simulator that is not slim. */
+function different(plan: JudgedPlan, answer: Differs): SlimVerdict {
+  const detail = joined(plan.failed, differenceText(answer));
+  const missed = answer.wronglyOff.find((label) => plan.askedFor.has(label));
+  return plan.strict && missed !== undefined
+    ? { detail: joined(detail, `off although asked for: ${missed}`), kind: "refused" }
+    : { detail, kind: "full" };
 }
 
 function joined(first: string | undefined, second: string): string {
   return first === undefined ? second : `${first}; ${second}`;
 }
 
-function differenceText({
-  stillOn,
-  wronglyOff,
-}: Extract<VerifyAnswer, { readonly kind: "differs" }>): string {
+function differenceText({ stillOn, wronglyOff }: Differs): string {
   const count = stillOn.length + wronglyOff.length;
   return `${String(count)} services did not come up as simslim set them; first: ${stillOn[0] ?? wronglyOff[0] ?? ""}`;
 }
