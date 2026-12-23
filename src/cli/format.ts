@@ -244,7 +244,14 @@ export function serviceLine(service: ServiceReport, installCommand: string): str
   return `Service: not loaded ${who}: commands start the daemon without it`;
 }
 
-function daemonLines(daemon: StatusGetOutput["daemon"], cliVersion: string | undefined): string[] {
+function gatewayLines(gateway: StatusGetOutput["gateway"]): string[] {
+  if (gateway === undefined) return [];
+  const reason = gateway.reason === undefined ? "" : `: ${esc(gateway.reason)}`;
+  return [`Gateway: ${esc(gateway.state)}${reason}`];
+}
+
+function daemonLines(status: StatusGetOutput, cliVersion: string | undefined): string[] {
+  const { daemon, gateway } = status;
   const { update, lastUpdateFailure, latestVersion } = daemon;
   const available =
     latestVersion !== null && isNewerVersion(latestVersion, daemon.version)
@@ -254,6 +261,7 @@ function daemonLines(daemon: StatusGetOutput["daemon"], cliVersion: string | und
     `Daemon: ${esc(daemon.health)} (${esc(daemon.mode)})`,
     `Simlock: ${esc(daemon.version)}${available}`,
     ...(cliVersion === undefined ? [] : [`CLI: ${esc(cliVersion)}`]),
+    ...gatewayLines(gateway),
     ...(update === null
       ? []
       : [
@@ -294,7 +302,7 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
     queueDepth === undefined
   ) {
     return [
-      ...daemonLines(daemon, cliVersion),
+      ...daemonLines(status, cliVersion),
       `Host: ${formatHost(host)}`,
       ...loadLines(status),
       "Devices, leases and capacity appear once startup finishes.",
@@ -352,7 +360,7 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
           ),
         ];
   return [
-    ...daemonLines(daemon, cliVersion),
+    ...daemonLines(status, cliVersion),
     `Host: ${formatHost(host)}`,
     ...loadLines(status),
     ...memoryPressureLines(status),

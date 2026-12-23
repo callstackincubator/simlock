@@ -2,7 +2,7 @@ import type { z } from "zod";
 
 import type { Platform } from "../driver-api/index.js";
 import { unmetNames } from "../core/domain/index.js";
-import { capabilityReason, type capabilitySchema } from "../contract/index.js";
+import { boundedReason, type capabilitySchema } from "../contract/index.js";
 import type { TimerHandle } from "../ports/clock/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { CapabilitySource, DispatcherOptions } from "./dispatcher-options.js";
@@ -26,7 +26,7 @@ async function readCapability(
 ): Promise<CapabilityEntry> {
   const unreadable: CapabilityEntry = {
     name: source.name,
-    reason: capabilityReason(`could not read ${source.name}'s status`),
+    reason: boundedReason(`could not read ${source.name}'s status`),
     state: "unavailable",
   };
   let timer: TimerHandle | undefined;
@@ -44,7 +44,7 @@ async function readCapability(
     }
     return {
       name: source.name,
-      reason: capabilityReason(answer.reason ?? ""),
+      reason: boundedReason(answer.reason ?? ""),
       state: "unavailable",
     };
   } finally {

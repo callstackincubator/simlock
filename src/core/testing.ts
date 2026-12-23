@@ -11,12 +11,7 @@ import {
   type ConfigOverrides,
   type DaemonMode,
 } from "./config/index.js";
-import {
-  type DeviceDataTable,
-  DiskSpaceGuard,
-  type Driver,
-  type Platform,
-} from "../driver-api/index.js";
+import { type DeviceDataTable, type Driver, type Platform } from "../driver-api/index.js";
 import { fakeDeviceDataTable } from "../driver-api/testing.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { Registry, type RegistryOptions } from "./registry.js";
@@ -94,7 +89,7 @@ export function testComponentWiring<
       new ComponentInstaller({
         clock: options.clock,
         decisions,
-        diskSpace: new DiskSpaceGuard(),
+        keepFreeBytes: () => 0,
         drivers: new DriverCatalog(options.drivers),
         eventBus: options.eventBus,
         filesystem,
