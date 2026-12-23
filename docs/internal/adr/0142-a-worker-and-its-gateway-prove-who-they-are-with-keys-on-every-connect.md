@@ -95,8 +95,8 @@ sequenceDiagram
    is not to be narrowed later: this reverses that. A new operation is refused until it is
    listed, and a test compares the list with the gateway's calls.
 8. **An update over the uplink installs only a newer version**, unless the worker sets
-   `gateway.allowDowngrade`. That is the worker's own say: the `--allow-downgrade` of ADR 0147
-   §7 (Proposed, PR #2818), given with the command, does not replace it.
+   `gateway.allowDowngrade`. That is the worker's own say: the `--allow-downgrade` of [ADR
+   0147][147] §7, given with the command, does not replace it.
 9. **An unused join token expires after 24 hours**, or `--expires-in`. A used one does not.
    Tokens unused at the upgrade get 24 hours from then.
 10. **A worker takes at most 64 MiB in one message or line.** The gateway measures first and
@@ -161,7 +161,7 @@ then make a new one and set it on the worker. The order matters: a worker id has
 | Who skips a release on a worker | It takes no leases, as today, and can still be updated from the gateway | No: update it |
 | Who restores or rebuilds a gateway without its key, or from a backup older than the keys | Every worker needs a new token | No |
 | Who makes join tokens ahead of time | They expire. Tokens unused at the upgrade get 24 hours from then | Yes, or pass `--expires-in` for new ones |
-| Who sends a worker back with `worker update --version` | Refused | No: on the worker, or with the setting |
+| Who sends a worker back with `worker update --version` | Refused | No: on the worker, or with the setting; ADR 0147 §7 asks for its flag in both |
 | Agents | Their calls stay the same. After sleep or a dropped network a worker needs up to about 30 seconds to notice, as today, and then up to 3 more | |
 
 ## Order of work
@@ -196,3 +196,4 @@ No command to rotate a token is needed: a new token replaces the pinned key.
 [99]: 0099-the-daemon-owns-config-json-while-it-runs-and-the-console-edits-settings-through-it.md
 [132]: 0132-a-renamed-setting-is-carried-over-by-a-registered-migration-and-the-daemon-rewrites-config-json.md
 [141]: 0141-a-command-run-for-a-remote-caller-is-boxed-in-to-its-lease.md
+[147]: 0147-an-update-installs-only-a-release-it-has-checked-and-an-older-one-only-when-asked.md
