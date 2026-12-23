@@ -348,6 +348,9 @@ describe("the Release workflow's plan, tag, publish and release steps (.github/w
     for (const job of ["Tag", "Publish to npm", "GitHub release"]) {
       expect(jobCondition(job)).toBe("${{ !inputs.dry_run }}");
     }
+    const hold = step("No release without the update check");
+    expect(hold).toContain("        if: ${{ !inputs.dry_run }}\n");
+    expect(hold).toContain("        run: node scripts/release.mjs hold");
     expect(script("Release commit and tag")).toContain(
       "git add package.json packages/e2e/package.json CHANGELOG.md",
     );
