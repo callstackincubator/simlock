@@ -253,8 +253,8 @@ class AndroidPlatformDriver implements Driver {
   }
 
   /** why: I12: an image lives on the engine's disk, so a Redroid component reserves none. */
-  componentFootprint(component: string) {
-    return isRedroidComponent(component) ? undefined : this.#phones.componentFootprint(component);
+  async componentFootprint(...args: Parameters<Driver["componentFootprint"]>) {
+    return isRedroidComponent(args[0]) ? undefined : this.#phones.componentFootprint(...args);
   }
 
   async listComponents(options: Parameters<Driver["listComponents"]>[0] = {}) {

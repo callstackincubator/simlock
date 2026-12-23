@@ -22,7 +22,7 @@ Windows runs Android emulators only. iOS simulators and iPhones need a Mac: an i
 | The Android SDK command-line tools, `emulator` and `platform-tools` | Android emulators |
 | A JDK 17 or later | Running `sdkmanager` |
 | The Windows Hypervisor Platform, and virtualization on in the PC's firmware | Starting the emulator |
-| About 2 GiB free disk per Android system image | Installing an OS |
+| 4 to 11 GiB disk per Android system image, and 10 GiB more that [stays free](/simlock/docs/worker/runtimes-and-images#how-much-disk-an-install-needs) | Installing an OS |
 | One user account on the machine | Simlock's data is not protected from other accounts on Windows. See [The data folder](#the-data-folder). |
 
 Install the tools **before** you run any `simlock` command except `--help`. The daemon looks for them only when it starts.
