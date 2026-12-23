@@ -1523,10 +1523,20 @@ describe("CLI: daemon service on Windows (#1698)", () => {
     const xmlPath = join(dataDirectory, "service-task.xml");
     const filesystem = new MemoryFilesystem();
     let written: { readonly text: string; readonly encoding: string } | undefined;
-    const asked = queried(name, { ...done, code: 1 });
+    // why: the list of all tasks is what says that this one is not there.
+    const asked = [
+      queried(name, { ...done, code: 1 }),
+      {
+        match: {
+          command: "cmd.exe",
+          args: ["/d", "/c", "chcp 65001 >nul && schtasks /query /fo csv /nh"],
+        },
+        result: { ...done, stdout: '"\\Other","N/A","Ready"\r\n' },
+      },
+    ];
     const fails = options.whoami !== undefined || options.create !== undefined;
     const runner = new ScriptedProcessRunner([
-      asked,
+      ...asked,
       {
         match: { command: "whoami", args: ["/user", "/fo", "csv", "/nh"] },
         result: options.whoami ?? { ...done, stdout: `"desktop\\me","${sid}"\r\n` },
@@ -1552,7 +1562,7 @@ describe("CLI: daemon service on Windows (#1698)", () => {
             },
           ]
         : []),
-      ...(fails ? [asked] : []),
+      ...(fails ? asked : []),
     ]);
     const { exitCode, output } = await runWindowsCli({
       argv: options.argv,
@@ -1604,6 +1614,7 @@ describe("CLI: daemon service on Windows (#1698)", () => {
     expect(output.stderr).toBe("");
     expect(exitCode).toBe(0);
     expect(runner.calls.map((call) => [call.command, call.args[0]])).toEqual([
+      ["cmd.exe", "/d"],
       ["cmd.exe", "/d"],
       ["whoami", "/user"],
       ["schtasks", "/end"],

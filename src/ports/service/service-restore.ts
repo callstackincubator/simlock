@@ -69,8 +69,11 @@ export async function restoring<T>(
   definition: ServiceDefinition,
   options: ChangeOptions | undefined,
   change: () => Promise<T>,
+  /** why: a last refusal. Nothing is changed yet when it comes, so nothing is put back over what another command did since the backup. */
+  check?: () => Promise<void>,
 ): Promise<T> {
   const before = await manager.backup(definition);
+  await check?.();
   try {
     return await change();
   } catch (cause: unknown) {

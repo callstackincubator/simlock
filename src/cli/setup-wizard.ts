@@ -171,7 +171,7 @@ async function look(visit: Visit, plan: WorkerPlan): Promise<MachineCheck> {
   }
   return prompts.work(
     "Checking this machine",
-    () => checkMachine(context, { listVersions: true }),
+    (stopped) => checkMachine(context, { listVersions: true, stopped }),
     {
       stoppable: true,
     },
@@ -336,7 +336,10 @@ async function tookStart(visit: Visit, plan: WorkerPlan, start: Start): Promise<
     } else visit.left = plan.unwritable === undefined ? plan.changes : [];
     return true;
   } catch (error: unknown) {
-    if (error instanceof InterruptedError) throw error;
+    if (error instanceof InterruptedError) {
+      if (error.changed) visit.lost = undefined;
+      throw error;
+    }
     const { prompts } = visit;
     serviceFailure(visit, plan, error);
     showNotices(visit);
@@ -478,9 +481,15 @@ function commandRows(parts: readonly string[]): string[] {
   );
 }
 
-/** why: the command names the start, and a start named in this shell writes its folders too. */
-function leftNote({ flags, left, prompts }: Visit): void {
-  if (left.length === 0 || !flags.some((flag) => flag.startsWith("--start-at-"))) return;
+/** why: the command names the start, and a start named in this shell writes its folders too. With no start it installs no service and takes none away. */
+function commandNote({ flags, left, prompts }: Visit, program: string): void {
+  if (!flags.some((flag) => flag.startsWith("--start-at-"))) {
+    prompts.note(
+      `It leaves a service that is already there. To take one away: ${program} daemon uninstall`,
+    );
+    return;
+  }
+  if (left.length === 0) return;
   const folders = left.map(({ name, to }) => `${name} ${esc(to)}`).join(" and ");
   prompts.note(`Run from this shell, it also writes ${folders} into the service.`);
 }
@@ -509,7 +518,7 @@ function finish(visit: Visit): void {
       prompts.dim(`    ${row}`),
     ),
   );
-  leftNote(visit);
+  commandNote(visit, local);
   prompts.say("");
 }
 
@@ -533,6 +542,7 @@ export async function runWizard(outer: CommandContext, terminal: Terminal): Prom
     await machineStep(visit, plan);
     await startStep(visit, plan.used);
     await agentStep(visit);
+    prompts.stopIfInterrupted();
     showNotices(visit);
     finish(visit);
     return hasFailed(visit) ? 1 : 0;

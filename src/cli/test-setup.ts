@@ -76,6 +76,12 @@ export class TestMac {
   startFails: Error | undefined;
   /** why: runs when a command asks the worker to stop. */
   onStop: () => void = () => undefined;
+  /** why: runs while the check of the machine waits for the worker's answer. */
+  onDoctor: () => Promise<void> = async () => undefined;
+  /** why: how many connections to the worker were closed. */
+  closed = 0;
+  /** why: runs when setup starts a coding agent's own command. */
+  onTool: () => void = () => undefined;
   toolAnswer: ToolOutcome = { outcome: "exited", code: 0, stderr: "" };
   readonly toolRuns: string[] = [];
   /** why: the Android folder each start of the worker was given, in order. */
@@ -189,7 +195,11 @@ export class TestMac {
     const versions = this.options.runtimes ?? [];
     return fakeClient({
       getStatus: async () => status,
-      runDoctor: async () => this.#doctor(),
+      runDoctor: async () => {
+        await this.onDoctor();
+        return this.#doctor();
+      },
+      close: async () => void (this.closed += 1),
       listComponents: async () => ({
         components: versions.map((version) => ({
           platform: "ios" as const,
@@ -242,6 +252,7 @@ export class TestMac {
       },
       runTool: async (bin, args) => {
         this.toolRuns.push([bin, ...args].join(" "));
+        this.onTool();
         return this.toolAnswer;
       },
       terminal,

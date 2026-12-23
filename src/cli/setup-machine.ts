@@ -47,10 +47,14 @@ export interface MachineCheck {
 
 export async function checkMachine(
   { environment, token }: CommandContext,
-  options: { readonly listVersions: boolean },
+  options: { readonly listVersions: boolean; readonly stopped?: AbortSignal },
 ): Promise<MachineCheck> {
   const client = await connectDaemonClient(environment, token);
+  const letGo = (): void => void client.close().catch(() => undefined);
   try {
+    // why: a check nobody waits for any more must not keep the process until the daemon answers.
+    options.stopped?.throwIfAborted();
+    options.stopped?.addEventListener("abort", letGo, { once: true });
     const report = await client.runDoctor({});
     const listed = options.listVersions
       ? await client.listComponents().catch(() => undefined)
@@ -67,6 +71,7 @@ export async function checkMachine(
       versions: listed === undefined ? undefined : { ios: of("ios"), android: of("android") },
     };
   } finally {
+    options.stopped?.removeEventListener("abort", letGo);
     await client.close();
   }
 }

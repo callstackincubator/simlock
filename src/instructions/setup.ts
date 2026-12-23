@@ -30,8 +30,9 @@ const AGENT_TOOLS = {
 
 function holdsClaudeServer(text: string): boolean {
   try {
-    const { mcpServers } = JSON.parse(text) as { readonly mcpServers?: object };
-    return typeof mcpServers === "object" && mcpServers !== null && "simlock" in mcpServers;
+    const { mcpServers } = JSON.parse(text) as { readonly mcpServers?: { simlock?: unknown } };
+    // why: `null` there is no server.
+    return typeof mcpServers?.simlock === "object" && mcpServers.simlock !== null;
   } catch {
     return false;
   }
@@ -331,10 +332,9 @@ async function isCurrent(filesystem: Filesystem, directory: string): Promise<boo
   const names = await filesystem.readdir(directory);
   if (names.length !== 1 || names[0] !== SKILL_FILE) return false;
   const path = join(directory, SKILL_FILE);
-  return (
-    (await lstatKind(filesystem, path)) === "file" &&
-    (await filesystem.readFile(path)) === renderSkill()
-  );
+  if ((await lstatKind(filesystem, path)) !== "file") return false;
+  // why: one that cannot be read is replaced, which needs only its folder.
+  return (await filesystem.readFile(path).catch(() => undefined)) === renderSkill();
 }
 
 async function lstatKind(

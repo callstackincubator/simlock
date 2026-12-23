@@ -22,7 +22,9 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   "\u001bOB": "down",
 };
 // eslint-disable-next-line no-control-regex -- why: a terminal sends its keys as control characters.
-const KEYS = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001bO.|[\s\S]/gu;
+const KEYS = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001bO[ -~]|[\s\S]/gu;
+// eslint-disable-next-line no-control-regex -- why: a terminal sends its keys as control characters.
+const UNFINISHED_KEY = /\u001b(?:\[[0-9;?]*[ -/]*|O)?$/u;
 
 /** why: a terminal a person answers at: keys arrive one by one and nothing typed is echoed, until `close`. */
 export interface TerminalSession {
@@ -99,6 +101,8 @@ export class NodeTerminal implements Terminal {
 }
 
 class NodeTerminalSession implements TerminalSession {
+  /** why: a slow connection splits the sequence of one key. An Escape by itself waits here too, and is dropped before the key that comes next. */
+  #unfinished = "";
   #receive: ((chunk: string) => void) | undefined;
   #closed = false;
   #suspended = false;
@@ -126,7 +130,10 @@ class NodeTerminalSession implements TerminalSession {
 
   readonly #onData = (chunk: string): void => this.#receive?.(chunk);
   readonly #deliver = (chunk: string): void => {
-    for (const key of keysOf(chunk)) this.onKey(key);
+    const text = `${this.#unfinished}${chunk}`;
+    this.#unfinished = UNFINISHED_KEY.exec(text)?.[0] ?? "";
+    const whole = text.slice(0, text.length - this.#unfinished.length);
+    for (const key of keysOf(whole)) this.onKey(key);
   };
   /** why: a terminal that went away answers nothing more, which is a person who left. */
   readonly #onEnd = (): void => this.onKey("ctrl-c");
@@ -157,6 +164,7 @@ class NodeTerminalSession implements TerminalSession {
   #letGo(): void {
     const { input } = this.host;
     this.#receive = undefined;
+    this.#unfinished = "";
     input.pause();
     input.setRawMode(false);
     this.write(SHOW_CURSOR);

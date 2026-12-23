@@ -590,6 +590,35 @@ describe.skipIf(process.platform === "win32")("a change of a service that setup 
     expect(await serviceOf(works.mac, "boot")).toBe(BACK);
   });
 
+  it("says that nothing more was changed when a signal ends the visit during the answer that repairs a lost service", async () => {
+    const mac = await macFrom("boot", false);
+    mac.diesWith = "/sdk/new";
+    mac.launchd.onLoad = () => {
+      mac.launchd.approved = false;
+      mac.launchd.sudo = "refuses";
+    };
+    let prompts = 0;
+    let sent = 0;
+    mac.launchd.onPasswordPrompt = () => {
+      prompts += 1;
+      if (prompts < 2) return;
+      sudoWorksAgain(mac);
+      mac.launchd.onLoad = () => {
+        sent += 1;
+        mac.signals.emit("SIGTERM");
+      };
+    };
+    const { code, terminal } = await mac.visit(
+      ["Write the new ANDROID_HOME into the service?", "y"],
+      [START, "enter"],
+    );
+    expect(sent).toBe(1);
+    expect(terminal.screen).toContain(" ERR  The service is not as it was");
+    expect(terminal.screen).toContain("Stopped. Nothing more was changed.");
+    expect(code).toBe(130);
+    expect(await serviceOf(mac, "boot")).toBe(BACK);
+  });
+
   it("tries again with the values the service had when a new folder was what lost it", async () => {
     const mac = await macFrom("boot", false);
     mac.diesWith = "/sdk/new";

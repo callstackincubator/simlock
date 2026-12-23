@@ -28,14 +28,16 @@ async function fakeClaude(env: TestEnv): Promise<{ bin: string; record: string }
 const IN_A_TERMINAL =
   "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))";
 
-/** why: types `keys` once `question` is on the screen, as a person would. */
+const VISIT_LIMIT_MS = 60_000;
+
+/** why: types `keys` once `question` is on the screen, as a person would. A visit that never gets there ends at the limit: a group of its own takes the wrapper, and the terminal that goes away with it takes the wizard. */
 function inTerminal(
   env: NodeJS.ProcessEnv,
   { cwd, keys, question }: { cwd: string; keys: string; question: string },
 ): Promise<{ code: number | null; screen: string }> {
   return new Promise((resolve, reject) => {
     const cli = [process.execPath, join(REPO_ROOT, "dist/cli/main.js"), "setup"];
-    const child = spawn("python3", ["-c", IN_A_TERMINAL, ...cli], { cwd, env });
+    const child = spawn("python3", ["-c", IN_A_TERMINAL, ...cli], { cwd, env, detached: true });
     let screen = "";
     let typed = false;
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
@@ -44,8 +46,18 @@ function inTerminal(
       typed = true;
       child.stdin.write(keys);
     });
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, screen }));
+    const limit = setTimeout(() => {
+      if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+      reject(new Error(`The visit did not end. On the screen: ${screen}`));
+    }, VISIT_LIMIT_MS);
+    child.once("error", (error) => {
+      clearTimeout(limit);
+      reject(error);
+    });
+    child.once("close", (code) => {
+      clearTimeout(limit);
+      resolve({ code, screen });
+    });
   });
 }
 

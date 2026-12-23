@@ -386,6 +386,9 @@ describe("a change of a service that fails on the other systems", () => {
     return { after, before, clock, filesystem, install, manager, state };
   }
 
+  const absent = (command: string, args: readonly string[]): boolean =>
+    command === "cmd.exe" && args[2]?.includes("/fo csv") === true;
+
   const hangs = (): never => {
     throw new Error("The worker did not start");
   };
@@ -501,12 +504,15 @@ describe("a change of a service that fails on the other systems", () => {
     const filesystem = new MemoryFilesystem();
     let task: string | undefined;
     let refused = false;
+    const listed = () => (task === undefined ? '"\\Other","N/A"\r\n' : `"\\${after.name}"`);
+    const queried = () => (task === undefined ? no() : ok(task));
     const manager = new TaskSchedulerServiceManager({
       filesystem,
       systemRoot: "C:\\Windows",
       runner: runnerOf(async (command, args) => {
         if (command === "whoami") return ok('"pc\\me","S-1-5"');
-        if (command === "cmd.exe") return task === undefined ? no() : ok(task);
+        if (absent(command, args)) return ok(listed());
+        if (command === "cmd.exe") return queried();
         if (args[0] === "/create" && refused) return no();
         if (args[0] === "/create") task = await filesystem.readFile(args[4] ?? "");
         if (args[0] === "/delete") task = undefined;
@@ -547,5 +553,49 @@ describe("a change of a service that fails on the other systems", () => {
       };
     };
     expect(await lostWhen(undeletable)).toMatchObject({ remains: "not-loaded" });
+  });
+
+  it("on Windows refuses a change before it starts when nobody can tell whether a task is there, and never deletes that task", async () => {
+    const after = definitionOf("task-scheduler", "new");
+    const lists = [
+      { list: no(), clear: false },
+      { list: ok(`"${after.path}","N/A","Ready"\r\n`), clear: false },
+      { list: ok('"\\Andere","N/A","Bereit"\r\n'), clear: true },
+    ];
+    for (const { clear, list } of lists) {
+      const calls: string[] = [];
+      const manager = new TaskSchedulerServiceManager({
+        filesystem: new MemoryFilesystem(),
+        runner: runnerOf((command, args) => {
+          calls.push([command, ...args].join(" "));
+          return absent(command, args) ? list : no("FEHLER: Zugriff verweigert");
+        }),
+      });
+      let changed = false;
+      const change = restoring(manager, after, undefined, async () => {
+        changed = true;
+        throw new Error("The worker did not start");
+      });
+      await expect(change).rejects.toThrow(clear ? "did not start" : "Zugriff verweigert");
+      expect(changed).toBe(clear);
+      expect(calls.filter((call) => call.startsWith("schtasks"))).toEqual([]);
+    }
+  });
+
+  it("puts nothing back after a refusal that came before the change, so what another command did stays", async () => {
+    const { after, before, install, manager } = await linux();
+    await install(before);
+    const refused = restoring(
+      manager,
+      after,
+      undefined,
+      async () => undefined,
+      async () => {
+        await manager.install(after);
+        throw new Error("It holds a lease");
+      },
+    );
+    await expect(refused).rejects.toThrow("It holds a lease");
+    expect(await manager.saved(after)).toMatchObject({ command: "/opt/new/node" });
   });
 });

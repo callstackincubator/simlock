@@ -73,6 +73,29 @@ describe("NodeTerminal", () => {
     expect(keys).toEqual(["up", "down", "up", "2", "y", "enter", "ctrl-c"]);
   });
 
+  it("joins a key whose sequence came in pieces, and neither an Escape nor half a sequence holds back the next key or Ctrl-C", () => {
+    const presses = (...chunks: readonly string[]): string[] => {
+      const { input, keys } = openTerminal();
+      for (const chunk of chunks) input.type(chunk);
+      return keys;
+    };
+    expect(presses("\u001b", "[", "B", "\r")).toEqual(["down", "enter"]);
+    expect(presses("y\u001b[1;", "5C\u001bO", "A")).toEqual(["y", "up"]);
+    for (const half of ["\u001b", "\u001b[", "\u001bO", "\u001b[1;"]) {
+      expect(presses(half, "\u0003").at(-1), JSON.stringify(half)).toBe("ctrl-c");
+      expect(presses(half, "\r").at(-1), JSON.stringify(half)).toBe("enter");
+    }
+    expect(presses("\u001b", "y", "\r")).toEqual(["y", "enter"]);
+  });
+
+  it("forgets half a sequence from before the terminal was given away", async () => {
+    const { input, keys, session } = openTerminal();
+    input.type("\u001b[");
+    await session.suspend(async () => undefined);
+    input.type("2");
+    expect(keys).toEqual(["2"]);
+  });
+
   it("gives the terminal away while another program asks, and drops what was typed then", async () => {
     const { input, keys, owner, screen, session } = openTerminal();
     await session.suspend(async () => {

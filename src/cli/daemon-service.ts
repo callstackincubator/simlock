@@ -209,7 +209,7 @@ export async function holdingSignals<T>(
   for (const signal of HELD_SIGNALS) signals.on(signal, stop);
   try {
     const value = await work();
-    if (stopped) throw new InterruptedError();
+    if (stopped) throw new InterruptedError({ changed: true });
     return value;
   } catch (cause: unknown) {
     const { ServiceLostError } = await import("../ports/service/index.js");
@@ -250,12 +250,12 @@ async function changingService<T>(
   let stopped = false;
   return holdingSignals(environment, async () => {
     try {
-      return await restoring(manager, definition, told, async () => {
-        await check?.();
+      const steps = async () => {
         await manager.stage(definition, told);
         stopped = await stopRunningDaemon(environment, token, { onRestart, onWait });
         return { ...(await change(told)), stopped };
-      });
+      };
+      return await restoring(manager, definition, told, steps, check);
     } catch (error: unknown) {
       if (stopped) await startAgain(context, error);
       throw error;

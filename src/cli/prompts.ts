@@ -61,7 +61,9 @@ function wrap(text: string, width: number): string[] {
 }
 
 /** why: a live line is never cut by the terminal itself, so a word that is wider than the line, such as a path, goes on in the next. */
-function fold(text: string, width: number): string[] {
+function fold(text: string, room: number): string[] {
+  // why: a terminal of a few columns leaves no room beside the rail, and a row must still move on.
+  const width = Math.max(1, room);
   return wrap(text, width).flatMap((line) => {
     const rows = [line.slice(0, width)];
     for (let at = width; at < line.length; at += width) rows.push(line.slice(at, at + width));
@@ -152,7 +154,7 @@ export class Prompts {
   }
 
   #ask<T>(paint: () => readonly string[], answerOf: (key: string) => { answer: T } | undefined) {
-    this.#stopIfInterrupted();
+    this.stopIfInterrupted();
     return new Promise<T>((resolve, reject) => {
       this.#waiting = {
         press: (key) => {
@@ -173,7 +175,8 @@ export class Prompts {
     });
   }
 
-  #stopIfInterrupted(): void {
+  /** why: also for the caller whose last work was let finish, which nothing after it would notice. */
+  stopIfInterrupted(): void {
     if (this.#interrupted) throw new InterruptedError();
   }
 
@@ -259,15 +262,17 @@ export class Prompts {
   }
 
   /**
-   * why: `stoppable` is for work that only looks: Ctrl-C then ends the wait at once. Work that
+   * why: `stoppable` is for work that only looks: Ctrl-C then ends the wait at once, and `stopped`
+   * tells the task to let go of what would keep the process alive. Work that
    * changes something is let finish, because half a change is worse than a late stop.
    */
   async work<T>(
     label: string,
-    task: () => Promise<T>,
+    task: (stopped: AbortSignal) => Promise<T>,
     options: { readonly stoppable?: true; readonly result?: (value: T) => string } = {},
   ): Promise<T> {
-    this.#stopIfInterrupted();
+    this.stopIfInterrupted();
+    const stop = new AbortController();
     let frame = 0;
     let timer: ReturnType<Clock["setTimer"]> | undefined;
     const spin = (): void => {
@@ -278,7 +283,9 @@ export class Prompts {
     };
     spin();
     try {
-      const value = await (options.stoppable === true ? this.#untilStopped(task()) : task());
+      const value = await (options.stoppable === true
+        ? this.#untilStopped(task(stop.signal), stop)
+        : task(stop.signal));
       const result = options.result?.(value) ?? "";
       this.#draw([`${this.dim("◇")} ${label}${result === "" ? "" : this.dim(`  ${result}`)}`]);
       return value;
@@ -288,9 +295,15 @@ export class Prompts {
     }
   }
 
-  #untilStopped<T>(task: Promise<T>): Promise<T> {
+  #untilStopped<T>(task: Promise<T>, stop: AbortController): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      this.#waiting = { press: () => undefined, stop: () => reject(new InterruptedError()) };
+      this.#waiting = {
+        press: () => undefined,
+        stop: () => {
+          reject(new InterruptedError());
+          stop.abort();
+        },
+      };
       void task.then(resolve, reject).finally(() => {
         this.#waiting = undefined;
       });
@@ -308,7 +321,7 @@ export class Prompts {
       this.#released = false;
     }
     // why: a Ctrl-C from before the question already waits for the work under way, which this password may be there to undo.
-    if (!before) this.#stopIfInterrupted();
+    if (!before) this.stopIfInterrupted();
   }
 
   close(): void {

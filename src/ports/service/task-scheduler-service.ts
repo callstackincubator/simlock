@@ -150,6 +150,24 @@ export class TaskSchedulerServiceManager implements ServiceManager {
     return this.run("cmd.exe", ["/d", "/c", command]);
   }
 
+  /**
+   * why: `schtasks` exits with 1 for a task that is not there and for every other failure, and only
+   * its translated text tells which. The list of all tasks tells it in every language: it exits
+   * with 0 and names each task. A task that is there and cannot be read is refused, because a change
+   * that failed after it would take the user's own task for the new one.
+   */
+  private async taskOf(definition: ServiceDefinition): Promise<string | undefined> {
+    const queried = await this.query(definition);
+    if (queried.code === 0) return queried.stdout;
+    const list = "chcp 65001 >nul && schtasks /query /fo csv /nh";
+    const listed = await this.run("cmd.exe", ["/d", "/c", list]);
+    const named = `"${definition.path}"`.toLowerCase();
+    if (listed.code === 0 && !listed.stdout.toLowerCase().includes(named)) return undefined;
+    throw new ServiceFailedError(
+      `Cannot tell whether the task ${definition.name} is there: schtasks /query failed: ${queried.stderr.split("\n")[0]?.trim() ?? ""}`,
+    );
+  }
+
   async saved(definition: ServiceDefinition): Promise<SavedDaemon | undefined> {
     const queried = await this.query(definition);
     return queried.code === 0 ? savedInTask(taskArguments(queried.stdout)) : undefined;
@@ -212,21 +230,21 @@ export class TaskSchedulerServiceManager implements ServiceManager {
   }
 
   async backup(definition: ServiceDefinition): Promise<ServiceBackup> {
-    const before = await this.query(definition);
+    const before = await this.taskOf(definition);
     return {
-      kind: before.code === 0 ? "login" : "none",
+      kind: before === undefined ? "none" : "login",
       restore: async () => {
-        const now = await this.query(definition);
-        if (before.code !== 0) {
-          if (now.code === 0) await this.uninstall(definition);
-        } else if (now.code !== 0 || now.stdout !== before.stdout) {
-          await this.register(definition, before.stdout.replace(/^\uFEFF/, "").trimStart());
+        const now = await this.taskOf(definition);
+        if (before === undefined) {
+          if (now !== undefined) await this.uninstall(definition);
+        } else if (now !== before) {
+          await this.register(definition, before.replace(/^\uFEFF/, "").trimStart());
         }
       },
       remains: async () => {
-        const now = await this.query(definition);
-        if (now.code !== 0) return { remains: "gone" };
-        return { remains: now.stdout === before.stdout ? "not-loaded" : "new" };
+        const now = await this.taskOf(definition);
+        if (now === undefined) return { remains: "gone" };
+        return { remains: now === before ? "not-loaded" : "new" };
       },
     };
   }

@@ -25,7 +25,8 @@ Fast tests (do not widen): `e2e/daemon-restart.test.ts`, `src/daemon/server.test
 - Step 4: No orphan or stalled device; no booted simulator without a record.
 - Step 5: The second worker does not reach running; its refusal names the first worker's pid, folder and the stop command.
 - Step 6: Homes are `700`, `admin.token` `600`.
-- Step 7: The wizard ends with `Simlock is ready.`, and each step of its closing command is `unchanged`.
+- Step 7: The wizard ends with `Simlock is ready.`, and each step of its closing command is `unchanged`
+  (`agents` is `skipped` on a machine with no coding agent).
   After the login, `daemon status` says the worker runs, and `Service: installed (launchd, ...)`.
 
 ## Failure

@@ -37,7 +37,8 @@ const messageOf = (stderr: string): string =>
 /** why: the command as the screen shows it, joined the way a shell joins its lines. */
 function closingCommand(screen: string): string[] {
   const [, shown = ""] = screen.split("The same setup in a script\n");
-  return shown.trim().replaceAll("\\\n", " ").split(/\s+/).slice(1);
+  const [command = ""] = shown.split("It leaves a service");
+  return command.trim().replaceAll("\\\n", " ").split(/\s+/).slice(1);
 }
 
 async function macWithBootService(launcher: boolean): Promise<TestMac> {
@@ -99,6 +100,9 @@ describe.skipIf(process.platform === "win32")("simlock setup in a terminal", () 
     );
 
     const before = await mac.files();
+    expect(first.terminal.screen).toContain(
+      "It leaves a service that is already there. To take one away: simlock daemon uninstall",
+    );
     const second = await mac.visit([START, "enter"], ...AGENTS);
     expect(second.code, second.stderr).toBe(0);
     expect(await mac.files()).toEqual(before);
@@ -241,6 +245,46 @@ describe.skipIf(process.platform === "win32")("simlock setup in a terminal", () 
     expect(visit.code).toBe(1);
     expect(messageOf(visit.stderr)).toBe("launchctl is gone");
     expect(visit.terminal).toMatchObject({ raw: false, cursorShown: true });
+  });
+
+  it("ends as stopped after a Ctrl-C while the agents are set up, which is let finish, whether that worked or not", async () => {
+    for (const code of [0, 1]) {
+      const mac = await TestMac.create();
+      const terminal = new FakeTerminal([
+        [START, "enter"],
+        [SCOPE, "enter"],
+        [MCP, "y"],
+      ]);
+      mac.toolAnswer = { outcome: "exited", code, stderr: "boom" };
+      mac.onTool = () => terminal.interrupt();
+      expect((await mac.run(["setup"], terminal)).code).toBe(130);
+      expect(await mac.filesystem.exists(SKILL)).toBe(true);
+      expect(terminal.screen).toContain("Stopped. Nothing more was changed.");
+      expect(terminal.screen).not.toMatch(/Simlock is (ready|set up)/);
+      expect(terminal.screen.includes("The MCP server was not connected")).toBe(code === 1);
+    }
+  });
+
+  it("closes the connection of a check that Ctrl-C ended, before the worker answers it", async () => {
+    const mac = await TestMac.create();
+    const terminal = new FakeTerminal();
+    let before = 0;
+    mac.onDoctor = () => {
+      before = mac.closed;
+      queueMicrotask(() => terminal.interrupt());
+      return new Promise(() => undefined);
+    };
+    expect((await mac.run(["setup"], terminal)).code).toBe(130);
+    expect(mac.closed).toBe(before + 1);
+  });
+
+  it("draws every question on a terminal of a few columns", async () => {
+    for (const columns of [4, 5, 8]) {
+      const mac = await TestMac.create();
+      const terminal = new FakeTerminal([], { columns });
+      expect((await mac.run(["setup"], terminal)).code, String(columns)).toBe(130);
+      expect(terminal.unexpected, String(columns)).toBeDefined();
+    }
   });
 
   it("goes on after a step that failed, says so with ERR, and exits 1", async () => {
