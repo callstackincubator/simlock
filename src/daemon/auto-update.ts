@@ -1,13 +1,14 @@
 import { z } from "zod";
 
 import type { EventBus } from "../bus/index.js";
-import { inWindow, type Config } from "../core/config/index.js";
+import type { Config } from "../core/config/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
 import type { AutoUpdateStatus } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { NpmCli } from "../ports/service/index.js";
 import { DispatchError } from "../dispatch/index.js";
+import { inWindow } from "./update-window.js";
 import type { Logger } from "../ports/logging/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
