@@ -14,6 +14,7 @@ export type WorkerView = z.infer<typeof workerViewSchema>;
 
 export type WorkerViewSnapshot = Pick<
   WorkerView,
+  | "autoUpdate"
   | "baselines"
   | "capabilities"
   | "capacity"
@@ -346,7 +347,7 @@ export class WorkerRegistry {
    * why: replaces what the worker reports, and is partial on purpose: a refresh triggered by a lease event
    * re-reads status and devices but not the catalog, so an absent key leaves the previous
    * value standing rather than blanking it, except `load` (a refresh without one removes it, since a
-   * stale load would mislead routing), `autoUpdate` (a worker one release older sends none, and a kept one would show a policy it no longer has) and a `starting` refresh, which says the
+   * stale load would mislead routing), `autoUpdate` (a status read without one removes it, since a worker one release older sends none and a kept one would show a policy it no longer has; a patch with no status read, `refreshUpdate`'s, keeps it) and a `starting` refresh, which says the
    * worker has checked nothing: it drops baselines, capacity, catalog, catalogReadAt, devices, installs,
    * leases, queueDepth and waiting from the view (absent means "not known"), keeping the last
    * baselines, catalog, leases and physical devices aside for routing and retention. A refresh for a worker whose view is gone
@@ -357,12 +358,11 @@ export class WorkerRegistry {
     if (existing === undefined) return;
     const { grantedDevices, ...snapshot } = refresh;
     const now = this.options.clock.now();
-    // why: a worker one release older sends no `autoUpdate`, so a read without one must not keep the last one a newer build sent.
-    const {
-      load: _old,
-      autoUpdate: _oldAuto,
-      ...held
-    } = snapshot.health === "starting" ? withoutReadFields(existing) : existing;
+    const { load: _old, ...kept } =
+      snapshot.health === "starting" ? withoutReadFields(existing) : existing;
+    // why: a worker one release older sends no `autoUpdate`, so a status read without one must not keep the last one a newer build sent; a patch that carries no status read (`refreshUpdate`) leaves it standing.
+    const { autoUpdate: _oldAuto, ...cleared } = kept;
+    const held = snapshot.health === undefined ? kept : cleared;
     const built: WorkerView = {
       ...held,
       ...snapshot,

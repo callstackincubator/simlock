@@ -96,6 +96,43 @@ describe("WorkerRegistry", () => {
     ]);
   });
 
+  it.each([
+    [
+      "a worker.update answer (refreshUpdate)",
+      "keeps",
+      (w: ReturnType<typeof registry>["workers"]) =>
+        w.refreshUpdate("wrk_1", { lastUpdateFailure: null, latestVersion: "0.4.0", update: null }),
+    ],
+    [
+      "a partial refresh with no status read",
+      "keeps",
+      (w: ReturnType<typeof registry>["workers"]) => w.refresh("wrk_1", { queueDepth: 1 }),
+    ],
+    [
+      "a status read without one, as an older worker answers",
+      "clears",
+      (w: ReturnType<typeof registry>["workers"]) => w.refresh("wrk_1", { health: "running" }),
+    ],
+  ] as const)("%s %s the worker's reported autoUpdate", (_name, outcome, apply) => {
+    const { workers } = registry();
+    workers.connected("wrk_1", undefined, "0.3.0");
+    const autoUpdate = {
+      policy: "latest",
+      window: null,
+      minAgeMs: 259_200_000,
+      managedBy: null,
+      lastUpdate: null,
+      lastSkip: null,
+      paused: false,
+      halted: null,
+    } as const;
+    workers.refresh("wrk_1", { health: "running", autoUpdate });
+
+    apply(workers);
+
+    expect(workers.view("wrk_1")?.autoUpdate).toEqual(outcome === "keeps" ? autoUpdate : undefined);
+  });
+
   it("drops a refresh for a view that has been removed", async () => {
     const { workers } = registry();
     workers.connected("wrk_1", undefined, "0.3.0");
