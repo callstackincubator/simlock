@@ -817,6 +817,20 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     if (endsAfterMs !== undefined) clock.setTimer(endsAfterMs, () => supervisor.markDead(pid));
   };
 
+  const breakPipe = (pipe: EventEmitter, how: "throws" | "emits" = "emits"): void => {
+    if (how === "throws") throw new Error("write EPIPE");
+    // why: a broken pipe tells of itself after the write returned.
+    setImmediate(() => pipe.emit("error", new Error("write EPIPE")));
+  };
+
+  const supervisorOf = (
+    running: readonly { readonly pid: number; readonly line: string }[] = [],
+  ): FakeProcessSupervisor => {
+    const supervisor = new FakeProcessSupervisor(running.map(({ pid }) => pid));
+    for (const { pid, line } of running) supervisor.answerCommandLine(pid, line);
+    return supervisor;
+  };
+
   const readResult = async (filesystem: MemoryFilesystem, path: string): Promise<unknown> =>
     (await filesystem.exists(path)) ? JSON.parse(await filesystem.readFile(path)) : undefined;
 
@@ -842,12 +856,8 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     await filesystem.mkdirp(dataDirectory);
     await filesystem.mkdirp(PACKAGE_ROOT);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
-    const supervisor = new FakeProcessSupervisor();
+    const supervisor = supervisorOf(spec.others);
     if (spec.lock !== undefined) await holdLock(spec.lock, { clock, filesystem, supervisor });
-    for (const { pid, line } of spec.others ?? []) {
-      supervisor.markAlive(pid);
-      supervisor.answerCommandLine(pid, line);
-    }
     let running: { health: string; version: string } | undefined;
     const probe: DaemonProbe = {
       stop: async () => {
@@ -904,9 +914,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
         stdout: {
           write: (chunk) => {
             lines.push(chunk);
-            if (spec.pipe === "throws") throw new Error("write EPIPE");
-            // why: a broken pipe tells of itself after the write returned.
-            setImmediate(() => pipe.emit("error", new Error("write EPIPE")));
+            breakPipe(pipe, spec.pipe);
           },
           on: (event, listener) => pipe.on(event, listener),
         },
