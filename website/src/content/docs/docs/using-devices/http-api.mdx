@@ -151,7 +151,7 @@ data: {"exitCode":0}
 
 **Check:** the stream ends with an `exit` event; `exitCode` is the tool's own.
 
-- **Leave the device out.** Simlock adds it: the UDID for `simctl` (where the subcommand takes one), `-s <serial>` for `adb`, `--device <UDID>` for `devicectl`. Naming the lease's own device is accepted, except on a physical Android phone, which refuses any option before the subcommand.
+- **Device arguments.** Simlock fills in the UDID for common `simctl` subcommands like `install`. For subcommands such as `logverbose` and `diagnose`, supply the lease's UDID as shown in [Run commands](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url). Simlock supplies `-s <serial>` for emulator `adb` and `--device <UDID>` for supported `devicectl` commands. Naming the lease's own device is accepted, except on a physical Android phone, which refuses any option before the subcommand.
 - **Paths are on the worker.** The command runs in the lease's folder, so a relative path names a file you uploaded: `{"tool":"adb","args":["push","fixture.bin","/data/local/tmp/fixture.bin"]}`. See [Copy files to and from a device](/simlock/docs/using-devices/copy-files). [agent-device](/simlock/docs/using-devices/agent-device) uploads apps for you.
 - **Input.** `stdin` in the body is sent once, at most 8,388,608 characters. Or name a stored file in `stdinFile`: the command reads its bytes, up to 2 GiB, then sees end of input. Through a gateway, the file must be on the lease's worker. There is no terminal: interactive commands, such as a bare `adb shell`, are refused.
 - **Text by default.** Chunks are decoded as UTF-8, so a byte that is not valid UTF-8 comes back as U+FFFD. For binary output, such as a screenshot on stdout, add `"output": "bytes"` to the body. Each `output` event then carries the chunk as base64, with `"encoding": "base64"`, and decodes to the bytes the command wrote:
@@ -163,6 +163,7 @@ data: {"exitCode":0}
 
   `"output": "text"` or no `output` gives text and no `encoding`; any other value is refused with `400 BAD_REQUEST`.
 - **Time limit.** A command that runs over 10 minutes is stopped, and the stream ends with an `error` event `EXEC_TIMEOUT`. Disconnecting does not stop the command.
+- **It ends with the lease.** When the lease is released, expires or loses its device, a command still running is stopped, and the stream ends with an `error` event `EXEC_LEASE_ENDED`. Renew the lease while a long command runs. Stopping the worker's daemon stops running commands too: the stream breaks off with no `exit` or `error` event. Through a gateway it ends with an `error` event `WORKER_UNREACHABLE`.
 - **Environment.** The command gets `PATH`, `HOME`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, `LANG`, every `LC_*`, `TERM`, `DEVELOPER_DIR`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `ANDROID_USER_HOME`, `ANDROID_AVD_HOME`, `ANDROID_PREFS_ROOT`, `ANDROID_SDK_HOME` and `JAVA_HOME`, plus what it needs to reach the device. Other variables of the daemon are not passed, but that does not make them secret: the command runs as the same user.
 - **Refused before anything runs**, with `422 PASSTHROUGH_REFUSED`: a command that names another device (`booted`, another UDID, `adb -s emulator-5556`, `-e`, `-d`, `-t`), every command `simlock simctl` and `simlock adb` refuse ([the list](/simlock/docs/using-devices/run-commands#commands-simlock-refuses)), `simctl` on an Android lease, and `adb` on an iOS one.
 
@@ -206,6 +207,7 @@ Add an `Idempotency-Key` header (1 to 200 characters) to `POST /v1/lease-request
 
 - A `GET` under `/v1` that answers `200` with JSON carries an `ETag`. Send it back as `If-None-Match`: while nothing changed, the answer is `304 Not Modified` with no body. Event streams carry no `ETag`.
 - Simlock's own JSON answers under `/v1` (errors, `304` and `/v1/healthz` included) carry `Cache-Control: no-store`, so a CDN or proxy never stores them. Other routes, such as the device stream, set their own.
+- Answers under `/v1` carry `X-Content-Type-Options: nosniff` and a sandbox `Content-Security-Policy`, so a browser never shows one as a page. Lease file downloads are attachments; so are agent-device artifacts through a gateway.
 
 ## Through a gateway
 
@@ -242,7 +244,8 @@ Each message is one binary frame: a tag byte, a 4-byte big-endian connection num
 
 | Close code | When |
 | --- | --- |
-| 4001 | The lease ended. The reason is the lease-end reason. |
+| 4001 | The lease ended. The reason is the lease-end reason. Or your token, or proxy sign-in, expired: the reason is `identity expired`. |
+| 4003 | `REFUSED` was sent, or your token was revoked: the reason is `token revoked`. |
 | 1001 | The daemon, or through a gateway the gateway, stopped. |
 | 1011 | Through a gateway, the lease's worker stopped or stopped answering. |
 
@@ -272,6 +275,7 @@ Errors come back as JSON with an HTTP status:
 | `503` | `NO_CAPACITY` | Nothing is free and you sent `noWait: true`. | Retry after the `Retry-After` seconds. |
 | `503` | `WORKER_UNREACHABLE` | Through a gateway, the lease's worker is not connected. | Retry. |
 | stream `error` | `EXEC_TIMEOUT` | The command ran over 10 minutes. | Split the work. |
+| stream `error`, or `409` before the command starts | `EXEC_LEASE_ENDED` | The lease ended, so the command was stopped or not started. | Request a new lease, and renew it while the command runs. |
 | stream `error` | `STDIN_FILE_FAILED` | The `stdinFile` could not be read to its end; the command was stopped. | Upload it again. |
 
 All codes: [Errors reference](/simlock/docs/reference/errors).

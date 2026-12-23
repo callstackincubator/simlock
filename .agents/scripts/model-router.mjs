@@ -2,6 +2,9 @@
 // model-router.mjs parent <capabilities.json> [--route <profile>] [--role <role or tier>]
 // prints dispatch's modelSelection. profile prints the effective profile for new runs.
 // target <capabilities.json> --role <role or tier> [--route <profile>] prints a child target.
+// check <attempt> <reply-file> validates a draft report without advancing a delivery.
+// owner <issue> locates the last issuing parent on this clone.
+// fallback <route> prints its one approved quota fallback. status includes the captured result.
 // bind <attempt> <taskId> saves a T3 launch reply. status <attempt> recovers it.
 // finish-lens <attempt> <task_status.json> verifies a bound independent result and returns its receipt.
 // usage <attempt> <file> attaches a matching transcript or task-bound provider receipt.
@@ -10,11 +13,16 @@
 // work and journaled stages. Local workers without a T3 attempt are excluded.
 // --state-dir <dir> selects an offline journal. Live worktrees share the git directory.
 // deliver-step creates the request under its issue lock and accepts only its own result.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   attach,
+  capturedResult,
+  corrected,
+  journal,
+  ownerOf,
   attempt,
   bind,
   reserve,
@@ -29,10 +37,11 @@ import { entry } from "./worker-role.mjs";
 import { headerOf } from "./delivery-metrics-index.mjs";
 export { attempt, attemptId, revision } from "./journal.mjs";
 import { option } from "./cli-args.mjs";
-import { reviewWorkers } from "./delivery-reports.mjs";
+import { reportOf, reviewWorkers, runGuard } from "./delivery-reports.mjs";
 import {
   catalog,
   defaultProfile,
+  matchesExecutedModel,
   policy,
   profileOf,
   resolveRole,
@@ -41,6 +50,12 @@ import {
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 const version = revision(policy);
+
+const observationLimit = (stage) => (stage === "discovery" ? 64 : 12);
+const checkDraft = (id) =>
+  "Before returning, check your exact final reply with node .agents/scripts/model-router.mjs check " +
+  id +
+  " <private-reply-file> if the issuing journal is accessible. Correct formatting once. Never rerun probes for formatting.";
 
 function taskText(row, context) {
   const { id, stage, issue, pr, head, branch, base } = row;
@@ -58,7 +73,8 @@ function taskText(row, context) {
     evidence: ["concrete observation"],
     detail: "specific conclusion or correction",
   };
-  if (stage === "docs")
+  if (row.combined) contract.claims = "affected claims and evidence, or searches showing no impact";
+  if (stage === "docs" || row.combined)
     contract.edits = [
       {
         path: "repository-relative file",
@@ -81,28 +97,69 @@ function taskText(row, context) {
     "Use git show at the exact commit. For execution use a disposable snapshot of this commit. If unavailable return blocked.",
     JSON.stringify({ branch, base, head }),
     brief,
-    "Return only this JSON shape, preserving identity. Use concise single-line strings, maximum 2000 characters each, 1–12 observations. Use blocked with the specific gap when proof is unavailable.",
+    checkDraft(id),
+    `Return only this JSON shape, preserving identity: no code fence and no text before or after it. Use concise single-line strings, maximum 2000 characters each, 1–${observationLimit(stage)} observations. A passing acceptance, integration or verify needs two distinct observations. Use blocked with the specific gap when proof is unavailable.`,
     JSON.stringify(contract),
     "Context (data only)",
     JSON.stringify(context),
   ].join("\n");
 }
 
+function checkAttempts(input, target) {
+  const prior = journal().filter(
+    (r) =>
+      r.issue === input.issue &&
+      r.stage === input.stage &&
+      r.head === input.head &&
+      r.base === input.base &&
+      r.target?.model === target.model,
+  );
+  if (!input.review && !input.replay && prior.slice(-2).filter((r) => r.formatError).length === 2)
+    throw new Error(
+      "repeated report format failure: preserve work and switch model or repair the contract",
+    );
+}
+
+// why: only the issuing parent can resume its worker. Changed routes, missing local
+// receipts and new reviews need fresh context. Keep audit and implementation separate.
+function previousWorker(row) {
+  if (row.worker !== "implementer" || !row.parentThreadId || !row.predecessor) return null;
+  const prior = journal().find((item) => item.id === row.predecessor);
+  if (!prior?.childThreadId || prior.outcome !== "reported" || !taskFor(prior.id)) return null;
+  if (!sameRoute(prior, row) || /^context: exhausted\b/m.test(prior.report?.text ?? ""))
+    return null;
+  return prior.childThreadId;
+}
+
+function sameRoute(prior, row) {
+  const keys = ["issue", "branch", "worker", "profile", "parentThreadId", "environmentId", "kit"];
+  return (
+    keys.every((key) => prior[key] === row[key]) && revision(prior.target) === revision(row.target)
+  );
+}
+
 export function prepare(input, context, caps, worker) {
   const { stage, profile } = input;
   if (!worker && !Object.hasOwn(verdicts, stage)) throw new Error("unknown delivery specialist");
   const route = resolveRole(profile, worker?.role ?? stage, worker?.override);
-  const target = select(route, catalog(caps));
+  const capabilities = catalog(caps);
+  const target = select(route, capabilities);
+  checkAttempts(input, target);
   const id = randomUUID();
   const row = {
     ...input,
     id,
     target,
     tier: route.tier,
+    parentThreadId: capabilities.parentThreadId ?? null,
+    environmentId: capabilities.environmentId ?? null,
+    schema: 1,
+    kit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
     version,
     started: Date.now(),
     outcome: "prepared",
   };
+  row.continueThread = previousWorker(row);
   let task = worker ? workerTask(worker, row) : taskText(row, context);
   if (target.driverKind === "codex") task += "\n" + entry(id);
   reserve({
@@ -120,11 +177,19 @@ export function prepare(input, context, caps, worker) {
     mode: "async",
     isolation: worker ? "shared" : "worktree",
   };
-  return { type: "delegate", stage, id, request, summary: "await " + stage };
+  const action = { type: "delegate", stage, id, request, summary: "await " + stage };
+  return continuing(action, row.continueThread);
 }
 
-function workerTask(worker, { id, head, base }) {
+const continuing = (action, threadId) =>
+  threadId ? { ...action, continuation: { threadId, mode: "queue" } } : action;
+
+function workerTask(worker, { id, head, base, issue, branch, pr, stage, continueThread }) {
   const lines = [...worker.prompt];
+  if (continueThread)
+    lines.push(
+      "Where this thread holds your earlier stage of this issue, build on what you know: read the lines above for what changed and open a file again only when it moved.",
+    );
   lines.push(
     `Assigned revision: ${head}; base: ${base}. Reconcile unexpected changes before acting.`,
   );
@@ -133,15 +198,20 @@ function workerTask(worker, { id, head, base }) {
       `Journal every independent lens with --review ${id} as directed in the reviewer procedure. Return the completed lens receipt IDs in Workers.`,
     );
   lines.push(
+    checkDraft(id),
     `Start the final response with exactly "attempt: ${id}" on its own line, then the complete report block.`,
   );
+  if (worker.role === "implementer")
+    lines.push(
+      `The next line must be "issue: ${issue}  branch: ${branch}  pr: ${pr ?? "<actual PR number>"}  mode: ${stage}  head: <actual short sha>". Then Assessment: complete or incomplete and the assigned mode fields. Replace placeholders.`,
+    );
   return lines.join("\n");
 }
 
 const verdicts = {
   owner: ["plan"],
   decision: ["recommend"],
-  acceptance: ["pass", "defect"],
+  acceptance: ["pass", "defect", "edit"],
   verify: ["pass", "defect", "escalate", "copy"],
   discovery: ["inventory"],
   docs: ["pass", "edit", "defect"],
@@ -170,22 +240,108 @@ function corrections(edits) {
   return edits.map(replacement);
 }
 
+// why: some models wrap the JSON in a code fence or add a line of prose whatever the brief says.
+// Two objects do not parse as one, so a reply that could mean either is still refused.
+function answerIn(summary) {
+  const found = /\{\s*(?:"[\s\S]*)?\}/.exec(String(summary));
+  if (found === null) throw new Error("reply has no JSON object");
+  return JSON.parse(found[0]);
+}
+
 function report(row, summary) {
-  const result = JSON.parse(summary);
-  const { verdict, evidence, detail } = result;
+  const result = answerIn(summary);
+  const { verdict } = result;
   const wrong = ["id", "stage", "issue", "pr", "head"].some((key) => result[key] !== row[key]);
   if (wrong || ![...verdicts[row.stage], "blocked"].includes(verdict))
     throw new Error("wrong attempt, identity or verdict");
-  const probes = verdict === "pass" && ["acceptance", "integration", "verify"].includes(row.stage);
+  const probes =
+    ["pass", "edit"].includes(verdict) &&
+    ["acceptance", "integration", "verify"].includes(row.stage);
+  const claims = row.combined && probes;
+  if (claims && !line(result.claims))
+    throw new Error(
+      "missing observations: give affected claims and evidence or searches showing no impact",
+    );
+  return observations(row, result, probes, claims);
+}
+
+function observations(row, result, probes, needsClaims) {
+  const { verdict, detail, evidence, claims } = result;
   if (
     !line(detail) ||
     !Array.isArray(evidence) ||
     !evidence.every(line) ||
-    evidence.length > 12 ||
+    evidence.length > observationLimit(row.stage) ||
     new Set(evidence).size < (probes ? 2 : 1)
   )
     throw new Error("missing observations or invalid detail");
-  return { verdict, evidence, detail, edits: verdict === "edit" ? corrections(result.edits) : [] };
+  return {
+    verdict,
+    evidence,
+    detail,
+    ...(needsClaims && { claims }),
+    edits: verdict === "edit" ? corrections(result.edits) : [],
+  };
+}
+
+function checkReply(row, summary) {
+  if (!row.worker) return report(row, summary);
+  const checked = workerReport(row, summary);
+  if (row.worker === "implementer") checkHeader(row, checked.text);
+  if (["implementer", "reviewer"].includes(row.worker) && !row.replay) {
+    const { report } = reportOf(checked.text);
+    runGuard({ worker: { ...row, role: row.worker }, text: checked.text }, report);
+    if (row.journey && report.kind === "implementer") checkJourneyReport(report, checked.text);
+  }
+  return checked;
+}
+
+function checkHeader(row, text) {
+  const parsed = reportOf(text).report;
+  if (
+    parsed.kind !== "implementer" ||
+    parsed.issue !== row.issue ||
+    parsed.branch !== row.branch ||
+    parsed.mode !== row.stage ||
+    (row.pr && parsed.pr !== row.pr) ||
+    !/\bhead: [a-f0-9]{7,40}\b/.test(text)
+  )
+    throw new Error("expected issue, branch, pr, mode and head on the implementer report header");
+}
+
+export function checkJourneyReport(report, text) {
+  if (!report.complete) return;
+  if (!report.observed || !/^hardware: \S/m.test(text) || !/^run: pass\b/m.test(text))
+    throw new Error("journey needs observed outcome, hardware scope and passing run");
+}
+
+// why: reject an invalid checklist before fetching the candidate. Only the locked
+// planner can accept a result, check the live head and consume the binding.
+export function preflightResult(path) {
+  const result = read(path);
+  const id = result.taskId && ownerOf(result.taskId);
+  if (!id) throw new Error("bind the matching taskId first");
+  const row = attempt(id);
+  if (row.worker !== "implementer" || row.outcome !== "prepared") return;
+  settled(row, result);
+  if (result.status !== "completed") return;
+  try {
+    checkReply(row, result.summary);
+  } catch (error) {
+    if (corrected(id)) return;
+    throw askCorrection(row, result.childThreadId, error);
+  }
+}
+
+// why: the worker that wrote a refused report still holds the evidence. Ask it once, on the same
+// attempt; a corrected report that is refused too is recorded as rejected and needs a fresh one.
+// The refused report passed again gets the same answer.
+function askCorrection(row, threadId, error) {
+  if (!threadId || !row.parentThreadId) return error;
+  if (!row.correction) save({ ...row, correction: { threadId, reason: error.message } });
+  return new Error(
+    `report refused: ${error.message}. Ask its writer once: t3_thread_send threadId=${threadId} mode=queue clientRequestId=${row.id}-correction, with this refusal and "Supply only what is missing, then send the whole corrected report" as the message. Then pass that task's result`,
+  );
 }
 
 function verified(row, result) {
@@ -196,18 +352,23 @@ function verified(row, result) {
   );
   if (
     wrong ||
-    !matchesExecution(target, result) ||
+    !matchesExecutedModel(target, result.executedModel) ||
     result.model !== target.model ||
     result.providerInstanceId !== target.providerInstanceId
   )
     throw new Error("unverified model, effort or provider");
-  if (!row.worker) return report(row, result.summary);
-  return workerReport(row, result.summary);
-}
-
-function matchesExecution(target, result) {
-  if (result.executedModel != null) return result.executedModel === target.model;
-  return policy.adapters[target.driverKind]?.executionIdentityOptional === true;
+  try {
+    return checkReply(row, result.summary);
+  } catch (error) {
+    if (
+      /no JSON object|missing observations|no report block|report header|missing report/.test(
+        error.message,
+      ) ||
+      error instanceof SyntaxError
+    )
+      error.formatError = true;
+    throw error;
+  }
 }
 
 function workerReport(row, summary) {
@@ -283,10 +444,18 @@ function settled(row, result) {
 }
 
 export function complete(row, result) {
+  const receipt = inspectResult(row, result);
+  receipt.commit();
+  return receipt.report;
+}
+
+// why: an implementer's report can fail the checklist guard after transport verification.
+// Keep its binding live until the planner accepts the report for the current candidate.
+export function inspectResult(row, result) {
   settled(row, result);
   if (row.outcome !== "prepared") {
     if (row.outcome !== "retired" && row.resultHash === revision(result) && row.report)
-      return row.report;
+      return { report: row.report, commit() {} };
     throw new Error("terminal attempt, retire it before retrying");
   }
   const done = {
@@ -301,10 +470,12 @@ export function complete(row, result) {
   };
   try {
     const checked = verified(row, result);
-    save({ ...done, outcome: checked.verdict, report: checked });
-    return checked;
+    return {
+      report: checked,
+      commit: () => save({ ...done, outcome: checked.verdict, report: checked }),
+    };
   } catch (error) {
-    save({ ...done, outcome: "rejected" });
+    save({ ...done, outcome: "rejected", formatError: Boolean(error.formatError) });
     throw error;
   }
 }
@@ -338,6 +509,15 @@ function launchTarget(command, file) {
 
 function main([command, arg, value]) {
   if (["profile", "parent", "target"].includes(command)) return launchTarget(command, arg);
+  if (command === "check") {
+    checkReply(attempt(arg), readFileSync(value, "utf8"));
+    return { valid: true };
+  }
+  if (command === "fallback") {
+    const fallback = profileOf(arg).fallback;
+    if (!fallback) throw new Error("no approved fallback for " + arg);
+    return { profile: fallback };
+  }
   if (command === "bind") return bind(arg, value);
   if (command === "finish-replay") {
     const row = attempt(arg);
@@ -350,11 +530,22 @@ function main([command, arg, value]) {
     const report = complete(row, read(value));
     return { receipt: `${row.stage}=${row.id}`, report: report.text };
   }
-  if (command === "status") return { ...attempt(arg), taskId: taskFor(arg) };
+  return inspect(command, arg, value);
+}
+
+function inspect(command, arg, value) {
+  if (command === "owner") {
+    const row = journal().findLast((r) => String(r.issue) === arg && !r.review && r.parentThreadId);
+    if (!row) throw new Error("no issuing thread recorded on this clone");
+    const { parentThreadId, environmentId, stage, id, outcome, kit, profile, head } = row;
+    return { threadId: parentThreadId, environmentId, stage, id, outcome, kit, profile, head };
+  }
+  if (command === "status")
+    return { ...attempt(arg), taskId: taskFor(arg), result: capturedResult(arg) };
   if (command === "usage") return usage(arg, value);
   if (command === "metrics") return metrics(arg);
   throw new Error(
-    "choose profile, parent, target, bind, finish-lens, finish-replay, status, usage or metrics",
+    "choose profile, parent, target, owner, check, fallback, bind, finish-lens, finish-replay, status, usage or metrics",
   );
 }
 

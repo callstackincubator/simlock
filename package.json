@@ -71,6 +71,7 @@
     "fallow": "fallow",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
+    "audit:prod": "node scripts/audit-check.mjs",
     "prepare": "lefthook install",
     "check": "pnpm run typecheck && pnpm run typecheck:e2e && pnpm run lint && pnpm run lint:comments && pnpm run lint:tests && pnpm run format:check && pnpm run test",
     "mutate": "node scripts/mutate.mjs",
@@ -84,7 +85,7 @@
     "hono": "^4.13.13",
     "jose": "6.2.18",
     "tar-stream": "3.1.7",
-    "ws": "8.23.0",
+    "ws": "8.23.4",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -131,7 +132,7 @@
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "version": "12.8.1",
+      "version": "12.10.1",
       "onFail": "download"
     }
   },

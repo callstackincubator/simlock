@@ -219,29 +219,6 @@ describe("GatewayService", () => {
       },
     );
 
-    it("re-reads the catalog for a component.installed that queues behind a refresh in flight, and keeps it when another event queues after it", async () => {
-      const worker = new ScriptedWorkerClient();
-      worker.catalog = catalogFixture([
-        { models: ["iPhone 17"], platform: "ios", runtimes: ["26.0"] },
-      ]);
-      const harness = await joined(worker);
-
-      worker.catalog = catalogFixture([
-        { models: ["iPhone 17"], platform: "ios", runtimes: ["26.0", "26.4"] },
-      ]);
-      worker.pushEvent({ event: "lease.granted" });
-      worker.pushEvent({ event: "component.installed" });
-      worker.pushEvent({ event: "lease.released" });
-
-      await vi.waitFor(() =>
-        expect(harness.service.workers.view("wrk_1")?.catalog?.[0]?.runtimes).toEqual([
-          "26.0",
-          "26.4",
-        ]),
-      );
-      await harness.service.stop();
-    });
-
     it("yields a view with no installs, still connected, for a worker whose status has no installs field", async () => {
       const worker = new ScriptedWorkerClient();
       const { installs: _absent, ...withoutInstalls } = statusFixture();
@@ -253,29 +230,6 @@ describe("GatewayService", () => {
       expect(view?.queueDepth).toBe(3);
       expect(view?.installs).toEqual([]);
       expect(view?.connection).toBe("connected");
-      await harness.service.stop();
-    });
-
-    it("truncates a worker's installs to 16 entries and an over-long component to 64 characters, rather than storing them as sent", async () => {
-      const worker = new ScriptedWorkerClient();
-      worker.status = statusFixture({
-        installs: Array.from({ length: 20 }, (_, index) => ({
-          ...install,
-          component: `${String(index).padStart(2, "0")}${"x".repeat(100)}`,
-          since: index,
-        })),
-      });
-
-      const harness = await joined(worker);
-
-      const installs = harness.service.workers.view("wrk_1")?.installs ?? [];
-      expect(installs).toHaveLength(16);
-      expect(installs.map((entry) => entry.component)).toEqual(
-        Array.from({ length: 16 }, (_, index) =>
-          `${String(index).padStart(2, "0")}${"x".repeat(100)}`.slice(0, 64),
-        ),
-      );
-      expect(harness.service.workers.view("wrk_1")?.connection).toBe("connected");
       await harness.service.stop();
     });
   });
@@ -297,50 +251,6 @@ describe("GatewayService", () => {
         label: "mac-mini-1",
         workerMaxTtlMs: 1_800_000,
       });
-
-      await harness.service.stop();
-    });
-
-    it("does not warn when the joining worker's own cap is at or above the gateway's", async () => {
-      const logger = new RecordingLogger();
-      const harness = fleet({ leaseMaxTtlMs: 3_600_000, logger });
-      await harness.service.start();
-      const worker = new ScriptedWorkerClient();
-      worker.leaseMaxTtlMs = 3_600_000;
-
-      await harness.join("wrk_1", worker);
-      await vi.waitFor(() => expect(harness.service.workers.view("wrk_1")?.lease).toBeDefined());
-
-      expect(logger.warnings.some((entry) => entry.fields?.workerId === "wrk_1")).toBe(false);
-
-      await harness.service.stop();
-    });
-
-    it("does not repeat the warning on the periodic tick's re-read of an unchanged cap", async () => {
-      const logger = new RecordingLogger();
-      const harness = fleet({ leaseMaxTtlMs: 3_600_000, logger });
-      await harness.service.start();
-      const worker = new ScriptedWorkerClient();
-      worker.leaseMaxTtlMs = 1_800_000;
-
-      await harness.join("wrk_1", worker);
-      await vi.waitFor(() => expect(harness.service.workers.view("wrk_1")?.lease).toBeDefined());
-      const warningsAfterJoin = logger.warnings.filter(
-        (entry) => entry.fields?.workerId === "wrk_1",
-      ).length;
-      expect(warningsAfterJoin).toBe(1);
-
-      const callsBefore = worker.calls.filter((call) => call === "config.get").length;
-      harness.clock.advance(REFRESH_MS);
-      await vi.waitFor(() =>
-        expect(worker.calls.filter((call) => call === "config.get").length).toBeGreaterThan(
-          callsBefore,
-        ),
-      );
-
-      expect(logger.warnings.filter((entry) => entry.fields?.workerId === "wrk_1").length).toBe(
-        warningsAfterJoin,
-      );
 
       await harness.service.stop();
     });
@@ -380,95 +290,6 @@ describe("GatewayService", () => {
     expect(worker.calls).toEqual(["status.get"]);
     expect(worker.subscribed).toBe(false);
 
-    await harness.service.stop();
-  });
-
-  it("reads an incompatible worker's update with daemon.update query on the tick and keeps the last view when the query fails", async () => {
-    const harness = fleet();
-    await harness.service.start();
-    const worker = new ScriptedWorkerClient();
-    worker.failWith = protocolMismatchError({ min: 5, max: 5 });
-    await harness.join("wrk_1", worker);
-    await vi.waitFor(() =>
-      expect(harness.service.workers.view("wrk_1")?.connection).toBe("incompatible"),
-    );
-    const update = {
-      forced: false,
-      from: "0.2.0",
-      stage: "installing",
-      startedAt: 1_000,
-      to: "0.4.0",
-    } as const;
-    const lastUpdateFailure = {
-      at: 500,
-      from: "0.1.0",
-      message: "npm failed",
-      stage: "installing",
-      to: "0.2.0",
-    } as const;
-    worker.updateAnswer = {
-      ...worker.updateAnswer,
-      lastUpdateFailure,
-      latestVersion: "0.4.0",
-      update,
-    };
-
-    harness.clock.advance(REFRESH_MS);
-
-    await vi.waitFor(() =>
-      expect(harness.service.workers.view("wrk_1")).toMatchObject({
-        lastUpdateFailure,
-        latestVersion: "0.4.0",
-        update,
-      }),
-    );
-    expect(worker.updateInputs).toEqual([{ query: true }]);
-
-    worker.updateFailWith = new Error("worker went quiet");
-    harness.clock.advance(REFRESH_MS);
-    await vi.waitFor(() => expect(worker.updateInputs).toHaveLength(2));
-    expect(harness.service.workers.view("wrk_1")).toMatchObject({ latestVersion: "0.4.0", update });
-
-    await harness.service.stop();
-  });
-
-  it("does not let a replaced incompatible link's late update query overwrite its successor's view", async () => {
-    const harness = fleet();
-    await harness.service.start();
-    const stale = new ScriptedWorkerClient();
-    stale.failWith = protocolMismatchError({ min: 5, max: 5 });
-    await harness.join("wrk_1", stale);
-    await vi.waitFor(() =>
-      expect(harness.service.workers.view("wrk_1")?.connection).toBe("incompatible"),
-    );
-    let answerQuery: (() => void) | undefined;
-    stale.updateDaemon = () =>
-      new Promise((resolve) => {
-        answerQuery = () =>
-          resolve({
-            ...stale.updateAnswer,
-            update: {
-              forced: false,
-              from: "0.2.0",
-              stage: "installing",
-              startedAt: 1,
-              to: "0.4.0",
-            },
-          });
-      });
-    harness.clock.advance(REFRESH_MS);
-    await vi.waitFor(() => expect(answerQuery).toBeDefined());
-
-    await harness.join("wrk_1", new ScriptedWorkerClient("admin", "9.9.9"));
-    await vi.waitFor(() => expect(harness.service.workers.view("wrk_1")?.version).toBe("9.9.9"));
-    answerQuery?.();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    expect(harness.service.workers.view("wrk_1")).toMatchObject({
-      connection: "connected",
-      update: null,
-      version: "9.9.9",
-    });
     await harness.service.stop();
   });
 

@@ -1,13 +1,14 @@
 import { z } from "zod";
 
 import type { EventBus } from "../bus/index.js";
-import { inWindow, type Config } from "../core/config/index.js";
+import type { Config } from "../core/config/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
 import type { AutoUpdateStatus } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { NpmCli } from "../ports/service/index.js";
 import { DispatchError } from "../dispatch/index.js";
+import { inWindow } from "./update-window.js";
 import type { Logger } from "../ports/logging/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
@@ -51,6 +52,12 @@ export async function pickAutoUpdate(
   }
 }
 
+// why: npm 12 prints `npm view simlock time --json` as a one-element array holding the record; npm 10 prints the record itself.
+function readPublishTimes(value: unknown) {
+  const record = Array.isArray(value) && value.length === 1 ? value[0] : value;
+  return z.record(z.string(), z.string()).safeParse(record);
+}
+
 type Qualifying =
   | { readonly ok: true; readonly candidates: readonly string[] }
   | { readonly ok: false; readonly message: string };
@@ -72,7 +79,7 @@ async function qualifying(
   if (!tag.ok) return unresolved(policy, tag.message);
   if (!versions.ok) return unresolved(policy, versions.message);
   if (!times.ok) return unresolved(policy, times.message);
-  const published = z.record(z.string(), z.string()).safeParse(times.value);
+  const published = readPublishTimes(times.value);
   const list = z.array(z.string()).safeParse(versions.value);
   if (!published.success || !list.success) return unresolved(policy, "npm's answer was unreadable");
   const [runningMajor, runningMinor] = running.split(".");
@@ -226,6 +233,8 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   let timer: TimerHandle | undefined;
   let disposed = false;
   let attempting = false;
+  // why: a lease end that arrives while an attempt runs may follow its hold check, so the attempt runs once more when it ends.
+  let again = false;
   // why: a repeat of the same skip changes nothing a reader sees, so it emits nothing.
   const skip = (to: string | null, reason: SkipReason, message: string): void => {
     if (lastSkip?.reason === reason && lastSkip.to === to) return;
@@ -322,13 +331,21 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     return launch(to);
   };
   const attempt = async (): Promise<void> => {
-    if (attempting) return;
+    if (attempting) {
+      again = true;
+      return;
+    }
     attempting = true;
     try {
-      note(await run());
-    } catch (error: unknown) {
-      note("other");
-      logger.warn("The automatic update failed to start", { message: errorMessage(error) });
+      do {
+        again = false;
+        try {
+          note(await run());
+        } catch (error: unknown) {
+          note("other");
+          logger.warn("The automatic update failed to start", { message: errorMessage(error) });
+        }
+      } while (again && !disposed);
     } finally {
       attempting = false;
     }

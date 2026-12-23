@@ -34,8 +34,9 @@ Gateway:
 
 Deadline (ADR 0033 §6):
 
-- A stream opened by an identity with `expiresAt` (a sign-in proxy's, or an agent, viewer or operator token made with an expiry) ends at that time, on the host that checked the identity, however far off it is. A token with none or the local socket is unbounded.
-- The relay door sets no deadline: the gateway has already bounded the stream.
+- A stream opened by an identity with `expiresAt` ends at that time, on the host that checked the identity, however far off it is.
+- A revoked token's stream ends at once, with no frame (`onRevoked`).
+- The relay door sets neither: the gateway has already bounded the stream.
 
 Other:
 

@@ -1,3 +1,4 @@
+import type { DeviceDeletedInitiator, DeviceShutdownInitiator } from "../bus/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import {
   DeviceOperationClaims,
@@ -32,11 +33,17 @@ export interface ManagedDeviceRegistry {
         }
       | {
           readonly event: "device.shutdown";
-          readonly payload: { readonly deviceId: string; readonly initiator: string };
+          readonly payload: {
+            readonly deviceId: string;
+            readonly initiator: DeviceShutdownInitiator;
+          };
         }
       | {
           readonly event: "device.deleted";
-          readonly payload: { readonly deviceId: string; readonly initiator: string };
+          readonly payload: {
+            readonly deviceId: string;
+            readonly initiator: DeviceDeletedInitiator;
+          };
         },
     update?: DeviceTransitionUpdate,
   ): Promise<DeviceRecord>;
@@ -202,7 +209,7 @@ export class ManagedDeviceLifecycle {
 
   async shutdown(
     target: VirtualDevice,
-    initiator: string,
+    initiator: DeviceShutdownInitiator,
     operation: Exclude<DeviceOperation, "boot">,
     claim?: DeviceOperationClaim,
   ): Promise<VirtualDevice | undefined> {
@@ -224,7 +231,7 @@ export class ManagedDeviceLifecycle {
 
   async destroy(
     target: VirtualDevice,
-    initiator: string,
+    initiator: DeviceDeletedInitiator,
     operation: DeviceOperation,
     claim?: DeviceOperationClaim,
   ): Promise<VirtualDevice | undefined> {
@@ -300,7 +307,7 @@ export class ManagedDeviceLifecycle {
   /** Shuts down a ready device when needed, then destroys it under one claim. */
   async dispose(
     target: VirtualDevice,
-    initiator: string,
+    initiator: DeviceShutdownInitiator & DeviceDeletedInitiator,
     operation: Exclude<DeviceOperation, "boot">,
     existingClaim?: DeviceOperationClaim,
   ): Promise<VirtualDevice | undefined> {

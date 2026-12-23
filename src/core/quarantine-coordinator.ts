@@ -1,3 +1,4 @@
+import type { DeviceDeletedInitiator } from "../bus/index.js";
 import type { EventBus } from "../bus/index.js";
 import { quarantineCauseMessage } from "../contract/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
@@ -36,7 +37,7 @@ export interface QuarantineRegistry {
   ): Promise<DeviceRecord>;
   recoverFromQuarantine(deviceId: string, to: "ready" | "shutdown"): Promise<DeviceRecord>;
   strandQuarantine(deviceId: string, attempts: number): Promise<DeviceRecord>;
-  deleteQuarantined(deviceId: string, initiator: string): Promise<DeviceRecord>;
+  deleteQuarantined(deviceId: string, initiator: DeviceDeletedInitiator): Promise<DeviceRecord>;
 }
 
 export interface QuarantinePurgeFailure {

@@ -23,7 +23,7 @@ import type {
   NpmCli,
   UpdaterLauncher,
 } from "../ports/service/index.js";
-import { errorMessage } from "../shared/error-message/index.js";
+import { errorMessage, withStop } from "../shared/error-message/index.js";
 
 export interface UpdateInput {
   readonly version?: string | undefined;
@@ -249,7 +249,7 @@ class Coordinator implements UpdateCoordinator {
     if (fileProblem !== undefined) {
       throw new DispatchError(
         "BAD_REQUEST",
-        `config.json does not load: ${fileProblem}. The daemon was not restarted.`,
+        `config.json does not load: ${withStop(fileProblem)} The daemon was not restarted.`,
       );
     }
     const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
@@ -467,12 +467,20 @@ class Coordinator implements UpdateCoordinator {
 
   // why: S1's `pending` was written just before the launch, so a start finds the update done (`to` runs) or lost (`from` runs).
   async #reconcileAutoFile(failure: UpdateFailure | undefined): Promise<void> {
+    try {
+      await this.#reconcileAutoRecord(failure);
+    } finally {
+      // why: an attempt's `pending` must not be overwritten by this write, so the automatic update waits for it, and still starts when it throws.
+      this.#autoLoaded = true;
+    }
+  }
+
+  async #reconcileAutoRecord(failure: UpdateFailure | undefined): Promise<void> {
     const { pending, ...record } = await this.#autoFile.read();
     // why: S1: a start on a version other than `failed.from` is a later update by hand or a rollback, so the release that failed gets another try.
     const stale = record.failed !== undefined && record.failed.from !== this.options.version;
     const kept = stale ? omitFailed(record) : record;
     this.#auto = kept;
-    this.#autoLoaded = true;
     if (pending === undefined) {
       if (stale) await this.#autoFile.write(kept);
       return;

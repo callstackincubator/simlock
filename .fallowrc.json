@@ -145,6 +145,13 @@
         "reason": "The queue `pnpm test:changed` runs through: a lock file, a wait loop and signal passing. Its test (src/test-queue.test.ts) spawns it rather than imports it, as the .agents scripts' tests do, so Fallow counts 0% coverage here too; the limits and their arithmetic are the ones of that entry."
       },
       {
+        "files": ["scripts/audit-check.mjs"],
+        "maxCyclomatic": 12,
+        "maxCognitive": 15,
+        "maxCrap": 156,
+        "reason": "The production audit check CI runs (`pnpm run audit:prod`): option parsing and an allowlist shape check. Its test (src/audit-check.repo.test.ts) spawns it rather than imports it, so Fallow counts 0% coverage; the limits and their arithmetic are the ones of the .agents scripts' entry."
+      },
+      {
         "files": ["src/agent-device/host/test-agent-device-supervisor.ts"],
         "maxCrap": 80,
         "reason": "The supervisor's tests arrange a process table, a clock, a filesystem and a scripted runner in one helper so each of its cases reads as one claim; the helper is branching setup, not logic under test."

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { FAKE_LEASE_ENVIRONMENT } from "./fake-driver/fake-driver.js";
 import { waitFor, withDaemon } from "./helpers/index.js";
+import { REPO_ROOT } from "./helpers/repo-root.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -100,6 +101,42 @@ describe("reaching a leased device", () => {
         // so only that a folder was reported is asserted here.
         cwd: expect.any(String),
         platform,
+      });
+    },
+  );
+
+  // why: the lines are piped and redirected by a shell, which Windows has none of here.
+  it.skipIf(process.platform === "win32")(
+    "gives a local tool every byte of stdin after the line --token - took, from a pipe and from a file, and refuses a stdin it cannot read with USAGE",
+    async () => {
+      const env = await withDaemon();
+      const minted = await env.cli(["token", "create", "--role", "operator"]);
+      expect(minted.code, minted.stderr).toBe(0);
+      const { secret } = minted.json as { secret: string };
+      const file = join(env.home, "token-and-input");
+      await writeFile(file, `${secret}\nfirst\nsecond\n`, { mode: 0o600 });
+      const shell = (script: string) =>
+        execFileAsync(
+          "/bin/sh",
+          ["-c", script, process.execPath, join(REPO_ROOT, "dist/cli/main.js"), file, env.home],
+          { env: env.env },
+        );
+
+      const tool = '"$0" "$1" --token - adb shell --fake-exec-echo-stdin';
+      for (const script of [`cat "$2" | ${tool}`, `${tool} < "$2"`]) {
+        const { stdout, stderr } = await shell(script);
+        expect(JSON.parse(stdout), script).toMatchObject({ stdin: "first\nsecond\n" });
+        expect(stderr, script).toBe("");
+      }
+
+      await expect(shell('"$0" "$1" whoami --token - < "$3"')).rejects.toMatchObject({
+        code: 2,
+        stderr: `${JSON.stringify({
+          error: {
+            code: "USAGE",
+            message: "--token - cannot read the token from stdin: it is a directory",
+          },
+        })}\n`,
       });
     },
   );

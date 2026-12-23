@@ -10,6 +10,7 @@ import {
   type DriverSource,
   type MissingPrerequisite,
   type ObservedDevice,
+  RuntimeMissingError,
 } from "../driver-api/index.js";
 import { virtualDriverDevice } from "./driver-devices.js";
 import {
@@ -490,9 +491,9 @@ export class Doctor {
   async #serviceFindings(): Promise<DoctorFinding[]> {
     const { serviceCheck } = this.options;
     if (serviceCheck === undefined) return [];
-    let missing: readonly string[];
+    let found: Awaited<ReturnType<typeof serviceCheck.check>>;
     try {
-      missing = await serviceCheck.check();
+      found = await serviceCheck.check();
     } catch (error: unknown) {
       this.#logger.warn("Could not check the login service", {
         name: serviceCheck.name,
@@ -500,13 +501,13 @@ export class Doctor {
       });
       return [];
     }
-    if (missing.length === 0) return [];
+    if (found.missing.length === 0) return [];
     return [
       {
         kind: "service-broken",
         manager: serviceCheck.manager,
-        name: serviceCheck.name,
-        missing,
+        name: found.name,
+        missing: found.missing,
         remedy: "Run `simlock daemon install` again.",
       },
     ];
@@ -544,6 +545,25 @@ export class Doctor {
     return catalogs;
   }
 
+  /**
+   * why: a target with no OS whose runtime is missing is told the component its driver names for it, asked as `ComponentInstaller#modelCanRun` asks: `resolveSpec` never downloads. A driver that names none, or any other answer, leaves the remedy without a command.
+   */
+  async #componentFor(target: WarmTargetFigures): Promise<string | undefined> {
+    if (target.short !== "runtime-missing" || target.osVersion !== undefined) return undefined;
+    const driver = this.options.drivers.find((candidate) => candidate.platform === target.platform);
+    if (driver === undefined) return undefined;
+    try {
+      await driver.resolveSpec({ model: target.model, platform: target.platform });
+    } catch (error) {
+      if (error instanceof RuntimeMissingError) return error.component;
+      this.#logger.warn("Could not resolve a warm pool target for a finding", {
+        error: errorMessage(error),
+        platform: target.platform,
+      });
+    }
+    return undefined;
+  }
+
   /** why: ADR 0102 §5: a configured tag equal to a backend id this worker does not run is a finding, read and never acted on. */
   #backendTagFindings(): DoctorFinding[] {
     const { backendTags } = this.options;
@@ -567,14 +587,18 @@ export class Doctor {
     const figures = warmPool.figures().targets.filter((target) => target.origin === "configured");
     const catalogs = await this.#catalogsOfMissingRuntimes(figures);
     const { android, ios } = this.options.config;
-    const findings = figures.flatMap((target) =>
-      unreachableTarget(
-        target,
-        catalogs.get(target.platform),
-        this.options.config[target.platform].virtualDevices !== false,
-        ios.modes,
-      ),
-    );
+    const { policy } = this.options.config.downloads;
+    const findings: DoctorFinding[] = [];
+    for (const target of figures) {
+      const virtualDevices = this.options.config[target.platform].virtualDevices !== false;
+      findings.push(
+        ...unreachableTarget(target, catalogs.get(target.platform), virtualDevices, ios.modes, {
+          component:
+            virtualDevices && policy !== "never" ? await this.#componentFor(target) : undefined,
+          policy,
+        }),
+      );
+    }
     const reserves = reservedRunning(
       {
         reserveRunning: reserveOnVirtualPlatforms(

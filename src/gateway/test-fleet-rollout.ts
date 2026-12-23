@@ -4,6 +4,7 @@ import {
   type FleetRolloutRecord,
 } from "./fleet-rollout.js";
 import type { EventBus } from "../bus/index.js";
+import { inWindow } from "../daemon/update-window.js";
 import type { FakeClock } from "../ports/clock/index.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import type { WorkerDirectory } from "./fleet-ports.js";
@@ -52,6 +53,7 @@ export function rolloutOver(
     coordinator: fleet.coordinator,
     localMinuteOfDay: minuteOf,
     window: () => window,
+    inWindow,
     directory: fleet.directory,
     eventBus: fleet.eventBus,
     file,

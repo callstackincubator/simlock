@@ -13,7 +13,7 @@ covers, then decide:
 - `MERGE` — one case or assertion the other lacks; name exactly what moves
   where.
 - `TABLE` — the group truly differs only in data; list every member.
-- `FIX` — a `WEAK`, `COUNT` or `INTERNAL` finding that holds: name the
+- `FIX` — a `WEAK`, `SLOW`, `COUNT` or `INTERNAL` finding that holds: name the
   break the test misses (a source edit, or a title clause), and the smallest
   fix: a narrower title, or the assertion to add.
 - `KEEP` — the finding is wrong: say what the test proves that nothing else

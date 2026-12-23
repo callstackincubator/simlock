@@ -1,5 +1,4 @@
 import type { EventBus } from "../bus/index.js";
-import { inWindow } from "../core/config/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
 import type { AutoUpdateStatus } from "../contract/index.js";
@@ -59,6 +58,8 @@ export interface FleetRolloutOptions {
   readonly file: FleetRolloutFile;
   readonly localMinuteOfDay: (epochMs: number) => number;
   readonly window: () => string | undefined;
+  /** why: the window grammar lives in the daemon (the gateway imports nothing from it), so the composition hands the rollout the one reader. */
+  readonly inWindow: (window: string | undefined, localMinute: number) => boolean;
   readonly maxUnavailable: number;
   /** why: when this gateway started; workers reconnect one by one, and the 10-minute soak restarts from here (ADR 0125 §7). */
   readonly startedAt: number;
@@ -441,7 +442,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     view.version !== undefined && isNewerVersion(version, view.version);
   const isOpen = (): boolean => {
     const asked = record?.now !== undefined && clock.now() - record.now.at < NOW_MS;
-    return inWindow(options.window(), options.localMinuteOfDay(clock.now())) || asked;
+    return options.inWindow(options.window(), options.localMinuteOfDay(clock.now())) || asked;
   };
   // why: S1's `pending.from` is the running version only at a start that found the update lost; during a live attempt it is also the running version, so only the first tick reads it as a failure.
   const gatewayFailureOf = (
@@ -475,7 +476,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   const openNow = (): boolean => {
     const minute = options.localMinuteOfDay(clock.now());
-    if (roundEnded(minute, inWindow(options.window(), minute))) skipped.clear();
+    if (roundEnded(minute, options.inWindow(options.window(), minute))) skipped.clear();
     return isOpen();
   };
   // why: an incompatible worker serves nothing and is asked only `daemon.update`, so it is caught up at once, apart from the rollout's steps (ADR 0125 §6).

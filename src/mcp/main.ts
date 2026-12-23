@@ -213,6 +213,7 @@ function defaultEnvironment(
     connect: async () => {
       const { dataDirectory, role } = await daemonHome();
       return connectWithAutoLaunch({
+        role,
         clock,
         ipc,
         launcher: launcherFor({

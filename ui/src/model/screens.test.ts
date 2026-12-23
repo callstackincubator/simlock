@@ -6,9 +6,11 @@ import {
   readWatch,
   screenNotice,
   screensOf,
+  tilesOf,
   watchedOf,
   writeWatch,
 } from "./screens";
+import { streamsDevice } from "./screen";
 import type { WorkerDevice, WorkerView } from "./workers";
 
 function worker(
@@ -112,6 +114,26 @@ it("keeps the watched devices in the address and shows at most four that are sti
     keys[1],
     keys[0],
   ]);
+});
+
+it("answers a watched device the worker stopped listing with its last tile, gone and no longer held", () => {
+  const a = { ...worker("a", ["leased"]), leases: [lease("dev_0", "codex:zeta", NOW - 5_000)] };
+  const tiles = tilesOf([a], NOW);
+  const key = '["a","dev_0"]';
+  const kept = new Map(tiles.map((tile) => [tile.key, tile]));
+  const [gone] = watchedOf([], [key, '["a","never"]'], kept);
+  expect(gone).toMatchObject({ key, deviceId: "dev_0", state: { word: "gone" } });
+  expect(gone?.holder).toBeUndefined();
+  expect(gone?.leasedFor).toBeUndefined();
+  expect(tiles[0]?.holder?.full).toBe("codex:zeta");
+  expect(watchedOf([], [key], new Map())).toEqual([]);
+  const dropped = tilesOf([{ ...a, connection: "disconnected" }], NOW);
+  expect(dropped[0]?.offer.offered).toBe(false);
+  const [goneDropped] = watchedOf([], [key], new Map(dropped.map((tile) => [tile.key, tile])));
+  expect(streamsDevice(goneDropped!.state.word, goneDropped!.offer)).toBe(false);
+  const ended = { ...a, devices: worker("a", ["reclaiming"]).devices };
+  expect(screensOf([ended], NOW)).toEqual([]);
+  expect(watchedOf(tilesOf([ended], NOW), [key])[0]?.state.word).toBe("reclaiming");
 });
 
 it("prioritizes daemon loss, unavailable offers and visibility before showing a picture", () => {

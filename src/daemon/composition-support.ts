@@ -65,13 +65,13 @@ export function updateOptionsFor(
   };
 }
 
-/** why: a history that refuses to start is one a newer simlock wrote or a migration could not fix; the daemon stops rather than run without the figures it promises. */
+/** why: a history that refuses to start is one a newer simlock wrote or a migration could not fix; the daemon stops rather than run without the figures it promises. The answer never rejects and ends once the stop it asked for has begun, so a caller that reads `stopping` after it sees the refusal. */
 export function startHistory(
   history: EventHistoryHandle,
   logger: Logger,
   refused: () => void,
-): void {
-  void history.start().catch((error: unknown) => {
+): Promise<void> {
+  return history.start().catch((error: unknown) => {
     logger.error("The event history could not start", { message: errorMessage(error) });
     refused();
   });

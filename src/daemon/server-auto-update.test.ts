@@ -772,6 +772,54 @@ describe("a worker with update.auto on", () => {
     }
   });
 
+  it.each(["settles", "throws"] as const)(
+    "starts no automatic update while the write that forgets a stale failure is open, and starts one once that write %s",
+    async (ending) => {
+      // why: a failure recorded by an update from another version is stale at this start, so the start writes the file back without it.
+      const stale = JSON.stringify({
+        failed: { from: "0.10.0", to: "0.12.0", stage: "installing", at: 5 },
+      });
+      const writing = deferred<void>();
+      const written = deferred<void>();
+      const launcher = new FakeUpdaterLauncher();
+      const clock = new FakeClock(NOW);
+      const harness = await createHarness({
+        clock,
+        start: false,
+        config: { update: { auto: "latest" } },
+        update: {
+          npm: npmFor({}),
+          launcher,
+          version: "0.11.0",
+          localMinuteOfDay: utcMinuteOfDay,
+          autoUpdateFile: stale,
+        },
+      });
+      const write = harness.updateFilesystem.writeFileAtomic.bind(harness.updateFilesystem);
+      let gated = true;
+      harness.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+        if (path === "/data/auto-update.json" && gated) {
+          gated = false;
+          written.resolve();
+          await writing.promise;
+          if (ending === "throws") throw new Error("EIO");
+        }
+        await write(path, contents, options);
+      };
+      const starting = harness.daemon.start().catch(() => undefined);
+      await written.promise;
+      harness.eventBus.emit("lease.released", eventPayload("lease.released"), "test");
+      clock.advance(5 * 60_000);
+      await flush();
+      expect(launcher.launches, "an attempt ran while the write was open").toEqual([]);
+
+      writing.resolve();
+      await starting;
+      harness.eventBus.emit("lease.released", eventPayload("lease.released"), "test");
+      await expect.poll(() => launcher.launches.length).toBe(1);
+    },
+  );
+
   it("clears a busy round once a later attempt takes the hold, so its round end says nothing", async () => {
     let calls = 0;
     const held = await rig(

@@ -5,10 +5,8 @@ import { escapeControl } from "../escape.js";
 import { resolveRemoteLeaseId } from "../remote-lease.js";
 import type { CommandContext } from "../tree.js";
 
-async function run(
-  argv: readonly string[],
-  { environment, token }: CommandContext,
-): Promise<number> {
+async function run(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment, token } = context;
   const { help, lease, positionals } = commandArgs(argv, {
     help: { type: "boolean", short: "h" },
     lease: { type: "string" },
@@ -23,8 +21,7 @@ async function run(
   if (!parsed.ok) throw new UsageError(parsed.message);
   const client = await connectDaemonClient(environment, token);
   try {
-    const leaseId =
-      typeof lease === "string" ? lease : await resolveRemoteLeaseId(client, environment);
+    const leaseId = typeof lease === "string" ? lease : await resolveRemoteLeaseId(client, context);
     const requesterId = client.role === "admin" ? environment.requesterId : undefined;
     const rotated = await client.rotate(
       leaseId,

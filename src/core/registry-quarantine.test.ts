@@ -283,7 +283,7 @@ describe("Registry", () => {
       registry.transitionDevice(
         "dev_missing",
         "deleted",
-        businessEvent("device.deleted", { deviceId: "dev_missing", initiator: "test" }),
+        businessEvent("device.deleted", { deviceId: "dev_missing", initiator: "lease-engine" }),
       ),
     ).rejects.toThrow(UnknownDeviceError);
   });
@@ -380,7 +380,7 @@ describe("Registry", () => {
     await registry.transitionDevice(
       device.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: device.id, initiator: "lease-engine" }),
     );
     const reloaded = await loadTestRegistry(options);
 

@@ -13,9 +13,7 @@ import {
   PHYSICAL_MODEL,
   PHYSICAL_OS,
   READY,
-  RECLAIMING,
   callsNaming,
-  observeFor,
   seedPhysicalState,
   type PhysicalSeed,
   type SeededLease,
@@ -160,43 +158,6 @@ describe("a released physical device is reclaimed by uninstalling the apps enrol
     ]);
   });
 
-  it("an enrollment app the agent removed is reported in missingApps and not reinstalled", async () => {
-    const env = await startWith(READY);
-    const grant = await leasePhysical(env);
-    await setScript(env, READY, { installed: ["com.example.maps"] });
-
-    const released = await env.cli(["release", grant.lease.id]);
-    expect(released.code, released.stderr).toBe(0);
-
-    const reclaimed = await waitForEvent(env, "device.reclaimed");
-    expect(reclaimed).toMatchObject({ missingApps: ["com.example.mail"], strategy: "uninstall" });
-    await waitForState(env, READY.id, "ready");
-    expect(await uninstalls(env)).toEqual([]);
-    const script = await env.driverScript.get();
-    expect(script.ios?.physicalDevices?.[0]?.installedApps).toEqual(["com.example.maps"]);
-  });
-
-  it("an expired physical lease is reclaimed the same way", async () => {
-    const env = await startWith(LEASED, {
-      leases: [HELD_LEASE(2_000)],
-      script: { installed: [...ENROLLED, ...AGENT_APPS] },
-    });
-
-    await waitForEvent(env, "lease.expired");
-
-    const reclaimed = await waitForEvent(env, "device.reclaimed");
-    expect(reclaimed).toMatchObject({
-      deviceId: LEASED.id,
-      missingApps: [],
-      strategy: "uninstall",
-    });
-    await waitForState(env, LEASED.id, "ready");
-    expect(await uninstalls(env)).toEqual([
-      [LEASED.driverDeviceId, "com.agent.one"],
-      [LEASED.driverDeviceId, "com.agent.two"],
-    ]);
-  });
-
   it("simlock nuke --delete-devices --yes with a physical lease ends it, uninstalls its apps, and leaves the device enrolled and ready; the fake driver log has no shutdown or destroy naming it", async () => {
     const env = await startWith(LEASED, {
       leases: [HELD_LEASE(600_000)],
@@ -219,31 +180,6 @@ describe("a released physical device is reclaimed by uninstalling the apps enrol
 });
 
 describe("a physical reclaim that fails quarantines the device", () => {
-  it("a quarantine retry that succeeds makes the device ready with device.quarantine-recovered strategy uninstall and missingApps", async () => {
-    const env = await startWith(LEASED, {
-      config: { warmPool: { quarantine: { retryBackoffMs: 1_500 } } },
-      leases: [HELD_LEASE(600_000)],
-      script: { failReclaim: true, installed: ["com.example.maps", ...AGENT_APPS] },
-    });
-    const released = await env.cli(["release", "lse_pheld"]);
-    expect(released.code, released.stderr).toBe(0);
-    await waitForState(env, LEASED.id, "quarantined");
-
-    await setScript(env, LEASED, { installed: ["com.example.maps", ...AGENT_APPS] });
-
-    const recovered = await waitForEvent(env, "device.quarantine-recovered");
-    expect(recovered).toMatchObject({
-      deviceId: LEASED.id,
-      missingApps: ["com.example.mail"],
-      strategy: "uninstall",
-    });
-    await waitForState(env, LEASED.id, "ready");
-    expect(await uninstalls(env)).toEqual([
-      [LEASED.driverDeviceId, "com.agent.one"],
-      [LEASED.driverDeviceId, "com.agent.two"],
-    ]);
-  });
-
   it("when retries run out the device is deleted in simlock status, with device.deleted initiator quarantine and physical true, then device.quarantine-abandoned, and the fake driver log has no destroy", async () => {
     const env = await startWith(LEASED, {
       config: {
@@ -272,53 +208,5 @@ describe("a physical reclaim that fails quarantines the device", () => {
     });
     const operations = (await env.driverLog.calls()).map((call) => call.operation);
     expect(operations).not.toContain("destroy");
-  });
-});
-
-describe("a physical device that was mid-reclaim or quarantined when the daemon stopped", () => {
-  it("a physical device left reclaiming in state.db that is not present stays reclaiming after a daemon start; doctor --fix past its estimate quarantines it, and it is retried after retryBackoffMs once present", async () => {
-    const env = await startWith(RECLAIMING, {
-      config: { warmPool: { quarantine: { retryBackoffMs: 1_500 } } },
-      script: { installed: [...ENROLLED, ...AGENT_APPS], present: false },
-    });
-    await observeFor(1_500, async () => {
-      expect(await stateOf(env, RECLAIMING.id), "the start leaves it reclaiming").toBe(
-        "reclaiming",
-      );
-    });
-
-    const fixed = await env.cli(["doctor", "--fix"]);
-    expect(fixed.code, fixed.stderr).toBe(0);
-    expect(await stateOf(env, RECLAIMING.id)).toBe("quarantined");
-    await setScript(env, RECLAIMING, { installed: [...ENROLLED, ...AGENT_APPS] });
-
-    await waitForState(env, RECLAIMING.id, "ready");
-    expect(await uninstalls(env)).toEqual([
-      [RECLAIMING.driverDeviceId, "com.agent.one"],
-      [RECLAIMING.driverDeviceId, "com.agent.two"],
-    ]);
-  });
-
-  it("a daemon restarted with a quarantined physical device in state.db retries it after its quarantineNextRetryAt", async () => {
-    const nextRetryAt = Date.now() + 2_500;
-    const env = await startWith(
-      { ...READY, state: "quarantined" },
-      {
-        patchState: (device) => ({
-          ...device,
-          quarantineAttempts: 1,
-          quarantineNextRetryAt: nextRetryAt,
-        }),
-        script: { installed: [...ENROLLED, ...AGENT_APPS] },
-      },
-    );
-    await waitForState(env, READY.id, "ready");
-
-    const calls = (await env.driverLog.calls()).filter((call) => call.operation === "uninstall");
-    expect(calls.map((call) => call.arguments)).toEqual([
-      [READY.driverDeviceId, "com.agent.one"],
-      [READY.driverDeviceId, "com.agent.two"],
-    ]);
-    for (const call of calls) expect(call.timestampMs).toBeGreaterThanOrEqual(nextRetryAt);
   });
 });

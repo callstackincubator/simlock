@@ -72,7 +72,7 @@ This works when your client starts one server process per agent session. If it s
 
 - **Starts the daemon** on the first tool call that needs it, if it is not running.
 - **Holds the lease for the session.** It renews the lease while it runs, and releases it when the agent tool closes the connection. An agent holds one lease per session by default.
-- **Fills in the device.** The agent never names a device or lease: `run_on_device` runs `simctl`, `adb` or `devicectl` on the session's device, and refuses a command that names another one. File paths are on the machine that holds the device.
+- **Uses the session lease.** `run_on_device` fills in the device for common commands like `simctl install` and refuses commands that target another device. For `simctl` subcommands that need an explicit UDID, see [Run commands](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url). File paths are on the machine that holds the device.
 - **Teaches the agent.** It sends a short version of Simlock's rules when it connects, and the full text as the resource `simlock://instructions`.
 
 An agent installs and launches an app with `run_on_device`, for example:
@@ -83,7 +83,7 @@ An agent installs and launches an app with `run_on_device`, for example:
 
 ## Use a farm's devices
 
-Give the server the farm's URL and an agent token, as environment variables `SIMLOCK_URL` and `SIMLOCK_TOKEN`, or as `--url` and `--token`. For Claude Code:
+Give the server the farm's URL and an agent token, as environment variables `SIMLOCK_URL` and `SIMLOCK_TOKEN`, or as `--url` and `--token-file`. For Claude Code:
 
 ```json title=".mcp.json"
 {

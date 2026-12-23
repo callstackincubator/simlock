@@ -1,7 +1,6 @@
 // why: `--since` without `--follow` never launches a daemon -- with none running the event history
 // is read here instead, through the history reader, loaded only for that path.
 import { parseDuration } from "../duration.js";
-import { asDaemonRefusal } from "../errors.js";
 import { connectDaemonClient } from "../connect.js";
 import { commandArgs, writeResult } from "../args.js";
 import { waitForTermination } from "../termination.js";
@@ -54,7 +53,7 @@ async function connectForEvents(
   try {
     return await connectDaemonClient(environment, token, { launch: false });
   } catch (error: unknown) {
-    if ((await asDaemonRefusal(error)) !== undefined) throw error;
+    if (!(await environment.isDaemonAbsent(error))) throw error;
     for (const event of await environment.readEventHistory(historySinceTs))
       writeResult((value) => environment.stdout.write(value), event);
     return undefined;

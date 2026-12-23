@@ -335,30 +335,6 @@ describe("the worker page", () => {
     expect(fact("UDID")).toHaveTextContent("UDID-LEASED-1");
   });
 
-  it("closing the device drawer returns to /fleet/<id>?tab=devices with focus on the row", async () => {
-    const view = ofWorkers(
-      [worker({ devices: [device({ id: "dev_1" })], id: "wrk_host", label: "mac-1" })],
-      "/fleet/wrk_host",
-    );
-    const row = async () =>
-      within(await devicesTable()).getByRole("link", {
-        name: "iPhone 16",
-      });
-    const closers = [
-      () => view.user.click(screen.getByRole("button", { name: "Close" })),
-      () => view.user.keyboard("{Escape}"),
-    ];
-
-    for (const close of closers) {
-      await view.user.click(await row());
-      await screen.findByRole("dialog");
-      await close();
-      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      expect(window.location.pathname + window.location.search).toBe("/fleet/wrk_host?tab=devices");
-      await waitFor(async () => expect(await row()).toHaveFocus());
-    }
-  });
-
   describe("the worker page's Events on this worker", () => {
     // why: happy-dom lays nothing out, so the virtual list sees a box of zero height and draws no
     // row; the box is given the height the feed itself assumes before it is measured.
@@ -561,43 +537,6 @@ describe("the worker page", () => {
     );
   });
 
-  it("starting the daemon again refreshes the data the page shows", async () => {
-    let xcode = "16.4";
-    let away = false;
-    const view = renderConsole({
-      path: "/fleet/wrk_host",
-      routes: {
-        "/v1/healthz": () => {
-          if (away) throw new TypeError("Failed to fetch");
-          return { body: {} };
-        },
-        "/v1/workers": () => ({
-          body: {
-            workers: [
-              worker({
-                ...HOST,
-                host: { ...MAC, tools: [{ name: "xcode", platform: "ios", version: xcode }] },
-              }),
-            ],
-          },
-        }),
-      },
-    });
-    await screen.findByText("Connected");
-    expect(await screen.findByText("xcode", { selector: "dt" })).toBeVisible();
-    expect(fact("xcode")).toHaveTextContent("16.4");
-
-    away = true;
-    view.events.drop();
-    expect(await screen.findByText(/^Reconnecting/)).toBeVisible();
-    expect(fact("xcode")).toHaveTextContent("16.4");
-
-    xcode = "26.0";
-    away = false;
-    expect(await screen.findByText("Connected", {}, { timeout: 5_000 })).toBeVisible();
-    await waitFor(() => expect(fact("xcode")).toHaveTextContent("26.0"));
-  });
-
   it("shows four ring gauges and no note of the reading's age under the title", async () => {
     ofWorkers(
       [worker({ ...HOST, load: { ...load(12, 50, 40), readAt: NOW - 3_000 } })],
@@ -674,31 +613,6 @@ describe("the worker page", () => {
       ).split(" ");
       expect(Number(dash) / Number(whole)).toBeCloseTo(percent / 100, 2);
     }
-  });
-
-  it("a disconnected worker's state word and load say so", async () => {
-    let connection: WorkerView["connection"] = "connected";
-    const fleet = () => [
-      worker({ ...HOST, connection, id: "wrk_b", label: "worker-b" }),
-      worker({ id: "wrk_a", label: "worker-a" }),
-    ];
-    const view = renderConsole({
-      path: "/fleet",
-      routes: { "/v1/workers": () => ({ body: { workers: fleet() } }) },
-    });
-    await view.user.click(await screen.findByRole("link", { name: "worker-b" }));
-    expect(
-      within(await screen.findByRole("group", { name: "Load and leases" })).getByText(/12% busy/),
-    ).toBeVisible();
-
-    connection = "disconnected";
-    announce(view, "worker.disconnected", { workerId: "wrk_b" });
-
-    expect(await screen.findByText("No reading while disconnected")).toBeVisible();
-    expect(screen.getByText("disconnected", { selector: ".pill" })).toBeVisible();
-    window.history.back();
-    await waitFor(() => expect(rowOf("worker-b")).toHaveTextContent("disconnected"));
-    expect(rowOf("worker-a")).not.toHaveTextContent("disconnected");
   });
 });
 

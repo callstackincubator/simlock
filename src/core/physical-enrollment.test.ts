@@ -776,7 +776,7 @@ describe("PhysicalEnrollment", () => {
     await harness.registry.transitionDevice(
       registered.id,
       "deleted",
-      businessEvent("device.deleted", { deviceId: registered.id, initiator: "test" }),
+      businessEvent("device.deleted", { deviceId: registered.id, initiator: "lease-engine" }),
     );
 
     await expect(harness.core.enrollment.add("ios", UDID)).resolves.toMatchObject({

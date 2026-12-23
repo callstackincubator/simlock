@@ -2,6 +2,7 @@
 // component into the router's own load and break the lazy command tree.
 import type { SimlockAdminClient } from "../admin/index.js";
 import type { EventEnvelope } from "../bus/index.js";
+import type { DriverConfigEntry, ModuleConfigEntry } from "../core/config/index.js";
 import type { PassthroughCommand } from "../client/index.js";
 import type { RunTool } from "../instructions/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -13,6 +14,7 @@ import type {
   ServiceManager,
 } from "../ports/service/index.js";
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
+import type { StdinLine } from "../ports/host/index.js";
 import type { HttpJsonClient, HttpStreamClient } from "../ports/http/index.js";
 import type { TcpListenerFactory, TcpStreamConnector } from "../ports/tcp/index.js";
 import type { WebSocketClientConnector } from "../ports/websocket/index.js";
@@ -52,6 +54,8 @@ export interface ServiceSetup {
   readonly root: string;
   readonly nodePath: string;
   readonly mainPath: string;
+  /** why: #2788: the Node this command runs, which a service installed with an older one is compared with; absent, `process.versions.node`. */
+  readonly nodeVersion?: string;
 }
 
 export interface CliServiceAccess {
@@ -62,9 +66,15 @@ export interface CliServiceAccess {
   readonly definition: () => Promise<ServiceDefinition>;
   /** why: install checks the config the daemon will load before it registers a service that would restart a daemon refusing it. */
   readonly checkConfig: () => Promise<void>;
+  /** why: ADR 0134 §1: the home a LaunchDaemon gives the daemon, which launchd would not set. */
+  readonly home: string;
+  /** why: ADR 0134 §6: the settings that show devices in a window; that needs the screen, so `install --at-boot` refuses them. */
+  readonly windowSettings: () => Promise<readonly string[]>;
+  /** why: #2788: the Node this command runs; absent, `process.versions.node`. */
+  readonly nodeVersion?: string | undefined;
 }
 
-/** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is `--token` else `SIMLOCK_TOKEN`, and may be missing. */
+/** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is what `--token` or `--token-file` gave, else `SIMLOCK_TOKEN`, and may be missing. */
 export interface RemoteFarm {
   readonly url: string;
   readonly token: string | undefined;
@@ -116,8 +126,21 @@ export interface CliEnvironment {
   readonly readAdminTokenFile: () => Promise<string | undefined>;
   readonly sleep: (milliseconds: number) => Promise<void>;
   readonly readConfigFile: () => Promise<unknown>;
-  readonly writeConfigFile: (contents: Record<string, unknown>) => Promise<void>;
-  readonly validateConfig: (merged: Record<string, unknown>) => Promise<void>;
+  /** why: ADR 0132: the file goes through the one writer; `carried` keeps the text `readConfigFile` last read in a backup first, and the answer says where. */
+  readonly writeConfigFile: (
+    contents: Record<string, unknown>,
+    saved?: { readonly carried: boolean },
+  ) => Promise<{ readonly backup?: { readonly path: string; readonly kept: boolean } } | void>;
+  /** why: `read` is the file as it was read and the change's keys, so a refusal can say where the file sets a value (I6). */
+  readonly validateConfig: (
+    merged: Record<string, unknown>,
+    read?: { readonly original: unknown; readonly keys: readonly string[] },
+  ) => Promise<void>;
+  /** why: the driver and module entries whose migrations a change carries over. */
+  readonly configMigrationEntries: () => Promise<{
+    readonly driverSections: readonly DriverConfigEntry[];
+    readonly modules: readonly ModuleConfigEntry[];
+  }>;
   readonly service?: CliServiceAccess;
   readonly readLogFile?: () => Promise<string>;
   readonly followLogFile?: () => Promise<void>;
@@ -147,12 +170,16 @@ export interface CliEnvironment {
   readonly tcpListeners: TcpListenerFactory;
   /** why: `simlock tunnel emulator adb` runs the caller's own adb; absent, adb is not found. */
   readonly processRunner?: ProcessRunner | undefined;
+  /** why: `simlock device allow-camera` asks macOS for this program's Camera permission, so it runs the very file the daemon runs. */
+  readonly usbCaptureProgram?: string | undefined;
   /** why: the commands that may be the caller's adb, in the order they are tried: `adb` on the PATH, then each Android SDK folder's `platform-tools`. */
   readonly adbCandidates?: readonly string[] | undefined;
-  /** why: `SIMLOCK_URL` and `SIMLOCK_TOKEN` name the farm every command reaches, and the credential it sends, when no `--url` or `--token` does. */
+  /** why: `SIMLOCK_URL` and `SIMLOCK_TOKEN` name the farm every command reaches, and the credential it sends, when no `--url`, `--token` or `--token-file` does. */
   readonly tunnelUrl?: string;
   readonly tunnelToken?: string;
   readonly readStdin?: () => Promise<string>;
+  /** why: `--token -` takes one line and leaves the rest of stdin to the tool a passthrough runs. */
+  readonly stdinLine: StdinLine;
 }
 
 export interface CliEnvironmentPorts {
@@ -175,6 +202,7 @@ export interface CliEnvironmentPorts {
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   readonly readStdin?: () => Promise<string>;
+  readonly stdinLine?: StdinLine;
   readonly parentPid?: number;
   readonly webSocket?: WebSocketClientConnector;
   readonly httpJson?: HttpJsonClient;
@@ -183,4 +211,5 @@ export interface CliEnvironmentPorts {
   readonly tcpStreams?: TcpStreamConnector;
   readonly tcpListeners?: TcpListenerFactory;
   readonly processRunner?: ProcessRunner;
+  readonly usbCaptureProgram?: string;
 }

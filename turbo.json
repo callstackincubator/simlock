@@ -44,10 +44,11 @@
         "vendor/**",
         "!vendor/screen-capture/.build/**",
         "src/drivers/ios/jail/**",
+        "src/ports/service/launcher/**",
         "scripts/build-capture.mjs"
       ],
       "outputs": ["dist/vendor/**", "dist/bin/**", "dist/jail/**"],
-      "env": ["DEVELOPER_DIR"],
+      "env": ["DEVELOPER_DIR", "SIMLOCK_CODESIGN_IDENTITY"],
       "outputLogs": "new-only"
     },
     "//#build:e2e:run": {

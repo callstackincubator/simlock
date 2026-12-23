@@ -392,7 +392,7 @@ describe("createLeasing warm pool", () => {
 
     harness.bus.emit(
       "device.deleted",
-      eventPayload("device.deleted", { deviceId: "x", initiator: "test", physical: false }),
+      eventPayload("device.deleted", { deviceId: "x", initiator: "lease-engine", physical: false }),
       "test",
     );
     await harness.engine.settle();
@@ -498,7 +498,7 @@ describe("createLeasing warm pool", () => {
     await harness.registry.transitionDevice(
       seeded.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: seeded.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: seeded.id, initiator: "lease-engine" }),
     );
     if (failBoot) driver.failOn("makeReady", 2, new Error("boom"));
     await harness.engine.convergeRunningCapacity();
@@ -599,7 +599,7 @@ describe("createLeasing warm pool", () => {
       await harness.registry.transitionDevice(
         held.id,
         "shutdown",
-        businessEvent("device.shutdown", { deviceId: held.id, initiator: "test" }),
+        businessEvent("device.shutdown", { deviceId: held.id, initiator: "lease-engine" }),
       );
 
       const booting = harness.engine.request(request, { ownerId: "b", requesterId: "b" });
@@ -890,7 +890,7 @@ describe("createLeasing queued device cleanup", () => {
     await harness.registry.transitionDevice(
       previous.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: previous.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: previous.id, initiator: "lease-engine" }),
     );
     harness.clock.advance(10_001);
     await harness.engine.convergeRunningCapacity();

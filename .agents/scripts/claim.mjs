@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// `node .agents/scripts/claim.mjs <n> [--triage]`: claims issue <n> for this session's GitHub
+// `node .agents/scripts/claim.mjs <n> [--triage | --feature <parent>]`: claims issue <n> for this session's GitHub
 // user, the one way an agent assigns an issue (delivery rule 2; the tool guard refuses `gh
 // issue edit --add-assignee`). It refuses, exit 1 with one `claim: #<n> ...` line saying why, an
 // issue that is closed, has an assignee, or carries no label an agent may act on (delivery rule
 // 1): `bug:new` with `--triage` and only then, `bug:ready`, `task:ready`, `refactor:ready`, and a
 // `request:new` that also carries `fast-track` (a small change, delivery rule 19). A `task:ready` task
-// also needs every issue its `## Depends on` names closed, or a sub-issue of the same feature
+// needs its open parent named with --feature. It also needs every issue its `## Depends on` names closed, or a sub-issue of the same feature
 // whose PR (from `<kind>/<m>`) is open and not a draft. Then it assigns the user, removes the
 // label `queued` when the issue carries it (inbox.mjs: the run it asked for has started), and prints
 // `claim: #<n> assigned to <login>`; when someone else got the issue at the same moment it
@@ -24,7 +24,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { repository } from "./cli-args.mjs";
+import { option, repository } from "./cli-args.mjs";
 import { stopWhenPaused } from "./paused.mjs";
 
 const [number] = process.argv.slice(2);
@@ -61,6 +61,10 @@ if (label === "task:ready") {
   const depends =
     /^## Depends on\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(issue.body ?? "")?.[1] ?? "";
   const parent = parentOf(number);
+  const feature = option("--feature");
+  if (parent !== null && feature !== String(parent))
+    refuse(`belongs to feature #${parent}; deliver the feature with --feature ${parent}`);
+  if (parent === null && feature !== null) refuse("has no matching parent feature");
   for (const dep of new Set([...depends.matchAll(/#(\d+)/g)].map((m) => m[1]))) {
     const other = api("GET", `issues/${dep}`);
     if (other.state === "closed") continue;
@@ -150,10 +154,13 @@ function canWrite(login) {
 
 function parentOf(n) {
   try {
-    return api("GET", `issues/${n}/parent`).number;
-  } catch {
-    return null;
+    const parent = api("GET", `issues/${n}/parent`);
+    if (parent.state === "closed") return null;
+    if (Number.isSafeInteger(parent.number)) return parent.number;
+  } catch (error) {
+    if (/HTTP 404/.test(String(error.stderr))) return null;
   }
+  refuse(`cannot verify the parent of #${n}`);
 }
 
 function api(method, at, ...extra) {

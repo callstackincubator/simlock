@@ -1,6 +1,6 @@
 ---
 name: survey-open-work
-description: Answer what work is open and what may start now — what waits on the maintainer, which issues an agent may pick up, which tasks of a feature are runnable or held and why, what needs a spec session first, and what is blocked on what — read from the labels and the delivery scripts, changing no issue. Use when the user asks "what is open", "which issues can we deliver now", "what can run in parallel", "is this ready or does it need a spec session", "what is blocked", "which issues can be closed", "what should we tackle next" or "is there anything agents can pick up without me", and before running `deliver` on work nobody named.
+description: Answer what work is open and what may start now — what waits on the maintainer, which issues an agent may pick up, which tasks of a feature are runnable or held and why, what needs a spec session first, and what is blocked on what — read from the labels and the delivery scripts, changing no issue. Use when the user asks what is open, ready, held or blocked, what can run in parallel, what can be closed or what to tackle next, and before running `deliver` on work nobody named.
 ---
 
 # Survey the open work
@@ -65,15 +65,15 @@ test.
 
 Tasks on one `runnable:` line do not wait on each other. How many of them
 a delivery builds at once is in `.agents/skills/deliver/feature.md`; the
-number of deliveries at once has its own limit (step 4), and the slow lane
+machine picker limits concurrent deliveries on each host, and the slow lane
 runs one at a time on the machine (rule 16).
 
 ## 4. Ask whether one may start now
 
 - `node .agents/scripts/runnable.mjs --start <n>`: prints `run`, or
   `held:` with the reason. It covers a planned feature, a ready task
-  outside a feature, a ready refactor and a ready bug, and counts the
-  deliveries already running against the limit its header gives.
+  outside a feature, a ready refactor and a ready bug. Use dispatch to
+  check per-machine capacity before launching.
 - `node .agents/scripts/runnable.mjs --bug <n>`: the same answer for an
   unattended run on one bug, new or ready.
 - `node .agents/scripts/runnable.mjs --next`: the lowest number that may

@@ -12,11 +12,12 @@ import { type ProcessHandle, ProcessSpawnError } from "../../ports/process/index
 import { type TcpListener, type TcpStream } from "../../ports/tcp/index.js";
 import { type WebSocketClient, WebSocketRefusedError } from "../../ports/websocket/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
+import { withoutFinalStop } from "../../shared/error-message/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { escapeControl } from "../escape.js";
 import { selectOnlyLease } from "../remote-lease.js";
 import { farmTokenFits } from "../../simlock-client/farm-url.js";
-import { checkedFarmOrigin } from "../connect.js";
+import { checkedFarmOrigin, NO_TOKEN } from "../connect.js";
 import type { CommandContext } from "../tree.js";
 import type { CliEnvironment } from "../types.js";
 
@@ -114,7 +115,7 @@ async function checkedUrl(
 
 function checkedToken(text: string | undefined): string {
   if (text === undefined || !farmTokenFits(text)) {
-    throw new UsageError("No token: pass --token or set SIMLOCK_TOKEN");
+    throw new UsageError(NO_TOKEN);
   }
   return text;
 }
@@ -288,6 +289,11 @@ const HELLO_TIMEOUT_MS = 90_000;
 const SILENCE_TIMEOUT_MS = 45_000;
 const CLOSE_WAIT_MS = 2_000;
 const CLOSE_LEASE_ENDED = 4001;
+// why: the daemon closes with the lease's 4001 for an expired identity and a refusal's 4003 for a revoked token, so the reason tells them apart.
+const TOKEN_ENDED: Readonly<Record<string, string>> = {
+  "identity expired": "the token expired",
+  "token revoked": "the token was revoked",
+};
 
 // why: a failure here carries the worker's own code, which can be one the contract's table does not hold, so the command prints its one JSON line itself.
 class TunnelFailure extends Error {
@@ -406,7 +412,9 @@ function callerAdb(environment: CliEnvironment) {
   let running: ProcessHandle | undefined;
   let leaving = false;
   const warn = (what: string): void => {
-    environment.stderr.write(`warning: emulator adb: ${what}; run: adb connect ${target}\n`);
+    environment.stderr.write(
+      `warning: emulator adb: ${withoutFinalStop(what)}; run: adb connect ${target}\n`,
+    );
   };
   const start = (args: readonly string[]): ProcessHandle | undefined => {
     const runner = environment.processRunner;
@@ -585,6 +593,17 @@ function serve(
       socketClosed = true;
       if (stopping) {
         end(undefined);
+        return;
+      }
+      const tokenEnded = TOKEN_ENDED[reason];
+      if (tokenEnded !== undefined) {
+        end(
+          new TunnelFailure(
+            "UNAUTHENTICATED",
+            `${base} closed the tunnel: ${tokenEnded}`,
+            ERROR_TABLE.UNAUTHENTICATED.cliExitCode,
+          ),
+        );
         return;
       }
       end(

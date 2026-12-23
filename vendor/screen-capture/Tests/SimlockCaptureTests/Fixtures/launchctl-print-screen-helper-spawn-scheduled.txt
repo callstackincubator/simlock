@@ -1,0 +1,66 @@
+system/com.apple.cmio.iOSScreenCaptureAssistant = {
+	active count = 0
+	path = /System/Library/LaunchDaemons/com.apple.cmio.iOSScreenCaptureAssistant.plist
+	type = LaunchDaemon
+	state = spawn scheduled
+
+	program = /System/Library/Frameworks/CoreMediaIO.framework/Resources/iOSScreenCapture.plugin/Contents/Resources/iOSScreenCaptureAssistant
+	arguments = {
+		/System/Library/Frameworks/CoreMediaIO.framework/Resources/iOSScreenCapture.plugin/Contents/Resources/iOSScreenCaptureAssistant
+	}
+
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	environment = {
+		OSLogRateLimit => 64
+		MallocSpaceEfficient => 1
+		XPC_SERVICE_NAME => com.apple.cmio.iOSScreenCaptureAssistant
+	}
+
+	domain = system
+	minimum runtime = 10
+	base minimum runtime = 10
+	exit timeout = 5
+	runs = 128
+	last exit code = 0
+
+	endpoints = {
+		"com.apple.cmio.iOSScreenCaptureAssistant" = {
+			port = 0x3971b
+			active = 0
+			managed = 1
+			reset = 0
+			hide = 0
+			watching = 0
+		}
+	}
+
+	resource coalition = {
+		ID = 292383
+		type = resource
+		state = active
+		active count = 1
+		name = com.apple.cmio.iOSScreenCaptureAssistant
+	}
+
+	jetsam coalition = {
+		ID = 292384
+		type = jetsam
+		state = active
+		active count = 1
+		name = com.apple.cmio.iOSScreenCaptureAssistant
+	}
+
+	spawn type = interactive (4)
+	jetsam priority = 40
+	jetsam memory limit (active, soft) = 50 MB
+	jetsam memory limit (inactive, soft) = 50 MB
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+	exponential throttling grace limit = 10
+
+	properties = supports transactions | inferred program | system service | exponential throttling | tle system
+}

@@ -11,7 +11,13 @@ import type { LeaseRequestRecord, SerializedDecision } from "../domain/index.js"
 /** why: the verbs of a driver the settler calls; a driver without `settleSeed` is never listed. */
 export type SettlerDriver = Pick<
   Driver,
-  "platform" | "listSources" | "settleSeed" | "ensureSeed" | "settlesSeedsEarly" | "needsSeedMake"
+  | "platform"
+  | "listSources"
+  | "settleSeed"
+  | "ensureSeed"
+  | "settlesSeedsEarly"
+  | "needsSeedMake"
+  | "defaultSeedImageTag"
 >;
 
 export interface SeedSettlerOptions {
