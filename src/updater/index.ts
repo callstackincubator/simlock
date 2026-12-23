@@ -85,13 +85,14 @@ interface OldDaemon {
 }
 
 /** why: what to do with a daemon another command started once the old one was gone. */
-type Judge = (other: DaemonState) => "keep" | "stop" | "wait";
+type Judge = (other: DaemonState) => "keep" | "stop" | "starting" | "wait";
 
 const keepRunning =
   (installed: string): Judge =>
   ({ health, version }) => {
     if (version !== installed) return "stop";
-    return health === "running" ? "keep" : "wait";
+    if (health === "running") return "keep";
+    return health === "failed" ? "wait" : "starting";
   };
 
 const DAEMON_ENTRY = /[\\/]daemon[\\/]main\.js(?: |$)/;
@@ -118,11 +119,17 @@ async function settle(
   limitMs: number,
 ): Promise<"free" | "keep" | "held"> {
   const { clock, probe } = options;
-  const deadline = clock.now() + limitMs;
+  let deadline = clock.now() + limitMs;
+  let started = false;
   let askAt = clock.now();
   for (;;) {
     const seen = await look(options, old, judge);
     if (seen === "free" || seen === "keep") return seen;
+    if (seen === "starting" && !started) {
+      // why: ADR 0042 §8 gives a new daemon this long to run, however little of the wait for the old one is left; only the first sight counts, so one that restarts forever still ends the wait.
+      started = true;
+      deadline = clock.now() + START_LIMIT_MS;
+    }
     if (seen === "stop" && clock.now() >= askAt) {
       askAt = clock.now() + STOP_AGAIN_MS;
       await probe.stop();

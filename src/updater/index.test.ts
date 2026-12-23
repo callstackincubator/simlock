@@ -935,6 +935,9 @@ describe("runUpdater when the socket or the old pid is another's by now", () => 
     /** why: the daemon a command started once the old one was gone. */
     readonly raced?: Daemon;
     readonly racedEndsAfterMs?: number;
+    readonly racedRunsAfterMs?: number;
+    /** why: how long the old daemon settles after `daemon.stop`; "until killed" is one a service manager then restarts as `raced`. */
+    readonly oldExits?: number | "until killed";
     /** why: what the pid's command line reads at the start and at the stop limit, for an old daemon that never exits. */
     readonly stuck?: readonly [string | undefined, string | undefined];
   }) => {
@@ -942,19 +945,40 @@ describe("runUpdater when the socket or the old pid is another's by now", () => 
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp(dataDirectory);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
-    const supervisor = new FakeProcessSupervisor([PID]);
+    await filesystem.writeFileAtomic(`${dataDirectory}/state.db-wal`, "original wal");
+    await filesystem.writeFileAtomic(`${dataDirectory}/history.db`, "original history");
+    // why: what an earlier failed rollback left; it holds no history.db, which a restore would delete.
+    await filesystem.mkdirp(`${dataDirectory}/update-backup`);
+    await filesystem.writeFileAtomic(`${dataDirectory}/update-backup/state.db`, "stale");
+    const supervisor = new (class extends FakeProcessSupervisor {
+      override signal(pid: number, signal: NodeJS.Signals): void {
+        super.signal(pid, signal);
+        oldExits();
+      }
+    })([PID]);
     supervisor.answerCommandLine(PID, ...(spec.stuck ?? [DAEMON_LINE]));
     let holder: Daemon | "old" | undefined = "old";
     const stopped: string[] = [];
+    const oldExits = () => {
+      supervisor.markDead(PID);
+      holder = spec.raced;
+      if (spec.racedEndsAfterMs !== undefined) {
+        clock.setTimer(spec.racedEndsAfterMs, () => (holder = undefined));
+      }
+      if (spec.racedRunsAfterMs !== undefined) {
+        clock.setTimer(spec.racedRunsAfterMs, () => {
+          holder = { health: "running", version: "0.4.0" };
+        });
+      }
+    };
     const probe: DaemonProbe = {
       stop: async () => {
         if (holder === "old") {
+          if (spec.oldExits === "until killed") return;
+          if (spec.oldExits !== undefined) clock.setTimer(spec.oldExits, oldExits);
+          else if (spec.stuck === undefined) oldExits();
           // why: a pid another program has now says nothing about the socket, which the old daemon freed.
-          holder = spec.stuck?.[1] === undefined && spec.stuck !== undefined ? "old" : spec.raced;
-          if (spec.stuck === undefined) supervisor.markDead(PID);
-          if (spec.racedEndsAfterMs !== undefined) {
-            clock.setTimer(spec.racedEndsAfterMs, () => (holder = undefined));
-          }
+          else if (spec.stuck[1] !== undefined) holder = undefined;
         } else if (holder !== undefined) {
           stopped.push(holder.version);
           holder = undefined;
@@ -968,7 +992,8 @@ describe("runUpdater when the socket or the old pid is another's by now", () => 
         match: { command: process.execPath, args: started() },
         result: { code: 0, stdout: "", stderr: "" },
         onSpawn: () => {
-          holder = { health: "running", version: "0.4.0" };
+          const installs = npm.calls.filter((call) => call.method === "install").length;
+          holder = { health: "running", version: installs === 2 ? "0.3.0" : "0.4.0" };
         },
       },
     ]);
@@ -1000,9 +1025,25 @@ describe("runUpdater when the socket or the old pid is another's by now", () => 
       installs: npm.calls.filter((call) => call.method === "install").length,
       signals: supervisor.signals.length,
       waitedMs: clock.now() - EPOCH,
-      database: await filesystem.readFile(`${dataDirectory}/state.db`),
+      databases: Object.fromEntries(
+        await Promise.all(
+          DATABASE_NAMES.map(async (name) => [
+            name,
+            await filesystem.readFile(`${dataDirectory}/${name}`).catch(() => undefined),
+          ]),
+        ),
+      ) as Record<string, string | undefined>,
       resultFile: await filesystem.exists(`${dataDirectory}/update-result.json`),
     };
+  };
+
+  const untouched = {
+    "state.db": "original",
+    "state.db-wal": "original wal",
+    "state.db-shm": undefined,
+    "history.db": "original history",
+    "history.db-wal": undefined,
+    "history.db-shm": undefined,
   };
 
   it("a restart ends with no start once the old daemon is gone and another one answers, even while that one is starting, and starts one when that one failed and went away", async () => {
@@ -1024,6 +1065,42 @@ describe("runUpdater when the socket or the old pid is another's by now", () => 
 
     expect(kept).toMatchObject({ exit: 0, installs: 1, starts: 0, stopped: [] });
     expect(replaced).toMatchObject({ exit: 0, installs: 1, starts: 1, stopped: ["0.3.0"] });
+  });
+
+  it("an update gives a daemon of the new version it did not start 2 minutes to run from when it first answers, whether the old daemon exited just before the stop limit or was killed and its service restarted it", async () => {
+    for (const oldExits of [590_000, "until killed"] as const) {
+      const raced = { health: "starting", version: "0.4.0" };
+      const kept = await race({ update: true, oldExits, raced, racedRunsAfterMs: 45_000 });
+      expect(kept).toMatchObject({
+        exit: 0,
+        errors: [],
+        installs: 1,
+        starts: 0,
+        stopped: [],
+        signals: oldExits === "until killed" ? 1 : 0,
+        resultFile: false,
+      });
+    }
+  });
+
+  it("a daemon of the new version that never runs is rolled back within those 2 minutes, and with no copy taken the live databases stay as they are, not replaced by a copy an earlier rollback left", async () => {
+    const raced = { health: "starting", version: "0.4.0" };
+    for (const [oldExits, limitMs] of [
+      [0, 150_000],
+      ["until killed", 750_000],
+    ] as const) {
+      const result = await race({ update: true, oldExits, raced });
+      expect(result).toMatchObject({
+        exit: 1,
+        errors: [],
+        installs: 2,
+        starts: 1,
+        stopped: ["0.4.0"],
+        resultFile: true,
+        databases: untouched,
+      });
+      expect(result.waitedMs).toBeLessThan(limitMs);
+    }
   });
 
   it("a pid that is another program after 10 minutes is not killed and counts as gone, so the restart and the update go on", async () => {
@@ -1048,7 +1125,7 @@ describe("runUpdater when the socket or the old pid is another's by now", () => 
       installs: 2,
       starts: 0,
       signals: 0,
-      database: "original",
+      databases: untouched,
       resultFile: true,
     });
   });
