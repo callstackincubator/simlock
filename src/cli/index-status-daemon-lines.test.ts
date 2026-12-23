@@ -69,6 +69,42 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     });
   });
 
+  it.each([{ command: ["status"] }, { command: ["daemon", "status"] }])(
+    "simlock $command prints a worker's gateway state with its escaped reason, starting or not, the state alone without a reason, no line without a gateway, and exits 0",
+    async ({ command }) => {
+      const print = async (answer: StatusGetOutput, flags: readonly string[] = []) => {
+        const output = outputCapture();
+        const client = async () => fakeClient({ getStatus: () => Promise.resolve(answer) });
+        const code = await runCli(
+          [...command, ...flags],
+          output.environmentWith({ connectAdmin: client, connectExistingAdmin: client }),
+        );
+        expect(code).toBe(0);
+        return output.stdout;
+      };
+      const refused = {
+        reason: "no such token \u001b[31m",
+        since: 1_000,
+        state: "refused",
+      } as const;
+      const { daemon, host } = EMPTY_STATUS;
+
+      expect(await print({ ...EMPTY_STATUS, gateway: refused })).toContain(
+        "\nGateway: refused: no such token \\u001b[31m\n",
+      );
+      expect(
+        await print({ daemon: { ...daemon, health: "starting" }, gateway: refused, host }),
+      ).toContain("\nGateway: refused: no such token \\u001b[31m\n");
+      expect(
+        await print({ ...EMPTY_STATUS, gateway: { since: 1_000, state: "connected" } }),
+      ).toContain("\nGateway: connected\n");
+      expect(await print(EMPTY_STATUS)).not.toContain("Gateway:");
+      expect(
+        JSON.parse(await print({ ...EMPTY_STATUS, gateway: refused }, ["--json"])),
+      ).toMatchObject({ gateway: refused });
+    },
+  );
+
   it("prints the host line", async () => {
     const output = outputCapture();
     const environment = output.environmentWith({

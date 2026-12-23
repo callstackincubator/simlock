@@ -104,6 +104,7 @@ export { renderSkill } from "./skill.js";
 export {
   AGENT_TOOL_IDS,
   agentToolName,
+  agentToolsHere,
   SetupMcpFailedError,
   SetupRefusedError,
   setupAgentTools,
@@ -111,8 +112,10 @@ export {
 } from "./setup.js";
 export type {
   AgentTool,
+  AgentToolHere,
   SetupAgentToolsOptions,
   SetupReport,
+  SetupScope,
   ToolOutcome,
   RunTool,
 } from "./setup.js";

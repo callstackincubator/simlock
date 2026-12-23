@@ -620,6 +620,40 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "a child that ignores the terminal's signals lives through both, keeps its arguments, its group and its pid, and still ends at its time limit",
+    async () => {
+      const runner = new NodeProcessRunner();
+      const shielded = { keepsTerminal: true, ignoresTerminalSignals: true } as const;
+      // why: `sleep` keeps the signals it was started with; Node would reset them for itself.
+      const child = runner.spawn(
+        "/bin/sh",
+        ["-c", 'echo "$$ $1"; exec sleep 30', "x", "a b $HOME"],
+        shielded,
+      );
+      const plain = runner.spawn("/bin/sh", ["-c", "echo ready; exec sleep 30"], {
+        keepsTerminal: true,
+      });
+      let first = "";
+      for await (const line of child.stdout) {
+        first = line;
+        break;
+      }
+      for await (const line of plain.stdout) if (line === "ready") break;
+      expect(first).toBe(`${String(child.pid)} a b $HOME`);
+      for (const signal of ["SIGINT", "SIGHUP"] as const) process.kill(child.pid, signal);
+      process.kill(plain.pid, "SIGINT");
+      await expect(plain.wait()).resolves.toMatchObject({ code: null, signal: "SIGINT" });
+      expect(process.kill(child.pid, 0)).toBe(true);
+      child.kill("SIGTERM");
+      const ended = await child.wait();
+      expect(ended).toMatchObject({ code: null, signal: "SIGTERM" });
+      expect(ended.endedBy).toBeUndefined();
+      const late = await runner.run("sleep", ["30"], { ...shielded, timeoutMs: 50 });
+      expect(late).toMatchObject({ code: null, endedBy: "timeout" });
+    },
+  );
+
   it("kills the grandchildren too, because the signal goes to the process group", async () => {
     // why: The reason `kill` signals `-pid` rather than the child: a tool that forks (an
     // `adb`/`emulator` wrapper script, `simctl spawn`) leaves the work in a *grandchild*, and a

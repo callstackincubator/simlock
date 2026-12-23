@@ -42,11 +42,13 @@ Files and modes:
   log `NodeDaemonLauncher` pre-creates, and a database `NodeSqliteOpener` opens for writing (SQLite
   gives `-wal` and `-shm` the main file's mode). The data directory gets `DATA_DIRECTORY_MODE`.
 - `mkdirp` with a `mode` gives exactly that mode to every directory it creates, parents included,
-  past the umask. It never changes a directory that exists.
-- `resolveDaemonHome` is the one place the choice between the worker's and the gateway's folder
-  lives. The CLI and the MCP server call it; a daemon never does, it derives its folder from its role.
-- `launcherFor` (`service/service-launcher.ts`) is the one start choice for the CLI and the MCP server:
-  kickstart a loaded service, else spawn a daemon.
+  past the umask. It never changes an existing one.
+- `resolveDaemonHome` alone chooses between the worker's and the gateway's folder. The CLI and the
+  MCP server call it; a daemon derives its folder from its role.
+- `launcherFor` (`service/service-launcher.ts`) chooses the start for both: kickstart a
+  loaded service, else spawn a daemon.
+- `service/launcher/main.swift` holds the contract with `simlock-daemon`.
+- `service/testing.ts` (`FakeLaunchd`) is a testing entry too.
 - The loopback ports (`TcpProbe`, `TcpStreamConnector`, `TcpListenerFactory`) use `127.0.0.1`
   unless the caller names `::1`.
 
