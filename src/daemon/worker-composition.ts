@@ -531,7 +531,7 @@ export async function composeWorker(
     config.gateway.url === undefined || config.gateway.token === undefined
       ? undefined
       : new GatewayUplink({
-          accept: (connection) => daemon.acceptUplink(connection),
+          accept: (connection, report) => daemon.acceptUplink(connection, report),
           clock,
           connector: uplinkConnector(),
           logger: logger.child("uplink"),
@@ -665,6 +665,7 @@ export async function composeWorker(
     autoEnrollment: core.autoEnrollment,
     hostFacts: () => fitHostFacts(hostFacts.current()),
     ...(hostLoad === undefined ? {} : { hostLoad, load: () => fitHostLoad(hostLoad.current()) }),
+    ...(gatewayUplink === undefined ? {} : { gatewayState: () => gatewayUplink.state.current() }),
     ...(memoryPressure === undefined
       ? {}
       : {
@@ -735,6 +736,7 @@ export async function composeWorker(
         filesystem,
         ipc,
         npm,
+        processSupervisor,
         role,
         settings,
         version,

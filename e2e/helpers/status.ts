@@ -71,3 +71,10 @@ export async function waitForLeaseCount(
   );
   return leases;
 }
+
+/** why: the fake driver forgets its devices with the process, and a restarted daemon keeps a lease only while its device runs, so the next daemon is told this one still does. */
+export function runningAfterRestart(env: TestEnv, driverDeviceId: string): Promise<void> {
+  return env.driverScript.merge({
+    ios: { managedReality: { devices: [{ deviceId: driverDeviceId, runState: "running" }] } },
+  });
+}

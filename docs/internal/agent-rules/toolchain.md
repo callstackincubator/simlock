@@ -217,6 +217,11 @@ packed app for each CPU. `src/ports/service/simlock-daemon.test.ts` runs the
 launcher against real processes on a Mac with Xcode or its command line tools; CI
 has no such unit run.
 
+`simlock daemon install` copies the app into the role's data directory, and a build
+without it installs the plist of ADR 0112. `e2e/service-launcher.test.ts` runs the real
+daemon under the built app, on a Mac that has one. launchd itself, `sudo` and Login Items
+are in no test.
+
 To run it by hand, copy `Simlock.app` to an empty folder, write a `service.json`
 beside it and start `Simlock.app/Contents/MacOS/simlock-daemon`.
 
