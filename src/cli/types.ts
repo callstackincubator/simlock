@@ -116,6 +116,8 @@ export interface CliEnvironment {
   readonly isDaemonAbsent: (error: unknown) => Promise<boolean>;
   /** why: a daemon stopping refuses connections while it still holds its socket; the endpoint going away is the proof it is gone. */
   readonly daemonEndpointPresent: () => Promise<boolean>;
+  /** why: a restart or update has no daemon listening for a moment; this tells its updater to start none, and answers whether one is still running. */
+  readonly askUpdatersToStop: () => Promise<boolean>;
   readonly adminTokenFromEnv?: string;
   /** why: `SIMLOCK_BASELINE` names the baseline a lease asks for when `--baseline` is absent. */
   readonly baselineFromEnv?: string;

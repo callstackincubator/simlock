@@ -73,7 +73,7 @@ process.exit(3);`,
     ]);
   });
 
-  it("does not let the updater's stdout pipe keep this process alive, because the updater waits for this process to exit", async () => {
+  it("leaves the updater's record in the daemon's folder, and does not let its stdout pipe keep this process alive, because the updater waits for this process to exit", async () => {
     const tree = await realpath(await mkdtemp(join(tmpdir(), "simlock-updater-")));
     trees.push(tree);
     const entry = join(tree, "main.js");
@@ -92,6 +92,8 @@ process.exit(3);`,
       ((await updater.lines[Symbol.asyncIterator]().next()).value as string).trim(),
     );
     try {
+      // why: a `daemon stop` sent right after the restart answered finds the updater by this file.
+      expect(await readFile(join(tree, `restart-${String(pid)}`), "utf8")).toBe("");
       // why: Node offers no public way to ask whether a socket holds the event loop open, so this reads the handle behind the pipe.
       const pipe = (updater.lines as unknown as { input: { _handle: { hasRef(): boolean } } })
         .input;

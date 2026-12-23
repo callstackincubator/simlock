@@ -328,6 +328,44 @@ describe("CLI: daemon install (#830)", () => {
     return { exitCode, output, stops, serviceManager, clock };
   }
 
+  it("daemon stop during a restart asks its updater to start no daemon, stops one that comes up all the same, and returns once the updater is gone", async () => {
+    const output = outputCapture();
+    const clock = new FakeClock(0);
+    // why: what a pass finds: the updater still there with nothing listening, then its daemon up, then neither.
+    const updater = [true, true, true, false];
+    let listening = false;
+    let stops = 0;
+    const environment = output.environmentWith({
+      clock,
+      askUpdatersToStop: async () => {
+        listening = updater.length === 2;
+        return updater.shift() ?? false;
+      },
+      connectExistingAdmin: async () => {
+        if (!listening) throw new IpcError("endpoint-not-found", "No IPC endpoint yet", undefined);
+        return fakeClient({
+          stopDaemon: async () => {
+            stops += 1;
+            listening = false;
+            return { stopping: true };
+          },
+        });
+      },
+      readAdminTokenFile: async () => "admin-token",
+      sleep: async (milliseconds) => {
+        clock.advance(milliseconds);
+      },
+    });
+
+    expect(await runCli(["daemon", "stop"], environment)).toBe(0);
+    expect(output.stdout).toBe("Daemon stopping\n");
+    expect({ stops, listening, passesLeft: updater.length }).toEqual({
+      stops: 1,
+      listening: false,
+      passesLeft: 0,
+    });
+  });
+
   it('daemon stop with no socket exits 0 and prints Daemon not running; with --json it prints {"status":"not-running"}', async () => {
     const text = await runWithService({
       argv: ["daemon", "stop"],

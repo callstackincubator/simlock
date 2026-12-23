@@ -19,6 +19,7 @@ async function update(args: UpdaterArguments): Promise<number> {
   const processes = new NodeProcessRunner();
   return runUpdater({
     ...args,
+    updaterPid: process.pid,
     npm: new NodeNpmCli({ runner: new NodeProcessRunner(), filesystem, dataDirectory }),
     probe: createDaemonProbe({ dataDirectory, filesystem }),
     processes,
@@ -31,6 +32,9 @@ async function update(args: UpdaterArguments): Promise<number> {
     stderr: process.stderr,
   });
 }
+
+// why: the pipe breaks when the daemon that reads it stops during the install; unheard, that error would end the updater before it finishes the install and removes its record.
+process.stdout.on("error", () => undefined);
 
 async function main(): Promise<number> {
   try {

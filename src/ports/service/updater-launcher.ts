@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdir, open } from "node:fs/promises";
+import { mkdir, open, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Socket } from "node:net";
 import { createInterface } from "node:readline";
 
 import type { DaemonRole } from "./paths.js";
+import { restartRecordPath } from "./restart-record.js";
 
 interface LaunchBase {
   readonly entry: string;
@@ -69,6 +70,12 @@ export class NodeUpdaterLauncher implements UpdaterLauncher {
         child.once("error", reject);
       });
       child.unref();
+      if (child.pid !== undefined) {
+        // why: written before the daemon answers the restart, so a `daemon stop` sent right after it finds the updater; one that cannot be written must not fail an updater already running, which tries again itself.
+        await writeFile(restartRecordPath(dirname(options.logPath), child.pid), "", {
+          mode: 0o600,
+        }).catch(() => undefined);
+      }
       if (child.stdout === null) throw new Error("the updater has no stdout pipe");
       // why: the updater waits for this process to exit, so its pipe must not keep the event loop alive.
       if (child.stdout instanceof Socket) child.stdout.unref();
