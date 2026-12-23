@@ -188,7 +188,8 @@ describe("a gateway's rollout composed by startDaemon", () => {
     async ({ leave, to }) => {
       // why: the registry is down at the start, so no pick from before the worker joined can launch anything: the step comes from the daily check alone.
       const gateway = await startGateway({ registryDown: true });
-      const worker = await joinWorker(gateway, "0.2.0");
+      // why: a worker on the gateway's own release is behind nobody, so the rollout sends it nothing; a worker behind is sent an update whose answer crosses a real socket while the polls advance the fake clock, and a slow socket lets the 90 s bound end that call as sent, leaving a worker that never returns and a halt after 30 minutes, with no step ever launched.
+      const worker = await joinWorker(gateway, "0.3.0");
       const [joined] = await workersOf(gateway.daemon);
       if (leave === "drain") {
         await gateway.daemon.dispatch("worker.drain", { workerId: joined?.id }, operator);

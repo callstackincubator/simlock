@@ -122,7 +122,9 @@ describe("startDaemon stopped while starting", () => {
         } finally {
           client.socket.end();
         }
-        await startPromise.catch(() => undefined);
+        // why: the stop outlives the start that it ended, so its timers are counted only once it has finished, never while it still waits on the listener; a start that failed has stopped itself.
+        const daemon = await startPromise.catch(() => undefined);
+        await daemon?.stop();
       } finally {
         restoreListen();
       }
