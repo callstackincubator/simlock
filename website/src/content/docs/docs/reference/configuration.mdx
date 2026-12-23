@@ -128,10 +128,10 @@ Warm targets and class requests do not download. A gateway also applies its own 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `ios.defaultMode` | `full` | Default iOS mode; must be listed in `ios.modes`. |
-| `ios.modes` | `["slim","full"]` | iOS modes this worker serves. Slim mode requires iOS 18.5 or later. |
-| `ios.slim.except` | None | Service categories left on; every other category is disabled on slim devices, one added by a later version included. |
+| `ios.modes` | `["slim","full"]` | iOS modes this worker serves. Slim mode requires iOS 18.5 or later, and is not served while [simslim cannot run](/simlock/docs/troubleshooting/worker#simslim-unavailable). |
+| `ios.slim.except` | None | Service categories left on, with all their services; every other category is disabled on slim devices, one added by a later version included. An unknown name is ignored, and `simlock doctor` reports it. |
 | `ios.slim.keep` | None | Launchd services to keep running on slim devices. |
-| `ios.slim.exclude` | None | Additional launchd services to disable on slim devices. |
+| `ios.slim.exclude` | None | Launchd services to disable on slim devices beside the categories. A service a category left on, `ios.slim.keep` or slim itself keeps running stays on, and `simlock doctor` reports it. |
 | `ios.slim.bootTimeoutMs` | `600000` (10 min) | Boot deadline for a slim iOS device. |
 | `ios.full.bootTimeoutMs` | `300000` (5 min) | Boot deadline for a full iOS device. |
 | `ios.sandbox.enabled` | `false` | Boot iOS simulators inside the supported macOS sandbox. Requires supported Apple silicon, macOS and Xcode. |
