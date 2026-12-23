@@ -1,11 +1,11 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import type { ProcessRunner } from "../../ports/process/index.js";
-import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
-import { advanceUntil } from "../../test-support/advance-until.js";
-import { avdDirectory, createDriver } from "./testing.js";
-import { seedWorld } from "./test-seed-world.js";
+import type { ProcessRunner } from "../../../../ports/process/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../../../ports/logging/index.js";
+import { advanceUntil } from "../../../../test-support/advance-until.js";
+import { avdDirectory, createDriver } from "../../testing.js";
+import { seedWorld } from "../../test-seed-world.js";
 
 /** why: Android answers these from memory and writes the file later, so `sync` cannot flush the change and `reboot -p` drops it: a setting 200 ms after the put (AOSP `SettingsState.WRITE_SETTINGS_DELAY_MILLIS`), an app's enabled state up to 10 s after the change (`PackageManagerService.WRITE_SETTINGS_DELAY`). Both were lost on an API 36 emulator (#2749, #2782). */
 const PENDING_WRITES = [

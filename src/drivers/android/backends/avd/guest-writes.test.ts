@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock } from "../../ports/clock/index.js";
-import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
-import type { ProcessResult } from "../../ports/process/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/testing.js";
-import { advanceUntil } from "../../test-support/advance-until.js";
+import { FakeClock } from "../../../../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../../../ports/logging/index.js";
+import type { ProcessResult } from "../../../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
+import { advanceUntil } from "../../../../test-support/advance-until.js";
 import { AdbTools } from "./adb-tools.js";
 import { waitForGuestWrites } from "./guest-writes.js";
 
@@ -104,11 +104,10 @@ function setup(options: ConstructorParameters<typeof Guest>[1]) {
   const sink = new MemoryLogSink();
   const tools = new AdbTools({
     adb: "/sdk/adb",
-    adbServerPort: 5038,
-    baseEnv: {},
     clock,
     deviceRoot: "/devices/android",
     emulator: "/sdk/emulator",
+    env: () => ({}),
     processRunner: guest,
   });
   const logger = new JsonLinesLogger({ clock, sink });

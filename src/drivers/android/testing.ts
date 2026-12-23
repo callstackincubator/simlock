@@ -5,7 +5,6 @@ import type { BackendModule, BackendRejection, Driver } from "../../driver-api/i
 import type { Logger } from "../../ports/logging/index.js";
 import { createPlatformDriver, type PlatformDriverShared } from "../platform/index.js";
 import { testBackendModule, type TestBackendModule } from "../platform/testing.js";
-export { SAVE_MARKER } from "./guest-writes.js";
 export {
   ANDROID_SDK_ROOT,
   ANDROID_HOME_DIRECTORY,
@@ -35,7 +34,7 @@ export {
   WorkingDirectoryFilesystem,
 } from "./test-sdk-fixtures.js";
 
-export { androidSourceDataOwner } from "./backends/avd/index.js";
+export { androidSourceDataOwner, SAVE_MARKER } from "./backends/avd/index.js";
 
 export type { FitImage, Refusal } from "./test-sdk-fixtures.js";
 

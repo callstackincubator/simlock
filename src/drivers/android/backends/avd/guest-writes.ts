@@ -1,5 +1,5 @@
-import type { Logger } from "../../ports/logging/index.js";
-import { errorMessage } from "../../shared/error-message/index.js";
+import type { Logger } from "../../../../ports/logging/index.js";
+import { errorMessage } from "../../../../shared/error-message/index.js";
 import type { AdbTools } from "./adb-tools.js";
 
 /** why: how long the whole wait for Android's own report of its writes lasts, all files and commands together. The maintainer chose 60 s over the triage's 30 s, to leave a slow guest room (#2749). */

@@ -18,7 +18,7 @@ import {
   type ScriptedProcessExpectation,
 } from "../../ports/process/testing.js";
 import { recorded } from "../test-recordings.js";
-import { guestFlushes } from "./guest-writes.js";
+import { guestFlushes } from "./backends/avd/index.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
 import type { AndroidEmulatorLaunchOptions } from "./backends/avd/definition.js";
 import { type LibraryDeviceProfile } from "./profiles/index.js";
