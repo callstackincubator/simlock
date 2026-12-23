@@ -9,6 +9,22 @@ import { isUplinkLost, type WorkerDirectory } from "./fleet-ports.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import type { WorkerRegistry, WorkerView } from "./worker-registry.js";
 
+/** why: `connected` clears a view's health and its first status read sets it with the host, so a view without health has not been read this session and its install is not known: the rollout neither counts, holds nor sends it an update, and the gateway's own update waits for it. A worker one release older sends no install and is read like any other, so it counts from its first read on. */
+const statusRead = (view: WorkerView): boolean => view.health !== undefined;
+
+/** why: the versions the daily check counts, one reading with the rollout's `isCounted` for the part that is the same: a worker whose install is known and is not the gateway's, connected and not drained. */
+export function countedVersions(views: readonly WorkerView[], gatewayInstall: string): string[] {
+  return views
+    .filter(
+      (view) =>
+        view.connection === "connected" &&
+        statusRead(view) &&
+        !view.drained &&
+        view.host?.install !== gatewayInstall,
+    )
+    .flatMap((view) => (view.version === undefined ? [] : [view.version]));
+}
+
 export type SkipReason = NonNullable<AutoUpdateStatus["lastSkip"]>["reason"];
 export type FleetHalt = NonNullable<AutoUpdateStatus["halted"]>;
 
@@ -234,7 +250,12 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
             (view) => view.connection === "connected" && view.host?.install === options.install,
           );
   const isCounted = (view: WorkerView): boolean =>
-    view.connection === "connected" && !view.drained && view.id !== joinedView()?.id;
+    view.connection === "connected" &&
+    statusRead(view) &&
+    !view.drained &&
+    view.id !== joinedView()?.id;
+  const unread = (): boolean =>
+    workers.views().some((view) => view.connection === "connected" && !statusRead(view));
   let lastSkip: AutoUpdateStatus["lastSkip"] = null;
   // why: a repeat of the same skip changes nothing a reader sees, so it emits nothing.
   const skip = (to: string | null, reason: SkipReason, message: string): void => {
@@ -283,9 +304,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const updateByHand = (to: string, oldestWorker: string): void => {
     const oldest = workers
       .views()
-      .filter(
-        (view) => view.connection === "connected" && !view.drained && view.version !== undefined,
-      )
+      .filter((view) => isCounted(view) && view.version !== undefined)
       .sort((left, right) =>
         left.version === right.version
           ? left.id.localeCompare(right.id)
@@ -362,7 +381,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   // why: the worker on the gateway's install is held until idle (ADR 0125 §10).
   const joinedIdle = (view: WorkerView, to: string): boolean => {
-    // why: a worker's first status read may land after a tick that counted it, and its refused update must not stand for a busy round.
+    // why: a worker's refused update must not stand for a busy round.
     if (skipped.get(view.id) === "busy") return false;
     if (!held.has(view.id)) hold(view);
     if (leaseCount(view) === 0) return true;
@@ -391,6 +410,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const ownStep = (): { readonly to: string } | OwnUpdate => {
     const kept = options.step();
     if (launching !== undefined || !options.update.ready()) return "waiting";
+    // why: a worker not yet read may share the gateway's install, which the launch must name; its first read changes a view and starts the next tick.
+    if (unread()) return "waiting";
     if (kept?.ok === false) {
       skip(null, "resolve-failed", kept.message);
       return "skipped";

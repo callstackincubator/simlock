@@ -100,6 +100,7 @@ import {
   GatewayRelay,
   GatewayService,
   type GatewayServiceOptions,
+  countedVersions,
   createFleetRollout,
   startFleetRolloutTicks,
   historyRelayCursor,
@@ -679,14 +680,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   // why: ADR 0125 §10: the worker on the gateway's install is updated with the gateway, so no release is picked for it.
   const gatewayInstall = installId(options.install.hostName, options.install.packageRoot);
   const tokenConnections = createTokenConnections();
-  counted.versions = () =>
-    gatewayService.workers
-      .views()
-      .filter(
-        (view) =>
-          view.connection === "connected" && !view.drained && view.host?.install !== gatewayInstall,
-      )
-      .flatMap((view) => (view.version === undefined ? [] : [view.version]));
+  counted.versions = () => countedVersions(gatewayService.workers.views(), gatewayInstall);
   // why: set when the stop begins, so an automatic attempt still resolving its install launches no updater into it.
   let stopping = false;
   const rollout =

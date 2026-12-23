@@ -176,15 +176,19 @@ async function joinWorker(
     ...extra,
   });
   runningDaemons.push(worker);
+  // why: the uplink is open before the gateway's first status read of the worker lands, and a view without that read has no install to tell the worker from the gateway's own; the test goes on from the read, which the view shows as its health, so the clock it advances next never meets a worker the gateway has not yet read.
   await expect
-    .poll(async () => (await workersOf(gateway.daemon))[0]?.connection, POLL)
-    .toBe("connected");
+    .poll(async () => {
+      const [view] = await workersOf(gateway.daemon);
+      return view?.connection === "connected" && view.health !== undefined;
+    }, POLL)
+    .toBe(true);
   return worker;
 }
 
 async function workersOf(daemon: DaemonServer) {
   const { workers } = (await daemon.dispatch("worker.list", {}, operator)) as {
-    workers: { id: string; connection: string; held: boolean; version?: string }[];
+    workers: { id: string; connection: string; health?: string; held: boolean; version?: string }[];
   };
   return workers;
 }

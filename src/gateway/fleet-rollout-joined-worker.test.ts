@@ -4,9 +4,14 @@ import { SimlockError } from "../contract/errors/index.js";
 import { buildFleet } from "./test-fleet.js";
 import type { EventBus } from "../bus/index.js";
 import type { FakeClock } from "../ports/clock/index.js";
-import { startFleetRolloutTicks, type FleetRollout, type FleetStep } from "./fleet-rollout.js";
+import {
+  countedVersions,
+  startFleetRolloutTicks,
+  type FleetRollout,
+  type FleetStep,
+} from "./fleet-rollout.js";
 import type { WorkerRegistry } from "./worker-registry.js";
-import type { ScriptedWorkerClient } from "./test-support.js";
+import { ScriptedWorkerClient } from "./test-support.js";
 import { addWorker, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
 import { NoopLogger } from "../ports/logging/index.js";
 
@@ -331,5 +336,67 @@ describe("the joined worker's hold and release in one tick", () => {
     expect(refusedTicks, "a refused update with a joined worker beside it").toBeLessThanOrEqual(
       MAX_TICKS,
     );
+  });
+});
+
+describe("a worker connected but not yet read", () => {
+  // why: the order the surface cannot force: the uplink is open and the view says connected before the first status read, which is what carries the worker's install.
+  async function unreadScenario() {
+    const fleet = buildFleet();
+    const client = new ScriptedWorkerClient();
+    fleet.directory.add("wrk_new", client);
+    fleet.workers.connected("wrk_new", undefined, "0.10.0");
+    const launches: Array<boolean | undefined> = [];
+    let running = false;
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      install: INSTALL,
+      step: () => ({ ok: true, to: "0.13.0" }),
+      update: {
+        ready: () => !running,
+        requireInstall: async () => {},
+        start: async (_to, options) => {
+          launches.push(options?.withWorker);
+          running = true;
+          return true;
+        },
+      },
+    });
+    return { client, fleet, launches, rollout };
+  }
+
+  it("is neither counted, held nor sent an update, and the gateway launches nothing, until its first status read", async () => {
+    const { client, fleet, launches, rollout } = await unreadScenario();
+
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(client.calls, "no update sent").toEqual([]);
+    expect(fleet.workers.view("wrk_new")?.held === true, "not held").toBe(false);
+    expect(launches, "the gateway waits for the read").toEqual([]);
+    expect(
+      countedVersions(fleet.workers.views(), INSTALL),
+      "not counted by the daily check",
+    ).toEqual([]);
+
+    fleet.workers.refresh("wrk_new", { health: "running", host: hostOf(INSTALL) });
+    await rollout.tick();
+    expect(launches, "read as the gateway's install, it is updated with the gateway").toEqual([
+      true,
+    ]);
+    expect(client.calls, "and is sent nothing of its own").toEqual([]);
+  });
+
+  it("is counted and sent an update from its first read on when it sends no install, as a worker one release older does", async () => {
+    const { client, fleet, launches, rollout } = await unreadScenario();
+    await rollout.tick();
+
+    fleet.workers.refresh("wrk_new", { health: "running", host: hostOf(undefined) });
+
+    expect(countedVersions(fleet.workers.views(), INSTALL), "counted by the daily check").toEqual([
+      "0.10.0",
+    ]);
+    await rollout.tick();
+    expect(client.calls, "sent its update").toContain("daemon.update");
+    expect(launches, "the gateway waits for it").toEqual([]);
   });
 });
