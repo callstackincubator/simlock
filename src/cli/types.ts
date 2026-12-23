@@ -14,6 +14,7 @@ import type {
   ServiceManager,
 } from "../ports/service/index.js";
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
+import type { StdinLine } from "../ports/host/index.js";
 import type { HttpJsonClient, HttpStreamClient } from "../ports/http/index.js";
 import type { TcpListenerFactory, TcpStreamConnector } from "../ports/tcp/index.js";
 import type { WebSocketClientConnector } from "../ports/websocket/index.js";
@@ -53,6 +54,8 @@ export interface ServiceSetup {
   readonly root: string;
   readonly nodePath: string;
   readonly mainPath: string;
+  /** why: #2788: the Node this command runs, which a service installed with an older one is compared with; absent, `process.versions.node`. */
+  readonly nodeVersion?: string;
 }
 
 export interface CliServiceAccess {
@@ -67,9 +70,11 @@ export interface CliServiceAccess {
   readonly home: string;
   /** why: ADR 0134 §6: the settings that show devices in a window; that needs the screen, so `install --at-boot` refuses them. */
   readonly windowSettings: () => Promise<readonly string[]>;
+  /** why: #2788: the Node this command runs; absent, `process.versions.node`. */
+  readonly nodeVersion?: string | undefined;
 }
 
-/** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is `--token` else `SIMLOCK_TOKEN`, and may be missing. */
+/** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is what `--token` or `--token-file` gave, else `SIMLOCK_TOKEN`, and may be missing. */
 export interface RemoteFarm {
   readonly url: string;
   readonly token: string | undefined;
@@ -169,10 +174,12 @@ export interface CliEnvironment {
   readonly usbCaptureProgram?: string | undefined;
   /** why: the commands that may be the caller's adb, in the order they are tried: `adb` on the PATH, then each Android SDK folder's `platform-tools`. */
   readonly adbCandidates?: readonly string[] | undefined;
-  /** why: `SIMLOCK_URL` and `SIMLOCK_TOKEN` name the farm every command reaches, and the credential it sends, when no `--url` or `--token` does. */
+  /** why: `SIMLOCK_URL` and `SIMLOCK_TOKEN` name the farm every command reaches, and the credential it sends, when no `--url`, `--token` or `--token-file` does. */
   readonly tunnelUrl?: string;
   readonly tunnelToken?: string;
   readonly readStdin?: () => Promise<string>;
+  /** why: `--token -` takes one line and leaves the rest of stdin to the tool a passthrough runs. */
+  readonly stdinLine: StdinLine;
 }
 
 export interface CliEnvironmentPorts {
@@ -195,6 +202,7 @@ export interface CliEnvironmentPorts {
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   readonly readStdin?: () => Promise<string>;
+  readonly stdinLine?: StdinLine;
   readonly parentPid?: number;
   readonly webSocket?: WebSocketClientConnector;
   readonly httpJson?: HttpJsonClient;

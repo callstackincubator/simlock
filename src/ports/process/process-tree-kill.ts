@@ -152,6 +152,21 @@ export function killProcessTree(
   }
 }
 
+/**
+ * why: a killed command's own children got the same signal through the group, but one that ignores
+ * it outlives the leader, and `killProcessTree` signals no group whose leader has exited. Called
+ * from the leader's `exit` event alone: its pid was freed in that same step, so the group id is
+ * still these children's, and with none left there is no group to signal.
+ */
+export function killLeftoverGroup(pid: number): void {
+  if (process.platform === "win32") return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch (error: unknown) {
+    if (!isNoSuchProcessError(error) && !hasErrorCode(error, "EPERM")) throw error;
+  }
+}
+
 function signalUnlessGone(pid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(pid, signal);

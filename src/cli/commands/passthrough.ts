@@ -152,4 +152,8 @@ function extractLeadingFlags(args: readonly string[]): {
   return { leaseFlag, sendStdin, rest: args.slice(index) };
 }
 
-export { run };
+function stdinReader(argv: readonly string[], path: readonly string[]): string | undefined {
+  return extractLeadingFlags(argv).sendStdin ? `simlock ${path.join(" ")} --stdin` : undefined;
+}
+
+export { run, stdinReader };

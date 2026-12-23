@@ -2,7 +2,7 @@ import { ERROR_TABLE } from "../contract/errors/index.js";
 import { LeaseFilesError } from "./errors.js";
 import { BodyCutError } from "./guarded-body.js";
 import type { LeaseFolders } from "./store.js";
-import { requireFileName } from "./names.js";
+import { attachmentOf, requireFileName } from "./names.js";
 import { parsePull, parsePush } from "./push-request.js";
 import { parseRange } from "./range.js";
 import type { LeaseFileView, LeaseFilesAction, LeaseFilesGrant, LeaseFilesLease } from "./types.js";
@@ -50,13 +50,13 @@ async function serve(
     if (request.method !== "GET") {
       throw new LeaseFilesError("BAD_REQUEST", "Not a lease files path", {});
     }
-    return serveFolder(await store.openFolder(grant, name));
+    return serveFolder(name, await store.openFolder(grant, name));
   }
   if (request.method === "DELETE") {
     await store.remove(grant, name);
     return new Response(null, { status: 204 });
   }
-  return serveFile(request, await store.openFile(grant, name));
+  return serveFile(request, name, await store.openFile(grant, name));
 }
 
 async function serveUpload(
@@ -97,13 +97,17 @@ async function servePull(
   return Response.json(await store.pull(grant, name, target), { status: 201 });
 }
 
-function serveFolder(tar: ReadableStream<Uint8Array>): Response {
+function serveFolder(name: string, tar: ReadableStream<Uint8Array>): Response {
   return new Response(tar, {
-    headers: { "cache-control": "no-store", "content-type": "application/octet-stream" },
+    headers: {
+      "cache-control": "no-store",
+      "content-disposition": attachmentOf(name),
+      "content-type": "application/octet-stream",
+    },
   });
 }
 
-async function serveFile(request: Request, file: LeaseFileView): Promise<Response> {
+async function serveFile(request: Request, name: string, file: LeaseFileView): Promise<Response> {
   const answer = parseRange(request.headers.get("range"), file.size);
   if (answer.kind === "unsatisfiable") {
     await file.close();
@@ -122,6 +126,7 @@ async function serveFile(request: Request, file: LeaseFileView): Promise<Respons
     headers: {
       "accept-ranges": "bytes",
       "cache-control": "no-store",
+      "content-disposition": attachmentOf(name),
       "content-length": length,
       ...(answer.kind === "range"
         ? { "content-range": `bytes ${String(start)}-${String(end)}/${String(file.size)}` }

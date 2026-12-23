@@ -205,6 +205,8 @@ const PASSTHROUGH_PROGRAM =
   "argv," +
   "cwd: process.cwd()," +
   "...(readFile === undefined ? {} : { fileSize: require('node:fs').readFileSync(readFile).length })," +
+  // why: `--fake-exec-pid` reports the tool's own pid, so a flow can see whether the process is gone.
+  "...(argv.includes('--fake-exec-pid') ? { pid: process.pid } : {})," +
   "platform: process.env.SIMLOCK_FAKE_PASSTHROUGH_PLATFORM ?? null," +
   "...(stdin === undefined ? {} : { stdin })," +
   "}));" +

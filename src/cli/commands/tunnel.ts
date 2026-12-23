@@ -17,7 +17,7 @@ import { commandArgs, UsageError } from "../args.js";
 import { escapeControl } from "../escape.js";
 import { selectOnlyLease } from "../remote-lease.js";
 import { farmTokenFits } from "../../simlock-client/farm-url.js";
-import { checkedFarmOrigin } from "../connect.js";
+import { checkedFarmOrigin, NO_TOKEN } from "../connect.js";
 import type { CommandContext } from "../tree.js";
 import type { CliEnvironment } from "../types.js";
 
@@ -115,7 +115,7 @@ async function checkedUrl(
 
 function checkedToken(text: string | undefined): string {
   if (text === undefined || !farmTokenFits(text)) {
-    throw new UsageError("No token: pass --token or set SIMLOCK_TOKEN");
+    throw new UsageError(NO_TOKEN);
   }
   return text;
 }

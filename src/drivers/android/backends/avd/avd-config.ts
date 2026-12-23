@@ -9,7 +9,8 @@ import { containsForbiddenCharacter, type DeviceProfile } from "../../device-pro
 import { isPlayStoreImage } from "../../image-fit.js";
 
 export const MARK_READ_TIMEOUT_MS = 5_000;
-const MARK_WRITE_TIMEOUT_MS = 5_000;
+// why: without the write's `sync` an unclean guest restart loses the mark, and the lease ends as erased (#2686); `sync` flushes the whole guest, so the write gets its own 20 s, on top of a confirm's.
+const MARK_WRITE_TIMEOUT_MS = 20_000;
 export const ERASABLE_MARK_READ_BYTES = 4096;
 export const ERASABLE_MARK_PATH = "/data/local/tmp/simlock-mark.json";
 const DURABLE_MARK_KEY = "simlock.mark";
@@ -267,7 +268,7 @@ export class AvdConfig {
     const payload = JSON.stringify({ token });
     await this.#options.adbTools.runOrThrow(
       this.#options.adb,
-      ["-s", serial, "shell", `echo '${payload}' > ${ERASABLE_MARK_PATH}`],
+      ["-s", serial, "shell", `echo '${payload}' > ${ERASABLE_MARK_PATH} && sync`],
       { timeoutMs: MARK_WRITE_TIMEOUT_MS },
     );
   }

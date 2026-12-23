@@ -17,6 +17,7 @@ import {
   pixelDevices,
   processResult,
   seedEmulatorLine,
+  guestWriteSteps,
   seedStages,
   writeSeedFiles,
 } from "../../testing.js";
@@ -164,6 +165,12 @@ async function baselineMadeUnder(made: AndroidEmulatorLaunchOptions) {
       processResult(binaries.adb, ["devices"], "List of devices attached\n"),
       ...bootingAt(copyHome, ["-snapshot", "simlock_boot"], true, 0, flags),
       markWriteExpectation(serial, "three"),
+      processResult(
+        binaries.adb,
+        ["-s", serial, "emu", "avd", "path"],
+        `${join(copyHome, "simlock.avd")}\r\nOK\r\n`,
+      ),
+      ...guestWriteSteps(serial, copyHome),
       processResult(
         binaries.adb,
         ["-s", serial, "emu", "avd", "path"],
@@ -446,6 +453,12 @@ describe("the avd backend graphics of a source", () => {
         processResult(binaries.adb, ["devices"], "List of devices attached\n"),
         ...bootingAt(deviceHome, snapshot, true, 0, recordedOnDevice ? [] : host),
         markWriteExpectation(serial, "five"),
+        processResult(
+          binaries.adb,
+          ["-s", serial, "emu", "avd", "path"],
+          `${join(deviceHome, "simlock.avd")}\r\nOK\r\n`,
+        ),
+        ...guestWriteSteps(serial, deviceHome),
         processResult(
           binaries.adb,
           ["-s", serial, "emu", "avd", "path"],

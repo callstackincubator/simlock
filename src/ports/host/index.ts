@@ -1,4 +1,5 @@
 export { readPackageVersion } from "./package-version.js";
+export { FakeStdinLine, NodeStdinLine, type StdinLine } from "./stdin-line.js";
 export { FakeHostInfo, type HostInfo, type HostSystem, NodeHostInfo } from "./host-info.js";
 export {
   type AccessEntry,
