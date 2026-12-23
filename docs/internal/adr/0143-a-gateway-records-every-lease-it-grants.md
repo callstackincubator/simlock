@@ -4,15 +4,18 @@
 - **Date:** 2026-12-23
 - **Issue:** [#2840](https://github.com/callstackincubator/simlock/issues/2840). Messages, limits
   and test cases belong to its feature.
-- **Narrows:** [ADR 0005][5] §6 (which leases keep a view), §14, §30 and decision 5 (nothing
-  about a lease is stored, the index is rebuilt from reports), §22 (which events are
-  republished), §27a (where a rebuilt lease's owner is read) and §29 (a lost answer and the
-  retry); [0020][20] §2 (the routing table is only a cache) and its Consequence on two workers
-  with one id; [0074][74] §4 (live chosen ids are not stored, and an end missed while the
-  gateway is down is not recorded); [0098][98] §3 (the index is empty until workers report);
-  [0109][109] §1 and §2 (every missed event, and their order), §4 (what a cursor holds), its Consequence that no
-  `lease-lost` goes out after a gateway restart, and its rejected alternative of keeping the
-  index across one.
+- **Narrows:** [ADR 0005][5] §6 (which leases keep a view), §8 (`worker remove` for a worker not
+  seen since the start), §8a (the registry is the only state that survives a restart), §14, §30
+  and decision 5 (nothing about a lease is stored, the index is rebuilt from reports), §16 (a
+  generated id routes without gateway state), §22 (which events are republished), §27a (where a
+  rebuilt lease's owner is read), §29 (a lost answer and the retry) and §34 (`release-all` finds
+  its leases by the prefix); [0020][20] §2 (the routing table is only a cache) and its Consequence
+  on two workers with one id; [0026][26] §5 (the index is empty after a gateway restart, so a
+  lease it lacks is unreachable for 60 seconds, then unknown); [0074][74] §4 (live chosen ids are
+  not stored, and an end missed while the gateway is down is not recorded); [0098][98] §3 (the
+  index is empty until workers report); [0109][109] §1 and §2 (every missed event, and their
+  order), §4 (what a cursor holds), its Consequence that no `lease-lost` goes out after a gateway
+  restart, and its rejected alternative of keeping the index across one.
 - **Leaves as they are:** ADR 0014, 0016, 0021, 0032, 0035, 0036, 0126 and 0135, and the
   proposed 0122 (PR #2384).
 - **Builds on:** [0021][21] §1 (a dispatch carries the gateway's request id), and the proposed
@@ -119,11 +122,11 @@ file instead of running beside records it does not know.
 
 | Who | What changes | Migrated by itself |
 | --- | --- | --- |
-| Agents | After a gateway restart the requester limit holds at once, for a worker that is still away until the lease's deadline. A call with a chosen id answers `WORKER_UNREACHABLE`, not `UNKNOWN_LEASE`, until the worker is back. Who is connected again gets `lease-lost` for a lease that ended meanwhile. A lost lease is released if its caller already has another | Yes; leases live on through the upgrade |
+| Agents | After a gateway restart the requester limit holds at once, for a worker that is still away until the lease's deadline. A call with a chosen id answers `WORKER_UNREACHABLE`, not `UNKNOWN_LEASE`, until the worker is back. Who is connected again gets `lease-lost` for a lease that ended meanwhile. A found lease is released if its caller got another meanwhile that leaves no room for it, or that has its chosen id | Yes; leases live on through the upgrade |
 | Operators and viewers | `unverified` on a lease; dropped events and a clock difference on a worker; `worker remove` also works for a worker not seen since the start | Yes, added fields |
 | Who restores a gateway backup | Leases granted since are unverified: their agents get `UNKNOWN_LEASE`, and `release-all` skips them. Run `worker record-leases` for each worker first. Without it, a retry with the same chosen id can answer `LEASE_ID_TAKEN` until that lease ends | No, the command |
 | Who reads events | A new event name from a worker newer than its gateway, at the same protocol, does not arrive until the gateway is updated. After a clock was wrong, missed events do arrive, with their own times | Yes |
-| Webhook receivers | The same for names. Slack messages print `unknown` for a missing field | Yes |
+| Webhook receivers | Which events are sent stays the same: a destination takes only the listed alert events. Slack messages print `unknown` for a missing field | Yes |
 | Who reads usage reports | Nothing in how figures are computed. Ends that a wrong clock hid are counted | Past figures stay |
 | Agents on a worker's own machine | Nothing | |
 
@@ -155,6 +158,7 @@ ends. **Not proven:** the flow end to end.
 [5]: 0005-gateway-and-worker-modes.md
 [20]: 0020-a-requester-may-choose-its-lease-id.md
 [21]: 0021-a-gateway-dispatch-is-a-probe-and-names-its-fleet-request.md
+[26]: 0026-agent-device-through-a-gateway-relays-over-the-uplink.md
 [74]: 0074-an-admission-command-ranks-or-refuses-a-gateway-request-and-an-ended-chosen-lease-id-is-remembered.md
 [98]: 0098-a-lease-owner-hands-one-lease-to-an-agent-with-a-credential-that-dies-with-it.md
 [109]: 0109-a-gateway-catches-up-a-workers-missed-events-when-its-uplink-opens.md
