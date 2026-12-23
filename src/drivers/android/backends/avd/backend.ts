@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   type LegacyDevice,
   type DriverAdvisory,
+  type ComponentFootprint,
   type ComponentInstallProgress,
   type ComponentInstallResult,
   type ComponentReceipt,
@@ -42,13 +43,10 @@ import {
 } from "./emulator.js";
 import { HostGpu, type HostGpuCheckedDiagnostic } from "./host-gpu.js";
 import { Ownership } from "./ownership.js";
+import { PublishedImages } from "./published-images.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
 import { AndroidHostGpuTable } from "./source-data.js";
-import {
-  ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES,
-  SystemImages,
-  systemImagePackage,
-} from "./system-images.js";
+import { SystemImages, systemImagePackage } from "./system-images.js";
 
 // why: how long a lease waits for a ready emulator to answer adb before its grant (#2112); an emulator that dropped off adb is announced again and answers in seconds, so the boot timeout would only stall the request.
 const CONFIRM_TIMEOUT_MS = 20_000;
@@ -78,6 +76,7 @@ export class AvdBackend {
   readonly #hostGpu: HostGpu;
   readonly #ownership: Ownership;
   readonly #seeds: Seeds;
+  readonly #publishedImages: PublishedImages;
   readonly #systemImages: SystemImages;
   readonly settleSeed?: NonNullable<Driver["settleSeed"]>;
   #reattached: Promise<void> | undefined;
@@ -139,6 +138,12 @@ export class AvdBackend {
     // read by `SystemImages.listComponents`, which counts the user's own AVDs there (ADR 0010 §8).
     const legacyAvdHome =
       services.baseEnv.ANDROID_AVD_HOME ?? join(services.homeDirectory, ".android", "avd");
+    this.#publishedImages = new PublishedImages({
+      clock,
+      hostAbi: services.hostAbi,
+      logger: services.logger,
+      reader: services.publishedLists,
+    });
     this.#systemImages = new SystemImages({
       acceptAndroidLicenses: services.acceptAndroidLicenses,
       clock,
@@ -472,8 +477,14 @@ export class AvdBackend {
     }
   }
 
-  componentFootprint(): { readonly path: string; readonly bytes: number } {
-    return { bytes: ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES, path: this.#services.sdk.root };
+  async componentFootprint(
+    component: string,
+    options: { readonly signal: AbortSignal },
+  ): Promise<ComponentFootprint> {
+    return {
+      ...(await this.#publishedImages.installBytes(component, options.signal)),
+      path: this.#services.sdk.root,
+    };
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {

@@ -388,6 +388,7 @@ async function composeDaemon(
       npm,
       optionalModules: moduleDefinitions,
       processRunner,
+      processSupervisor,
       settings,
       socketPath,
       state,
@@ -476,6 +477,7 @@ interface GatewayDaemonOptions {
   readonly optionalModules: readonly OptionalModuleDefinition<unknown>[];
   /** why: runs the gateway's admission command (ADR 0074 §1). */
   readonly processRunner: ProcessRunner;
+  readonly processSupervisor: ProcessSupervisor;
   readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
@@ -637,6 +639,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       filesystem,
       ipc: options.ipc,
       npm: options.npm,
+      processSupervisor: options.processSupervisor,
       role: "gateway",
       settings: options.settings,
       version: options.version,

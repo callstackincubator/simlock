@@ -94,12 +94,22 @@ export function runtimeForComponent(
 ): Runtime | undefined {
   const available = catalog.runtimes.filter((runtime) => runtime.isAvailable);
   if (component === LATEST_COMPONENT) return newestRuntime(available);
-  if (!component.includes(".")) {
-    return newestRuntime(
-      available.filter((runtime) => runtime.version.split(".")[0] === component),
-    );
-  }
+  if (!component.includes(".")) return newestInstalledOf(catalog, component);
   return findInstalledRuntime(catalog, component);
+}
+
+/** why: `26` covers `26.4`, and the SDK's `26.4` covers the runtime `26.4.1` that Apple serves for it. */
+export function isReleaseOf(version: string, named: string): boolean {
+  return version === named || version.startsWith(`${named}.`);
+}
+
+/** why: the newest installed release of what the SDK runs, or of a major. */
+export function newestInstalledOf(catalog: SimctlCatalog, named: string): Runtime | undefined {
+  return newestRuntime(
+    catalog.runtimes.filter(
+      (runtime) => runtime.isAvailable && isReleaseOf(runtime.version, named),
+    ),
+  );
 }
 
 export function findInstalledRuntime(catalog: SimctlCatalog, version: string): Runtime | undefined {

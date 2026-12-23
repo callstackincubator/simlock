@@ -32,7 +32,7 @@ function platformBackend(services: AndroidServices, backend: AvdBackend): Platfo
     virtual: {
       components: {
         find: (component) => backend.findComponent(component),
-        footprint: () => backend.componentFootprint(),
+        footprint: (...args) => backend.componentFootprint(...args),
         install: (...args) => backend.installComponent(...args),
         list: () => backend.listComponents(),
         remove: (receipt, options) => backend.removeComponent(receipt, options),

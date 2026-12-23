@@ -4,6 +4,8 @@
 import { COMMANDS, resolveCommand, type CommandModule } from "./tree.js";
 import { errorExitCode, UsageError, withHelpHint, writeError } from "./errors.js";
 import type { DaemonFlag } from "../ports/service/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
 import type { TokenSource } from "./token-source.js";
 import type { CliEnvironment, Output, RemoteFarm } from "./types.js";
 
@@ -66,6 +68,9 @@ Commands:
   adb <args...>               Run adb against Simlock's adb server
   mcp                         Start the stdio MCP server
   instructions [--json]       Print the rules an agent must follow, for its prompt
+  setup                       Set up Simlock on this machine, asking as it goes
+  setup --as worker [--start-at-login | --start-at-boot] [--user | --project] [--json]
+                              The same with no questions, for a script
   setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
                               Install the Simlock skill into Claude Code and Codex
 Run 'simlock <command> --help' for command usage.
@@ -195,6 +200,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     { launcherFor, productionServiceManager, resolveDaemonHome, resolveSimlockHome },
     { NodeSystemStats },
     { buildCliEnvironment },
+    { NodeTerminal },
     { homedir, userInfo },
   ] = await Promise.all([
     import("node:path"),
@@ -206,6 +212,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     import("../ports/service/index.js"),
     import("../ports/stats/index.js"),
     import("./environment.js"),
+    import("../ports/host/index.js"),
     import("node:os"),
   ]);
   const root = resolveSimlockHome(process.env);
@@ -238,6 +245,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
       workingDirectory: process.cwd(),
       codexHome: process.env.CODEX_HOME,
       hostPlatform: process.platform,
+      terminal: new NodeTerminal(),
       processRunner: new NodeProcessRunner(),
       usbCaptureProgram: join(here, "../bin/simlock-usb-capture"),
       runTool: async (bin, args, options) => {
@@ -372,6 +380,13 @@ async function answersAlone(rest: readonly string[], stdout: Output): Promise<bo
   return true;
 }
 
+/** why: a stop that was asked for is no error, but what failed before it is said. */
+function stopped(write: (value: string) => unknown, { cause }: InterruptedError): number {
+  const notice = cause === undefined ? "Stopped." : `Stopped. ${errorMessage(cause)}`;
+  write(`${JSON.stringify({ notice })}\n`);
+  return INTERRUPTED_EXIT_CODE;
+}
+
 export async function runCli(
   argv: readonly string[],
   environment?: CliEnvironment,
@@ -414,11 +429,9 @@ export async function runCli(
       ...insecure,
     });
   } catch (error: unknown) {
-    await writeError(
-      (value) => (environment?.stderr ?? process.stderr).write(value),
-      error,
-      await gatewayHintFor(resolved, flag, remote, error),
-    );
+    const write = (value: string) => (environment?.stderr ?? process.stderr).write(value);
+    if (error instanceof InterruptedError) return stopped(write, error);
+    await writeError(write, error, await gatewayHintFor(resolved, flag, remote, error));
     return await errorExitCode(error);
   }
 }

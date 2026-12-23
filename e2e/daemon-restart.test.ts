@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
@@ -73,19 +75,20 @@ describe("daemon stop then start", () => {
 
 // why: the processes of one home are told apart by their environment, which Windows does not show.
 describe.skipIf(process.platform === "win32")("daemon stop after daemon restart", () => {
-  it("after a restart that other commands raced, one daemon and no updater is left, and a daemon stop then leaves neither, on a worker and on a gateway", async () => {
+  it("daemon restart raced by other commands returns with one daemon running and its updater done, so a daemon stop right after it leaves neither, on a worker and on a gateway", async () => {
     for (const role of ["worker", "gateway"] as const) {
       const env = await startedEnv(role);
       expect(await processesOf(env), `${role}: before the restart`).toEqual(["daemon"]);
 
-      const restarted = await env.cli(["daemon", "restart"]);
-      expect(restarted.code, restarted.stderr).toBe(0);
+      const restart = env.cli(["daemon", "restart"]);
       // why: each command starts a daemon when it finds none, so one after another they cover the gap.
-      for (let call = 0; call < 4; call += 1) await env.cli(["status"]);
-      await waitFor(async () => (await processesOf(env)).join() === "daemon", {
-        timeout: 10_000,
-        label: `the ${role}'s updater ends and one daemon runs`,
-      });
+      const racing = (async () => {
+        for (let call = 0; call < 4; call += 1) await env.cli(["status"]);
+      })();
+      const restarted = await restart;
+      expect(restarted, role).toMatchObject({ code: 0 });
+      expect(restarted.stdout, role).toMatch(/^Daemon restarting\nDaemon running\n/);
+      await racing;
 
       const stopped = await env.cli(["daemon", "stop"]);
       expect(stopped.code, stopped.stderr).toBe(0);
@@ -93,6 +96,27 @@ describe.skipIf(process.platform === "win32")("daemon stop after daemon restart"
         timeout: 10_000,
         label: `the ${role}'s daemon exits and none comes back`,
       });
+    }
+  }, 60_000);
+
+  it("daemon restart whose new daemon cannot start exits 1 with the reason", async () => {
+    const env = await startedEnv("worker");
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = taken.address() as AddressInfo;
+      const config = JSON.parse(await readFile(env.configPath, "utf8")) as object;
+      await writeFile(
+        env.configPath,
+        JSON.stringify({ ...config, http: { enabled: true, host: "127.0.0.1", port } }),
+      );
+      const restarted = await env.cli(["daemon", "restart"]);
+      expect(restarted.code).toBe(1);
+      expect(restarted.stderr).toMatch(
+        /"code":"DAEMON_STARTUP_FAILED","message":"The daemon did not restart: daemon start: .*EADDRINUSE/,
+      );
+    } finally {
+      await new Promise((resolve) => taken.close(resolve));
     }
   }, 60_000);
 });

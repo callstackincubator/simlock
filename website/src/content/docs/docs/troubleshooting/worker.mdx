@@ -297,7 +297,7 @@ sudo rm /Library/LaunchDaemons/local.fseventsd-restart.plist
 
 ## The disk is full
 
-**Symptom.** A download fails with `INSUFFICIENT_DISK_SPACE`, such as `Not enough free disk space to install a ios component: needs ~8.5 GiB free, only 3.1 GiB available`, or `simlock events` shows `disk.pressure-detected`.
+**Symptom.** A download fails with `INSUFFICIENT_DISK_SPACE`, such as `Not enough free disk space to install ios 26.0: it needs 9.4 GiB, and 10.0 GiB must stay free (diskPressure.freeBytesThreshold), but only 13.1 GiB is free`, or `simlock events` shows `disk.pressure-detected`.
 
 **Fix.** Run cleanup now, remove runtimes, baselines and orphans you do not need. See [Free disk space and reset a machine](/simlock/docs/worker/free-disk).
 

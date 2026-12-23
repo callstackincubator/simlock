@@ -50,6 +50,7 @@ import { ExecRuns } from "./exec-runs.js";
 import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonServer } from "./server.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import type { RelayTargets } from "./relay.js";
 import { type PhysicalDeviceWatcher } from "../leasing/index.js";
@@ -212,6 +213,8 @@ export async function createHarness(
       readonly otherRoleRunning?: boolean;
       readonly resultFile?: string | Error;
       readonly resultFileGate?: Promise<void>;
+      readonly supervisor?: FakeProcessSupervisor;
+      readonly lock?: string;
     };
   } = {},
 ) {
@@ -273,6 +276,10 @@ export async function createHarness(
         })();
   for (const path of ["/opt", "/opt/simlock", "/src", "/src/simlock", "/data"]) {
     await updateFilesystem.mkdir(path);
+  }
+  if (options.update?.lock !== undefined) {
+    await updateFilesystem.mkdirp("/home/simlock");
+    await updateFilesystem.writeFileAtomic("/home/simlock/updater.json", options.update.lock);
   }
   if (typeof options.update?.resultFile === "string") {
     await updateFilesystem.writeFileAtomic("/data/update-result.json", options.update.resultFile);
@@ -402,6 +409,7 @@ export async function createHarness(
             otherRoleRunning: async () => options.update?.otherRoleRunning ?? false,
             packageRoot: options.update.packageRoot ?? "/opt/simlock",
             simlockHome: "/home/simlock",
+            supervisor: options.update.supervisor ?? new FakeProcessSupervisor(),
             role: "worker",
             logPath: "/data/daemon.log",
             pid: 4242,

@@ -141,11 +141,6 @@ describe("ComponentInstaller", () => {
     await expect(harness.installer.install(ios("29.0"))).resolves.toMatchObject({
       outcome: "installed",
     });
-    expect(harness.reservations.map((reservation) => reservation.released)).toEqual([
-      true,
-      true,
-      true,
-    ]);
   });
 
   it("keeps the deadline of a call that ended as not-needed from ending the install the other calls joined", async () => {
@@ -269,7 +264,8 @@ describe("ComponentInstaller", () => {
 
   it.each([
     ["checking whether the component is installed", "findComponent"],
-    ["reserving disk", "diskFree"],
+    ["reading how much it needs", "componentFootprint"],
+    ["reading the free disk", "diskAt"],
   ] as const)(
     "starts no install when the only call ran out of budget while the installer was %s",
     async (_step, slow) => {
@@ -278,16 +274,16 @@ describe("ComponentInstaller", () => {
           new FakeDriver({
             availableOsVersions: [],
             clock,
-            latencyMs: slow === "findComponent" ? { findComponent: timeoutMs + 1 } : {},
+            latencyMs: slow === "diskAt" ? {} : { [slow]: timeoutMs + 1 },
             platform: "ios",
           }),
         ],
         filesystem: (clock) => ({
-          diskFree: async () => {
-            if (slow === "diskFree") {
+          diskAt: async () => {
+            if (slow === "diskAt") {
               await new Promise<void>((resolve) => clock.setTimer(timeoutMs + 1, resolve));
             }
-            return Number.MAX_SAFE_INTEGER;
+            return { freeBytes: Number.MAX_SAFE_INTEGER, id: "disk" };
           },
         }),
       });
@@ -302,9 +298,6 @@ describe("ComponentInstaller", () => {
 
       expect(installs(harness.ios)).toEqual([]);
       expect(harness.events).toEqual([]);
-      expect(harness.reservations).toEqual(
-        slow === "findComponent" ? [] : [{ bytes: 0, released: true }],
-      );
     },
   );
 

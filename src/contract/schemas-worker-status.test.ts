@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  capabilityReason,
+  boundedReason,
   deviceRecordSchema,
   doctorReportSchema,
   eventEnvelopeSchema,
@@ -72,23 +72,23 @@ describe("a worker status's capabilities list", () => {
   });
 });
 
-describe("capabilityReason", () => {
+describe("boundedReason", () => {
   it("answers a 600-character reason with a newline, an escape, a DEL and a U+2028 as 500 characters with spaces in their place", () => {
     const text = `a\nb\u001bc\u007fd\u2028${"x".repeat(600)}`;
 
-    const cleaned = capabilityReason(text);
+    const cleaned = boundedReason(text);
 
     expect(cleaned.length).toBe(500);
     expect(cleaned.startsWith("a b c d ")).toBe(true);
   });
 
   it("answers a reason that is only control characters as unknown", () => {
-    expect(capabilityReason("\n\u001b\u007f\u2028")).toBe("unknown");
-    expect(capabilityReason("")).toBe("unknown");
+    expect(boundedReason("\n\u001b\u007f\u2028")).toBe("unknown");
+    expect(boundedReason("")).toBe("unknown");
   });
 
   it("never splits a surrogate pair when it cuts to 500 units", () => {
-    const cleaned = capabilityReason(`${"x".repeat(499)}\u{1F600}`);
+    const cleaned = boundedReason(`${"x".repeat(499)}\u{1F600}`);
 
     expect(cleaned).toBe("x".repeat(499));
   });
