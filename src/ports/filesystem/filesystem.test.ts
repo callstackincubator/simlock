@@ -529,6 +529,24 @@ describe("NodeFilesystem.directorySize", () => {
   });
 });
 
+describe("NodeFilesystem.diskAt", () => {
+  it("gives two folders of one disk one id, and a folder that does not exist yet its nearest existing parent's disk", async () => {
+    const filesystem = new NodeFilesystem();
+    await filesystem.mkdirp(`${temporaryDirectory}/one`);
+    await filesystem.writeFileAtomic(`${temporaryDirectory}/file`, "");
+
+    const disk = await filesystem.diskAt(temporaryDirectory);
+
+    expect(disk).toEqual({
+      freeBytes: expect.any(Number) as number,
+      id: String((await stat(temporaryDirectory)).dev),
+    });
+    for (const path of ["one", "one/not/there", "file/below"]) {
+      expect((await filesystem.diskAt(`${temporaryDirectory}/${path}`)).id, path).toBe(disk.id);
+    }
+  });
+});
+
 describe("MemoryFilesystem", () => {
   it("resolves symlinked path components, not just the last one", async () => {
     const filesystem = new MemoryFilesystem();
