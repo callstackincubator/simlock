@@ -39,6 +39,12 @@ export async function pickAutoUpdate(
   }
 }
 
+// why: npm 12 prints `npm view simlock time --json` as a one-element array holding the record; npm 10 prints the record itself.
+function readPublishTimes(value: unknown) {
+  const record = Array.isArray(value) && value.length === 1 ? value[0] : value;
+  return z.record(z.string(), z.string()).safeParse(record);
+}
+
 async function resolvePick(
   policy: AutoPolicy,
   running: string,
@@ -55,10 +61,7 @@ async function resolvePick(
   if (!tag.ok) return unresolved(policy, tag.message);
   if (!versions.ok) return unresolved(policy, versions.message);
   if (!times.ok) return unresolved(policy, times.message);
-  // why: npm 12 prints `npm view simlock time --json` as a one-element array holding the record; npm 10 prints the record itself.
-  const timesValue =
-    Array.isArray(times.value) && times.value.length === 1 ? times.value[0] : times.value;
-  const published = z.record(z.string(), z.string()).safeParse(timesValue);
+  const published = readPublishTimes(times.value);
   const list = z.array(z.string()).safeParse(versions.value);
   if (!published.success || !list.success) return unresolved(policy, "npm's answer was unreadable");
   const [runningMajor, runningMinor] = running.split(".");
