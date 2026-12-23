@@ -4,7 +4,6 @@ import { EventBus } from "../bus/index.js";
 import { fixedEventHistory } from "../history/testing.js";
 import { ComponentInstaller, DriverCatalog, HostFactsReader } from "../core/index.js";
 import { SerializedDecision } from "../core/domain/index.js";
-import { DiskSpaceGuard } from "../driver-api/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { type DispatcherOptions, Dispatcher } from "./dispatcher.js";
@@ -75,7 +74,7 @@ describe("Dispatcher: status.get installs in progress", () => {
     const installer = new ComponentInstaller({
       clock,
       decisions: new SerializedDecision(),
-      diskSpace: new DiskSpaceGuard(),
+      keepFreeBytes: () => 0,
       drivers: new DriverCatalog([driver]),
       eventBus: new EventBus(clock),
       filesystem: new MemoryFilesystem(),
