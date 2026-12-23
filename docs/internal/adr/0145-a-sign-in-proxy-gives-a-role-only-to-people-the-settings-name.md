@@ -1,8 +1,10 @@
 # 0145. A sign-in proxy gives a role only to people the settings name
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-23
-- **Issue:** none yet. Messages, limits and test cases belong to the feature that follows.
+- **Accepted:** by the maintainer on 2026-12-23
+- **Issue:** [#2844](https://github.com/callstackincubator/simlock/issues/2844).
+  Messages, limits and test cases belong to the feature.
 - **Narrows:** [ADR 0033][33] §2 (`forbidden` now also means a person with no role), §3 (the `role` row,
   and which `http.proxyAuth` keys go together), §4 (any caller gets an answer from `identity.get`), §7
   (what the console does with a 403) and its rejected alternative on mapping groups, reversed for
@@ -52,8 +54,8 @@ in their signed JWT, from their documentation:
    one, end the person's sign-in session at the proxy, so that they sign in at the provider again.
 6. **An existing setup keeps signing in operators; a new one must name `roles`.**
    - The first start on this release decides once. If `state.db` existed before it and the config has
-     `http.proxyAuth` without `roles`, `{"default":"operator"}` becomes a *pinned default* (ADR 0141 §7,
-     or a copy of it if 0141 is not accepted). `doctor` goes on warning. No later release ends it.
+     `http.proxyAuth` without `roles`, `{"default":"operator"}` becomes a *pinned default* (ADR 0141 §7).
+     `doctor` goes on warning. Unlike the pin of ADR 0141, no later release ends it.
    - A new install gets no pin, also when its config was prepared beforehand.
    - Setting `roles` ends the pin. So does a start without `http.proxyAuth`: adding it back needs
      `roles`.
@@ -89,6 +91,8 @@ prove one; Cloudflare, Google and Pomerium need an account each.
 - **Ask the proxy or the provider for groups.** Complete lists, but code for each product and a network
   call at sign-in.
 - **Leave it to the proxy's own policy.** It says who gets in, not who may only watch.
+- **Require `roles` of existing setups, at the upgrade or in a later release.** Whoever missed the news
+  could no longer sign in through the proxy.
 
 [33]: 0033-a-sign-in-proxy-is-a-second-way-to-sign-in-and-auth-is-one-module.md
 [cf]: https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/

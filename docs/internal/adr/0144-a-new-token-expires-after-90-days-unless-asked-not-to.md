@@ -1,8 +1,10 @@
 # 0144. A new token expires after 90 days unless asked not to
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-23
-- **Issue:** none yet. Messages, limits and test cases belong to the feature that follows.
+- **Accepted:** by the maintainer on 2026-12-23
+- **Issue:** [#2842](https://github.com/callstackincubator/simlock/issues/2842).
+  Messages, limits and test cases belong to the feature.
 - **Narrows:** [ADR 0033][33] §4 (what `identity.get` answers) and §6 (a stream ends at the expiry it
   was opened with); [0035][35] §3 (the fixed event list); [0081][81] §2 (a session does too);
   [0093][93] §1 ("Without it a token never expires"), §2 (an expired token stays refused) and its
@@ -77,9 +79,9 @@ that exist are left alone, and the local profile's token is made below the opera
 9. **`doctor` accepts a deliberate `never`.** A token made or renewed with `never` is marked so and
    is not named. An operator token from before, with no choice recorded, is, as today. The advice
    becomes `token renew <id> --expires-in 90d`, or `never` to keep it.
-10. **A literal `--token` keeps working, with one `notice` line** that names the other ways. It is not
-    refused later: `--token "$SECRET"` in a CI job looks the same to us, and on a machine with one user
-    it shows the token to nobody new.
+10. **A literal `--token` keeps working, with one `notice` line on stderr** that names the other
+    ways. It is not refused later: `--token "$SECRET"` in a CI job looks the same to us, and on a
+    machine with one user it shows the token to nobody new.
 11. **`token.created`, `token.renewed`, `token.revoked` and `token.expiring` may go to a webhook**, if a
     destination lists them. It gets the token's id, role, label and end, and who made the change,
     which can be a person's id; never the secret. Nothing groups them: a token for each CI job is two
@@ -119,6 +121,13 @@ One release with everything but the default, and with the notice of decision 1. 
 
 - **Refuse `token create` without `--expires-in`.** Every script that makes tokens breaks at once.
 - **Let an expired token still renew its leases.** An end would then not be one.
+- **A default end for viewer and operator tokens only.** CI would never stop for it, but an agent
+  token can run commands on a worker, and those would stay without an end.
+- **30 days for operator tokens.** Shorter for the widest role, and three times the renewals.
+- **`token rotate`, a new secret under the same id.** Every holder needs the new secret, and two are
+  valid for a while. Decision 4 changes a secret without a new command.
+- **Renew an expired token at any time, or never.** At any time, an old, forgotten secret can come
+  back. Never, each missed date means a new secret in every place that holds it.
 
 [33]: 0033-a-sign-in-proxy-is-a-second-way-to-sign-in-and-auth-is-one-module.md
 [35]: 0035-a-gateway-sends-chosen-fleet-events-to-webhook-destinations.md
