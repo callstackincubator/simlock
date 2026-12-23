@@ -392,7 +392,6 @@ export class ScriptedWorkerClient {
   // why: the degraded client lets `daemon.update` through (ADR 0042 §1), so this answers even when `failWith` is set.
   updateFailWith: unknown;
 
-  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
   async updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {
     this.calls.push("daemon.update");
     this.updateInputs.push(input);
