@@ -35,7 +35,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
 | `NO_CAPACITY` | 11 | 503 | No capacity available with `--no-wait`, or no eligible gateway worker. | Retry later or omit `--no-wait`. |
-| `DAEMON_UPDATING` | 1 | 503 | Daemon is updating and not accepting new leases. | Retry once the daemon restarts. |
+| `DAEMON_UPDATING` | 1 | 503 | Daemon is updating and not accepting new leases, or `daemon uninstall` ran during an update. | Retry once the update has ended. |
 | `QUEUE_TIMEOUT` | 10 | 500 | Timed out waiting in the queue. | Raise `--timeout` or inspect `simlock list --requests`. |
 | `REQUESTER_ALREADY_LEASED` | 13 | 409 | Requester already reached `lease.maxPerRequester`. | Release the existing lease or use separate agent IDs. |
 | `LEASE_ID_TAKEN` | 13 | 409 | `--lease-id` is already active or queued. | Use a new ID. |
@@ -61,7 +61,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `DOWNLOAD_FAILED` | 11 | 502 | A download broke part way. | Run it again. |
 | `DOWNLOAD_TIMEOUT` | 10 | 504 | Component install exceeded `downloads.timeoutMs`. | Retry or raise `downloads.timeoutMs`. |
 | `DOWNLOADS_DISABLED` | 12 | 403 | `downloads.policy` is `never`. | Update `downloads.policy` or install manually. |
-| `INSUFFICIENT_DISK_SPACE` | 12 | 422 | Not enough free disk space for the component or file. | Free space or remove unused components. |
+| `INSUFFICIENT_DISK_SPACE` | 12 | 422 | Not enough free disk space for the component or file. A component must also leave `diskPressure.freeBytesThreshold` free. | Free space, remove unused components, or lower `diskPressure.freeBytesThreshold`. |
 | `LICENSE_NOT_ACCEPTED` | 12 | 422 | Android SDK licenses are not accepted. | Run `sdkmanager --licenses` or set `downloads.acceptAndroidLicenses`. |
 | `COMPONENT_NOT_OWNED` | 12 | 409 | Simlock did not install this component. | Remove it with the platform's own tool. |
 | `COMPONENT_IN_USE` | 12 | 409 | A device still uses this component. | Delete those devices first. |
@@ -127,7 +127,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
-| `DAEMON_STARTUP_FAILED` | 1 | 503 | Daemon failed to start or timed out. | Check `simlock daemon logs` and fix the error. |
+| `DAEMON_STARTUP_FAILED` | 1 | 503 | Daemon failed to start, or to come back after `daemon restart`, or timed out. | Check `simlock daemon logs` and fix the error. |
 | `DAEMON_CONNECTION_LOST` | 1 | 503 | Local daemon connection dropped mid-command. | Once the daemon is back, [check and recover the lease](#recover-a-lease-manually). |
 | `REMOTE_UNREACHABLE` | 1 | 503 | Remote worker or gateway could not be reached. | Check the URL and network. |
 | `UNAUTHENTICATED` | 1 | 401 | Missing, invalid, expired, or revoked token. | Pass a valid token. |

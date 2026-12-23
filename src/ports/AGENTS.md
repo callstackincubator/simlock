@@ -22,8 +22,7 @@ Does: one interface per external API, each with a Node adapter and a fake.
 
 Families:
 
-- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `http`, `ids`, `keys`, `link`, `logging`, `process`, `service`, `stats`, `storage`, `supervision`, `tcp`, `websocket`, `ws-uplink`. Each has an index file, the only file another family or module imports, and its tests and files sit beside it. There is no index above the families: a file names the family that holds what it uses, so a change to one family reruns only the tests that load it. `http/testing.ts` (`FakeWebhookPoster`) and `process/testing.ts` (`ScriptedProcessRunner`, `ScriptedProcessExpectation`) are the two other entries: only a test, a `test-*.ts` helper or another testing entry imports one, and the index holds no fake of the runner.
-- A file imports a file of another family through that family's index, never its internal file (the dependency rules fail it; `src/lint-rules.test.ts` holds the case).
+- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `http`, `ids`, `keys`, `link`, `logging`, `process`, `service`, `stats`, `storage`, `supervision`, `tcp`, `websocket`, `ws-uplink`. Each has an index, the only file another family or module imports (`src/lint-rules.test.ts` holds it), and its tests and files sit beside it. There is no index above the families, so a change to one reruns only the tests that load it. `http/testing.ts` (`FakeWebhookPoster`) and `process/testing.ts` (`ScriptedProcessRunner`, `ScriptedProcessExpectation`) are the two other entries: only a test, a `test-*.ts` helper or another testing entry imports one, and the index holds no fake of the runner.
 
 Lazy loading:
 
@@ -48,6 +47,7 @@ Files and modes:
 - `launcherFor` (`service/service-launcher.ts`) chooses the start for both: kickstart a
   loaded service, else spawn a daemon.
 - `service/launcher/main.swift` holds the contract with `simlock-daemon`.
+- `service/testing.ts` (`FakeLaunchd`) is a testing entry too.
 - The loopback ports (`TcpProbe`, `TcpStreamConnector`, `TcpListenerFactory`) use `127.0.0.1`
   unless the caller names `::1`.
 
@@ -71,6 +71,7 @@ Windows:
 
 ## Known gaps
 
+- **`diskAt` counts two APFS volumes of one container as two disks**, though they share free space.
 - **Another local account can take the daemon's pipe on Windows.** The pipe's name is
   predictable. An account that creates it before the daemon starts receives the CLI's `hello`,
   with any `--token` or `SIMLOCK_ADMIN_TOKEN`, and answers in the daemon's place. Accepted for

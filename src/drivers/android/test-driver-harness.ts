@@ -6,6 +6,7 @@ import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
 } from "../../ports/process/testing.js";
+import type { PublishedListReader } from "../../ports/http/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessSupervisor, type ProcessTable } from "../../ports/supervision/index.js";
 import {
@@ -165,6 +166,7 @@ export async function createDriver(
     /** why: a settle judges its copy idle from it; with none the driver offers no `settleSeed`. */
     readonly platform?: NodeJS.Platform;
     readonly processTable?: ProcessTable;
+    readonly publishedLists?: PublishedListReader;
     readonly redroid?: RedroidSettings;
     readonly scrcpyServerPath?: string;
     readonly tcpListener?: FakeTcpListenerFactory;
@@ -218,6 +220,7 @@ function onlyProvided(options: {
   readonly bootTimeoutMs?: number;
   readonly platform?: NodeJS.Platform;
   readonly processTable?: ProcessTable;
+  readonly publishedLists?: PublishedListReader;
   readonly redroid?: RedroidSettings;
   readonly scrcpyServerPath?: string;
   readonly tcpListener?: FakeTcpListenerFactory;
@@ -226,6 +229,7 @@ function onlyProvided(options: {
   return {
     ...omitUndefined({
       defaultImageTag: options.defaultImageTag,
+      publishedLists: options.publishedLists,
       tcpListener: options.tcpListener,
       scrcpyServerPath: options.scrcpyServerPath,
       tcpStreamConnector: options.tcpStreamConnector,

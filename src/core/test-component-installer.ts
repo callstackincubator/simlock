@@ -3,7 +3,6 @@ import { FakeClock, type TimerHandle } from "../ports/clock/index.js";
 import { type Filesystem, MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { ComponentInstaller, type ComponentInstallRequest } from "./component-installer.js";
-import { DiskSpaceGuard } from "../driver-api/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
@@ -38,8 +37,9 @@ export async function createHarness(
     readonly clock?: FakeClock;
     readonly drivers?: (clock: FakeClock) => readonly FakeDriver[];
     readonly decisions?: Pick<SerializedDecision, "run">;
-    readonly filesystem?: (clock: FakeClock) => Pick<Filesystem, "diskFree">;
+    readonly filesystem?: (clock: FakeClock) => Pick<Filesystem, "diskAt">;
     readonly freeDiskBytes?: number;
+    readonly keepFreeBytes?: number;
     readonly logger?: Logger;
   } = {},
 ) {
@@ -62,25 +62,14 @@ export async function createHarness(
     idGenerator: { generate: () => `id${String((nextId += 1))}` },
     state,
   });
-  const guard = new DiskSpaceGuard();
-  const reservations: { readonly bytes: number; released: boolean }[] = [];
+  const filesystem = new MemoryFilesystem(options.freeDiskBytes);
   const installer = new ComponentInstaller({
     clock,
     decisions: options.decisions ?? new SerializedDecision(),
-    diskSpace: {
-      reserve: async (filesystem, platform, bytes, path) => {
-        const release = await guard.reserve(filesystem, platform, bytes, path);
-        const reservation = { bytes, released: false };
-        reservations.push(reservation);
-        return () => {
-          reservation.released = true;
-          release();
-        };
-      },
-    },
     drivers: new DriverCatalog(drivers),
     eventBus: bus,
-    filesystem: options.filesystem?.(clock) ?? new MemoryFilesystem(options.freeDiskBytes),
+    filesystem: options.filesystem?.(clock) ?? filesystem,
+    keepFreeBytes: () => options.keepFreeBytes ?? 0,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     registry,
     timeoutMs,
@@ -91,10 +80,10 @@ export async function createHarness(
     clock,
     drivers,
     events,
+    filesystem,
     installer,
     ios,
     registry,
-    reservations,
     state,
   };
 }

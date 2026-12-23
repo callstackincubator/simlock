@@ -453,6 +453,26 @@ describe("setupAgentTools", () => {
     }
   });
 
+  it("replaces a SKILL.md that cannot be read when it keeps what is current, and connects a server that is only named with null", async () => {
+    const filesystem = await withBases();
+    await filesystem.mkdirp(`${HOME}/.claude`);
+    await setup(filesystem);
+    const skill = join(HOME, ".claude/skills/simlock/SKILL.md");
+    const read = filesystem.readFile.bind(filesystem);
+    filesystem.readFile = async (path) => {
+      if (path === skill) throw new Error("EACCES");
+      return read(path);
+    };
+    const status = async (simlock: unknown) => {
+      const settings = JSON.stringify({ mcpServers: { simlock } });
+      await filesystem.writeFileAtomic(join(HOME, ".claude.json"), settings);
+      const { tools } = await setup(filesystem, { keepCurrent: true, mcp: true });
+      return tools.map(({ mcp, skill: { status: written } }) => [written, mcp?.status]);
+    };
+    expect((await status(null))[0]).toEqual(["replaced", "connected"]);
+    expect((await status({}))[0]).toEqual(["replaced", "already"]);
+  });
+
   it("refuses a file or a symlink where the skill directory goes, and writes nothing for any tool", async () => {
     for (const [kind, place] of [
       [
