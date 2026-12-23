@@ -11,6 +11,7 @@ import { commandArgs, UsageError } from "../args.js";
 import { atBootAccount, noticeTo, userForHint } from "../daemon-service.js";
 import { escapeControl } from "../escape.js";
 import { InterruptedError } from "../interrupted.js";
+import { asOtherRelease } from "../other-release.js";
 import {
   checkMachine,
   installCommand,
@@ -230,10 +231,11 @@ type WorkerReport = { readonly as: "worker"; readonly steps: readonly Step[] } &
   SetupReport & { readonly machine: Machine }
 >;
 
-function failed(error: unknown): StepResult {
+async function failed(context: CommandContext, error: unknown): Promise<StepResult> {
   // why: old settings that did not come back are what the person must read, so nothing runs after them.
   if (error instanceof InterruptedError || error instanceof NotRestoredError) throw error;
-  return { outcome: "failed", reason: errorMessage(error) };
+  const known = (await asOtherRelease(context, error)) ?? error;
+  return { outcome: "failed", reason: errorMessage(known) };
 }
 
 /** why: a changed folder of a busy worker is the machine step's to report, since the service itself is the one asked for. */
@@ -260,7 +262,7 @@ async function serviceStep(
     await changeStart(context, plan, start, "held");
     return plan.running ? { outcome: "done", reason: RESTARTED } : { outcome: "done" };
   } catch (error: unknown) {
-    return failed(error);
+    return failed(context, error);
   }
 }
 
@@ -281,9 +283,10 @@ async function prepareJoin(
   const token = await tokenOf(source, context.environment, undefined, JOIN_TOKEN_FLAGS);
   const answer = { url, token, label };
   const present = await readJoin(context);
-  if (!isJoinedAs(present, answer)) {
-    const busy = await readBusy(context);
-    if (busy !== undefined) throw new ServiceFailedError(busyJoin(busy));
+  // why: asked for a join that is there too, since a worker of another release cannot say how it is.
+  const busy = await readBusy(context);
+  if (busy !== undefined && !isJoinedAs(present, answer)) {
+    throw new ServiceFailedError(busyJoin(busy));
   }
   return { answer, present };
 }
@@ -321,7 +324,7 @@ async function joinStep(
     const reason = [`Connected to ${answer.url}.`, ...notes].join(" ");
     return { outcome: outcome.changed ? "done" : "unchanged", reason };
   } catch (error: unknown) {
-    return failed(error);
+    return failed(context, error);
   }
 }
 
@@ -334,14 +337,14 @@ async function machineStep(
     service.outcome === "done"
       ? { outcome: "done" as const }
       : await (service.outcome === "failed" ? lookAtWorker : refreshWithoutAsking)(context).catch(
-          failed,
+          (error: unknown) => failed(context, error),
         );
   try {
     const check = await checkMachine(context, { listVersions: true });
     writeDoctorFindings(context.environment, check.report);
     return { result, check };
   } catch (error: unknown) {
-    return { result: result.outcome === "failed" ? result : failed(error) };
+    return { result: result.outcome === "failed" ? result : await failed(context, error) };
   }
 }
 
@@ -362,7 +365,7 @@ function agentsResult({ tools }: SetupReport): StepResult {
 }
 
 async function agentStep(
-  { environment }: CommandContext,
+  context: CommandContext,
   { mcp, scope, tool }: SetupFlags,
 ): Promise<{ readonly result: StepResult; readonly report?: SetupReport }> {
   if (scope === undefined && tool === undefined && mcp !== true) {
@@ -370,7 +373,7 @@ async function agentStep(
   }
   try {
     const report = await setupAgentTools({
-      ...environment,
+      ...context.environment,
       scope,
       mcp,
       tool,
@@ -381,8 +384,8 @@ async function agentStep(
     return { result: agentsResult(report), report };
   } catch (error: unknown) {
     return error instanceof SetupMcpFailedError
-      ? { result: failed(error), report: error.report }
-      : { result: failed(error) };
+      ? { result: await failed(context, error), report: error.report }
+      : { result: await failed(context, error) };
   }
 }
 

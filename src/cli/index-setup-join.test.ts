@@ -339,40 +339,121 @@ describe.skipIf(process.platform === "win32")("simlock setup --join", () => {
     expect(await mac.config()).toEqual(OLD);
   });
 
-  it("names the commands that restart an older worker, or update this copy for a newer one, and changes nothing, with and without --join and in a terminal", async () => {
-    const restart = "run simlock daemon stop, then simlock daemon start, and run setup again";
-    for (const [protocol, wanted] of [
-      [1, restart],
-      [9999, "npm i -g simlock"],
+  const RESTART = "run simlock daemon stop, then simlock daemon start, and run setup again";
+  const UPDATE = "Update this copy with npm i -g simlock";
+  /** why: what a worker of another release answers, by the one protocol it speaks. */
+  const refusing = (protocol: number) =>
+    new SimlockError("PROTOCOL_VERSION_UNSUPPORTED", "protocol", "No overlap", {
+      client: { min: 132, max: 132 },
+      daemon: { min: protocol, max: protocol },
+      daemonVersion: "x",
+    });
+  const OLDER = refusing(1);
+  const NEWER = refusing(9999);
+  const SAME_JOIN = JOIN_B.map((word) => (word === B ? A : word));
+
+  it("names the commands that restart an older worker, or update this copy for a newer one, and changes nothing, for a new join, the join that is there, no join and in a terminal", async () => {
+    for (const [refusal, wanted, wrong] of [
+      [OLDER, RESTART, UPDATE],
+      [NEWER, UPDATE, "daemon stop"],
+      // why: a release that says nothing of its protocol must not be told newer or older.
+      [Object.assign(refusing(1), { details: {} }), UPDATE, "newer release"],
     ] as const) {
-      const mac = await running(OLD, TOKEN_B);
+      const mac = await running(OLD, TOKEN_A);
       const files = await mac.files();
       const starts = mac.startedWith.length;
-      mac.refuses = new SimlockError("PROTOCOL_VERSION_UNSUPPORTED", "protocol", "No overlap", {
-        client: { min: 132, max: 132 },
-        daemon: { min: protocol, max: protocol },
-        daemonVersion: "x",
-      });
-      for (const argv of [JOIN_B, ["setup", "--as", "worker", "--start-at-login"]]) {
+      mac.refuses = refusal;
+      for (const argv of [
+        JOIN_B,
+        SAME_JOIN,
+        ["setup", "--as", "worker", "--start-at-login"],
+        ["setup", "--as", "worker"],
+      ]) {
         const { code, stderr, stdout } = await mac.run([...argv, "--json"]);
-        expect({ code, stdout }, argv.join(" ")).toEqual({ code: 1, stdout: "" });
-        expect(messageOf(stderr)).toContain(wanted);
+        expect(code, argv.join(" ")).toBe(1);
+        expect(stdout + stderr, argv.join(" ")).toContain(wanted);
+        expect(stdout + stderr, argv.join(" ")).not.toContain(wrong);
+        expect(stdout + stderr).not.toContain("No overlap");
       }
-      const plain = await mac.run(["setup", "--as", "worker", "--json"]);
-      expect(plain.code).toBe(1);
-      const { steps } = JSON.parse(plain.stdout) as { steps: Step[] };
-      expect(steps.find(({ step }) => step === "machine")).toMatchObject({
-        outcome: "failed",
-        reason: expect.stringContaining(wanted),
-      });
       const terminal = new FakeTerminal([[USE, "enter"]]);
       const visit = await mac.run(["setup"], terminal);
       expect({ code: visit.code, stderr: visit.stderr }).toEqual({ code: 1, stderr: "" });
       expect(terminal.asked).toHaveLength(1);
       expect(wordsOf(terminal.screen)).toContain(wanted);
+      expect(wordsOf(terminal.screen)).not.toContain(wrong);
       expect(await mac.files()).toEqual(files);
       expect(mac.startedWith).toHaveLength(starts);
     }
+  });
+
+  it("gives the same one advice in every step when the start of the worker brings another release", async () => {
+    for (const [refusal, wanted, wrong] of [
+      [OLDER, RESTART, UPDATE],
+      [NEWER, UPDATE, "daemon stop"],
+    ] as const) {
+      const mac = await running(OLD, TOKEN_A);
+      mac.onStart = () => void (mac.refuses = refusal);
+      const { code, stderr, stdout } = await mac.run([...SAME_JOIN, "--json"]);
+      expect(code).toBe(1);
+      const { steps } = JSON.parse(stdout) as { steps: Step[] };
+      for (const name of ["machine", "join"]) {
+        expect(steps.find(({ step }) => step === name)).toMatchObject({
+          outcome: "failed",
+          reason: expect.stringContaining(wanted),
+        });
+      }
+      expect(stdout + stderr).not.toContain(wrong);
+      expect(stdout + stderr).not.toContain("No overlap");
+
+      const seen = await running(OLD, TOKEN_A);
+      seen.onStart = () => void (seen.refuses = refusal);
+      const terminal = new FakeTerminal([[USE, "enter"]]);
+      expect((await seen.run(["setup"], terminal)).code).toBe(1);
+      expect(terminal.asked).toHaveLength(1);
+      expect(wordsOf(terminal.screen)).toContain(wanted);
+      expect(wordsOf(terminal.screen)).not.toContain("No overlap");
+    }
+  });
+
+  it("gives that advice too when a join or a change of the service brings another release, and does not tell to start the worker again", async () => {
+    const joined = await running(OLD, TOKEN_B);
+    joined.onSettings = () => void (joined.onStart = () => void (joined.refuses = NEWER));
+    const join = await joined.run([...JOIN_B, "--json"]);
+    expect(join.code).toBe(1);
+    expect(await joined.config()).toEqual(OLD);
+    expect(join.stdout + join.stderr).toContain(UPDATE);
+    expect(join.stdout + join.stderr).not.toMatch(/daemon st(art|op)|No overlap/);
+
+    const service = await running(undefined);
+    service.onStart = () => void (service.refuses = NEWER);
+    const start = await service.run(["setup", "--as", "worker", "--start-at-login", "--json"]);
+    expect(start.code).toBe(1);
+    const { steps } = JSON.parse(start.stdout) as { steps: Step[] };
+    expect(steps[0]).toMatchObject({ outcome: "failed", reason: expect.stringContaining(UPDATE) });
+    expect(start.stdout + start.stderr).not.toMatch(/daemon st(art|op)|No overlap/);
+
+    const asked = await running(undefined);
+    const terminal = new FakeTerminal([
+      [USE, "enter"],
+      [START, "1", "enter"],
+    ]);
+    asked.onStart = () => void (asked.onStart = () => void (asked.refuses = NEWER));
+    expect((await asked.run(["setup"], terminal)).code).toBe(1);
+    expect(terminal.asked).toHaveLength(2);
+    expect(wordsOf(terminal.screen)).toContain(UPDATE);
+    expect(wordsOf(terminal.screen)).not.toContain("Choose another way");
+  });
+
+  it("names daemon install, and no stop and start, when the service of an older worker starts another copy of Simlock", async () => {
+    const mac = await running(undefined);
+    expect((await mac.run(["setup", "--as", "worker", "--start-at-login"])).code).toBe(0);
+    mac.refuses = OLDER;
+    expect((await mac.run(JOIN_B)).stderr).toContain(RESTART);
+    mac.main = "/opt/other/simlock/dist/daemon/main.js";
+    await mac.put(mac.main);
+    const { stderr } = await mac.run(JOIN_B);
+    expect(messageOf(stderr)).toContain("run simlock daemon install, and run setup again");
+    expect(messageOf(stderr)).not.toContain("daemon stop");
   });
 
   it("reads the token from stdin for -, and exits 2, names the flag and changes nothing for a missing or wrong value", async () => {

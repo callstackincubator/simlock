@@ -277,6 +277,8 @@ export async function changeStart(
   try {
     await (start === "never" ? uninstallService : installService)(context, change);
   } catch (error: unknown) {
+    const other = await asOtherRelease(context, error);
+    if (other !== undefined) throw other;
     if (error instanceof ServiceFailedError || error instanceof InterruptedError) throw error;
     // why: a worker that does not start with the new service is a change of the service that failed, and not a machine that was not checked.
     throw new ServiceFailedError(errorMessage(error), { cause: error });

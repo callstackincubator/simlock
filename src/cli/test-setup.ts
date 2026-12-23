@@ -104,7 +104,7 @@ export class TestMac {
   readonly toolRuns: string[] = [];
   /** why: the Android folder each start of the worker was given, in order. */
   readonly startedWith: (string | undefined)[] = [];
-  /** why: how a worker of a release with no protocol in common answers every connection. */
+  /** why: how a worker of a release with no protocol in common answers every call but a stop. */
   refuses: Error | undefined;
   user = "me";
   /** why: the gateways there are, by address. */
@@ -282,8 +282,14 @@ export class TestMac {
     if (config === undefined) throw new Error("No worker has started");
     const settings = this.#settings(config);
     const versions = this.options.runtimes ?? [];
+    const answers =
+      <In extends unknown[], Out>(call: (...input: In) => Promise<Out>) =>
+      async (...input: In): Promise<Out> => {
+        if (this.refuses !== undefined) throw this.refuses;
+        return call(...input);
+      };
     return fakeClient({
-      getStatus: async () => {
+      getStatus: answers(async () => {
         const gateway = this.#gatewayOf(config);
         return {
           ...EMPTY_STATUS,
@@ -291,18 +297,18 @@ export class TestMac {
           ...(gateway === undefined ? {} : { gateway }),
           ...this.status,
         } as unknown as StatusGetOutput;
-      },
-      getConfig: async () => redactConfig(config) as never,
-      getSettings: async () => settings.get() as never,
-      setSettings: async ({ set = {}, unset = [] }) => {
+      }),
+      getConfig: answers(async () => redactConfig(config) as never),
+      getSettings: answers(async () => settings.get() as never),
+      setSettings: answers(async ({ set = {}, unset = [] }) => {
         const answer = await settings.set({ set, unset }, { via: "socket" } as never);
         await this.onSettings();
         return answer as never;
-      },
-      runDoctor: async () => {
+      }),
+      runDoctor: answers(async () => {
         await this.onDoctor();
         return this.#doctor();
-      },
+      }),
       close: async () => void (this.closed += 1),
       listComponents: async () => ({
         components: versions.map((version) => ({
@@ -353,7 +359,6 @@ export class TestMac {
         await resolveCredential();
         if (!(await this.running()))
           throw new IpcError("endpoint-not-found", "No daemon", undefined);
-        if (this.refuses !== undefined) throw this.refuses;
         return this.#client();
       },
       connectAdmin: async (resolveCredential) => {
@@ -361,7 +366,6 @@ export class TestMac {
         // why: a service that was just loaded has started the worker by itself.
         if (!(await this.running())) await this.#start();
         if (this.startFails !== undefined) throw this.startFails;
-        if (this.refuses !== undefined) throw this.refuses;
         return this.#client();
       },
       daemonEndpointPresent: async () => this.running(),

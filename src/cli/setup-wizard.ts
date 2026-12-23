@@ -20,7 +20,7 @@ import { writeDoctorFindings } from "./commands/doctor.js";
 import { userForHint } from "./daemon-service.js";
 import { escapeControl as esc } from "./escape.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
-import { OtherReleaseError } from "./other-release.js";
+import { asOtherRelease, OtherReleaseError } from "./other-release.js";
 import { Prompts, type Choice } from "./prompts.js";
 import {
   checkMachine,
@@ -178,7 +178,7 @@ async function look(visit: Visit, plan: WorkerPlan): Promise<MachineCheck> {
   try {
     await refresh(visit, plan);
   } catch (error: unknown) {
-    if (!(error instanceof ServiceFailedError)) throw error;
+    if (!(error instanceof ServiceFailedError) || error instanceof OtherReleaseError) throw error;
     visit.failed = true;
     serviceFailure(visit, plan, error);
   }
@@ -230,6 +230,8 @@ async function machineStep(visit: Visit, plan: WorkerPlan): Promise<void> {
     check = await look(visit, plan);
   } catch (error: unknown) {
     if (error instanceof InterruptedError) throw error;
+    const other = await asOtherRelease(context, error);
+    if (other !== undefined) throw other;
     prompts.failure("This machine was not checked", esc(errorMessage(error)));
     showNotices(visit);
     prompts.gap();
@@ -353,6 +355,8 @@ async function tookStart(visit: Visit, plan: WorkerPlan, start: Start): Promise<
       if (error.changed) visit.lost = undefined;
       throw error;
     }
+    // why: no other answer to this question changes the release of the worker.
+    if (error instanceof OtherReleaseError) throw error;
     const { prompts } = visit;
     serviceFailure(visit, plan, error);
     showNotices(visit);

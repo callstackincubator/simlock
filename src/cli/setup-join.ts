@@ -18,7 +18,7 @@ import {
 } from "./daemon-service.js";
 import { followUp } from "./follow-up.js";
 import { InterruptedError } from "./interrupted.js";
-import { asOtherRelease, restartByHand } from "./other-release.js";
+import { asOtherRelease, OtherReleaseError, restartByHand } from "./other-release.js";
 import type { CommandContext } from "./tree.js";
 
 const JOIN_LIMIT_MS = 60_000;
@@ -189,7 +189,7 @@ export function joinNotes(present: PresentJoin, answer: JoinAnswer): readonly st
   ];
 }
 
-type Look = GatewayStatus | "old-settings" | "says-nothing";
+type Look = GatewayStatus | OtherReleaseError | "old-settings" | "says-nothing";
 
 /** why: one connection is one daemon. A daemon another command launched before the settings were written still runs on the old ones, and its `connected` is about the old gateway, so each daemon is asked what it runs on before it is believed. */
 class WorkerWatch {
@@ -219,7 +219,8 @@ class WorkerWatch {
     } catch (error: unknown) {
       this.close();
       if (await isGone(this.context, error)) return undefined;
-      if ((await asOtherRelease(this.context, error)) !== undefined) return "says-nothing";
+      const other = await asOtherRelease(this.context, error);
+      if (other !== undefined) return other;
       throw error;
     }
   }
@@ -247,6 +248,11 @@ const SETTLED: ReadonlySet<GatewayStatus["state"]> = new Set([
   "incompatible",
 ]);
 
+function endsWait(seen: Look): boolean {
+  if (typeof seen === "string" || seen instanceof OtherReleaseError) return true;
+  return SETTLED.has(seen.state);
+}
+
 /** why: ends at once for an answer that waiting does not change, and otherwise with the last look at the limit. A stop ends it too. */
 async function waitForGateway(
   context: CommandContext,
@@ -268,7 +274,7 @@ async function waitForGateway(
       const seen = await Promise.race([watch.look(), end]);
       if (seen === "ended") return last;
       last = seen ?? last;
-      if (typeof seen === "string" || (seen !== undefined && SETTLED.has(seen.state))) return seen;
+      if (seen !== undefined && endsWait(seen)) return seen;
       let pause: ReturnType<typeof clock.setTimer> | undefined;
       const next = new Promise<void>((resolve) => {
         pause = clock.setTimer(LOOK_EVERY_MS, resolve);
@@ -282,15 +288,20 @@ async function waitForGateway(
   }
 }
 
-function whyNot(context: CommandContext, seen: Look | undefined): string {
+function isConnected(seen: Look | undefined): boolean {
+  return typeof seen === "object" && "state" in seen && seen.state === "connected";
+}
+
+async function whyNot(context: CommandContext, seen: Look | undefined): Promise<string> {
   const seconds = String(JOIN_LIMIT_MS / 1000);
   const logs = `See ${followUp(context, "daemon logs")}`;
   if (seen === undefined) return `The worker did not answer within ${seconds} s. ${logs}`;
+  if (seen instanceof OtherReleaseError) return seen.message;
   if (seen === "old-settings") {
     return "Another command kept starting the worker with its old settings. Run setup again";
   }
   if (seen === "says-nothing") {
-    return `The worker that runs is another release of Simlock and does not say whether it joined. ${restartByHand(context)}`;
+    return `The worker that runs is another release of Simlock and does not say whether it joined. ${await restartByHand(context)}`;
   }
   const { reason, state } = seen;
   if (state === "connecting") {
@@ -368,11 +379,11 @@ export class JoinChange {
       await this.#restart(stop);
       seen = await this.#wait(stop);
     }
-    if (typeof seen === "object" && seen.state === "connected") {
+    if (isConnected(seen)) {
       this.#settled = true;
       return { joined: true, changed: !same };
     }
-    return { joined: false, reason: withoutToken(whyNot(this.context, seen), answer) };
+    return { joined: false, reason: withoutToken(await whyNot(this.context, seen), answer) };
   }
 
   async #wait(stop: AbortSignal): Promise<Look | undefined> {
@@ -469,8 +480,12 @@ export class JoinChange {
   }
 
   async #remains(error: unknown): Promise<string> {
-    const why = withoutFinalStop(errorMessage(error));
     const back = await this.#isAsBefore().catch(() => false);
+    const other = await asOtherRelease(this.context, error);
+    if (back && other !== undefined) {
+      return `The worker did not join. Its old settings are back. ${other.message}`;
+    }
+    const why = withoutFinalStop(errorMessage(other ?? error));
     return back
       ? `The worker did not join. Its old settings are back, but it does not run with them: ${why}. Run ${followUp(this.context, "daemon start")}`
       : `The worker did not join, and config.json may still have the new gateway settings: ${why}. Run simlock setup again`;
