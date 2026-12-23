@@ -249,3 +249,36 @@ describe("GatewayUplink", () => {
     expect(accepted).toEqual([]);
   });
 });
+
+// why: the retries run on the uplink's own clock, and the token is in an error no real dial here gives.
+describe("GatewayUplink state", () => {
+  it("keeps when a state began over retries that end the same way, and takes the newest reason", async () => {
+    const connector = new ScriptedConnector();
+    connector.script(
+      new UplinkError("unreachable", "first"),
+      new UplinkError("unknown", "second"),
+      new UplinkError("rejected", "third", undefined, 401),
+    );
+    const { clock, link } = uplink(connector);
+
+    link.start();
+    await expect.poll(() => link.state.current().reason).toBe("first");
+    clock.advance(1_000);
+    await expect.poll(() => link.state.current().reason).toBe("second");
+    expect(link.state.current()).toEqual({ reason: "second", since: 1_000, state: "unreachable" });
+    clock.advance(2_000);
+    await expect.poll(() => link.state.current().state).toBe("refused");
+    expect(link.state.current().since).toBe(4_000);
+    await link.stop();
+  });
+
+  it("keeps the token out of the reason, whatever the error says", async () => {
+    const connector = new ScriptedConnector();
+    connector.script(new UplinkError("unknown", 'bad header "Bearer join-secret"'));
+    const { link } = uplink(connector);
+
+    link.start();
+    await expect.poll(() => link.state.current().reason).toBe('bad header "Bearer ***"');
+    await link.stop();
+  });
+});

@@ -356,6 +356,8 @@ function waitForOpen(socket: WebSocket): Promise<void> {
         new UplinkError(
           status === 401 || status === 403 ? "rejected" : "unknown",
           `The gateway refused the uplink with HTTP ${String(status)}`,
+          undefined,
+          status,
         ),
       );
     };
@@ -378,7 +380,14 @@ function toUplinkError(error: unknown): UplinkError {
     code === "ENOTFOUND" ||
     code === "EHOSTUNREACH" ||
     code === "ETIMEDOUT";
-  return new UplinkError(unreachable ? "unreachable" : "unknown", errorMessage(error), error);
+  return new UplinkError(unreachable ? "unreachable" : "unknown", dialMessage(error), error);
+}
+
+/** why: a name with an IPv4 and an IPv6 address, such as `localhost`, fails with an `AggregateError` whose own message is empty; what went wrong is in the errors it holds. */
+function dialMessage(error: unknown): string {
+  const message = errorMessage(error);
+  if (message !== "" || !(error instanceof AggregateError)) return message;
+  return error.errors.map(errorMessage).join("; ");
 }
 
 function isUplinkPath(url: string | undefined): boolean {

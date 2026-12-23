@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { mintJoinToken, waitFor, withDaemon, withHttpDaemon } from "./helpers/index.js";
+import {
+  mintJoinToken,
+  pidsHoldingSocket,
+  waitFor,
+  withDaemon,
+  withHttpDaemon,
+} from "./helpers/index.js";
 import type { TestEnv } from "./helpers/env.js";
 
 interface WorkerView {
@@ -329,6 +335,47 @@ describe("gateway fleet", () => {
 
     await expect(lease("ios", "iphone 16 pro")).resolves.toBe("iPhone 16 Pro");
     await expect(lease("android", "pixel_7")).resolves.toBe("Pixel 7");
+  });
+
+  it("a worker says refused with the reason for a wrong token, connected after a good one, leaves connected while the gateway is stopped and is connected again without a restart", async () => {
+    const { env: gateway, port } = await withHttpDaemon((port) => ({
+      configOverrides: { http: { host: "127.0.0.1", port } },
+      role: "gateway",
+      driver: "none",
+    }));
+    const worker = await withDaemon({
+      configOverrides: { gateway: { token: "slk_wrong", url: `ws://127.0.0.1:${port}` } },
+    });
+    const printed = async (command: readonly string[]): Promise<string> => {
+      const status = await worker.cli([...command]);
+      expect(status.code, status.stderr).toBe(0);
+      return status.stdout;
+    };
+    const waitForLine = (line: string) =>
+      waitFor(async () => (await printed(["status"])).includes(line), {
+        label: `simlock status prints ${line}`,
+        timeout: 40_000,
+      });
+
+    const refused = "\nGateway: refused: the gateway does not know this token (HTTP 401)\n";
+    await waitForLine(refused);
+    expect(await printed(["daemon", "status"])).toContain(refused);
+
+    const token = await mintJoinToken(gateway);
+    expect((await worker.cli(["config", "set", "gateway.token", token])).code).toBe(0);
+    await worker.restartDaemon();
+    await waitForLine("\nGateway: connected\n");
+    const pids = await pidsHoldingSocket(worker.socketPath);
+    expect(pids.length).toBeGreaterThan(0);
+
+    expect((await gateway.cli(["daemon", "stop"])).code).toBe(0);
+    await waitFor(async () => !(await printed(["status"])).includes("Gateway: connected"), {
+      label: "the worker leaves connected",
+      timeout: 20_000,
+    });
+    await gateway.startDaemon();
+    await waitForLine("\nGateway: connected\n");
+    expect(await pidsHoldingSocket(worker.socketPath)).toEqual(pids);
   });
 
   it("pins a join token to the first worker that joins with it, refuses a second worker with it as worker-mismatch, and lists the token with the first worker's id", async () => {

@@ -3,7 +3,6 @@ import { redactConfig } from "../core/config/index.js";
 import type { IpcConnection, SessionConnection } from "../ports/link/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { parseRequestFrame, type RequestFrame } from "../daemon-protocol/index.js";
-import { type Role } from "../contract/index.js";
 import { type OperationName, type OPERATIONS } from "../contract/operations/index.js";
 import {
   normalizeProtocolVersion,
@@ -22,6 +21,7 @@ import {
   type OwnerRoutedFacts,
 } from "../dispatch/index.js";
 import { StartupFailedError } from "./error-code.js";
+import type { GatewayLinkReport } from "./gateway-state.js";
 import { RelayConnection } from "./relay.js";
 import {
   type Connection,
@@ -41,6 +41,18 @@ import {
 import { acceptRelayChannel, ConnectionRequests } from "./server-requests.js";
 import { errorMessage } from "../shared/error-message/index.js";
 export type { DaemonServerOptions } from "./server-options.js";
+
+type ConnectionOrigin = Pick<
+  Connection,
+  "forcedRole" | "gatewayReport" | "isGatewayUplink" | "link"
+>;
+
+const NO_UPLINK: ConnectionOrigin = {
+  forcedRole: undefined,
+  gatewayReport: undefined,
+  isGatewayUplink: false,
+  link: undefined,
+};
 
 export class DaemonServer {
   readonly #connections = new Set<Connection>();
@@ -491,8 +503,13 @@ export class DaemonServer {
    * kind of statement §5 says admin authority may come from. An operator who does not want a
    * gateway administering this machine removes two config keys.
    */
-  acceptUplink(connection: LinkConnection): void {
-    this.#accept(connection, "admin", connection);
+  acceptUplink(connection: LinkConnection, report?: GatewayLinkReport): void {
+    this.#accept(connection, {
+      forcedRole: "admin",
+      gatewayReport: report,
+      isGatewayUplink: true,
+      link: connection,
+    });
   }
 
   /**
@@ -500,22 +517,25 @@ export class DaemonServer {
    * gave at the upgrade (`requireAuth`), so `hello` decides neither its role nor its principal.
    */
   acceptSession(socket: SessionConnection, session: DispatchSession): void {
-    this.#accept(socket, session.role, undefined, {
-      identity: {
-        close: (code, reason) => socket.closeWith(code, reason),
-        name: session.name ?? session.principal,
-        via: session.via === "proxy" || session.via === "handover" ? session.via : "token",
-        ...(session.scope === undefined ? {} : { scope: session.scope }),
-        ...(session.signOutUrl === undefined ? {} : { signOutUrl: session.signOutUrl }),
+    this.#accept(
+      socket,
+      { ...NO_UPLINK, forcedRole: session.role },
+      {
+        identity: {
+          close: (code, reason) => socket.closeWith(code, reason),
+          name: session.name ?? session.principal,
+          via: session.via === "proxy" || session.via === "handover" ? session.via : "token",
+          ...(session.scope === undefined ? {} : { scope: session.scope }),
+          ...(session.signOutUrl === undefined ? {} : { signOutUrl: session.signOutUrl }),
+        },
+        principal: session.principal,
       },
-      principal: session.principal,
-    });
+    );
   }
 
   #accept(
     socket: IpcConnection,
-    forcedRole?: Role,
-    link?: LinkConnection,
+    origin: ConnectionOrigin = NO_UPLINK,
     session?: { readonly identity: SessionIdentity; readonly principal: string },
   ): void {
     // why: a stopping daemon still listens until `host.stop()`; a connection opened before the connections are closed gets `DAEMON_STOPPING` (or the `daemon.stop` reply) from the dispatch gates, and only one arriving after that would never be closed.
@@ -527,10 +547,8 @@ export class DaemonServer {
       buffer: "",
       closed: false,
       closedSignal: new AbortController(),
-      forcedRole,
+      ...origin,
       helloReceived: false,
-      isGatewayUplink: link !== undefined,
-      link,
       // why: Overwritten by `Handshake.handle` before any dispatched request can read them -- every
       // path that reaches `ConnectionRequests.handle` has `connection.helloReceived === true` by
       // construction (`#dispatchLine` routes to `Handshake.handle` until then). A session has its
@@ -671,6 +689,7 @@ export class DaemonServer {
     try {
       const payload = await this.#requests.handle(connection, frame, relayChannel);
       await writeFrame(connection.socket, { id: frame.id, ok: true, payload });
+      connection.gatewayReport?.answered();
     } catch (error: unknown) {
       relayChannel?.abort();
       const code = errorCode(error);

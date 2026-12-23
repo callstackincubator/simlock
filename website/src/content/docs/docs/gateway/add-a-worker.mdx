@@ -64,7 +64,9 @@ Anyone who controls the gateway, or holds an operator token for it, can lease an
 
 </Steps>
 
-**Check:** on the gateway, the worker's line says `connected`:
+**Check:** on the worker, `simlock status` prints `Gateway: connected`. Right after the restart it can say `connecting` for a few seconds: run it again. Any other state comes with its reason: see [When it fails](#when-it-fails).
+
+On the gateway, the worker's line says `connected` too:
 
 ```sh
 simlock --gateway worker list
@@ -139,13 +141,16 @@ A worker's id lives in its Simlock folder. A new folder or a reinstalled machine
 
 ## When it fails
 
-If the worker isn't listed, or isn't `connected`, read its log with `simlock daemon logs` on the worker.
+Run `simlock status` on the worker and read its `Gateway:` line. The worker keeps trying in every state, so the line changes by itself once the cause is gone; after a config change, restart the worker.
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| Log: `Uplink to gateway established` | The worker joined. | Nothing. |
-| Log: `Uplink to gateway failed; retrying`, reason `rejected`, `The gateway refused the uplink with HTTP 401` | The gateway doesn't know the token: mistyped, revoked, or made on another daemon. | Make a new join token on the gateway and set it on the worker with `simlock config set gateway.token`, which keeps the other `gateway` keys. |
-| The same with `HTTP 403` | The token isn't a worker token, or another worker already uses it. On the gateway, `simlock events` shows `worker.rejected` with reason `forbidden` or `worker-mismatch`. | Make a new token for this worker with `--role worker` and set it with `simlock config set gateway.token`, which keeps the other `gateway` keys. |
-| Log: `Uplink to gateway failed; retrying`, any other reason | The worker can't reach the gateway. | Check the address, DNS, and that the proxy passes WebSocket upgrades. |
+| `Gateway: connected` | The worker joined. | Nothing. |
+| `Gateway: connecting`, and it stays | The gateway accepted the connection and did not finish the handshake, or closes it each time. | Read `simlock daemon logs` on the worker and on the gateway, and check that the proxy passes WebSocket messages both ways. |
+| `Gateway: refused`, with `HTTP 401` in the reason | The gateway doesn't know the token: mistyped, revoked, or made on another daemon. | Make a new join token on the gateway and set it on the worker with `simlock config set gateway.token`, which keeps the other `gateway` keys. |
+| `Gateway: refused`, with `HTTP 403` in the reason | The token isn't a worker token, or another worker already uses it. A sign-in proxy in front of the gateway can answer this too. On the gateway, `simlock events` shows `worker.rejected` with reason `forbidden` or `worker-mismatch`. | Make a new token for this worker with `--role worker` and set it with `simlock config set gateway.token`, which keeps the other `gateway` keys. For a proxy, see [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy). |
+| `Gateway: unreachable` | The worker can't reach the gateway. The reason says what the dial met, such as `ECONNREFUSED` or `HTTP 502`. | Check the address, DNS, and that the proxy passes WebSocket upgrades. |
+| `Gateway: incompatible` | The worker and the gateway share no protocol version. The reason names both. | Update the gateway first, then the worker. See [Update a worker](/simlock/docs/gateway/maintain-workers#update-a-worker). |
+| No `Gateway:` line | The worker has no `gateway.url`, or its daemon is older than this line. | Set `gateway` as in [Join a worker](#join-a-worker), or update Simlock, then restart the worker. |
 | `config set gateway` is refused, or the worker fails to start, with `Invalid config value for "http.enabled": expected false when gateway.url is set (joined workers are reached through the gateway)` | `http.enabled` is set to `true` on the worker. | Run `simlock --local config set http.enabled false`, set `gateway` again if it was refused, then restart the worker. |
 | `worker list` shows `incompatible` | The worker's Simlock release isn't one the gateway serves: its own, or an older one its release names. It gets no requests. Its line shows `protocol <min>-<max> vs gateway <min>-<max>`: the protocol versions the worker speaks, then the gateway's. | Update the gateway first, then the worker. See [Update a worker](/simlock/docs/gateway/maintain-workers#update-a-worker). |
