@@ -196,6 +196,7 @@ function defaultEnvironment(
       runner: new NodeProcessRunner(),
       filesystem,
       uid: process.getuid?.() ?? 0,
+      clock: new SystemClock(),
     });
   // why: resolved on every connect, so a gateway started after this session began is found, and
   // a throw (an over-long `SIMLOCK_HOME`, a missing gateway) is a tool error rather than a dead

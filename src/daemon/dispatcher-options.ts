@@ -29,7 +29,7 @@ import type { ModuleInputs } from "../modules/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
-import type { StatusLoad, StatusMemoryPressure } from "../contract/index.js";
+import type { StatusGateway, StatusLoad, StatusMemoryPressure } from "../contract/index.js";
 import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import type { ExecRuns } from "./exec-runs.js";
@@ -117,6 +117,8 @@ export interface DispatcherOptions {
   readonly health: () => "starting" | "running" | "failed";
   readonly hostFacts: () => HostFacts;
   readonly load?: () => StatusLoad | undefined;
+  /** why: absent on a worker with no gateway, which then says nothing about one. */
+  readonly gatewayState?: () => StatusGateway;
   readonly memoryPressure?: () => StatusMemoryPressure | undefined;
   readonly awaitReady: () => Promise<void>;
   readonly instanceId: string;

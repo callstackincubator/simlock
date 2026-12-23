@@ -72,6 +72,7 @@ import {
 } from "../ports/storage/index.js";
 import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";
 import {
+  onLauncherGone,
   productionServiceManager,
   serviceDefinition,
   NodeNpmCli,
@@ -378,6 +379,7 @@ async function composeDaemon(
       npm,
       optionalModules: moduleDefinitions,
       processRunner,
+      processSupervisor,
       settings,
       socketPath,
       state,
@@ -464,6 +466,7 @@ interface GatewayDaemonOptions {
   readonly optionalModules: readonly OptionalModuleDefinition<unknown>[];
   /** why: runs the gateway's admission command (ADR 0074 §1). */
   readonly processRunner: ProcessRunner;
+  readonly processSupervisor: ProcessSupervisor;
   readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
@@ -623,6 +626,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       filesystem,
       ipc: options.ipc,
       npm: options.npm,
+      processSupervisor: options.processSupervisor,
       role: "gateway",
       settings: options.settings,
       version: options.version,
@@ -894,6 +898,7 @@ function currentServiceCheckHost(): ServiceCheckHost {
       runner: new NodeProcessRunner(),
       filesystem: new NodeFilesystem(),
       uid: process.getuid?.() ?? 0,
+      clock: new SystemClock(),
     }),
     root: resolveSimlockHome(),
     home: homedir(),
@@ -928,9 +933,23 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   if (role === undefined) {
     logFatalStart(undefined, "Unknown daemon arguments", { argv });
   } else {
-    // why: one SIGTERM handler for both phases: before the daemon is up there is nothing to stop, so it exits 0 at once; after, it stops with reason `signal` and exits 0.
     let running: Awaited<ReturnType<typeof startDaemon>> | undefined;
     let removeAdminSecret: (() => Promise<void>) | undefined;
+    let stopping = false;
+    // why: one handler for both phases: before the daemon is up there is nothing to stop, so it exits 0 at once; after, it stops with reason `signal` and exits 0. It is asked more than once when a launcher passes SIGTERM on and then ends, so it stays installed: a second SIGTERM with no handler would end the process mid-stop.
+    const stop = (): void => {
+      if (stopping) return;
+      stopping = true;
+      if (running === undefined) {
+        // why: the credential is written before startup finishes; a daemon exiting now must not leave it behind.
+        void (removeAdminSecret?.() ?? Promise.resolve()).finally(() => process.exit(0));
+        return;
+      }
+      void running.stop("signal").finally(() => process.exit(0));
+    };
+    process.on("SIGTERM", stop);
+    // why: before the start, which runs programs that must not get the launcher's variable.
+    onLauncherGone(process.env, stop);
     void startDaemon({
       role,
       ...productionServiceCheck(role),
@@ -952,14 +971,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
         // why: a start that lost the claim leaves its drivers to the live daemon, so a child one of them spawned (Simlock's adb server) can still hold this process open with nothing to serve; the line above is written synchronously.
         process.exit();
       });
-    process.once("SIGTERM", () => {
-      if (running === undefined) {
-        // why: the credential is written before startup finishes; a daemon exiting now must not leave it behind.
-        void (removeAdminSecret?.() ?? Promise.resolve()).finally(() => process.exit(0));
-        return;
-      }
-      void running.stop("signal").finally(() => process.exit(0));
-    });
   }
 }
 
