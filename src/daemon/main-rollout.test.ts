@@ -399,6 +399,36 @@ describe("a gateway's rollout composed by startDaemon", () => {
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ paused: true });
   });
 
+  it.each([
+    { name: "a pause", file: { paused: true }, step: "paused", halted: false, paused: true },
+    {
+      name: "a halt",
+      file: {
+        halted: { to: "0.5.0", workerId: null, reason: "gateway-failed", message: "failed", at: 1 },
+      },
+      step: "halted",
+      halted: true,
+      paused: false,
+    },
+  ])(
+    "shows $name that auto-update.json holds from the first status call after a start, before any tick",
+    async ({ file, step, halted, paused }) => {
+      const gateway = await startGateway({
+        files: { "auto-update.json": JSON.stringify(file) },
+      });
+
+      const status = (await gateway.daemon.dispatch("update.status", {}, operator)) as {
+        autoUpdate: { halted: unknown; paused: boolean };
+        rollout: { halted: unknown; step: string } | null;
+      };
+
+      expect(status.autoUpdate.paused).toBe(paused);
+      expect(status.autoUpdate.halted !== null).toBe(halted);
+      expect(status.rollout?.step).toBe(step);
+      expect(status.rollout?.halted !== null).toBe(halted);
+    },
+  );
+
   it("stops the rollout's ticks when the stop begins, so no timer is left pending once it has stopped", async () => {
     const gateway = await startGateway({ registryDown: true });
     await flush();

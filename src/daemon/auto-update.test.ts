@@ -279,7 +279,12 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
       coordinator: {
         requireInstall: async () => undefined,
         autoState: () => ({}),
-        autoFile: () => ({ read: async () => ({}), write: async () => undefined }),
+        autoFile: () => ({
+          read: async () => ({}),
+          write: async () => undefined,
+          update: async () => ({}),
+          peek: () => ({}),
+        }),
         automaticReady: () => true,
         startAutomatic: async (to) => {
           started.push(to);
@@ -341,7 +346,12 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
             now() === "a release that failed before"
               ? { failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5 } }
               : {},
-          autoFile: () => ({ read: async () => ({}), write: async () => undefined }),
+          autoFile: () => ({
+            read: async () => ({}),
+            write: async () => undefined,
+            update: async () => ({}),
+            peek: () => ({}),
+          }),
           automaticReady: () => true,
           startAutomatic: async () => {
             if (now() === "an update that started") return "started";
@@ -396,7 +406,12 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
       coordinator: {
         requireInstall: async () => undefined,
         autoState: () => ({}),
-        autoFile: () => ({ read: async () => ({}), write: async () => undefined }),
+        autoFile: () => ({
+          read: async () => ({}),
+          write: async () => undefined,
+          update: async () => ({}),
+          peek: () => ({}),
+        }),
         automaticReady: () => true,
         startAutomatic: async (to) => {
           started.push(to);

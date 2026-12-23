@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { workerUpdateControl } from "./update-control.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink, type Logger } from "../ports/logging/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
@@ -519,13 +520,90 @@ describe("a worker with update.auto on", () => {
     const started = harness.daemon.start();
     await reached.promise;
     const file = harness.updateCoordinator?.autoFile();
-    await file?.write({ ...(await file.read()), paused: true });
+    const paused = file?.read().then((record) => file.write({ ...record, paused: true }));
 
     release.resolve();
     await started;
+    await paused;
     expect(harness.updateCoordinator?.autoState()).toEqual({ announced: "0.10.0", paused: true });
     expect(JSON.parse(await harness.updateFilesystem.readFile("/data/auto-update.json"))).toEqual({
       announced: "0.10.0",
+      paused: true,
+    });
+  });
+
+  it("stops showing a failed-before skip as soon as update.resume clears the failure, before the next tick", async () => {
+    const failed = await rig({ auto: "latest" }, undefined, undefined, {
+      autoUpdateFile: JSON.stringify({
+        failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 1 },
+      }),
+    });
+    const skipOf = async () =>
+      (
+        (await failed.client.request("status.get", {})).payload as {
+          daemon: { autoUpdate: { lastSkip: unknown } };
+        }
+      ).daemon.autoUpdate.lastSkip;
+    failed.clock.advance(30 * 60_000);
+    await flush();
+    expect(await skipOf()).toMatchObject({ reason: "failed-before", to: "0.12.0" });
+
+    await failed.client.request("update.resume", {});
+
+    expect(await skipOf()).toBeNull();
+  });
+
+  it("keeps the lastUpdate the start computed when a rollout call lands while the start's own write of auto-update.json is in flight", async () => {
+    const reached = deferred<void>();
+    const release = deferred<void>();
+    const harness = await createHarness({
+      start: false,
+      update: {
+        npm: new FakeNpmCli(),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.12.0",
+        autoUpdateFile: JSON.stringify({ pending: { from: "0.11.0", to: "0.12.0", at: 3 } }),
+        autoUpdateWriteGate: { reached: () => reached.resolve(), release: release.promise },
+      },
+    });
+    const started = harness.daemon.start();
+    await reached.promise;
+    const file = harness.updateCoordinator?.autoFile();
+    const paused = file?.read().then((record) => file.write({ ...record, paused: true }));
+
+    release.resolve();
+    await started;
+    await paused;
+    const expected = { lastUpdate: expect.objectContaining({ from: "0.11.0", to: "0.12.0" }) };
+    expect(harness.updateCoordinator?.autoState()).toMatchObject({ ...expected, paused: true });
+    expect(
+      JSON.parse(await harness.updateFilesystem.readFile("/data/auto-update.json")),
+    ).toMatchObject({ ...expected, paused: true });
+  });
+
+  it("keeps what auto-update.json holds when a worker's update.pause lands before the start has loaded it", async () => {
+    const halted = { to: "0.12.0", workerId: "w1", reason: "worker-failed", message: "f", at: 5 };
+    const harness = await createHarness({
+      start: false,
+      update: {
+        npm: new FakeNpmCli(),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.11.0",
+        autoUpdateFile: JSON.stringify({ halted }),
+      },
+    });
+    const control = workerUpdateControl({
+      autoUpdate: () => undefined,
+      clock: new FakeClock(0),
+      config: {} as never,
+      coordinator: harness.updateCoordinator as NonNullable<typeof harness.updateCoordinator>,
+    });
+
+    await control.pause();
+    await harness.daemon.start();
+
+    expect(JSON.parse(await harness.updateFilesystem.readFile("/data/auto-update.json"))).toEqual({
+      halted,
       paused: true,
     });
   });

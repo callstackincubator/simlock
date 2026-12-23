@@ -48,6 +48,7 @@ Settings (ADR 0099):
 Update:
 
 - A gateway's update holds no leases, so it never waits.
+- S1 (`auto-update.json`) has one copy, the update coordinator's, read from the disk when the coordinator is made. A reader, the rollout's status, an `update.*` edit and the start's own writes all go through `autoFile()`, whose `update` reads and replaces that copy in one turn; nothing reads S1 from the disk or writes it from `autoState()`.
 - `query` starts nothing. A call during an update follows it; `force` on `waiting` installs now.
 - `daemon.restart` (ADR 0099 §6) is no update: it sets no `update`, emits no event and holds no leases, and a `daemon.update` that would start one while it runs answers `DAEMON_STOPPING`.
 - `DaemonServer.start` calls `readResultFile()` after convergence and before health is `running`, so a `running` daemon already shows the failure. `announceResultFile()` emits `daemon.update-failed` once the daemon serves, so a parked `events.subscribe` receives it.

@@ -270,7 +270,7 @@ $env:SIMLOCK_HOME = "D:\simlock"
 | `daemon.log`, `daemon.log.1` | The daemon's log, and one older file. |
 | `daemon.sock` | The socket the CLI and agents connect to. Windows has no file: the daemon listens on a named pipe. |
 | `admin.token` | The secret the CLI uses to connect as an admin. |
-| `auto-update.json` | The last automatic update and the release that failed, once `update.auto` is on. On a gateway it also keeps a halted fleet rollout and the release whose end it announced, so both survive a restart. |
+| `auto-update.json` | The last automatic update and the release that failed, once `update.auto` is on, and a pause or an `update now` in force. On a gateway it also keeps a halted fleet rollout and the release whose end it announced. All of it survives a restart. |
 | `devices/ios`, `devices/android` | The simulators and emulators Simlock made. These take the most space. |
 
 <Aside type="caution">

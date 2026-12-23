@@ -45,6 +45,20 @@ export interface FleetRolloutRecord {
 export interface FleetRolloutFile {
   read(): Promise<FleetRolloutRecord>;
   write(record: FleetRolloutRecord): Promise<void>;
+  /** why: the daemon's copy of S1, read and replaced in one turn, so no write of its own lands between the read and the write and is lost. A file without it is read, changed and written. */
+  update?(edit: (record: FleetRolloutRecord) => FleetRolloutRecord): Promise<FleetRolloutRecord>;
+  /** why: the daemon's copy of S1 as it is now, which a status asked for before the first tick reads in place of the rollout's own record. */
+  peek?(): FleetRolloutRecord;
+}
+
+async function updateRecord(
+  file: FleetRolloutFile,
+  edit: (record: FleetRolloutRecord) => FleetRolloutRecord,
+): Promise<FleetRolloutRecord> {
+  if (file.update !== undefined) return file.update(edit);
+  const record = edit(await file.read());
+  await file.write(record);
+  return record;
 }
 
 /** why: the daily check's step (I12), kept with the pick; a tick never runs npm. */
@@ -125,9 +139,10 @@ export interface FleetRollout {
 
 /** why: a resume also drops `failed`, or the next tick would read it as a new failure and halt again (S1); it works with no rollout, so a halt is always clearable. */
 export async function clearHalt(file: FleetRolloutFile): Promise<FleetRolloutRecord> {
-  const { halted: _halted, paused: _paused, failed: _failed, ...kept } = await file.read();
-  await file.write(kept);
-  return kept;
+  return updateRecord(
+    file,
+    ({ halted: _halted, paused: _paused, failed: _failed, ...kept }) => kept,
+  );
 }
 
 function leaseCount(view: WorkerView): number {
@@ -174,6 +189,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return ended;
   };
   let record: FleetRolloutRecord | undefined;
+  // why: what S1 holds now: the daemon's copy once it has one, so a status asked for after a restart shows a pause or a halt before the first tick has read the file into `record`.
+  const stored = (): FleetRolloutRecord | undefined => file.peek?.() ?? record;
   // why: pause, resume and now each read S1, change it and write it; one at a time they leave what the calls made in their order, while two overlapping would each write from a read the other has since outdated.
   let edits: Promise<unknown> = Promise.resolve();
   const serially = (edit: () => Promise<void>): Promise<void> => {
@@ -308,9 +325,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   // why: S1's `now` counts as an open window only while a tick still finds something it may start; a worker skipped or refused this round is not something (ADR 0125 §7).
   const dropNow = async (): Promise<void> => {
     if (record?.now === undefined) return;
-    const { now: _now, ...kept } = record;
-    record = kept;
-    await file.write(record);
+    record = await updateRecord(file, ({ now: _now, ...kept }) => kept);
   };
   const skipFor = (to: string, error: unknown): void => {
     const reason = SKIPPING_CODES[codeOf(error) ?? ""];
@@ -510,11 +525,6 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       giveUpRestart(workerId);
     }
     releaseAll();
-    const current = await file.read();
-    if (current.halted !== undefined) {
-      record = current;
-      return;
-    }
     const halted = {
       to,
       workerId,
@@ -522,8 +532,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       message: message.slice(0, MESSAGE_MAX),
       at: clock.now(),
     };
-    record = { ...current, halted };
-    await file.write(record);
+    record = await updateRecord(file, (current) =>
+      current.halted !== undefined ? current : { ...current, halted },
+    );
+    if (record.halted !== halted) return;
     eventBus.emit(
       "fleet.update-halted",
       { to, workerId, reason, message: halted.message },
@@ -683,8 +695,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (behind.length > 0 || record?.lastUpdate?.to !== version || record.announced === version) {
       return;
     }
-    record = { ...(await file.read()), announced: version };
-    await file.write(record);
+    record = await updateRecord(file, (current) => ({ ...current, announced: version }));
     eventBus.emit(
       "fleet.update-finished",
       { to: version, workers: everSent.size },
@@ -788,7 +799,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     ownPending: boolean,
   ): NonNullable<UpdateStatus["rollout"]>["step"] => {
     if (isHalted) return "halted";
-    if (record?.paused === true) return "paused";
+    if (stored()?.paused === true) return "paused";
     if (listed.some((entry) => ["held", "sent", "next", "skipped"].includes(entry.state))) {
       return workers.views().some(isBack) ? "workers" : "canary";
     }
@@ -806,7 +817,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       .views()
       .filter(reported)
       .sort((left, right) => left.id.localeCompare(right.id));
-    const halted = record?.halted ?? null;
+    const halted = stored()?.halted ?? null;
     const ownUpdate = ownUpdateTo();
     const step = reportedStep(
       views.map((view) => reportedWorker(view)),
@@ -825,8 +836,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   return {
     now: () =>
       serially(async () => {
-        record = { ...(await file.read()), now: { at: clock.now() } };
-        await file.write(record);
+        record = await updateRecord(file, (current) => ({ ...current, now: { at: clock.now() } }));
       }),
     resume: () =>
       serially(async () => {
@@ -837,10 +847,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       stopped = true;
     },
     status: () => ({
-      halted: record?.halted ?? null,
+      halted: stored()?.halted ?? null,
       held: [...held].map(([workerId, at]) => ({ workerId, at })),
       lastSkip,
-      paused: record?.paused === true,
+      paused: stored()?.paused === true,
       firstBackAt: firstBackAt ?? null,
       sentCount: everSent.size,
       sent: [...sent].map(([workerId, entry]) => ({
@@ -852,9 +862,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }),
     pause: () =>
       serially(async () => {
-        const { now: _now, ...kept } = await file.read();
-        record = { ...kept, paused: true };
-        await file.write(record);
+        record = await updateRecord(file, ({ now: _now, ...kept }) => ({ ...kept, paused: true }));
         releaseAll();
       }),
     async tick() {

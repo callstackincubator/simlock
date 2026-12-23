@@ -13,8 +13,10 @@ export function workerUpdateControl(options: {
   readonly coordinator: Pick<UpdateCoordinator, "autoFile" | "autoState">;
 }): UpdateControl {
   const { autoUpdate, clock, config, coordinator } = options;
-  const change = (edit: (record: AutoUpdateRecord) => AutoUpdateRecord): Promise<void> =>
-    coordinator.autoFile().write(edit(coordinator.autoState()));
+  // why: S1 may not have been read yet, so an edit starts from the coordinator's copy through `update`, never from `autoState()`, or it would write over the halt, the failure and the pending the file holds.
+  const change = async (edit: (record: AutoUpdateRecord) => AutoUpdateRecord): Promise<void> => {
+    await coordinator.autoFile().update(edit);
+  };
   return {
     status: () => {
       const stored = coordinator.autoState();

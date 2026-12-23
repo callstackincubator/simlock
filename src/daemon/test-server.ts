@@ -225,6 +225,11 @@ export async function createHarness(
       readonly logger?: Logger;
       readonly resultFileGate?: Promise<void>;
       // why: the first read of S1 returns what the file held, then waits, so a test can land a write between that read and what the start does with it.
+      // why: the first write of S1 is held after it is asked for, so a test can land a rollout call while the start's own write is in flight.
+      readonly autoUpdateWriteGate?: {
+        readonly reached: () => void;
+        readonly release: Promise<void>;
+      };
       readonly autoUpdateReadGate?: {
         readonly reached: () => void;
         readonly release: Promise<void>;
@@ -284,14 +289,32 @@ export async function createHarness(
   const autoUnreadable =
     options.update?.autoUpdateFile instanceof Error ? options.update.autoUpdateFile : undefined;
   const autoReadGate = options.update?.autoUpdateReadGate;
+  const autoWriteGate = options.update?.autoUpdateWriteGate;
   let autoReadGated = false;
+  // why: the first write of S1 is the harness seeding the file the test asked for, so the gate holds the second.
+  let autoWrites = 0;
   const updateFilesystem =
     unreadable === undefined &&
     resultFileGate === undefined &&
     autoUnreadable === undefined &&
-    autoReadGate === undefined
+    autoReadGate === undefined &&
+    autoWriteGate === undefined
       ? new MemoryFilesystem()
       : new (class extends MemoryFilesystem {
+          override async writeFileAtomic(...args: Parameters<MemoryFilesystem["writeFileAtomic"]>) {
+            if (
+              args[0].replaceAll("\\", "/") === "/data/auto-update.json" &&
+              autoWriteGate !== undefined
+            ) {
+              autoWrites += 1;
+              if (autoWrites === 2) {
+                autoWriteGate.reached();
+                await autoWriteGate.release;
+              }
+            }
+            return super.writeFileAtomic(...args);
+          }
+
           override async readFile(...args: Parameters<MemoryFilesystem["readFile"]>) {
             if (args[0].replaceAll("\\", "/") === "/data/update-result.json") {
               await resultFileGate;

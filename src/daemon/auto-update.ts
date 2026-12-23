@@ -241,10 +241,15 @@ const SKIP_REASONS: Readonly<Record<string, SkipReason>> = {
 export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   const { clock, config, leasing, coordinator, pick, eventBus, logger } = options;
   let lastSkip: AutoUpdateStatus["lastSkip"] = null;
+  // why: a `failed-before` skip names the failure S1 holds, so a resume that clears `failed` ends it at once, before any tick looks again.
+  const shownSkip = (): AutoUpdateStatus["lastSkip"] =>
+    lastSkip?.reason === "failed-before" && coordinator.autoState().failed === undefined
+      ? null
+      : lastSkip;
   const status = (): AutoUpdateStatus =>
     autoUpdateStatusOf(
       config,
-      lastSkip,
+      shownSkip(),
       coordinator.autoState().lastUpdate ?? null,
       haltOf(coordinator.autoState()),
     );
