@@ -318,13 +318,17 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }
     return false;
   };
+  const requestWaiting = (to: string): boolean => {
+    if (options.coordinator.waitingRequests().length === 0) return false;
+    skip(to, "fleet-queue", "a fleet request is waiting");
+    return true;
+  };
   // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it; the queue refusal lasts until the updater is ready again, found when `start` returns or by the tick a failure starts, and a refused install is skipped.
   const launchOwn = (to: string, joined: WorkerView | undefined): OwnUpdate => {
     options.coordinator.refuseQueuing(true);
     refusing = true;
-    if (options.coordinator.waitingRequests().length > 0) {
+    if (requestWaiting(to)) {
       endRefusal();
-      skip(to, "fleet-queue", "a fleet request is waiting");
       return "waiting";
     }
     const launch = (
@@ -413,6 +417,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (!(await installAllowed(to, joined))) return "skipped";
     const again = reread(joined);
     if (typeof again === "string") return again;
+    // why: the launch refuses while a request waits, so the joined worker is not held for it: a hold taken and given back by the same tick changes its view twice and starts the next tick at once, for as long as the request waits.
+    if (joined !== undefined && requestWaiting(again.to)) return "waiting";
     if (joined !== undefined && !joinedIdle(joined, again.to)) {
       return skipped.get(joined.id) === "busy" ? "skipped" : "idle";
     }
@@ -424,6 +430,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const result = await attempt(step.to, joinedView());
     if (result === "idle") return "waiting";
     return result === "started" ? result : endAttempt(result);
+  };
+  // why: a worker sent an update before its view named the gateway's install is recognised later; the updater stops it with the gateway, so its sent entry (a return within 30 minutes, a soak) would halt the rollout for a stop it expects, and as in flight it would keep `behind` non-empty and the gateway's own update never tried.
+  const forgetJoined = (): void => {
+    const id = joinedView()?.id;
+    if (id === undefined) return;
+    sent.delete(id);
+    giveUpRestart(id);
   };
   const releaseJoined = (): void => {
     const id = joinedView()?.id;
@@ -590,6 +603,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       return view !== undefined &&
         view.connection !== "incompatible" &&
         !view.drained &&
+        view.id !== joinedView()?.id &&
         !isBack(view) &&
         !behind.some((candidate) => candidate.id === id)
         ? [view]
@@ -709,6 +723,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       if (stopped) return;
       endRefusal();
       expireRestarts();
+      forgetJoined();
       if (!(await readRecord())) {
         observeSent();
         return;
