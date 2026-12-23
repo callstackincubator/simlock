@@ -600,7 +600,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
 
   let alerts: Alerts | undefined;
 
-  // why: a gateway holds no leases of its own and fleet admission is not changed (ADR 0042 §6), so an update never waits.
+  // why: a gateway holds no leases of its own (ADR 0042 §6), so its update never waits for one; only the fleet rollout holds an automatic update back (`fleet-rollout.ts` skips) and refuses queuing while the gateway's own update runs (ADR 0125).
   const update = createUpdateCoordinator({
     ...updateOptionsFor({
       clock,

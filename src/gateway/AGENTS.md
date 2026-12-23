@@ -36,7 +36,7 @@ Fleet rollout:
 
 - State is S1 (`auto-update.json`), written only via `update.autoFile()`; a halt lasts until `resume`.
 - A tick starts nothing after a halt, pause or stop; a disconnected sent worker stays in flight until back or 30 minutes.
-- Until its updater is ready, a queuing request fails `DAEMON_UPDATING`.
+- During its own update, a queuing request fails `DAEMON_UPDATING`.
 
 State and reads:
 
