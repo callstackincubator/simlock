@@ -175,6 +175,7 @@ export async function composeWorker(
   parts: SharedParts,
   options: WorkerOptions,
   onWorkerLock: (lock: WorkerLockHandle) => void,
+  onSimslimStarted: (end: () => void) => void,
 ): Promise<DaemonServer> {
   const {
     auth,
@@ -285,6 +286,7 @@ export async function composeWorker(
           )
         : undefined),
   );
+  onSimslimStarted(slim.endStart);
   const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
@@ -854,7 +856,7 @@ export async function composeWorker(
       await components.close();
       // why: a running settle boots a device through the driver, so it ends first, as a running install does.
       await core.seedSettler.stop();
-      // why: ends only the start-up calls of a daemon stopped, or failed, before simslim answered. The calls of a boot are not ended: the leases settled below outlive the daemon, so their simulators must be what they are recorded as, and each call has its own limit.
+      // why: ends only the start-up calls of a daemon stopped before simslim answered. The calls of a boot are not ended: the leases settled below outlive the daemon, so their simulators must be what they are recorded as, and each call has its own limit.
       slim.endStart();
       // why: a lease request still booting a device would otherwise fail against a disposed driver and leave its adb server and device behind (#1200).
       await leasing.settleAcquisitions();

@@ -128,6 +128,7 @@ import { composeWorker, type WorkerOptions, processRunnerFor } from "./worker-co
 import { resolveDeviceDataTables } from "./driver-discovery.js";
 import {
   parseDaemonArgv,
+  entryStop,
   logAlreadyRunning,
   logFatalStart,
   serviceCheckFor,
@@ -149,6 +150,8 @@ export interface StartDaemonOptions extends WorkerOptions {
   readonly gatewayUplinks?: (uplinks: WebSocketUplinkListenerFactory) => void;
   /** why: the entry removes the credential when SIGTERM lands after it was written but before the daemon is up; called only once this daemon owns the file. */
   readonly onAdminSecretWritten?: (remove: () => Promise<void>) => void;
+  /** why: the entry ends simslim's start-up calls when SIGTERM lands before the daemon is up: they are process groups of their own, which outlive an exit. */
+  readonly onSimslimStarted?: (end: () => void) => void;
   /** why: test-only, replaces the registry of optional modules. */
   readonly optionalModules?: readonly OptionalModuleDefinition<unknown>[];
   readonly role?: DaemonMode;
@@ -174,6 +177,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
   let opened: StateDatabase | undefined;
   let check: VersionCheck | undefined;
   let workerLock: WorkerLockHandle | undefined;
+  let endSimslimStart: (() => void) | undefined;
   try {
     return await composeDaemon(
       options,
@@ -186,8 +190,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
       (lock) => {
         workerLock = lock;
       },
+      (end) => {
+        endSimslimStart = end;
+        options.onSimslimStarted?.(end);
+      },
     );
   } catch (error: unknown) {
+    // why: first, and here, since a start that lost the claim or threw before it had a server never reaches the worker's `dispose`.
+    endSimslimStart?.();
     // why: the check's 24 h timer would keep a failed start's process alive and re-ask npm; a running daemon disposes it in `dispose`.
     check?.dispose();
     // why: a start that fails after `state.db` opened must not hold the file; a running daemon closes it in `dispose`.
@@ -225,6 +235,7 @@ async function composeDaemon(
   onStateOpened: (state: StateDatabase) => void,
   onVersionCheck: (check: VersionCheck) => void,
   onWorkerLock: (lock: WorkerLockHandle) => void,
+  onSimslimStarted: (end: () => void) => void,
 ): Promise<DaemonServer> {
   const version = options.version ?? readPackageVersion();
   const role = options.role ?? "worker";
@@ -431,6 +442,7 @@ async function composeDaemon(
       },
       options,
       onWorkerLock,
+      onSimslimStarted,
     );
   }
   // why: ADR 0132 §4: the file is rewritten once the daemon runs, so the call waits for the history and does not hold the start up.
@@ -946,33 +958,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   if (role === undefined) {
     logFatalStart(undefined, "Unknown daemon arguments", { argv });
   } else {
-    let running: Awaited<ReturnType<typeof startDaemon>> | undefined;
-    let removeAdminSecret: (() => Promise<void>) | undefined;
-    let stopping = false;
-    // why: one handler for both phases: before the daemon is up there is nothing to stop, so it exits 0 at once; after, it stops with reason `signal` and exits 0. It is asked more than once when a launcher passes SIGTERM on and then ends, so it stays installed: a second SIGTERM with no handler would end the process mid-stop.
-    const stop = (): void => {
-      if (stopping) return;
-      stopping = true;
-      if (running === undefined) {
-        // why: the credential is written before startup finishes; a daemon exiting now must not leave it behind.
-        void (removeAdminSecret?.() ?? Promise.resolve()).finally(() => process.exit(0));
-        return;
-      }
-      void running.stop("signal").finally(() => process.exit(0));
-    };
-    process.on("SIGTERM", stop);
+    const entry = entryStop(() => process.exit(0));
+    process.on("SIGTERM", entry.stop);
     // why: before the start, which runs programs that must not get the launcher's variable.
-    onLauncherGone(process.env, stop);
+    onLauncherGone(process.env, entry.stop);
     void startDaemon({
       role,
       ...productionServiceCheck(role),
-      onAdminSecretWritten: (remove) => {
-        removeAdminSecret = remove;
-      },
+      ...entry.hooks,
     })
-      .then((daemon) => {
-        running = daemon;
-      })
+      .then(entry.started)
       .catch((error: unknown) => {
         if (error instanceof DaemonAlreadyRunningError) {
           logAlreadyRunning(role, error);

@@ -10,6 +10,7 @@ import { FakeDriver } from "../driver-api/testing.js";
 import { SimctlHost } from "../drivers/ios/testing.js";
 import { FakeClock, SystemClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
 import type { ProcessHandle, ProcessRunner } from "../ports/process/index.js";
 import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import {
@@ -22,6 +23,7 @@ import {
 } from "../simslim/testing.js";
 import { advanceUntil } from "../test-support/advance-until.js";
 import { hostFakes } from "../test-support/host-fakes.js";
+import { entryStop } from "./entry-support.js";
 import { connectRetrying, start } from "./test-main.js";
 import { stopTestDaemons, temporaryDirectories } from "./test-server.js";
 
@@ -483,6 +485,63 @@ describe("a worker that stops before its simslim has answered", () => {
     // why: the clock never moves, so only the stop can end the start.
     await started;
 
+    expect(program.running).toBe(0);
+  });
+
+  it.each([
+    { moment: "while simslim starts", order: ["simslim ended", "exit"] },
+    { moment: "just before simslim starts", order: ["exit", "simslim ended"] },
+  ])(
+    "leaves no simslim running when the process is told to end $moment, before the daemon is up",
+    async ({ moment, order }) => {
+      const clock = new FakeClock(1_000);
+      const { program, simslim } = fakeSimslim({ clock, faults: { version: "hangs" } });
+      await vi.waitFor(() => expect(program.running).toBe(1));
+      const happened: string[] = [];
+      const entry = entryStop(() => void happened.push("exit"));
+      if (moment === "just before simslim starts") entry.stop();
+
+      // why: the start goes on here, where a process would be gone, and the clock never moves, so only the signal can end simslim and so the start.
+      await start({
+        ...entry.hooks,
+        clock,
+        onSimslimStarted: (end) => {
+          entry.hooks.onSimslimStarted(() => {
+            happened.push("simslim ended");
+            end();
+          });
+          entry.stop();
+        },
+        simslim,
+      });
+
+      expect(program.running).toBe(0);
+      expect(happened).toEqual(order);
+    },
+  );
+
+  it("leaves no simslim running when another daemon takes the socket first", async () => {
+    const clock = new FakeClock(1_000);
+    const { program, simslim } = fakeSimslim({ clock, faults: { version: "hangs" } });
+    const memory = new MemoryIpcTransport();
+    const endpoint = resolveDaemonSocketPath("/taken-while-composing");
+    let running: number | undefined;
+
+    await expect(
+      start({
+        clock,
+        ipc: memory,
+        // why: the first look at the endpoint finds nobody, so only the claim itself is lost.
+        onSimslimStarted: () => {
+          running = program.running;
+          void memory.listen(endpoint, () => undefined);
+        },
+        simslim,
+        socketPath: endpoint,
+      }),
+    ).rejects.toMatchObject({ name: "DaemonAlreadyRunningError" });
+
+    expect(running).toBe(1);
     expect(program.running).toBe(0);
   });
 
