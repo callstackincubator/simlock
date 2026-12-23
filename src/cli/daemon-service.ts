@@ -1,5 +1,9 @@
 import { connectDaemonClient } from "./connect.js";
-import type { CliEnvironment } from "./types.js";
+import { UsageError } from "./errors.js";
+import type { StatusGetOutput } from "../admin/index.js";
+import type { AtBootAccount, ServiceDefinition, ServiceManager } from "../ports/service/index.js";
+import type { CommandContext } from "./tree.js";
+import type { CliEnvironment, CliServiceAccess } from "./types.js";
 
 const STOP_LIMIT_MS = 300_000;
 const STOP_POLL_MS = 100;
@@ -7,6 +11,80 @@ const UPDATE_ANSWER_LIMIT_MS = 1_000;
 
 type Client = Awaited<ReturnType<typeof connectDaemonClient>>;
 export type RunningUpdate = Awaited<ReturnType<Client["updateDaemon"]>>["update"];
+
+export interface ServiceAccess extends Pick<
+  CliServiceAccess,
+  "checkConfig" | "definition" | "home" | "user" | "windowSettings"
+> {
+  readonly manager: ServiceManager;
+}
+
+export function serviceAccess(
+  environment: CommandContext["environment"],
+  command: string,
+): ServiceAccess {
+  const { service } = environment;
+  if (service?.manager === undefined) {
+    throw new UsageError(`${command} is supported on macOS, Linux and Windows only`);
+  }
+  return {
+    manager: service.manager,
+    definition: service.definition,
+    user: service.user,
+    checkConfig: service.checkConfig,
+    home: service.home,
+    windowSettings: service.windowSettings,
+  };
+}
+
+/** why: ADR 0134 §1, §2 and §6: the refusals of a service that starts at boot, all before anything changes. */
+export async function atBootAccount(
+  access: ServiceAccess,
+  service: ServiceDefinition,
+  command: string,
+): Promise<AtBootAccount> {
+  const flag = command.split(" ").at(-1) ?? command;
+  if (access.manager.manager !== "launchd") {
+    throw new UsageError(`${flag} is supported on macOS only`);
+  }
+  if (service.role !== "worker") throw new UsageError(`${flag} installs a worker's service only`);
+  const user = access.user();
+  if (user === "root") {
+    throw new UsageError(
+      `Run simlock ${command} as the worker's user, not as root; it asks for sudo where it needs it`,
+    );
+  }
+  const windows = await access.windowSettings();
+  if (windows.length > 0) {
+    throw new UsageError(
+      `${flag} needs ${windows.join(" and ")} true: with nobody logged in there is no screen to show devices on`,
+    );
+  }
+  return { user, home: access.home };
+}
+
+/** why: a container run with a uid that has no passwd entry makes the lookup throw; the hint is
+ * advice, so install names a placeholder instead of failing after the service is already in place. */
+export function userForHint(lookupUser: () => string): string {
+  try {
+    return lookupUser();
+  } catch {
+    return "<user>";
+  }
+}
+
+export async function startDaemon(context: CommandContext): Promise<StatusGetOutput> {
+  const { environment, token } = context;
+  const client = await connectDaemonClient(environment, token, {
+    launch: true,
+    untilStarted: true,
+  });
+  try {
+    return await client.getStatus();
+  } finally {
+    await client.close();
+  }
+}
 
 /** why: install and uninstall change the service under a daemon that would otherwise keep the old
  * one's files open; a clean stop keeps the leases, and the wait is bounded (architecture rule 11).
@@ -37,7 +115,7 @@ export async function stopRunningDaemon(
 }
 
 /** why: what a running daemon says of its update; one that is absent, refuses or does not answer in time says nothing. */
-export async function readRunningUpdate(
+async function readRunningUpdate(
   environment: CliEnvironment,
   token: string | undefined,
 ): Promise<RunningUpdate> {
@@ -106,4 +184,22 @@ async function waitForDaemonGone(environment: CliEnvironment): Promise<void> {
     }
     await environment.sleep(STOP_POLL_MS);
   }
+}
+
+export function outlivesDaemon(update: RunningUpdate): update is NonNullable<RunningUpdate> {
+  return update !== null && update.stage !== "waiting";
+}
+
+/** why: the updater outlives the daemon and starts one when it ends, which would undo the uninstall. The daemon is asked first: its updater is not to be found in the moment after it was started. */
+export async function refuseWhileUpdating({ environment, token }: CommandContext): Promise<void> {
+  const told = await readRunningUpdate(environment, token);
+  const update = outlivesDaemon(told) ? told : await environment.service?.updater?.();
+  if (update === undefined) return;
+  const { SimlockError } = await import("../contract/errors/index.js");
+  throw new SimlockError(
+    "DAEMON_UPDATING",
+    "domain",
+    `An update to ${update.to} is running and starts the daemon again. The service was not removed. Run this again when the update has ended.`,
+    {},
+  );
 }

@@ -97,6 +97,17 @@ export class FakeLaunchd implements ProcessRunner {
   /** why: how many looks a stopped job still runs for before it is gone. */
   stopTakes = 0;
   refusesLoads = false;
+  /** why: what `sudo` does with a password: takes it, refuses it, is stopped at its limit with none typed, or takes it and remembers nothing. */
+  sudo: "accepts" | "refuses" | "times-out" | "forgets" = "accepts";
+  /** why: whether an approval holds now, which is all `sudo -n` goes by. */
+  approved = true;
+  /** why: the groups of the user, which say who may use `sudo`. */
+  groups = "staff admin";
+  /** why: whether the user is logged in at the screen, which is when launchd has a `gui` domain. */
+  atScreen = true;
+  onPasswordPrompt: () => void = () => undefined;
+  /** why: runs when launchd starts a job, before its daemon answers, so a test sees what the files held then. */
+  onStart: () => Promise<void> = async () => undefined;
   readonly #jobs = new Map<string, Job>();
   #nextPid = 100;
 
@@ -109,10 +120,20 @@ export class FakeLaunchd implements ProcessRunner {
   ): Promise<ProcessResult> {
     this.commands.push([command, ...args].join(" "));
     if (command === "sudo") {
-      if (args[0] === "-v") return answer(0);
+      if (args[0] === "-v") return this.#askPassword();
+      if (!this.approved) return answer(1, "", "sudo: a password is required");
       return this.#program(args[1] ?? "", args.slice(2), options.input ?? "", true);
     }
     return this.#program(command, args, options.input ?? "", false);
+  }
+
+  #askPassword(): ProcessResult {
+    if (this.approved) return answer(0);
+    this.onPasswordPrompt();
+    if (this.sudo === "times-out") return { code: null, stdout: "", stderr: "" };
+    if (this.sudo === "refuses") return answer(1, "", "sudo: 3 incorrect password attempts");
+    this.approved = this.sudo === "accepts";
+    return answer(0);
   }
 
   spawn(): never {
@@ -145,7 +166,7 @@ export class FakeLaunchd implements ProcessRunner {
     const version = this.nodeVersions.get(command);
     if (version !== undefined) return answer(0, `v${version}\n`);
     const anyone: Record<string, () => Promise<ProcessResult>> = {
-      id: async () => answer(0, "staff\n"),
+      id: async () => answer(0, args[0] === "-Gn" ? `${this.groups}\n` : "staff\n"),
       launchctl: () => this.#launchctl(args, root),
       lsregister: async () => answer(0),
       plutil: async () =>
@@ -202,7 +223,9 @@ export class FakeLaunchd implements ProcessRunner {
   }
 
   #print(target: string): ProcessResult {
-    if (target.split("/").length === 2 && target.startsWith("gui/")) return answer(0);
+    if (target.split("/").length === 2 && target.startsWith("gui/")) {
+      return answer(this.atScreen ? 0 : 113);
+    }
     const job = this.#jobs.get(target);
     if (job === undefined) return answer(113);
     if (job.ending !== undefined) {
@@ -232,6 +255,7 @@ export class FakeLaunchd implements ProcessRunner {
     this.startedNodes.push(
       launched ? (JSON.parse(await this.filesystem.readFile(file)) as { node: string }).node : node,
     );
+    await this.onStart();
     job.pid = this.#nextPid;
     this.#nextPid += 1;
     job.socket = `${dirname(plist.StandardOutPath)}/daemon.sock`;

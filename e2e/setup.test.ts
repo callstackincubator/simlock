@@ -72,4 +72,41 @@ describe("simlock setup", () => {
     );
     expect(await readdir(other)).toEqual([]);
   });
+
+  it("sets up the worker by flags: starts it, reports each step as JSON, installs no service unasked, and a second run changes nothing", async () => {
+    const env = await withDaemon({ mode: "auto" });
+    const { home, project } = await operatorDirectories(env);
+    const setup = ["setup", "--as", "worker", "--user", "--tool", "claude-code", "--json"];
+    const options = { cwd: project, env: { HOME: home } };
+
+    const first = await env.cli(setup, options);
+    expect(first.code, first.stderr).toBe(0);
+    const report = JSON.parse(first.stdout) as Record<string, unknown>;
+    expect(report).toMatchObject({
+      as: "worker",
+      steps: [
+        { step: "service", outcome: "skipped" },
+        { step: "machine", outcome: "done" },
+        { step: "agents", outcome: "done" },
+      ],
+      scope: "user",
+      tools: [{ tool: "claude-code", skill: { status: "wrote" } }],
+    });
+    const skill = join(home, ".claude/skills/simlock/SKILL.md");
+    expect(await readFile(skill, "utf8")).toBe(renderSkill());
+    expect((await env.cli(["daemon", "status"], options)).stdout).toContain(
+      "Service: not installed",
+    );
+
+    const again = await env.cli(setup, options);
+    expect(again.code, again.stderr).toBe(0);
+    expect(JSON.parse(again.stdout)).toMatchObject({
+      steps: [{ outcome: "skipped" }, { outcome: "unchanged" }, { outcome: "unchanged" }],
+      tools: [{ skill: { status: "unchanged" } }],
+    });
+
+    const wrong = await env.cli(["setup", "--as", "gateway"], options);
+    expect(wrong.code).toBe(2);
+    expect(wrong.stderr).toContain("--as takes worker");
+  });
 });

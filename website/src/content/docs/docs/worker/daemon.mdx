@@ -183,7 +183,7 @@ On every system:
 - The `Console:` line appears only when HTTP is on.
 - If a daemon already ran, `install` stops it first and prints `Stopped the running daemon; leases are kept.`
 - A config file the CLI refuses stops `install` with exit 2 before anything changes.
-- The service saves `SIMLOCK_HOME`, `PATH`, `JAVA_HOME`, `DEVELOPER_DIR` and the Android SDK variables (such as `ANDROID_HOME`) as they are when you run `install`. Run `simlock daemon install` again after you change one of them, or after you move or upgrade Node or Simlock (for example with nvm or Homebrew).
+- The service saves `SIMLOCK_HOME`, `PATH`, `JAVA_HOME`, `DEVELOPER_DIR` and the Android SDK variables (such as `ANDROID_HOME`) as they are when you run `install`. `simlock setup` writes a changed SDK or JDK folder into the service. Run `simlock daemon install` again after you change `PATH`, or after you move or upgrade Node or Simlock (for example with nvm or Homebrew).
 - `simlock daemon stop` still stops the daemon. The service leaves it stopped until the next command starts it.
 - With a `SIMLOCK_HOME` other than the default folder, the service name gets a short suffix, such as `com.callstack.simlock.worker.3f9c2a`.
 

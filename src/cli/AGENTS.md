@@ -11,7 +11,6 @@ Routing:
 - The router loads nothing. The shared files the dependency rule `cli-router-imports-no-component-values` names (`.dependency-cruiser.mjs`) import no component for a value but `agent-identity` and `shared`, which import nothing, so `--help` or a usage error loads no command module. `lazy-loading.test.ts` measures what a command loads when it runs.
 - Nothing runs without a command node: an unmatched word is a usage error before any command module is read.
 - With `--gateway` and no gateway present, a command stops with `GATEWAY_NOT_PRESENT` before it connects; the commands that can run without one are exempt.
-- `CliEnvironment` carries every port and process handle; tests build it with fakes.
 
 Connect and auto-launch:
 
@@ -55,4 +54,5 @@ Output:
 - Any error is one JSON line on stderr, `{ error: { code, message } }`.
 - Every renderer and text-printing command passes remote text through `escapeControl` (`escape.ts`).
 - `ledgerCsv` (`csv.ts`) puts a `'` before a leading `=`, `+`, `-` or `@`.
-- `setup`: a missing platform never changes the exit code, and a check that cannot run is `not checked`.
+- `setup`: a missing platform never changes the exit code, and without `--as` a check that cannot run is `not checked`.
+- `setup` with a flag older than `--as`, or no terminal, prints what it did before it: agents read it.

@@ -66,6 +66,9 @@ Commands:
   adb <args...>               Run adb against Simlock's adb server
   mcp                         Start the stdio MCP server
   instructions [--json]       Print the rules an agent must follow, for its prompt
+  setup                       Set up Simlock on this machine, asking as it goes
+  setup --as worker [--start-at-login | --start-at-boot] [--user | --project] [--json]
+                              The same with no questions, for a script
   setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
                               Install the Simlock skill into Claude Code and Codex
 Run 'simlock <command> --help' for command usage.
@@ -195,6 +198,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     { launcherFor, productionServiceManager, resolveDaemonHome, resolveSimlockHome },
     { NodeSystemStats },
     { buildCliEnvironment },
+    { NodeTerminal },
     { homedir, userInfo },
   ] = await Promise.all([
     import("node:path"),
@@ -206,6 +210,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     import("../ports/service/index.js"),
     import("../ports/stats/index.js"),
     import("./environment.js"),
+    import("../ports/host/index.js"),
     import("node:os"),
   ]);
   const root = resolveSimlockHome(process.env);
@@ -238,6 +243,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
       workingDirectory: process.cwd(),
       codexHome: process.env.CODEX_HOME,
       hostPlatform: process.platform,
+      terminal: new NodeTerminal(),
       processRunner: new NodeProcessRunner(),
       usbCaptureProgram: join(here, "../bin/simlock-usb-capture"),
       runTool: async (bin, args, options) => {

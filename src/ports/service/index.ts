@@ -30,10 +30,13 @@ export {
   ServiceFailedError,
   type AtBootAccount,
   type ServiceDefinition,
+  type ServiceInstallOptions,
   type ServiceManager,
   serviceDefinition,
+  SystemdServiceManager,
   type ServiceManagerName,
   type ServiceState,
+  type SudoApproval,
   TaskSchedulerServiceManager,
 } from "./service-manager.js";
 export { FakeNpmCli, NodeNpmCli, type NpmCli, type NpmOutcome } from "./npm-cli.js";

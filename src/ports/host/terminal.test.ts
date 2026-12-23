@@ -1,0 +1,129 @@
+import { EventEmitter } from "node:events";
+import { describe, expect, it } from "vitest";
+
+import { NodeTerminal, type TerminalInput } from "./index.js";
+
+const HIDE = "\u001b[?25l";
+const SHOW = "\u001b[?25h";
+
+/** why: a terminal's stream as Node gives it: what is typed while it is paused waits, and is read when it resumes. */
+class TypedInput extends EventEmitter {
+  raw = false;
+  reading = false;
+  referenced = true;
+  readonly #waiting: string[] = [];
+
+  setEncoding(): this {
+    return this;
+  }
+  setRawMode(raw: boolean): this {
+    this.raw = raw;
+    return this;
+  }
+  resume(): this {
+    this.reading = true;
+    queueMicrotask(() => {
+      for (const chunk of this.#waiting.splice(0)) this.emit("data", chunk);
+    });
+    return this;
+  }
+  pause(): this {
+    this.reading = false;
+    return this;
+  }
+  ref(): this {
+    this.referenced = true;
+    return this;
+  }
+  unref(): this {
+    this.referenced = false;
+    return this;
+  }
+  type(chunk: string): void {
+    if (this.reading) this.emit("data", chunk);
+    else this.#waiting.push(chunk);
+  }
+}
+
+function openTerminal() {
+  const input = new TypedInput();
+  const killed: string[] = [];
+  const owner = Object.assign(new EventEmitter(), {
+    pid: 42,
+    kill: (pid: number, signal: string) => killed.push(`${String(pid)} ${signal}`) > 0,
+  });
+  const screen = { text: "", write: (text: string) => (screen.text += text) };
+  const keys: string[] = [];
+  const session = new NodeTerminal({
+    env: {},
+    input: () => input as unknown as TerminalInput,
+    output: screen,
+    process: owner as never,
+    quietMs: 5,
+  }).open((key) => keys.push(key));
+  return { input, keys, killed, owner, screen, session };
+}
+
+describe("NodeTerminal", () => {
+  it("names the keys a menu needs, hands on letters as they are, and drops every other sequence", () => {
+    const { input, keys, screen } = openTerminal();
+    expect(input.raw).toBe(true);
+    expect(screen.text).toBe(HIDE);
+    input.type("\u001b[A\u001b[B\u001bOA2y\r\u001b[1;5C\u001b[200~\t\u0003");
+    expect(keys).toEqual(["up", "down", "up", "2", "y", "enter", "ctrl-c"]);
+  });
+
+  it("gives the terminal away while another program asks, and drops what was typed then", async () => {
+    const { input, keys, owner, screen, session } = openTerminal();
+    await session.suspend(async () => {
+      expect({ raw: input.raw, reading: input.reading }).toEqual({ raw: false, reading: false });
+      expect(screen.text.endsWith(SHOW)).toBe(true);
+      input.type("hunter2\r");
+    });
+    expect(keys).toEqual([]);
+    expect(input.raw).toBe(true);
+    expect(screen.text.endsWith(HIDE)).toBe(true);
+    input.type("y");
+    expect(keys).toEqual(["y"]);
+
+    await session.suspend(async () => {
+      owner.emit("SIGINT");
+    });
+    expect(keys).toEqual(["y", "ctrl-c"]);
+    expect(owner.listenerCount("SIGINT")).toBe(0);
+  });
+
+  it("leaves echo on and the cursor shown after a close, an exit and a signal, and still lets the signal end the process", () => {
+    for (const [event, killed] of [
+      ["close", []],
+      ["exit", []],
+      ["SIGTERM", ["42 SIGTERM"]],
+      ["SIGHUP", ["42 SIGHUP"]],
+    ] as const) {
+      const visit = openTerminal();
+      if (event === "close") visit.session.close();
+      else visit.owner.emit(event, event);
+      expect(visit.screen.text, event).toBe(`${HIDE}${SHOW}`);
+      expect(visit.input, event).toMatchObject({ raw: false, reading: false, referenced: false });
+      expect(visit.killed, event).toEqual(killed);
+      expect(visit.owner.eventNames(), event).toEqual([]);
+      expect(visit.input.eventNames(), event).toEqual([]);
+      visit.session.close();
+      expect(visit.screen.text, `${event}, then a second close`).toBe(`${HIDE}${SHOW}`);
+    }
+  });
+
+  it("treats a terminal that went away as Ctrl-C", () => {
+    const { input, keys } = openTerminal();
+    input.emit("end");
+    expect(keys).toEqual(["ctrl-c"]);
+  });
+
+  it("draws without colour for NO_COLOR and a dumb terminal", () => {
+    const colors = (env: NodeJS.ProcessEnv) => new NodeTerminal({ env }).colors;
+    expect(colors({ NO_COLOR: "1", COLORTERM: "truecolor" })).toBe("none");
+    expect(colors({ TERM: "dumb" })).toBe("none");
+    expect(colors({ COLORTERM: "truecolor" })).toBe("truecolor");
+    expect(colors({ TERM: "xterm-256color" })).toBe("256");
+  });
+});
