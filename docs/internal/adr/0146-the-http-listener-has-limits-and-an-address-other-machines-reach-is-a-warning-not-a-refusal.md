@@ -11,8 +11,8 @@
 
 ## Context
 
-**Goal: one busy or forgotten client cannot crowd out the others, and an operator knows when their
-daemon can be reached without HTTPS.**
+**Goal: one caller cannot use up the listener, a stream nobody reads does not grow without end, and an
+operator knows when their daemon can be reached without HTTPS.**
 
 | Today, read in the code | |
 | --- | --- |
@@ -33,35 +33,40 @@ even with an HTTPS proxy in front. So the address alone does not say if the traf
 | 900 event streams on one token | 24 to 38 KB | 1 | 0.4 ms |
 | 450 sessions on one token | 5 to 32 KB | 1 | 0.5 ms |
 
-Node raises its own file limit at start, here from 256 to 1,048,575.
+Node raises its own file limit at start as far as it may. macOS still stops a process at
+`kern.maxfilesperproc`, 138,240 here, and a hard limit of 1,024, as in some containers, stays 1,024.
 
 **What real use holds open.** A console tab: one stream. A remote `simlock lease` or MCP server: one
-session. A caller that follows a lease: one stream. A CI fleet with 200 devices at once on one token,
-each with a stream and a session: 400.
+session. A CI fleet with 200 devices at once on one token, each with a stream and a session: 400.
 
 ## Decision
 
-1. **An address other machines reach is a warning where it is set and where it starts.** `config set
-   http.host`, `daemon start` and the daemon log each say, in one line, that Simlock does no TLS, and link
-   the HTTPS page. `doctor` goes on warning. Nothing is refused, and there is no key to confirm.
+1. **An address other machines reach is a warning where it is set and where it starts**, when HTTP is on.
+   `config set http.host`, the console's Settings page, `daemon start` and the daemon log each say, in one
+   line, that Simlock does no TLS, and link the HTTPS page. `doctor` goes on warning. Nothing is refused.
 2. **Request headers must arrive within 15 seconds.** Node looks every 30, so a connection that sends
    none is closed after 15 to 45. It gets a 408, as today. Bodies stay unlimited, for uploads.
-3. **One caller may hold 1,000 long-lived connections**: streams, sessions, screens, input and tunnels
-   together. `http.maxStreamsPerCaller` changes it.
-   - A caller is a token, or a person behind a sign-in proxy. A handed-over lease counts for its owner's
-     token. The registry that closes a revoked token's connections does the count, and learns of people.
+3. **One caller may have 1,000 requests open at once**: streams, sessions, screens, input, tunnels, file
+   transfers, agent-device calls, and any other while it runs. `http.maxOpenPerCaller` changes it.
+   - A caller is a token, with the leases it handed over, or a person behind a sign-in proxy. The place is
+     taken where the token is checked, before the answer, and given back when the answer or socket ends.
    - One more gets a 429, also instead of a WebSocket upgrade. The message names the token, how many it
-     holds and the setting, and says to close some or to give each job a token of its own.
-   - What is open stays open. Short requests are not counted.
+     has open and the setting, and says to close some or to give each job a token of its own.
+   - The `simlock` client prints that message, and the one in 4, when a session is refused. The code stays
+     `REMOTE_UNREACHABLE`, so a held lease goes on reconnecting. An older client shows only the status.
 4. **The listener holds 4,096 connections.** `http.maxConnections` changes it.
-   - Above that, a new connection is accepted, its first request is answered with a 503 that names the
-     setting, and it is closed. Node's own limit resets a connection without a word, so it is only the
-     last stop, at twice the number.
-   - A worker's uplink and `/v1/healthz` are served above the limit: a crowd of callers must not take
-     workers out of the fleet.
-   - The daemon logs when it is reached, at most once a minute. At 38 KB each, 4,096 streams are 150 MB.
-5. **An event stream whose client has read nothing for 60 seconds is closed**, as is one with more than
-   1,000 events waiting. Command output is not: it waits for its reader, as today.
+   - At the limit, the oldest connection that has sent no request yet is closed to make room. If there is
+     none, the new one's first request gets a 503 that names the setting, and it is closed. Node's own
+     limit resets a connection without a word, so it is only the last stop, at twice the number.
+   - A worker's uplink and `/v1/healthz` are served above the limit, so that workers stay in the fleet.
+   - If half the files the process may open is less, that is the limit, and a quarter of it a caller's: 512
+     and 128 under a hard limit of 1,024. The daemon logs that at start, and a reached limit once a minute.
+5. **An event stream whose writes have been stuck for 60 seconds is closed**, as is one with more than 32 MB
+   waiting. A client that reads slowly is not stuck.
+   - After a reconnect a worker's missed events come at once, at most 20,000. At 400 bytes each (390 measured
+     with fake devices) that is 8 MB, so 32 MB holds four such workers. In memory an event takes about 1 KB.
+   - Writes get stuck once the socket's buffers are full, about 0.5 MB on loopback. A paused client on a
+     quiet stream keeps its place. After a close, `GET /v1/events` has what was missed: there is no replay.
 6. **No `Host` allowlist and no address filter.**
    - `Host`: without a token a caller gets the health answer and the console's files, which hold no data.
      Behind a sign-in proxy, the identity is a signed header that only the proxy adds.
@@ -75,18 +80,20 @@ each with a stream and a session: 400.
 
 - **Tokens on plain HTTP.** The warning tells the operator; only HTTPS or a VPN hides them.
 - **Many short requests.** That is for the proxy or the network.
-- **Callers that share one token** from each other: they share its 1,000.
+- **Several tokens together**: five full ones pass the listener's limit. Callers on one token share its 1,000.
+- **Connections without a token** that keep asking for the health answer or the console's files.
+- **Memory within the 60 seconds**, when many streams are stuck together.
 
 ## Who notices
 
 | Who | What changes | Migrated by itself |
 | --- | --- | --- |
 | Daemons on `127.0.0.1` | The limits below | Yes, defaults |
-| Daemons on another address | They start as before. One more line from `config set` and `daemon start`, on stderr, and in the log | Yes. A script that takes any stderr output as failure must allow it |
-| Callers with more than 1,000 streams on one token | A 429 that names the setting | No: more tokens, or the setting |
-| Gateways with more than 4,096 connections | New callers get a 503; workers do not | No: the setting |
+| Daemons on another address, with HTTP on | They start as before. One more line from `config set` and `daemon start`, on stderr, in the console's Settings and in the log | Yes. A script that takes any stderr output as failure must allow it |
+| Callers with more than 1,000 requests open on one token | A 429 that names the setting | No: more tokens, or the setting |
+| Gateways with more than 4,096 connections, or fewer under a small file limit | New callers get a 503; workers do not | No: the setting, or a higher file limit |
 | A client on a very slow link | Its headers must arrive in 15 seconds, not 60 | No |
-| A client that stops reading events, such as a paused program | Its stream ends after a minute. The console connects again by itself; a script must do so | No |
+| A client that stops reading a busy event stream | Its stream ends a minute after its writes got stuck. The console connects again by itself; a script must do so | No |
 | CI, agents and console users below the limits; gateways with webhooks | Nothing | |
 
 **Installs.** Fresh and upgraded ones get the same defaults, and no file is changed, so a read-only
@@ -94,8 +101,8 @@ each with a stream and a session: 400.
 
 ## Order of work and consequences
 
-First decisions 1, 2 and 5, which change no contract. Then 3 and 4, in one protocol change.
-A new long-lived route must enter the registry, as today, and is then counted.
+First decisions 1, 2 and 5, which change no contract. Then 3 and 4, in one protocol change, before 0144 §3
+(PR #2817): that moves timers into the same registry, and is simpler once a caller is counted at the check.
 **Not proven:** the 503 and 429 through real proxies; the measurements on Linux and Windows.
 
 ## Alternatives
@@ -110,7 +117,7 @@ A new long-lived route must enter the registry, as today, and is then counted.
   checked address is the one used, with one lookup (tried on Node 22 and 24). Behind a proxy set with
   `NODE_USE_ENV_PROXY` only numbers could be checked. A refused destination would show in `doctor`, the log
   and `alerts test`. Not chosen, for the reasons in decision 7.
-- **64 connections for each token.** Too few for a CI fleet on one token.
+- **64 for each token.** Too few for a CI fleet on one token.
 
 [33]: 0033-a-sign-in-proxy-is-a-second-way-to-sign-in-and-auth-is-one-module.md
 [40]: 0040-every-http-route-is-declared-once-and-the-openapi-document-is-built-from-the-declarations.md
