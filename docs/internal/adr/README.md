@@ -165,3 +165,4 @@ the status is stale.
 | [0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md) | A macOS service runs a signed Simlock launcher that starts the installed Node | Accepted; supersedes 0112; narrows 0041 §3 and §9 on macOS |
 | [0139](0139-a-command-run-through-device-exec-ends-with-its-lease.md) | A command run through device.exec ends with its lease | Accepted; narrows 0047 §6 |
 | [0140](0140-doctor-on-a-gateway-checks-the-gateway-itself.md) | Doctor on a gateway checks the gateway itself | Accepted; narrows 0005 §34 |
+| [0148](0148-a-worker-reads-what-apple-and-google-publish-to-know-a-components-size-and-what-can-be-installed.md) | A worker reads what Apple and Google publish to know a component's size and what can be installed | Proposed |
