@@ -127,7 +127,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
-| `DAEMON_STARTUP_FAILED` | 1 | 503 | Daemon failed to start or timed out. | Check `simlock daemon logs` and fix the error. |
+| `DAEMON_STARTUP_FAILED` | 1 | 503 | Daemon failed to start, or to come back after `daemon restart`, or timed out. | Check `simlock daemon logs` and fix the error. |
 | `DAEMON_CONNECTION_LOST` | 1 | 503 | Local daemon connection dropped mid-command. | Once the daemon is back, [check and recover the lease](#recover-a-lease-manually). |
 | `REMOTE_UNREACHABLE` | 1 | 503 | Remote worker or gateway could not be reached. | Check the URL and network. |
 | `UNAUTHENTICATED` | 1 | 401 | Missing, invalid, expired, or revoked token. | Pass a valid token. |

@@ -2,17 +2,25 @@ import { asDaemonRefusal, UsageError } from "../errors.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl, escapeControlLines } from "../escape.js";
 import { callRunningDaemon } from "../daemon-call.js";
-import { readRunningUpdate, stopRunningDaemon, type RunningUpdate } from "../daemon-service.js";
+import { awaitRestart, readRestartRecord } from "../daemon-restart.js";
+import {
+  readRunningUpdate,
+  stopRunningDaemon,
+  waitForRestartEnd,
+  type RunningUpdate,
+} from "../daemon-service.js";
+import { followUp } from "../follow-up.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
 import { nameOf, nodeWarningLine, serviceNode } from "../service-node.js";
-import type { StatusGetOutput } from "../../admin/index.js";
+import type { SimlockAdminClient, StatusGetOutput } from "../../admin/index.js";
 import type {
   AtBootAccount,
   ServiceDefinition,
   ServiceManager,
 } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
+import type { RestartRecord } from "../../updater/index.js";
 
 const RESTART_LOST_MESSAGES = {
   timeout: "The daemon did not answer in 30 s. It may still restart.",
@@ -236,6 +244,76 @@ function runningLines(status: StatusGetOutput): string {
   return `${["Daemon running", ...consoleLines(status.daemon)].join("\n")}\n`;
 }
 
+/** why: a restart that already runs leaves a time with no daemon, or with one that refuses because it stops; the command then waits for that restart, with no connection to it. `undefined` when no daemon runs and none is to come. */
+async function askForRestart(
+  context: CommandContext,
+  before: RestartRecord | undefined,
+): Promise<{ readonly asked?: SimlockAdminClient } | undefined> {
+  let refusal: unknown;
+  try {
+    const asked = await callRunningDaemon(
+      context,
+      RESTART_LOST_MESSAGES,
+      async (client) => {
+        await client.restartDaemon();
+        return client;
+      },
+      { keepOpen: true },
+    );
+    if (asked !== undefined) return { asked };
+  } catch (error: unknown) {
+    if (!(await isLeaving(error))) throw error;
+    refusal = error;
+  }
+  if (before?.live === true || (await readRestartRecord(context))?.live === true) return {};
+  if (refusal !== undefined) throw refusal;
+  return undefined;
+}
+
+async function isLeaving(error: unknown): Promise<boolean> {
+  const { isSimlockError } = await import("../../contract/errors/index.js");
+  return (
+    isSimlockError(error) &&
+    (error.code === "DAEMON_STOPPING" || error.code === "DAEMON_CONNECTION_LOST")
+  );
+}
+
+/** why: Ctrl-C ends the command before the daemon is known to run, so it fails: what a script runs next must not take the daemon for back. */
+async function restartDaemon(
+  context: CommandContext,
+  json: boolean,
+  onRestart: (() => void) | undefined,
+): Promise<number> {
+  const { environment } = context;
+  const write = (value: string): void => {
+    environment.stdout.write(value);
+  };
+  const say = (line: string): void => {
+    if (!json) write(`${line}\n`);
+  };
+  const before = await readRestartRecord(context);
+  const begun = await askForRestart(context, before);
+  if (begun === undefined) {
+    if (json) writeResult(write, { status: "not-running" });
+    say(notRunning(environment));
+    return 0;
+  }
+  const { asked } = begun;
+  if (asked === undefined) onRestart?.();
+  else say("Daemon restarting");
+  const restarted = await awaitRestart(context, asked, before, say);
+  if (restarted.interrupted) {
+    if (json) writeResult(write, { status: "restarting" });
+    say(
+      `Stopped waiting. The restart goes on; run ${followUp(context, "daemon status")} to see it.`,
+    );
+    return 1;
+  }
+  if (json) writeResult(write, { status: "running" });
+  else write(restarted.status === undefined ? "Daemon running\n" : runningLines(restarted.status));
+  return 0;
+}
+
 // fallow-ignore-next-line complexity -- daemon subcommand parsing is a single CLI boundary.
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
   const { environment, token } = context;
@@ -258,6 +336,11 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   if ((values["at-boot"] || values["at-login"]) && command !== "install") {
     throw new UsageError(`--at-${values["at-boot"] ? "boot" : "login"} applies only to install`);
   }
+  const onRestart = values.json
+    ? undefined
+    : (): void => {
+        environment.stdout.write("A restart is running; waiting for it to end.\n");
+      };
   if (command === "start") {
     const status = await startDaemon(context);
     if (values.json) writeResult((value) => environment.stdout.write(value), { status: "running" });
@@ -275,7 +358,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     await checkConfig();
     const options = wanted ? { atBoot: await atBootAccount(access, service) } : {};
     await manager.prepare(service, "install", options);
-    const stopped = await stopRunningDaemon(environment, token);
+    const stopped = await stopRunningDaemon(environment, token, { onRestart });
     const installed = await manager.install(service, options);
     const status = await startDaemon(context);
     if (values.json) {
@@ -329,9 +412,10 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     }
     await refuseWhileUpdating(context);
     await manager.prepare(service, "uninstall");
-    // why: an update that waited for its leases may have begun while the user typed the sudo password.
+    await waitForRestartEnd(environment, onRestart);
+    // why: an update that waited for its leases may have begun while the user typed the sudo password, and one may have been asked for while the restart ended.
     await refuseWhileUpdating(context);
-    const stopped = await stopRunningDaemon(environment, token);
+    const stopped = await stopRunningDaemon(environment, token, { onRestart });
     await manager.uninstall(service);
     if (values.json) writeJson("removed", stopped ? { stopped: true } : {});
     else {
@@ -342,15 +426,14 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   }
   if (command === "stop") {
     let update: RunningUpdate = null;
-    const stopped = await stopRunningDaemon(
-      environment,
-      token,
-      values.json
+    const stopped = await stopRunningDaemon(environment, token, {
+      onRestart,
+      onUpdate: values.json
         ? undefined
         : (running) => {
             update = running;
           },
-    );
+    });
     const status = stopped ? "stopping" : "not-running";
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
     else {
@@ -359,18 +442,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     }
     return 0;
   }
-  if (command === "restart") {
-    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGES, (client) =>
-      client.restartDaemon(),
-    );
-    const status = answer === undefined ? "not-running" : "restarting";
-    if (values.json) writeResult((value) => environment.stdout.write(value), { status });
-    else
-      environment.stdout.write(
-        answer === undefined ? `${notRunning(environment)}\n` : "Daemon restarting\n",
-      );
-    return 0;
-  }
+  if (command === "restart") return restartDaemon(context, values.json === true, onRestart);
   if (command === "status") return daemonStatus(context, values.json === true);
   if (command === "logs" && values.follow) {
     if (values.json) throw new UsageError("--follow cannot be combined with --json");
