@@ -112,7 +112,11 @@ function sumOfFiles(directory: Buffer, entries: number): number {
 /** why: a file of 4 GiB or more keeps its size in the zip64 extra field, first in it. */
 function zip64Bytes(extra: Buffer): number {
   for (let at = 0; at + 4 <= extra.length; at += 4 + extra.readUInt16LE(at + 2)) {
-    if (extra.readUInt16LE(at) === ZIP64_EXTRA) return safe(extra.readBigUInt64LE(at + 4));
+    if (extra.readUInt16LE(at) !== ZIP64_EXTRA) continue;
+    const length = extra.readUInt16LE(at + 2);
+    // why: a field too short for a size, or longer than what holds it, would give the bytes of the next one.
+    if (length < 8 || at + 4 + length > extra.length) break;
+    return safe(extra.readBigUInt64LE(at + 4));
   }
   throw new Error("A file in the archive has no size");
 }

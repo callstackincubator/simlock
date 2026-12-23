@@ -61,11 +61,18 @@ describe("PublishedImages", () => {
     expect((await withArchive(whole)).estimated).toBe(false);
     const zeroed = Buffer.from(whole);
     zeroed.fill(0, 0, 4);
+    const zip64Length = (length: number): Buffer => {
+      const tail = Buffer.from(whole);
+      tail.writeUInt16LE(length, 46 + 10 + 2);
+      return tail;
+    };
     for (const [name, tail] of [
       ["no end record", Buffer.alloc(100_000)],
       ["cut", whole.subarray(0, -1)],
       ["a file missing", archiveEnd(ARCHIVE_BYTES, files, { entries: 2 })],
       ["not a list of files", zeroed],
+      ["an empty zip64 field", zip64Length(0)],
+      ["a zip64 field past its header", zip64Length(9)],
       ["a list elsewhere", archiveEnd(ARCHIVE_BYTES - 5, files)],
       ["smaller than the archive", archiveEnd(ARCHIVE_BYTES, [5])],
       ["too much", archiveEnd(ARCHIVE_BYTES, [60 * gibibyte])],

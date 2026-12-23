@@ -8,7 +8,7 @@ import { hostAbiFor, PublishedImages } from "../src/drivers/android/index.js";
 import { SystemClock } from "../src/ports/clock/index.js";
 import { isMissingPathError, NodeFilesystem } from "../src/ports/filesystem/index.js";
 import { FetchPublishedListReader } from "../src/ports/http/index.js";
-import { withDaemon } from "./helpers/index.js";
+import { waitFor, withDaemon } from "./helpers/index.js";
 import { ANDROID_SDK, requireAndroidSdk } from "./helpers/test-android-sdk.js";
 
 const MEBIBYTE = 1024 ** 2;
@@ -57,15 +57,17 @@ async function watchPeak(
     () => (ended = true),
     () => (ended = true),
   );
-  while (!ended) {
-    const sizes = await Promise.all(folders.map(sizeOf));
-    peakBytes = Math.max(
-      peakBytes,
-      sizes.reduce((sum, size) => sum + size, 0),
-    );
-    // why: a sample of a folder another process writes has no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, SAMPLE_MS));
-  }
+  await waitFor(
+    async () => {
+      const sizes = await Promise.all(folders.map(sizeOf));
+      peakBytes = Math.max(
+        peakBytes,
+        sizes.reduce((sum, size) => sum + size, 0),
+      );
+      return ended;
+    },
+    { interval: SAMPLE_MS, label: "the install ends", timeout: INSTALL_MS + 60_000 },
+  );
   return { peakBytes };
 }
 

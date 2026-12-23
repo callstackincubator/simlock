@@ -79,7 +79,7 @@ Platform: ios
 
 Simlock reads the size from Apple or Google before it downloads anything. An iOS runtime takes 7 to 10 GiB. An Android image takes 4 to 11 GiB while it installs, because its download and the unpacked image can be on the disk together.
 
-- **Room stays free.** An install starts only if `diskPressure.freeBytesThreshold` (10 GiB by default) is still free afterwards. On a small disk, lower it: `simlock config set diskPressure.freeBytesThreshold 5368709120` keeps 5 GiB. It applies at once.
+- **Room stays free.** An install starts only if it would leave `diskPressure.freeBytesThreshold` (10 GiB by default) free. This is checked once, before the download. On a small disk, lower it: `simlock config set diskPressure.freeBytesThreshold 5368709120` keeps 5 GiB. It applies at once.
 - **Installs on one disk count each other**, iOS and Android too. One that does not fit beside a running install is refused at once and does not wait. The message names the running install.
 - **Without the size**, for example with no network or for a version that is not in the list, Simlock counts 10 GiB for iOS and 11 GiB for Android, and a refusal says it is an estimate.
 - **On iOS, `latest` and a version with no minor number**, such as `26`, count as installed when the release they mean is there: for `latest`, the one your Xcode runs; for `26`, the newest 26 release Apple lists. If the list cannot be read, any installed 26 release counts.
