@@ -700,7 +700,12 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           update: {
             ready: () => update.automaticReady(),
             requireInstall: (requireOptions) => update.requireInstall(requireOptions),
-            start: (to, startOptions) => update.startAutomatic(to, () => !stopping, startOptions),
+            start: (to, startOptions) =>
+              update.startAutomatic(
+                to,
+                () => !stopping && (startOptions?.canStart?.() ?? true),
+                startOptions,
+              ),
           },
           version: options.version,
           window: () => config.update.window,

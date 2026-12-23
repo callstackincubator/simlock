@@ -63,7 +63,11 @@ export type FleetStep =
 export interface GatewayOwnUpdate {
   ready(): boolean;
   requireInstall(options?: { readonly withWorker?: boolean }): Promise<void>;
-  start(to: string, options?: { readonly withWorker?: boolean }): Promise<unknown>;
+  /** why: `canStart` is the rollout's own open check (window and S1's `now`); the coordinator reads it again after its install check and its pending write, and answers "cancelled" when it is false. */
+  start(
+    to: string,
+    options?: { readonly withWorker?: boolean; readonly canStart?: () => boolean },
+  ): Promise<unknown>;
 }
 
 export interface FleetRolloutOptions {
@@ -350,14 +354,15 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       endRefusal();
       return "waiting";
     }
-    const launch = (
-      joined === undefined
-        ? options.update.start(to)
-        : options.update.start(to, { withWorker: true })
-    ).then(
-      () => undefined,
-      (error: unknown) => skipFor(to, error),
-    );
+    const launch = options.update
+      .start(to, { ...(joined === undefined ? {} : { withWorker: true }), canStart: isOpen })
+      .then(
+        (started) => {
+          // why: a window that closed during the coordinator's checks cancelled the launch, so no updater will stop the joined worker: its hold ends here.
+          if (started === "cancelled") releaseUnsent();
+        },
+        (error: unknown) => skipFor(to, error),
+      );
     launching = launch;
     void launch
       .then(async () => {

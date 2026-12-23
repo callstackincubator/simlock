@@ -23,3 +23,7 @@ rollout's watch (`forgetJoined` in `src/gateway/fleet-rollout.ts`) at the next t
 idle (released with a `busy` skip after 30 minutes) and starts one updater with
 `withWorker`, which installs once, stops the worker then the gateway, starts the worker then the
 gateway, and rolls both back, with a result file in each folder, if either does not start.
+
+The launch needs a worker that runs in the gateway's own `SIMLOCK_HOME` (`otherRoleRunning` in `src/daemon/update-coordinator.ts`); with none, the install check refuses with `UPDATE_SHARED_INSTALL` and the rollout skips `shared-install` before it holds the worker. The window and S1's `now` are read again, through `canStart`, after the install check and the pending write; a start that finds it closed is cancelled and releases the hold.
+
+**Known gap: the install id is a claim.** A worker with a valid token that reports the gateway's install id is taken for the local worker. It is then not updated automatically, it can hold off the gateway's own automatic update, and a local worker in the gateway's home is restarted without its idle hold.
