@@ -1,8 +1,9 @@
 # 0142. A worker and its gateway prove who they are with keys on every connect
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-23
-- **Issue:** none yet. Messages, limits and test cases belong to the feature that follows.
+- **Issue:** [#2838](https://github.com/callstackincubator/simlock/issues/2838). Messages, limits and
+  test cases belong to the feature that builds it.
 - **Narrows:** [ADR 0003][3] §6 (`daemon.stop` at any version, for the uplink);
   [0005][5] §3 (which `gateway.url` is accepted), §4 (the token on every dial), §5 (every
   admin operation), §8 and §25 (what a join token does), §22 (more reasons for
@@ -13,6 +14,7 @@
   lifetime); [0099][99] §4 (`config.get` with secrets) and §5 (what the uplink may set);
   [0132][132] §1 and §2 (a migration only renames or removes), as ADR 0141 (Proposed, PR
   #2814) does.
+- **Depends on:** ADR 0141 §7 (Proposed, PR #2814), the *pinned default* that decision 6 uses.
 - **Leaves as they are:** ADR 0028, 0034, 0039, 0081, 0097, 0109 and 0126, and the proposed
   0122 (PR #2384) and 0125 (PR #2432), whose rollout only sends newer releases.
 
@@ -75,7 +77,8 @@ sequenceDiagram
 4. **A pinned key is never traded for the token.** For a worker with a pinned key the
    gateway takes only that key. A worker that holds this gateway's key never sends it the
    token: if the gateway says it needs one, the worker logs that and stops. A worker on this
-   release serves only a gateway that gave its proof. A worker one release older has no key
+   release serves only a gateway that gave its proof, so the gateway is updated first: a worker
+   updated before it does not join until the gateway is updated too. A worker one release older has no key
    and joins with its token, as ADR 0126 asks; one release later such a link is only
    updated. A link without a key that speaks this release's protocol is closed.
 5. **A worker has one link, and gets back in quickly.** On a second accepted connect the
@@ -85,14 +88,17 @@ sequenceDiagram
 6. **`gateway.url` is `wss://`, or `ws://` to loopback.** Anything else needs
    `gateway.allowInsecure: true`. A change to the address is checked at once, a start before
    the first dial. An upgrade keeps the old default, only for a remote `ws://` address in
-   use, with the *pinned default* of ADR 0141 §7, or its own copy if 0141 is not accepted.
+   use, with the *pinned default* of ADR 0141 §7. Unlike the pins of 0141, no later release
+   ends this one: it holds until the operator changes the address, and `doctor` warns.
 7. **The uplink may call the closed list below; everything else is refused**, the frozen
    `daemon.stop` and `daemon.restart` included. ADR 0005 §5 says the gateway's admin grant
    is not to be narrowed later: this reverses that. A new operation is refused until it is
    listed, and a test compares the list with the gateway's calls.
 8. **An update over the uplink installs only a newer version**, unless the worker sets
-   `gateway.allowDowngrade`.
+   `gateway.allowDowngrade`. That is the worker's own say: the `--allow-downgrade` of ADR 0147
+   §7 (Proposed, PR #2818), given with the command, does not replace it.
 9. **An unused join token expires after 24 hours**, or `--expires-in`. A used one does not.
+   Tokens unused at the upgrade get 24 hours from then.
 10. **A worker takes at most 64 MiB in one message or line.** The gateway measures first and
     refuses the one command that is longer, so the link and its leases stay.
 
@@ -141,7 +147,7 @@ then make a new one and set it on the worker. The order matters: a worker id has
   nothing vouches for the gateway then, the first join after the upgrade included.
 - **A copied key.** It is as safe as the user account the daemon runs as.
 - **A worker from its gateway's operators**, who still use its devices and update it, and
-  **what a worker reports** about leases and events, which is for a second ADR.
+  **what a worker reports** about leases and events, which is for ADR 0143.
 
 ## Who notices
 
@@ -160,7 +166,8 @@ then make a new one and set it on the worker. The order matters: a worker id has
 
 ## Order of work
 
-First decisions 6, 7, 8 and 10; then the rest, in one protocol change with the second ADR.
+First decisions 6, 7, 8 and 10; then the rest, in one protocol change with ADR 0143 (Proposed, PR
+#2816). Decision 6 needs the pinned default of ADR 0141 §7: whichever is built first brings it.
 
 ## Consequences
 
@@ -169,6 +176,12 @@ No command to rotate a token is needed: a new token replaces the pinned key.
 
 ## Alternatives
 
+- **TLS alone for the gateway.** Nothing to keep, but on `ws://` no check at all.
+- **The gateway key's fingerprint in the join token.** It would check the first join too, but
+  tokens get longer and a worker one release older cannot join with one. It may come later.
+- **A worker updated first joins with its token for one release.** It would get no leases
+  either way, and would serve a gateway that gave no proof.
+- **End or refuse remote `ws://` for existing workers.** A VPN under it is a documented setup.
 - **mTLS with client certificates.** The proxy ends TLS, so the gateway never sees them.
 - **A signed short-lived token.** Still a bearer secret, and sleep breaks its refresh.
 - **A shared secret with HMAC.** The gateway would store a secret that opens links.
