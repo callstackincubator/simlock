@@ -165,4 +165,4 @@ the status is stale.
 | [0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md) | A macOS service runs a signed Simlock launcher that starts the installed Node | Accepted — not yet implemented; supersedes 0112 once implemented; narrows 0041 §3 and §9 on macOS |
 | [0139](0139-a-command-run-through-device-exec-ends-with-its-lease.md) | A command run through device.exec ends with its lease | Accepted; narrows 0047 §6 |
 | [0140](0140-doctor-on-a-gateway-checks-the-gateway-itself.md) | Doctor on a gateway checks the gateway itself | Accepted; narrows 0005 §34 |
-| [0143](0143-a-gateway-records-every-lease-it-grants-and-takes-a-workers-report-only-for-the-workers-own-facts.md) | A gateway records every lease it grants, and takes a worker's report only for the worker's own facts | Proposed |
+| [0143](0143-a-gateway-records-every-lease-it-grants.md) | A gateway records every lease it grants | Proposed |
