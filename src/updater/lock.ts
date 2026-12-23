@@ -111,6 +111,10 @@ async function claim(
   }
 }
 
+function cannotTake(path: string): never {
+  throw new Error(`${path} could not be taken`);
+}
+
 /** why: a daemon started again during an install knows nothing of the updater still running, so the updaters themselves make sure only one installs. The worker and the gateway share one install, so they share the lock. Answers the updater that holds it. */
 export async function takeUpdaterLock(
   ports: UpdaterLockPorts & { readonly clock: Clock; readonly pid: number },
@@ -130,10 +134,7 @@ export async function takeUpdaterLock(
     }
     // why: taken only when it is still there a poll later: another updater that judged the stale file may have moved this one aside meanwhile.
     if (contents === JSON.stringify(own)) return undefined;
-    if (clock.now() >= deadline) {
-      if (live !== undefined) return live;
-      throw new Error(`${path} could not be taken`);
-    }
+    if (clock.now() >= deadline) return live ?? cannotTake(path);
     if (live === undefined) await claim(filesystem, path, own, contents);
     await pause(clock);
   }
