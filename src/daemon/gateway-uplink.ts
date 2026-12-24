@@ -5,6 +5,7 @@ import type { UplinkConnector } from "../ports/link/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { UplinkError } from "../ports/link/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
+import { type GatewayLinkReport, GatewayState } from "./gateway-state.js";
 
 export interface UplinkBackoff {
   readonly initialMs: number;
@@ -30,7 +31,7 @@ export interface GatewayUplinkOptions {
   /** why: `gateway.headers` is sent on every dial, not only the first. */
   readonly headers?: Readonly<Record<string, string>> | undefined;
   readonly workerId: string;
-  readonly accept: (connection: LinkConnection) => void;
+  readonly accept: (connection: LinkConnection, report: GatewayLinkReport) => void;
   readonly logger?: Logger;
   readonly backoff?: UplinkBackoff;
   /** why: H1: how long a connection must stay up before `#attempt` resets to 0. Defaults to the
@@ -47,6 +48,7 @@ export interface GatewayUplinkOptions {
 }
 
 export class GatewayUplink {
+  readonly state: GatewayState;
   readonly #logger: Logger;
   readonly #backoff: UplinkBackoff;
   readonly #minStableMs: number;
@@ -72,6 +74,7 @@ export class GatewayUplink {
   #stableTimer: TimerHandle | undefined;
 
   constructor(private readonly options: GatewayUplinkOptions) {
+    this.state = new GatewayState({ clock: options.clock, token: options.token });
     this.#logger = options.logger ?? new NoopLogger();
     this.#backoff = options.backoff ?? DEFAULT_UPLINK_BACKOFF;
     this.#minStableMs = options.minStableMs ?? this.#backoff.maxMs;
@@ -128,12 +131,17 @@ export class GatewayUplink {
         logger: this.#logger,
       });
       this.#connection = link;
-      link.onClose(() => this.#onClosed());
-      this.#logger.info("Uplink to gateway established", {
+      // why: opened before the close listener and `accept`: a link that is already closed calls the first at once, and a `hello` that is already here is read inside the second.
+      const report = this.state.linkOpened();
+      link.onClose(() => {
+        report.closed();
+        this.#onClosed();
+      });
+      this.#logger.info("Uplink to gateway opened", {
         url: this.options.url,
         workerId: this.options.workerId,
       });
-      this.options.accept(link);
+      this.options.accept(link, report);
       // why: H1: `#attempt` resets only once this link has actually stayed up for `#minStableMs` --
       // not the instant `connect()` resolves. Cancelled in `#onClosed`/`stop` if the close
       // beats it, which is exactly the accept-then-immediately-close case this guards against.
@@ -142,6 +150,7 @@ export class GatewayUplink {
         this.#attempt = 0;
       });
     } catch (error: unknown) {
+      this.state.dialFailed(error);
       const delayMs = this.#nextDelayMs();
       // why: `warn`, not `error`: a gateway that is down is an expected state for a worker, which
       // goes on serving its local agents throughout (unless `gateway.localLeases` is `deny`, which refuses new local leases even then). The `reason` is what tells an operator a

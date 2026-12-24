@@ -23,7 +23,7 @@ type WorkerResult = Awaited<ReturnType<typeof relayComponentInstall>>["results"]
 interface InstallRecord {
   /** why: the level the request needs, which the messages and the catalog's runtimes name. */
   readonly version: string;
-  /** why: the id the worker's `component.install` takes: the level, or `redroid-<level>` for a Redroid request. */
+  /** why: the id the worker's `component.install` takes, which `componentFor` chose: the version, or the id of the backend the request requires. */
   readonly component: string;
   readonly platform: RoutableRequest["platform"];
   /** why: the model as the last worker asked names it, for the message of a request no worker pairs it for. */
@@ -189,10 +189,10 @@ export class FleetInstalls {
     // why: ADR 0115 §1: the worker's install carries on after its request ended, and its late answer ends or grants nothing.
     if (result === undefined || waiter.state === "granted" || waiter.state === "rejected") return;
     if (result.outcome === "installed" || result.outcome === "already-installed") {
-      // why: a Redroid worker answers its component id, `redroid-<level>`; the catalog lists the level.
-      const redroid = record.component !== record.version;
+      // why: a worker whose backend names its images by their own id answers that id, which the catalog does not list; the catalog lists the version.
+      const namedByBackend = record.component !== record.version;
       record.finished = {
-        version: redroid ? record.version : (result.version ?? record.version),
+        version: namedByBackend ? record.version : (result.version ?? record.version),
         workerId: result.workerId,
       };
       this.options.onSettled();

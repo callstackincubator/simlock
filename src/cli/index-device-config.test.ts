@@ -1340,17 +1340,19 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
   });
 
   it("refuses to set an old name with exit 2 and writes nothing, even on an empty file", async () => {
-    for (const file of [{ limits: { maxRunning: 2 } }, {}]) {
+    for (const [file, key, value, name] of [
+      [{ limits: { maxRunning: 2 } }, "limits.maxRunning", "4", "limits"],
+      [{}, "limits.maxRunning", "4", "limits"],
+      [{}, "ios.slim.categories", '["siri"]', "ios.slim.categories"],
+      [{}, "ios.slim.include", '["com.apple.apsd"]', "ios.slim.include"],
+    ] as const) {
       const { filesystem, output } = await setup(file);
 
-      const exit = await runCli(
-        ["config", "set", "limits.maxRunning", "4"],
-        output.environmentWith(absent),
-      );
+      const exit = await runCli(["config", "set", key, value], output.environmentWith(absent));
 
       expect(exit).toBe(2);
       expect(JSON.parse(output.stderr).error.message).toBe(
-        'Invalid config after setting limits.maxRunning: Unknown config key: "limits"',
+        `Invalid config after setting ${key}: Unknown config key: "${name}"`,
       );
       expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
       expect(JSON.parse(await filesystem.readFile("/simlock/config.json"))).toEqual(file);

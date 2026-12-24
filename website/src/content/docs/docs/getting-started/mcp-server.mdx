@@ -28,7 +28,7 @@ Every tool, its inputs and its errors: [MCP tools](/simlock/docs/reference/mcp-t
 simlock setup --tool claude-code --mcp
 ```
 
-At user scope this runs `claude mcp add -s user simlock -- simlock mcp`, which writes `~/.claude.json`. With `--project` it runs `claude mcp add -s project simlock -- simlock mcp`, which writes `.mcp.json`.
+At user scope this runs `claude mcp add -s user simlock -- simlock mcp`, which writes `~/.claude.json`. With `--project` it runs `claude mcp add -s project simlock -- simlock mcp`, which writes `.mcp.json`. When `simlock` in your shell is another copy than the one npm installed, or is not found, the user scope gets the full path of the installed one instead.
 
 Or add it to `.mcp.json` at the root of your project by hand:
 

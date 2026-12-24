@@ -19,6 +19,8 @@ import type {
   CleanupRunOutput,
   ComponentInstallInput,
   ComponentInstallOutput,
+  ComponentAvailableInput,
+  ComponentAvailableOutput,
   ComponentListInput,
   ComponentListOutput,
   ComponentRemoveInput,
@@ -222,6 +224,12 @@ export interface SimlockAdminClient extends SimlockClient {
     input: WorkerInstallComponentInput,
     options?: InstallComponentOnWorkersOptions,
   ): Promise<WorkerInstallComponentOutput>;
+
+  /**
+   * why: ADR 0148: what an install could fetch on this worker now, with sizes and the room on its disk. It reads the
+   * vendors' lists, so it can take several seconds; a gateway refuses it.
+   */
+  listAvailableComponents(input?: ComponentAvailableInput): Promise<ComponentAvailableOutput>;
 
   removeComponent(input: ComponentRemoveInput): Promise<ComponentRemoveOutput>;
 

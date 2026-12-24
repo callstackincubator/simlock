@@ -1,3 +1,4 @@
+import { iosDriverOver, type IosTestDriver } from "./test-driver.js";
 import { onTestFinished } from "vitest";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
@@ -10,8 +11,8 @@ import type { SqliteDatabase } from "../../ports/storage/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
-import { IosSimctlDriver, type IosSimctlDriverOptions, SLIM_CATEGORIES } from "./index.js";
-import { plantReadySeed, memorySourceDatabase, type PlantedSource } from "./testing.js";
+import type { IosDriverOptions } from "./index.js";
+import { plantReadySeed, memorySourceDatabase, type PlantedSource } from "./test-sources.js";
 import {
   simctl,
   deviceRoot,
@@ -19,12 +20,12 @@ import {
   driverData,
   dataPath,
   instanceId,
-  printDisabled,
+  exceptAllBut,
   inPosixForm,
 } from "./test-slim.js";
 
 export const listFixture = readFileSync(
-  new URL("./fixtures/simctl-list.json", import.meta.url),
+  new URL("./backends/simctl/fixtures/simctl-list.json", import.meta.url),
   "utf8",
 );
 
@@ -36,7 +37,7 @@ export const listDevicesInvocation = simctl("list", "-j", "devices");
 // dropped it, mirroring real Xcode 27) and its range caps out at iOS 18.6; iPhone 7 caps out at
 // iOS 15.0, below the 16.0 auto-download floor.
 export const pairingFixture = readFileSync(
-  new URL("./fixtures/simctl-list-pairing.json", import.meta.url),
+  new URL("./backends/simctl/fixtures/simctl-list-pairing.json", import.meta.url),
   "utf8",
 );
 
@@ -144,7 +145,7 @@ export const PHYSICAL_DEVICE = {
 } as const;
 
 export function slimOptions(bootTimeoutMs = 300_000) {
-  return { bootTimeoutMs, categories: ["widgets"] } as const;
+  return { bootTimeoutMs, except: exceptAllBut("widgets") } as const;
 }
 
 export const runtimeListInvocation = simctl("runtime", "list", "-j");
@@ -228,7 +229,7 @@ export function defaultSetListed(
   return { match: defaultSetInvocation, result: { code: 0, stderr: "", stdout } };
 }
 
-export function simctlPassthrough(driver: IosSimctlDriver, args: readonly string[]) {
+export function simctlPassthrough(driver: IosTestDriver, args: readonly string[]) {
   return driver.passthrough("simctl", undefined, args);
 }
 
@@ -239,10 +240,10 @@ export async function createDriver(
   database?: SqliteDatabase,
   logger?: Logger,
   fullBootTimeoutMs?: number,
-  extra: Partial<IosSimctlDriverOptions> = {},
+  extra: Partial<IosDriverOptions> = {},
   /** why: `simctl clone` made each ready seed's folder, which the scripted runner cannot do; a test of a seed deleted by hand turns this off. */
   plantReadySeeds = true,
-): Promise<IosSimctlDriver> {
+): Promise<IosTestDriver> {
   scopedRunners.push(runner);
   // why: a file's scope check reads the list in its `afterEach`, which runs before this; a file
   // that checks nothing leaves its runners listed, and in a worker shared between files the next
@@ -252,7 +253,7 @@ export async function createDriver(
     if (at !== -1) scopedRunners.splice(at, 1);
   });
   const sources = database ?? (await memorySourceDatabase());
-  const driver = await IosSimctlDriver.create({
+  const driver = await iosDriverOver({
     ...extra,
     database: sources,
     clock,
@@ -315,38 +316,6 @@ export class RecordingLogger implements Logger {
   child(): Logger {
     return this;
   }
-}
-
-// why: spelled out here, not imported: the labels simslim v0.13.0 never disables (ADR 0060 §1).
-export const neverDisabled = ["com.apple.assistantd", "com.apple.gamed", "com.apple.sharingd"];
-
-/** why: What the driver must write for categories ["widgets"]: its labels on, every other managed label off. */
-export function wantedOverrides(): Record<string, boolean> {
-  const wanted: Record<string, boolean> = {};
-  for (const category of SLIM_CATEGORIES) {
-    for (const label of category.labels) wanted[label] = false;
-  }
-  for (const label of neverDisabled) wanted[label] = false;
-  for (const label of widgetsLabelList()) {
-    if (!neverDisabled.includes(label)) wanted[label] = true;
-  }
-  return wanted;
-}
-
-export function widgetsLabelList(): readonly string[] {
-  return SLIM_CATEGORIES.find((category) => category.name === "widgets")?.labels ?? [];
-}
-
-/** why: The readback of a boot that honoured every label as written. */
-export function wantedReadback(): string {
-  return printDisabled(
-    Object.fromEntries(
-      Object.entries(wantedOverrides()).map(([label, off]) => [
-        label,
-        off ? "disabled" : "enabled",
-      ]),
-    ),
-  );
 }
 
 export function scriptedListRunner(): ScriptedProcessRunner {

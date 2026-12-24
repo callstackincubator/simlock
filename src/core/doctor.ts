@@ -39,6 +39,7 @@ import {
   reserveOnVirtualPlatforms,
   type WarmTargetFigures,
 } from "./warm-pool/index.js";
+import type { CapacityReader } from "./core-ports.js";
 import type { StartupRead } from "./startup-read.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
@@ -447,7 +448,11 @@ export class Doctor {
         }
       }),
     );
-    return perDriver.flat();
+    const ofPlatforms = (this.options.platformAdvisories?.() ?? []).map((advisory) => ({
+      ...advisory,
+      kind: "driver-advisory" as const,
+    }));
+    return [...ofPlatforms, ...perDriver.flat()];
   }
 
   /**
@@ -501,16 +506,28 @@ export class Doctor {
       });
       return [];
     }
-    if (found.missing.length === 0) return [];
-    return [
-      {
+    const findings: DoctorFinding[] = [];
+    if (found.missing.length > 0) {
+      findings.push({
         kind: "service-broken",
         manager: serviceCheck.manager,
         name: found.name,
         missing: found.missing,
         remedy: "Run `simlock daemon install` again.",
-      },
-    ];
+      });
+    }
+    if (found.atBoot === true) {
+      for (const setting of this.options.windowSettings ?? []) {
+        findings.push({
+          kind: "boot-service-needs-screen",
+          name: found.name,
+          setting,
+          message: `${setting} is false, but the service ${found.name} starts before anyone logs in, when there is no screen to show devices on.`,
+          remedy: `Run \`simlock config set ${setting} true\` and \`simlock daemon restart\`, or run \`simlock daemon install --at-login\` to start the worker at login instead.`,
+        });
+      }
+    }
+    return findings;
   }
 
   async #optionalModuleFindings(): Promise<readonly OptionalModuleFinding[]> {
@@ -568,8 +585,11 @@ export class Doctor {
   #backendTagFindings(): DoctorFinding[] {
     const { backendTags } = this.options;
     if (backendTags === undefined) return [];
-    const android = this.options.drivers.find((driver) => driver.platform === "android");
-    return absentBackendTagFindings(backendTags, android?.backends?.() ?? []);
+    return absentBackendTagFindings(
+      backendTags,
+      (platform) =>
+        this.options.drivers.find((driver) => driver.platform === platform)?.backends?.() ?? [],
+    );
   }
 
   /**
@@ -585,20 +605,37 @@ export class Doctor {
     if (warmPool === undefined || !enabled) return [];
     const limits = warmPool.runningCapacity();
     const figures = warmPool.figures().targets.filter((target) => target.origin === "configured");
+    return [
+      ...(await this.#unreachableTargets(figures)),
+      ...this.#targetsOverLimit(targets, limits),
+    ];
+  }
+
+  async #unreachableTargets(figures: readonly WarmTargetFigures[]): Promise<DoctorFinding[]> {
     const catalogs = await this.#catalogsOfMissingRuntimes(figures);
-    const { android, ios } = this.options.config;
     const { policy } = this.options.config.downloads;
     const findings: DoctorFinding[] = [];
     for (const target of figures) {
       const virtualDevices = this.options.config[target.platform].virtualDevices !== false;
       findings.push(
-        ...unreachableTarget(target, catalogs.get(target.platform), virtualDevices, ios.modes, {
+        ...unreachableTarget(target, catalogs.get(target.platform), virtualDevices, {
+          configuredModes: this.options.config.ios.modes,
+          slimUnavailable: this.options.iosModes?.slimUnavailable,
           component:
             virtualDevices && policy !== "never" ? await this.#componentFor(target) : undefined,
           policy,
         }),
       );
     }
+    return findings;
+  }
+
+  #targetsOverLimit(
+    targets: DoctorOptions["config"]["warmPool"]["targets"],
+    limits: CapacityReader["runningCapacity"],
+  ): DoctorFinding[] {
+    const { android, ios } = this.options.config;
+    const findings: DoctorFinding[] = [];
     const reserves = reservedRunning(
       {
         reserveRunning: reserveOnVirtualPlatforms(
@@ -743,7 +780,8 @@ export class Doctor {
       case "prerequisite-missing":
         break;
       case "service-broken":
-        // why: installing again is the operator's call: `--fix` never rewrites the service.
+      case "boot-service-needs-screen":
+        // why: the service and the settings are the operator's call: `--fix` rewrites neither.
         break;
     }
   }

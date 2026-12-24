@@ -57,6 +57,8 @@ export interface McpStdioEnvironment {
   };
   readonly webSocket?: WebSocketClientConnector;
   readonly serviceManager?: ServiceManager;
+  /** why: for a worker a tool call starts; absent, this process's own. */
+  readonly workerEnv?: NodeJS.ProcessEnv | undefined;
   readonly signals?: Signals;
   /** why: The stdio transport currently does not surface stdin EOF as onclose. */
   readonly stdin?: StdinLifecycle;
@@ -80,7 +82,7 @@ export async function startMcpStdio(environment: McpStdioEnvironment): Promise<M
   const remote = environment.remote;
   const defaults =
     remote === undefined
-      ? defaultEnvironment(requesterId, clock, environment.daemonFlag, environment.serviceManager)
+      ? defaultEnvironment(clock, environment)
       : farmEnvironment(remote, clock, environment.webSocket);
   const session = new McpSession({
     clock,
@@ -182,10 +184,13 @@ function farmEnvironment(
 }
 
 function defaultEnvironment(
-  requesterId: string,
   clock: Clock,
-  flag: DaemonFlag,
-  injectedServiceManager: ServiceManager | undefined,
+  {
+    daemonFlag: flag,
+    requesterId,
+    serviceManager: injectedServiceManager,
+    workerEnv,
+  }: McpStdioEnvironment,
 ): Required<Pick<McpStdioEnvironment, "connect" | "connectForRenew" | "createTransport">> {
   const root = resolveSimlockHome();
   const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
@@ -196,6 +201,7 @@ function defaultEnvironment(
       runner: new NodeProcessRunner(),
       filesystem,
       uid: process.getuid?.() ?? 0,
+      clock: new SystemClock(),
     });
   // why: resolved on every connect, so a gateway started after this session began is found, and
   // a throw (an over-long `SIMLOCK_HOME`, a missing gateway) is a tool error rather than a dead
@@ -223,6 +229,7 @@ function defaultEnvironment(
           mainPath: join(dirname(fileURLToPath(import.meta.url)), "../daemon/main.js"),
           serviceManager,
           notify: (line) => process.stderr.write(`${line}\n`),
+          ...(workerEnv === undefined ? {} : { env: workerEnv }),
         }),
         principal: requesterId,
         socketPath: resolveDaemonSocketPath(dataDirectory),

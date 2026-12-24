@@ -57,6 +57,7 @@ const PASSTHROUGH_OPERATIONS: ReadonlySet<OperationName> = new Set<OperationName
   "worker.remove",
   "worker.update",
   "alerts.test",
+  "component.available",
   "component.list",
   "component.remove",
   "device.add",

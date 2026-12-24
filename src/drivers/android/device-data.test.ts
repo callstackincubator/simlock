@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeDeviceDataTable } from "../../driver-api/testing.js";
 import { openMemoryState } from "../../state/testing.js";
-import { androidDeviceDataTable } from "./device-data.js";
+import { androidDeviceDataTable } from "./modules.js";
 
 const base = {
   avdName: "simlock_1",
@@ -30,6 +30,7 @@ describeDeviceDataTable("androidDeviceDataTable", androidDeviceDataTable, [
   redroid,
 ]);
 
+// why: a part of a decomposed module: `modules.ts` holds the table the Android platform driver reads its devices through, and `./modules.js` is the one file that builds it.
 describe("androidDeviceDataTable write", () => {
   it("refuses, naming the platform and the device, a missing required key, a required key of the wrong type, an optional key of the wrong type and an extra key", async () => {
     const { serial: _serial, ...missing } = base;

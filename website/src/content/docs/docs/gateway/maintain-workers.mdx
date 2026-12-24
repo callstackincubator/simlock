@@ -134,11 +134,11 @@ A failure halts the rollout and keeps it halted across a gateway restart. A halt
 A gateway installs a runtime or system image for a lease only when `gateway.downloads.policy` allows it (see [`gateway.downloads`](/simlock/docs/reference/configuration)); by default it never does. Install what your agents need ahead of time:
 
 ```sh
-simlock --gateway component install ios 18.5 --all-workers
+simlock --gateway component install ios 26.4 --all-workers
 ```
 
 ```json
-{"results":[{"workerId":"4b1e9c2a-6d3f-4a8e-9b2c-7f1d0e5a3c68","label":"mac-mini-2","outcome":"installed","version":"18.5"},{"workerId":"9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50","label":"mac-studio-1","outcome":"skipped","error":{"code":"WORKER_UNREACHABLE","message":"Worker 9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50 is not connected"}}]}
+{"results":[{"workerId":"4b1e9c2a-6d3f-4a8e-9b2c-7f1d0e5a3c68","label":"mac-mini-2","outcome":"installed","version":"26.4"},{"workerId":"9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50","label":"mac-studio-1","outcome":"skipped","error":{"code":"WORKER_UNREACHABLE","message":"Worker 9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50 is not connected"}}]}
 ```
 
 - `--all-workers` asks every connected worker whose config the gateway has read, and lists the rest as `skipped`: a disconnected or incompatible worker, or one that has just connected.

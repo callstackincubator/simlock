@@ -42,6 +42,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | daemon | Composition root, socket server, `Dispatcher`, sessions, uplink dialler | [daemon](../../src/daemon/AGENTS.md) |
 | leasing | Every lease rule: admit, queue, plan, grant, renew, end | [leasing](../../src/leasing/AGENTS.md) |
 | core | Registry, device lifecycle, reclaim, quarantine, cleanup, components, baselines, doctor | [core](../../src/core/AGENTS.md) |
+| drivers/platform | The one driver of a platform over its backend modules, which names no backend | [platform](../../src/drivers/platform/AGENTS.md) |
 | drivers/device-root | The owned device root and its marker file, which both drivers take | [drivers](../../src/drivers/AGENTS.md) |
 | core/warm-pool | What stays booted, and warm targets | [warm-pool](../../src/core/warm-pool/AGENTS.md) |
 | core/seed-settle | When a quick seed is settled in the background | [seed-settle](../../src/core/seed-settle/AGENTS.md) |
@@ -55,7 +56,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | leasing/errors | A leaf holding every leasing error class | [leasing](../../src/leasing/AGENTS.md) |
 | driver-api | The `Driver` interface, the device records and the driver errors every driver implements and core and leasing call | [driver-api](../../src/driver-api/AGENTS.md) |
 | driver-api/io/{app-files,input,screen,tcp} | The wire of a device's channels, one family each: a copy into and out of an app's data, input messages, screen frames, device TCP | [driver-api](../../src/driver-api/AGENTS.md) |
-| drivers | The `Driver` port's two implementations; Android's runs phones and the listed backends (`avd`, `redroid`) side by side | [drivers](../../src/drivers/AGENTS.md) · [android](../../src/drivers/android/AGENTS.md) · [android screen](../../src/drivers/android/screen/AGENTS.md) · [android input](../../src/drivers/android/input/AGENTS.md) · [android redroid](../../src/drivers/android/redroid/AGENTS.md) · [ios](../../src/drivers/ios/AGENTS.md) · [ios input](../../src/drivers/ios/input/AGENTS.md) |
+| drivers | The `Driver` port's two implementations, each `drivers/platform` over its platform's backend modules (Android's `avd`, `adb` for phones, `redroid`; iOS's `simctl`, `devicectl` for phones), so a backend is a module and its registration lines | [drivers](../../src/drivers/AGENTS.md) · [android](../../src/drivers/android/AGENTS.md) · [android screen](../../src/drivers/android/screen/AGENTS.md) · [android input](../../src/drivers/android/input/AGENTS.md) · [android avd](../../src/drivers/android/backends/avd/AGENTS.md) · [android adb](../../src/drivers/android/backends/adb/AGENTS.md) · [android redroid](../../src/drivers/android/backends/redroid/AGENTS.md) · [ios](../../src/drivers/ios/AGENTS.md) · [ios input](../../src/drivers/ios/input/AGENTS.md) · [ios simctl](../../src/drivers/ios/backends/simctl/AGENTS.md) · [ios devicectl](../../src/drivers/ios/backends/devicectl/AGENTS.md) |
 | gateway | Fleet queue, routing, forwarding to workers, relay | [gateway](../../src/gateway/AGENTS.md) · [routing](../../src/gateway/routing/AGENTS.md) |
 | alerts | Gateway only: chosen fleet events POSTed to webhook destinations | [alerts](../../src/alerts/AGENTS.md) |
 | link | Byte channels over the uplink | [link](../../src/link/AGENTS.md) |
@@ -82,6 +83,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | shared | Small pure helpers two or more components use; imports nothing | [shared](../../src/shared/AGENTS.md) |
 | daemon-protocol | Socket framing and the protocol version | [daemon-protocol](../../src/daemon-protocol/AGENTS.md) |
 | test-support | Shared test helpers | [test-support](../../src/test-support/AGENTS.md) |
+| simslim | Runs the simslim program Simlock ships, which turns off an iOS simulator's background services, and reads its answers | [simslim](../../src/simslim/AGENTS.md) |
 | `ui/` | Web console, served by the daemon: data, model, state, design system and screens in layers | [ui](../../ui/AGENTS.md) · [console.mdx](../../website/src/content/docs/docs/reference/console.mdx) |
 | `packages/e2e` | The `@simlock/e2e` package: the device provider the `e2e` test runner leases simulators and emulators through. A second npm package of this workspace, released with `simlock` under one version | [ADR 0077](adr/0077-the-repository-is-a-workspace-and-its-packages-release-together-under-one-version.md) · [README](../../packages/e2e/README.md) |
 
@@ -103,6 +105,7 @@ Arrows point from the optional to the required (architecture rule 15).
 | `not-modules` | Core, leasing, drivers, gateway and contract import nothing from modules or module-registry |
 | `not-agent-device` | Core, leasing and drivers import nothing from agent-device |
 | `host-load-imports-ports-only`, `not-host-load` | host-load stands alone, apart from shared |
+| `simslim-imports-ports-only`, `not-simslim` | simslim imports ports and shared only; only the daemon imports it, and hands it to the iOS driver through the port the driver declares |
 | `alerts-imports-bus-ports-core-only`, `not-alerts` | alerts imports the bus, ports and core only; only `src/daemon/main.ts` imports it |
 | `not-stream`, `stream-not-edges` | Nothing required imports stream; stream imports no frontend, gateway or driver |
 | `not-input`, `input-not-edges` | Nothing required imports input; input imports no frontend, gateway or driver |

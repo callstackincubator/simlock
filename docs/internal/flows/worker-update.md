@@ -13,6 +13,9 @@ refreshes the view. An unknown id → `UNKNOWN_WORKER`; a disconnected one →
   `update: null` from the next status clears the view.
 - `daemon.update` on the gateway itself goes through the `update` option
   (`src/daemon/update-coordinator.ts`): no lease wait, straight to installing. Under `update.auto` the rollout (`src/gateway/fleet-rollout.ts`) starts it, only once no counted worker is behind and no fleet request waits, and sends each worker the same `daemon.update` with the gateway's version.
+- A `daemon stop` before `installing` ends the update. Past that the updater goes on without the daemon: it
+  starts the new version or rolls back. A failed install starts nothing and is reported by the next
+  daemon, or by the running one when the updater ends ([updater](../../../src/updater/AGENTS.md)).
 
 ## A gateway and the worker of its install
 
@@ -22,7 +25,11 @@ leaves it out of the oldest worker. A connected view with no status read yet (no
 rollout's watch (`forgetJoined` in `src/gateway/fleet-rollout.ts`) at the next tick, as the updater stops it. When the gateway's turn comes the rollout holds it until
 idle (released with a `busy` skip after 30 minutes) and starts one updater with
 `withWorker`, which installs once, stops the worker then the gateway, starts the worker then the
-gateway, and rolls both back, with a result file in each folder, if either does not start.
+gateway, and rolls both back, with a result file in each folder, if either does not start. One
+`updater.json` names it for both roles (`withWorker`), so `daemon stop` and `daemon uninstall` of the worker know of it.
+When another command has started the gateway on the new version meanwhile, that gateway and the install stay: a worker
+that does not start is reported in both folders and stays down.
+A worker that does not stop within 10 minutes leaves the gateway running, and the old version goes back on disk.
 
 The launch needs a worker that runs in the gateway's own `SIMLOCK_HOME` (`otherRoleRunning` in `src/daemon/update-coordinator.ts`); with none, the install check refuses with `UPDATE_SHARED_INSTALL` and the rollout skips `shared-install` before it holds the worker. The window and S1's `now` are read again, through `canStart`, after the install check and the pending write; a start that finds it closed is cancelled and releases the hold.
 

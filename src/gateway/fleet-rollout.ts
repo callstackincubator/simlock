@@ -582,13 +582,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const asked = record?.now !== undefined && clock.now() - record.now.at < NOW_MS;
     return options.inWindow(options.window(), options.localMinuteOfDay(clock.now())) || asked;
   };
-  // why: S1's `pending.from` is the running version only at a start that found the update lost; during a live attempt it is also the running version, so only the first tick reads it as a failure.
+  // why: S1's `pending.from` is the running version only at a start that found the update lost; during a live attempt it is also the running version, so only the first tick reads it as a failure. An updater of the gateway before this one may still run, which keeps `ready` false; how it ends is in `failed` then.
   const gatewayFailureOf = (
     current: FleetRolloutRecord,
     starting: boolean,
   ): { readonly to: string; readonly stage: string } | undefined => {
     if (current.failed?.from === version) return current.failed;
-    return starting && current.pending?.from === version
+    return starting && options.update.ready() && current.pending?.from === version
       ? { ...current.pending, stage: "installing" }
       : undefined;
   };

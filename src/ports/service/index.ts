@@ -20,21 +20,26 @@ export {
   startTimeoutMessage,
 } from "./daemon-launcher.js";
 export { daemonCommand } from "./daemon-command.js";
-export { startErrorFrom } from "./start-error.js";
+export { loggedStartError, startErrorFrom } from "./start-error.js";
+export { onLauncherGone } from "./launcher-pipe.js";
 export { launcherFor } from "./service-launcher.js";
 export {
   FakeServiceManager,
   LaunchdServiceManager,
   productionServiceManager,
-  ServiceFailedError,
   type AtBootAccount,
+  type InstalledService,
   type ServiceDefinition,
+  type ServiceInstallOptions,
   type ServiceManager,
   serviceDefinition,
   type ServiceManagerName,
   type ServiceState,
-  TaskSchedulerServiceManager,
+  type SudoApproval,
 } from "./service-manager.js";
+export { SystemdServiceManager } from "./systemd-service.js";
+export { TaskSchedulerServiceManager } from "./task-scheduler-service.js";
+export { restoring, ServiceFailedError, ServiceLostError } from "./service-restore.js";
 export {
   FakeNpmCli,
   NodeNpmCli,
@@ -48,3 +53,4 @@ export {
   NodeUpdaterLauncher,
   type UpdaterLauncher,
 } from "./updater-launcher.js";
+export type { SavedDaemon } from "./saved-daemon.js";

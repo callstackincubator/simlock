@@ -110,8 +110,8 @@ describe.skipIf(
   );
 
   it(
-    "leases a simulator whose root launchd_sim passes simlock-jail check, an app in it is refused the worker's home folder, and agent-device's simulator daemon finds simlock's xcrun first on its PATH",
-    { timeout: 600_000 },
+    "leases a slim simulator, its services off after the sandboxed boot, whose root launchd_sim passes simlock-jail check, an app in it is refused the worker's home folder, and agent-device's simulator daemon finds simlock's xcrun first on its PATH",
+    { timeout: 900_000 },
     async () => {
       await sweepStaleDeviceSets();
       const pinned = await assertPinnedAgentDevice("ios");
@@ -124,12 +124,18 @@ describe.skipIf(
       });
 
       const lease = await env.cli(
-        ["lease", "--platform", "ios", "--agent-id", "ios-sandbox", "--detach"],
-        { timeout: 300_000 },
+        ["lease", "--platform", "ios", "--mode", "slim", "--agent-id", "ios-sandbox", "--detach"],
+        { timeout: 500_000 },
       );
       expect(lease.code, `lease failed: ${lease.stderr}`).toBe(0);
-      const grant = lease.json as { device: { driverDeviceId: string }; lease: { id: string } };
+      const grant = lease.json as {
+        device: { driverDeviceId: string; mode: string };
+        lease: { id: string };
+      };
       const udid = grant.device.driverDeviceId;
+      // why: simslim's check proves the services off, and only a proven slim is announced.
+      expect(grant.device.mode).toBe("slim");
+      await env.expectEvents(["device.slimmed"], { since: "1h" });
 
       const root = await rootLaunchd(udid);
       const checked = await execFileAsync(JAIL_PROGRAM, ["check", String(root)]).then(

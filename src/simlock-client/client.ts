@@ -34,6 +34,8 @@ export type {
   ComponentInstallInput,
   ComponentInstallOutput,
   ComponentInstallProgress,
+  ComponentAvailableInput,
+  ComponentAvailableOutput,
   ComponentListInput,
   ComponentListOutput,
   ComponentRemoveInput,

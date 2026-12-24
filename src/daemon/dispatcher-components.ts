@@ -16,6 +16,8 @@ import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 // why: Docker's first line is one line of a failure; 240 characters keep it readable in a terminal.
 const REASON_MAX_LENGTH = 240;
 
+const DOWNLOADS_DISABLED = 'Downloads are disabled by configuration: downloads.policy is "never"';
+
 export class ComponentHandlers {
   constructor(private readonly options: DispatcherOptions) {}
 
@@ -110,25 +112,27 @@ export class ComponentHandlers {
 
   readonly componentInstall: Handler<"component.install"> = async (input, session) => {
     assertRequesterAllowed(input.requesterId, session);
-    if (!effectiveAllowDownload(this.options.config.downloads.policy, true)) {
-      throw new DispatchError(
-        "DOWNLOADS_DISABLED",
-        'Downloads are disabled by configuration: downloads.policy is "never"',
-        { policy: "never" },
-      );
+    if (this.#downloadsDisabled()) {
+      throw new DispatchError("DOWNLOADS_DISABLED", DOWNLOADS_DISABLED, { policy: "never" });
     }
     const onComponentProgress = session.onComponentProgress;
     const onStarted = session.onStarted;
-    const result = await this.options.components.install({
-      component: input.version,
-      platform: input.platform,
-      requesterId: input.requesterId ?? session.principal,
-      ...(input.model === undefined ? {} : { model: input.model }),
-      ...(onComponentProgress === undefined
-        ? {}
-        : { onProgress: (progress) => onComponentProgress(toWireProgress(progress)) }),
-      ...(onStarted === undefined ? {} : { onAdmitted: onStarted }),
-    });
+    const result = await this.options.components
+      .install({
+        component: input.version,
+        platform: input.platform,
+        requesterId: input.requesterId ?? session.principal,
+        ...(input.model === undefined ? {} : { model: input.model }),
+        ...(onComponentProgress === undefined
+          ? {}
+          : { onProgress: (progress) => onComponentProgress(toWireProgress(progress)) }),
+        ...(onStarted === undefined ? {} : { onAdmitted: onStarted }),
+      })
+      .catch((error: unknown) => {
+        throw error instanceof BackendNotRunningError
+          ? engineNotAnswering(error, input.version, "installed", "install")
+          : error;
+      });
     // why: No `stillNeeded` is passed, so `not-needed` cannot come back; a version is always present
     // for the two outcomes that can.
     if (result.outcome === "not-needed" || result.version === undefined) {
@@ -141,6 +145,26 @@ export class ComponentHandlers {
       version: result.version,
     };
   };
+
+  readonly componentAvailable: Handler<"component.available"> = async (input) => {
+    const platforms = await this.options.components.available({
+      platform: input.platform,
+      ...(this.#downloadsDisabled()
+        ? { refusal: { code: "downloads-disabled", reason: `${DOWNLOADS_DISABLED}.` } }
+        : {}),
+    });
+    return {
+      platforms: platforms.map((entry) => ({
+        ...entry,
+        notices: [...entry.notices],
+        versions: [...entry.versions],
+      })),
+    };
+  };
+
+  #downloadsDisabled(): boolean {
+    return !effectiveAllowDownload(this.options.config.downloads.policy, true);
+  }
 
   readonly componentList: Handler<"component.list"> = async (input) => ({
     components: await this.options.components.list(input.platform),
@@ -162,20 +186,31 @@ export class ComponentHandlers {
           foreignDevices: error.foreignDevices,
         });
       }
-      // why: the engine that holds the component cannot be read, so a removal can neither find nor delete it; the worker lacks the capability to serve it right now, so `CAPABILITY_MISSING` carries the backend's id and the way back. An error with a reason is a failure Simlock does not recognise, and its first line (bounded, control characters dropped) is all it knows, so it claims no more than that.
       if (error instanceof BackendNotRunningError) {
-        const cause = error.reason?.split("\n")[0];
-        throw new DispatchError(
-          "CAPABILITY_MISSING",
-          cause === undefined
-            ? `The ${error.backend} engine is not running or does not answer, so ${input.version} cannot be removed. Start the engine (\`simlock doctor\` says why it is down), then run the removal again`
-            : `${input.version} cannot be removed: the ${error.backend} engine failed with "${boundFailureMessage(cause, REASON_MAX_LENGTH)}". Fix what it says (\`simlock doctor\` shows the engine's state), then run the removal again`,
-          { capabilities: [error.backend] },
-        );
+        throw engineNotAnswering(error, input.version, "removed", "removal");
       }
       throw error;
     }
   };
+}
+
+/**
+ * why: the engine that holds the component cannot be read, so the call can neither find nor change it; the worker lacks the capability to serve it right now, so `CAPABILITY_MISSING` carries the backend's id and the way back. An error with a reason is a failure Simlock does not recognise, and its first line (bounded, control characters dropped) is all it knows, so it claims no more than that.
+ */
+function engineNotAnswering(
+  error: BackendNotRunningError,
+  version: string,
+  done: "installed" | "removed",
+  again: "install" | "removal",
+): DispatchError {
+  const cause = error.reason?.split("\n")[0];
+  return new DispatchError(
+    "CAPABILITY_MISSING",
+    cause === undefined
+      ? `The ${error.backend} engine is not running or does not answer, so ${version} cannot be ${done}. Start the engine (\`simlock doctor\` says why it is down), then run the ${again} again`
+      : `${version} cannot be ${done}: the ${error.backend} engine failed with "${boundFailureMessage(cause, REASON_MAX_LENGTH)}". Fix what it says (\`simlock doctor\` shows the engine's state), then run the ${again} again`,
+    { capabilities: [error.backend] },
+  );
 }
 
 /**

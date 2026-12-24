@@ -2,13 +2,9 @@ import {
   type PassthroughCommand,
   type PassthroughContext,
   PassthroughRefusedError,
-  type PhysicalDriverDevice,
   type VirtualDriverDevice,
-  isPhysicalDriverDevice,
 } from "../../driver-api/index.js";
-import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { otherDeviceRefusal } from "../other-device-refusal.js";
-import type { AdbTools } from "./adb-tools.js";
 
 /**
  * why: the `simlock <tool>` wrappers this driver answers to are a constant because a
@@ -216,6 +212,24 @@ export const REFUSED_ADB_SEQUENCES: readonly {
 ];
 
 /**
+ * why: adb treats `wait-for[-TRANSPORT]-STATE` as a prefix: it waits, then runs the rest of the line as the
+ * command, so `wait-for-device emu kill` is `emu kill`. Skips one such prefix (adb takes one; a second is
+ * an unknown command adb rejects) and returns the index of the command; a bare `wait-for-device` is itself the command.
+ */
+export function afterWaitFor(args: readonly string[], index: number): number {
+  const argument = args[index];
+  if (argument?.startsWith("wait-for-") === true && index + 1 < args.length) return index + 1;
+  return index;
+}
+
+// why: the index of the command adb runs, past the globals and one `wait-for-*` prefix, or undefined when there is none or the globals are refused.
+function commandIndex(args: readonly string[]): number | undefined {
+  const walked = walkGlobals(args);
+  if (walked.kind !== "subcommand") return undefined;
+  return afterWaitFor(args, walked.index);
+}
+
+/**
  * why: Whether this is `adb shell` with nothing after it -- the interactive shell. Recognised by
  * walking `walkGlobals` to find the actual *subcommand* -- the first argument past any
  * `-s <serial>` / `-P <port>` / other global -- and checking that it is `shell` **and** the
@@ -227,13 +241,9 @@ export const REFUSED_ADB_SEQUENCES: readonly {
  * `"refused"`) or that names no subcommand at all is never the bare shell either -- it is
  * refused by `callerSuppliedScopeFlag`, or has nothing to run in the first place.
  */
-function isBareShell(args: readonly string[]): boolean {
-  const walked = walkGlobals(args);
-  return (
-    walked.kind === "subcommand" &&
-    args[walked.index] === "shell" &&
-    walked.index === args.length - 1
-  );
+export function isBareShell(args: readonly string[]): boolean {
+  const index = commandIndex(args);
+  return index !== undefined && args[index] === "shell" && index === args.length - 1;
 }
 
 /**
@@ -247,10 +257,10 @@ function containsSequence(
   sequence: readonly string[],
   allowedNext?: readonly string[],
 ): boolean {
-  const walked = walkGlobals(args);
-  if (walked.kind !== "subcommand" || args[walked.index] !== "emu") return false;
+  const index = commandIndex(args);
+  if (index === undefined || args[index] !== "emu") return false;
   const words = args
-    .slice(walked.index + 1)
+    .slice(index + 1)
     .flatMap((argument) => argument.toLowerCase().split(/\s+/))
     .filter((word) => word !== "");
   const consoleWords = sequence.slice(1);
@@ -265,8 +275,8 @@ function containsSequence(
 // why: a Redroid device has no emulator console, so `emu` as the subcommand is refused whatever follows it.
 function refuseEmuConsole(args: readonly string[], refused: boolean): void {
   if (!refused) return;
-  const walked = walkGlobals(args);
-  if (walked.kind === "subcommand" && args[walked.index] === "emu") {
+  const index = commandIndex(args);
+  if (index !== undefined && args[index] === "emu") {
     throw new PassthroughRefusedError(
       "adb",
       `Refusing \`simlock adb emu\`: a Redroid device has no emulator console. ${RECLAIM_INSTEAD}`,
@@ -285,30 +295,23 @@ function refusedSequenceMessage(args: readonly string[]): string | undefined {
   return `Refusing \`simlock adb ${refused.sequence.join(" ")}${qualifier}\`: ${refused.reason} ${RECLAIM_INSTEAD}`;
 }
 
+/** why: `adb` serves an Android lease only; every Android backend refuses a lease of another platform with these words before it reads the arguments. */
+export function refuseOtherPlatform(context: PassthroughContext | undefined): void {
+  if (context?.platform === undefined || context.platform === "android") return;
+  throw new PassthroughRefusedError(
+    "adb",
+    `Refusing \`adb\`: it only serves an Android device, and this lease is on the ${context.platform} platform.`,
+  );
+}
+
 export interface PassthroughRulesOptions {
   readonly adb: string;
   readonly adbServerPort: number;
-  readonly adbTools: AdbTools;
-  readonly platform: string;
-  /** why: a phone's handler is built with this part's `isBareShell`, so the part reaches it through callbacks rather than owning it. */
-  readonly physical: {
-    readonly passthrough: (
-      device: PhysicalDriverDevice,
-      args: readonly string[],
-      context?: PassthroughContext,
-    ) => Promise<PassthroughCommand>;
-    readonly runAdb: (
-      device: PhysicalDriverDevice,
-      args: readonly string[],
-      timeoutMs: number,
-      signal?: AbortSignal,
-    ) => Promise<ProcessResult>;
-  };
-  readonly processRunner: ProcessRunner;
   /** why: a Redroid device has no emulator console, so every `emu` command is refused, not the few that stop a device. */
   readonly refusesEmu?: boolean;
 }
 
+/** why: the rules of an `adb` command on Simlock's own adb server: one for a virtual device of any backend, or one that names no device. */
 export class PassthroughRules {
   readonly #options: PassthroughRulesOptions;
 
@@ -316,26 +319,14 @@ export class PassthroughRules {
     this.#options = options;
   }
 
-  isBareShell(args: readonly string[]): boolean {
-    return isBareShell(args);
-  }
-
   /** why: `ANDROID_ADB_SERVER_PORT` rides along so an adb that re-execs itself stays on the same server. */
   async passthrough(
-    device: VirtualDriverDevice | PhysicalDriverDevice | undefined,
+    device: Pick<VirtualDriverDevice, "address"> | undefined,
     args: readonly string[],
     context?: PassthroughContext,
   ): Promise<PassthroughCommand> {
     const options = this.#options;
-    if (context?.platform !== undefined && context.platform !== options.platform) {
-      throw new PassthroughRefusedError(
-        "adb",
-        `Refusing \`adb\`: it only serves an Android device, and this lease is on the ${context.platform} platform.`,
-      );
-    }
-    if (device !== undefined && isPhysicalDriverDevice(device)) {
-      return options.physical.passthrough(device, args, context);
-    }
+    refuseOtherPlatform(context);
     this.#assertProxyable(args, context);
     const scopedArgs =
       device === undefined || device.address === "" ? args : fillAdbDevice(args, device.address);
@@ -344,25 +335,6 @@ export class PassthroughRules {
       command: options.adb,
       env: { ANDROID_ADB_SERVER_PORT: String(options.adbServerPort) },
     });
-  }
-
-  // why: one adb call on a device through the server that owns it: a phone's behind the version check, an emulator's on Simlock's own server.
-  async runAdbOn(
-    device: VirtualDriverDevice | PhysicalDriverDevice,
-    args: readonly string[],
-    timeoutMs: number,
-    signal?: AbortSignal,
-  ): Promise<ProcessResult> {
-    const options = this.#options;
-    if (isPhysicalDriverDevice(device))
-      return await options.physical.runAdb(device, args, timeoutMs, signal);
-    const { serial } = options.adbTools.dataFor(device);
-    if (serial === "") throw new Error("the emulator is not running");
-    return await options.processRunner.run(
-      options.adb,
-      ["-P", String(options.adbServerPort), "-s", serial, ...args],
-      { env: options.adbTools.env(), timeoutMs, ...(signal === undefined ? {} : { signal }) },
-    );
   }
 
   #assertProxyable(args: readonly string[], context?: PassthroughContext): void {
@@ -383,8 +355,8 @@ export class PassthroughRules {
         `Refusing \`simlock adb ${REFUSED_ADB_VERB}\`: it would detach every leased emulator at once. Use \`simlock release\` to give a device back, or \`simlock cleanup\` to reclaim idle ones.`,
       );
     }
-    const walked = walkGlobals(args);
-    if (walked.kind === "subcommand" && args[walked.index] === REFUSED_ADB_SUBCOMMAND) {
+    const index = commandIndex(args);
+    if (index !== undefined && args[index] === REFUSED_ADB_SUBCOMMAND) {
       throw new PassthroughRefusedError(
         "adb",
         `Refusing \`simlock adb ${REFUSED_ADB_SUBCOMMAND}\`: it would detach other leased emulators, which adb treats as connections it can drop. Use \`simlock release\` to give a device back, or \`simlock cleanup\` to reclaim idle ones.`,

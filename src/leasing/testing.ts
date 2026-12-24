@@ -169,6 +169,7 @@ export function createTestEngine(options: TestEngineOptions): TestEngine {
     },
     backends: (platform) => core.catalog.backends(platform),
     hasBackends: (platform) => core.catalog.hasBackends(platform),
+    defaultBackend: (platform) => core.catalog.defaultBackend(platform),
     backendTakesImageTags: (platform, backend) =>
       core.catalog.backendTakesImageTags(platform, backend),
     listCatalog: (platform, options) => core.catalog.listCatalog(platform, options),

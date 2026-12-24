@@ -32,6 +32,8 @@ import type { AdmissionOptions } from "./admission.js";
 import type { EndedLeaseIds } from "./ended-lease-ids.js";
 import { FleetAdmission, type FleetRequestOptions } from "./fleet-admission.js";
 import { FleetDispatch } from "./fleet-dispatch.js";
+import type { ComponentFor } from "./fleet-download-policy.js";
+import type { RequiredBackendFor } from "./fleet-request-shape.js";
 import { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import { FleetForwarding, type FleetExecInput, type FleetRotateInput } from "./fleet-forwarding.js";
 import { FleetGrants } from "./fleet-grant.js";
@@ -80,6 +82,10 @@ export interface FleetLeaseCoordinatorOptions {
   readonly maxPerRequester?: MaxPerRequester;
   /** why: `gateway.downloads` (ADR 0115 §2): which requests with `allowDownload` may start an install; unset is `never`. */
   readonly downloads?: GatewayDownloads;
+  /** why: I13: the composition root's answer to which component id a request's runtime is, so the gateway names no backend. */
+  readonly componentFor: ComponentFor;
+  /** why: the same for the backend a request's `requires` names, which routing matches a ready device by. */
+  readonly requiredBackendFor: RequiredBackendFor;
   readonly logger?: Logger;
   /** why: ADR 0074 §1: set, the gateway asks this command about every new request; unset, every request has priority 0. */
   readonly admission?: AdmissionOptions;
@@ -145,6 +151,8 @@ export class FleetLeaseCoordinator {
       outcomes,
       grants,
       ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
+      componentFor: options.componentFor,
+      requiredBackendFor: options.requiredBackendFor,
     });
     this.#admission = new FleetAdmission({
       ...(options.admission === undefined ? {} : { admission: options.admission }),

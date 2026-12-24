@@ -3,11 +3,16 @@ import { join } from "node:path";
 import { isMissingPathError } from "../ports/filesystem/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonRole, NpmCli } from "../ports/service/index.js";
-import { errorMessage } from "../shared/error-message/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
 
+import { errorMessage } from "../shared/error-message/index.js";
+import { releaseUpdaterLock, takeUpdaterLock, type LiveUpdater } from "./lock.js";
+import { recordRestart } from "./restart-record.js";
+
+export { liveUpdater, type LiveUpdater } from "./lock.js";
+export { readRestart, type RestartRecord } from "./restart-record.js";
 export { createDaemonProbe, socketHeld } from "./probe.js";
 
 interface DaemonState {
@@ -32,7 +37,12 @@ interface RunCommon {
   readonly clock: Clock;
   readonly packageRoot: string;
   readonly dataDirectory: string;
-  readonly stdout: { write(chunk: string): void };
+  readonly simlockHome: string;
+  readonly ownPid: number;
+  readonly stdout: {
+    write(chunk: string): unknown;
+    on(event: "error", listener: () => void): unknown;
+  };
   readonly stderr: { write(chunk: string): void };
 }
 
@@ -55,6 +65,7 @@ const POLL_MS = 500;
 const STOP_LIMIT_MS = 10 * 60_000;
 const KILL_LIMIT_MS = 30_000;
 const STOP_AGAIN_MS = 30_000;
+const STOPPED_LIMIT_MS = 30_000;
 const START_LIMIT_MS = 2 * 60_000;
 const CALL_LIMIT_MS = 30_000;
 const RESULT_FILE = "update-result.json";
@@ -151,12 +162,15 @@ async function killOldDaemon(options: RunCommon, old: OldDaemon): Promise<void> 
   else if (before !== undefined) supervisor.signal(pid, "SIGKILL");
 }
 
-async function stopOldDaemon(
+function watchOldDaemon({ pid, supervisor }: RunCommon): OldDaemon {
+  return { line: supervisor.commandLine(pid), gone: false };
+}
+
+async function awaitOldDaemon(
   options: RunCommon,
+  old: OldDaemon,
   judge: Judge,
 ): Promise<"free" | "keep" | { readonly held: string }> {
-  const old: OldDaemon = { line: options.supervisor.commandLine(options.pid), gone: false };
-  await options.probe.stop();
   let settled = await settle(options, old, judge, STOP_LIMIT_MS);
   if (settled === "held" && !old.gone) {
     await killOldDaemon(options, old);
@@ -183,6 +197,12 @@ async function within<T>(clock: Clock, limitMs: number, work: Promise<T>): Promi
   }
 }
 
+// why: a daemon the user stopped has no admin.token to stop it with; the wait that follows sees whether one still runs.
+function updateProbe(clock: Clock, probe: DaemonProbe): DaemonProbe {
+  const bound = boundProbe(clock, probe);
+  return { ...bound, stop: () => bound.stop().catch(() => undefined) };
+}
+
 function boundProbe(clock: Clock, probe: DaemonProbe): DaemonProbe {
   return {
     stop: async () => {
@@ -193,46 +213,97 @@ function boundProbe(clock: Clock, probe: DaemonProbe): DaemonProbe {
   };
 }
 
-function writeLine(options: RunUpdaterOptions, line: unknown): void {
-  options.stdout.write(`${JSON.stringify(line)}\n`);
+// why: the pipe breaks when the daemon that reads it stops, and the update goes on without it.
+function writeLine(options: UpdateRun, line: unknown): void {
+  try {
+    options.stdout.write(`${JSON.stringify(line)}\n`);
+  } catch {
+    return;
+  }
+}
+
+async function writeResult(
+  options: UpdateRun,
+  stage: "installing" | "restarting",
+  message: string,
+  {
+    dataDirectory = options.dataDirectory,
+    rolledBack = stage === "restarting",
+  }: { readonly dataDirectory?: string; readonly rolledBack?: boolean } = {},
+): Promise<void> {
+  const { clock, filesystem, from, to } = options;
+  await filesystem.writeFileAtomic(
+    join(dataDirectory, RESULT_FILE),
+    JSON.stringify({ from, to, stage, message, at: clock.now(), rolledBack }),
+    { mode: 0o600 },
+  );
 }
 
 async function runRestart(given: RestartRun): Promise<number> {
   const options = { ...given, probe: boundProbe(given.clock, given.probe) };
-  // why: any other daemon already runs the installed version and the config on disk; a failed one is going away.
-  const settled = await stopOldDaemon(options, ({ health }) =>
-    health === "failed" ? "wait" : "keep",
-  );
-  if (settled === "keep") return 0;
-  const reason = settled === "free" ? await startDaemon(options, undefined) : settled.held;
-  if (reason === undefined) return 0;
+  const record = (outcome: Parameters<typeof recordRestart>[2]): Promise<void> =>
+    recordRestart(options, options.ownPid, outcome);
+  // why: before the stop, so whoever sees the old daemon gone finds the record of what brings the next one.
+  await record("running");
+  let reason: string | undefined;
+  try {
+    reason = await stopAndStart(options);
+  } catch (error: unknown) {
+    await record({ failed: errorMessage(error) });
+    throw error;
+  }
+  if (reason === undefined) {
+    await record("done");
+    return 0;
+  }
   options.stderr.write(`restart failed: ${reason}\n`);
+  await record({ failed: reason });
   return 1;
 }
 
-// why: the worker of the gateway's install is run through the same steps as the gateway, as the worker role with its own probe and data directory.
-function workerOf(options: Updating): RunCommon | undefined {
-  if (options.withWorker === undefined) return undefined;
-  return {
-    ...options,
-    role: "worker",
-    probe: boundProbe(options.clock, options.withWorker.probe),
-    dataDirectory: options.withWorker.dataDirectory,
-  };
+async function stopAndStart(options: RestartRun): Promise<string | undefined> {
+  // why: any other daemon already runs the installed version and the config on disk; a failed one is going away.
+  const judge: Judge = ({ health }) => (health === "failed" ? "wait" : "keep");
+  const old = watchOldDaemon(options);
+  try {
+    await options.probe.stop();
+  } catch (error: unknown) {
+    return stoppedByAnother(options, old, judge, error);
+  }
+  const settled = await awaitOldDaemon(options, old, judge);
+  if (settled === "keep") return undefined;
+  return settled === "free" ? startDaemon(options, undefined) : settled.held;
 }
 
-type Updating = UpdateRun & RunCommon;
+/** why: a stopping daemon removes its admin.token before it frees the socket, so a stop that could not be asked for may be one the user asked for first; starting a daemon would undo it. One that goes on listening was not stopped, and the error stands. */
+async function stoppedByAnother(
+  options: RestartRun,
+  old: OldDaemon,
+  judge: Judge,
+  error: unknown,
+): Promise<string | undefined> {
+  const settled = await settle(options, old, judge, STOPPED_LIMIT_MS);
+  if (settled === "keep") return undefined;
+  if (settled === "held" && (await options.probe.listening())) throw error;
+  return "the daemon was stopped meanwhile";
+}
 
-// why: the gateway is still running, and so is the worker unless it stops late, so nothing is restored: the old version goes back on disk and the failure is reported at `restarting`.
-async function stopWorker(options: Updating, worker: RunCommon): Promise<boolean> {
-  // why: a worker that is not running has no admin token to stop it with; nothing then holds its socket, which `waitUntilStopped` confirms.
-  await worker.probe.stop().catch(() => undefined);
-  if (await waitUntilStopped(worker)) return true;
-  await options.npm.install(`simlock@${options.from}`);
-  writeLine(options, {
-    failed: { stage: "restarting", message: "the worker did not stop within 10 minutes" },
-  });
-  return false;
+// why: the worker of the gateway's install is run through the same steps as the gateway, as the worker role with its own probe and data directory.
+function workerOf(options: UpdateRun): RunCommon | undefined {
+  const { clock, withWorker } = options;
+  if (withWorker === undefined) return undefined;
+  const { dataDirectory, probe } = withWorker;
+  return { ...options, role: "worker", probe: updateProbe(clock, probe), dataDirectory };
+}
+
+// why: a spawn that fails rejects, and past the stop that must not end the updater before it has started the daemons again.
+async function install(options: UpdateRun, version: string): Promise<string | undefined> {
+  try {
+    const installed = await options.npm.install(`simlock@${version}`);
+    return installed.ok ? undefined : installed.message;
+  } catch (error: unknown) {
+    return errorMessage(error);
+  }
 }
 
 async function startAll(roles: readonly RunCommon[], version: string): Promise<string | undefined> {
@@ -243,132 +314,216 @@ async function startAll(roles: readonly RunCommon[], version: string): Promise<s
   return undefined;
 }
 
-async function removeBackups(roles: readonly RunCommon[]): Promise<void> {
-  for (const role of roles) await role.filesystem.rm(join(role.dataDirectory, BACKUP_DIRECTORY));
+/** why: `copied` names the roles whose databases were copied, so a rollback restores only those: with no copy taken, a restore would delete the live files. `kept` is a gateway of the new version another command started. */
+interface Replaced {
+  readonly copied: readonly RunCommon[];
+  readonly kept: boolean;
+  readonly reason: string | undefined;
 }
 
-// why: `copied` names the roles whose databases were copied, so a rollback restores only those: with no copy taken, a restore would delete the live files. A gateway that stays (`keep`) keeps its own files, and the worker, stopped before it, is still started on the new version.
-async function replaceDaemon(
-  options: Updating,
+async function replaceDaemons(
+  options: UpdateRun,
   worker: RunCommon | undefined,
-): Promise<{ readonly copied: readonly RunCommon[]; readonly reason: string | undefined }> {
-  const settled = await stopOldDaemon(options, keepRunning(options.to));
-  if (settled !== "free" && settled !== "keep") return { copied: [], reason: settled.held };
-  const roles = [
-    ...(worker === undefined ? [] : [worker]),
-    ...(settled === "free" ? [options] : []),
-  ];
-  // why: a role whose copy threw is not in `copied`, so the rollback never restores half a copy over its live files; the failure is the reason, and the rollback starts both roles again.
+): Promise<Replaced> {
   const copied: RunCommon[] = [];
-  for (const role of roles) {
-    try {
+  let kept = false;
+  try {
+    const old = watchOldDaemon(options);
+    await options.probe.stop();
+    const settled = await awaitOldDaemon(options, old, keepRunning(options.to));
+    if (settled !== "free" && settled !== "keep") return { copied, kept, reason: settled.held };
+    kept = settled === "keep";
+    const roles = [...(worker === undefined ? [] : [worker]), ...(kept ? [] : [options])];
+    // why: beside a kept gateway nothing is rolled back, so there is nothing to copy for.
+    for (const role of kept ? [] : roles) {
       await backupDatabases(role);
       copied.push(role);
-    } catch (error: unknown) {
-      return {
-        copied,
-        reason: `the ${role.role} databases were not copied: ${errorMessage(error)}`,
-      };
     }
+    return { copied, kept, reason: await startAll(roles, options.to) };
+  } catch (error: unknown) {
+    // why: every daemon is stopped by now, so whatever threw is a reason to roll back, never the end of the updater.
+    return { copied, kept, reason: errorMessage(error) };
   }
-  return { copied, reason: await startAll(roles, options.to) };
 }
 
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   if (given.restart === true) return runRestart(given);
-  const options = { ...given, probe: boundProbe(given.clock, given.probe) };
-  const { npm, to } = options;
+  const options: UpdateRun = { ...given, probe: updateProbe(given.clock, given.probe) };
+  options.stdout.on("error", () => undefined);
   writeLine(options, { stage: "installing" });
-  const installed = await npm.install(`simlock@${to}`);
-  if (!installed.ok) {
-    writeLine(options, { failed: { stage: "installing", message: installed.message } });
-    return 1;
+  const { ownPid: pid, role, to, withWorker } = options;
+  let other: LiveUpdater | undefined;
+  try {
+    other = await takeUpdaterLock(options, {
+      pid,
+      role,
+      to,
+      ...(withWorker === undefined ? {} : { withWorker: true }),
+    });
+  } catch (error: unknown) {
+    return failInstall(options, `the update lock could not be taken: ${errorMessage(error)}`);
   }
+  if (other !== undefined) {
+    return yieldTo(options, other);
+  }
+  try {
+    return await installAndReplace(options);
+  } finally {
+    // why: a lock left behind is stale once this process has ended, so it changes nothing about the update.
+    await releaseUpdaterLock(options, pid).catch(() => undefined);
+  }
+}
+
+async function yieldTo(options: UpdateRun, other: LiveUpdater): Promise<number> {
+  const message = `the update to ${other.to} is still running`;
+  if (options.supervisor.isAlive(options.pid) || other.to === options.to) {
+    return refuseInstall(options, message);
+  }
+  // why: with its daemon gone nobody reads the pipe, so the next daemon says it; a failure the other updater left there is not replaced.
+  const written = await options.filesystem.exists(join(options.dataDirectory, RESULT_FILE));
+  return written
+    ? refuseInstall(options, message)
+    : failInstall(options, `the update to ${other.to} was running`);
+}
+
+function refuseInstall(options: UpdateRun, message: string): number {
+  options.stderr.write(`update to ${options.to} failed: ${message}\n`);
+  writeLine(options, { failed: { stage: "installing", message } });
+  return 1;
+}
+
+// why: written even while the pipe works, because a daemon that is stopping may never read it; the daemon that does removes the file. A full disk must not keep the line from it.
+async function failInstall(options: UpdateRun, message: string): Promise<number> {
+  await writeResult(options, "installing", message).catch(() => undefined);
+  return refuseInstall(options, message);
+}
+
+async function installAndReplace(options: UpdateRun): Promise<number> {
+  const { to } = options;
+  const notInstalled = await install(options, to);
+  if (notInstalled !== undefined) return failInstall(options, notInstalled);
   writeLine(options, { stage: "restarting" });
   const worker = workerOf(options);
-  if (worker !== undefined && !(await stopWorker(options, worker))) return 1;
+  if (worker !== undefined) {
+    await worker.probe.stop();
+    if (!(await waitUntilStopped(worker))) return giveUpOnWorker(options, worker);
+  }
   const roles = worker === undefined ? [options] : [worker, options];
-  const { copied, reason } = await replaceDaemon(options, worker);
+  const { copied, kept, reason } = await replaceDaemons(options, worker);
   if (reason === undefined) {
     await removeBackups(roles);
     return 0;
   }
+  if (kept) return reportFailedWorker(options, roles, reason);
   return rollBack(options, roles, copied, reason);
 }
 
-async function rollBack(
-  options: Updating,
+async function removeBackups(roles: readonly RunCommon[]): Promise<void> {
+  for (const role of roles) await role.filesystem.rm(join(role.dataDirectory, BACKUP_DIRECTORY));
+}
+
+async function uninstalled(options: UpdateRun): Promise<boolean> {
+  if (await options.filesystem.exists(options.packageRoot)) return false;
+  options.stderr.write(`update to ${options.to} ended: simlock was uninstalled\n`);
+  return true;
+}
+
+// why: the gateway still runs, so nothing is restored: the old version goes back on disk. The worker was asked to stop and may do so late, and nobody else would start it again.
+async function giveUpOnWorker(options: UpdateRun, worker: RunCommon): Promise<number> {
+  const { from, to } = options;
+  if (await uninstalled(options)) return 1;
+  const notReinstalled = await install(options, from);
+  if (notReinstalled !== undefined) {
+    options.stderr.write(`rollback to ${from} failed: ${notReinstalled}\n`);
+  } else if (!(await worker.probe.listening())) {
+    const notStarted = await startAll([worker], from).catch(errorMessage);
+    if (notStarted !== undefined) {
+      options.stderr.write(`rollback to ${from} failed: ${notStarted}\n`);
+    }
+  }
+  const stuck = "the worker did not stop within 10 minutes";
+  const message =
+    notReinstalled === undefined
+      ? stuck
+      : `${stuck}, and ${from} was not installed again: ${notReinstalled}`;
+  options.stderr.write(`update to ${to} failed: ${message}\n`);
+  await writeResult(options, "restarting", message).catch(() => undefined);
+  writeLine(options, { failed: { stage: "restarting", message } });
+  return 1;
+}
+
+// why: the kept gateway may have migrated its databases to the new version and no copy from before exists, so neither it nor the install they share goes back. Only the worker is down, and both folders say so: the kept gateway reads its own once this updater has ended.
+async function reportFailedWorker(
+  options: UpdateRun,
   roles: readonly RunCommon[],
-  copied: readonly RunCommon[],
   reason: string,
 ): Promise<number> {
-  const { npm, to } = options;
-  // why: one role's failing step must not leave the other role down, so each step of a role is isolated and its failure is reported with the rest.
-  const failed: string[] = [];
-  const isolated = async (role: RunCommon, step: () => Promise<void>): Promise<void> => {
-    try {
-      await step();
-    } catch (error: unknown) {
-      failed.push(`${role.role}: ${errorMessage(error)}`);
-    }
-  };
-  for (const role of roles) {
-    await isolated(role, async () => {
-      if ((await role.probe.state()) !== undefined) {
-        await role.probe.stop();
-        await waitUntilStopped(role);
-      }
-    });
-  }
-  const result = JSON.stringify({
-    from: options.from,
-    to,
-    stage: "restarting",
-    message: `${to} did not start: ${reason}`,
-    at: options.clock.now(),
-    rolledBack: true,
-  });
-  for (const role of roles) {
-    await isolated(role, () =>
-      role.filesystem.writeFileAtomic(join(role.dataDirectory, RESULT_FILE), result, {
-        mode: 0o600,
-      }),
+  const message = `the worker did not start on ${options.to}: ${reason}`;
+  options.stderr.write(`update to ${options.to} failed: ${message}\n`);
+  for (const { dataDirectory } of roles) {
+    await writeResult(options, "restarting", message, { dataDirectory, rolledBack: false }).catch(
+      () => undefined,
     );
-  }
-  const reinstalled = await npm.install(`simlock@${options.from}`);
-  const failures: string[] = [
-    ...failed,
-    ...(reinstalled.ok ? await restoreAll(roles, copied, options.from) : [reinstalled.message]),
-  ];
-  if (failures.length === 0) {
-    await removeBackups(roles);
-  } else {
-    options.stderr.write(`rollback to ${options.from} failed: ${failures.join("; ")}\n`);
   }
   return 1;
 }
 
-async function restoreAll(
+async function rollBack(
+  options: UpdateRun,
   roles: readonly RunCommon[],
   copied: readonly RunCommon[],
-  from: string,
-): Promise<string[]> {
+  reason: string,
+): Promise<number> {
+  const { from, to } = options;
+  // why: one role's failing step must not leave the other role down, so each step of a role is isolated and its failure is reported with the rest.
   const failures: string[] = [];
-  for (const role of roles) {
+  const isolated = async (role: RunCommon, step: () => Promise<void>): Promise<void> => {
     try {
-      if (await stopAnsweringDaemon(role)) {
-        if (copied.includes(role)) await restoreDatabases(role);
-        const failure = await startDaemon(role, from);
-        if (failure !== undefined) failures.push(failure);
-      } else {
-        failures.push("a daemon still holds the socket, so the database copy was not restored");
-      }
+      await step();
     } catch (error: unknown) {
-      // why: a role whose restore threw must not keep the other role from being started again.
       failures.push(`${role.role}: ${errorMessage(error)}`);
     }
+  };
+  for (const role of roles) {
+    await isolated(role, async () => {
+      if ((await role.probe.state()) === undefined) return;
+      await role.probe.stop();
+      await waitUntilStopped(role);
+    });
   }
-  return failures;
+  if (await uninstalled(options)) return 1;
+  for (const role of roles) {
+    const { dataDirectory } = role;
+    await isolated(role, () =>
+      writeResult(options, "restarting", `${to} did not start: ${reason}`, { dataDirectory }),
+    );
+  }
+  const notReinstalled = await install(options, from);
+  if (notReinstalled !== undefined) failures.push(notReinstalled);
+  else {
+    for (const role of roles) {
+      await isolated(role, async () => {
+        const failure = await restoreAndStart(role, copied.includes(role), from);
+        if (failure !== undefined) failures.push(failure);
+      });
+    }
+  }
+  if (failures.length === 0) await removeBackups(roles);
+  else options.stderr.write(`rollback to ${from} failed: ${failures.join("; ")}\n`);
+  return 1;
+}
+
+async function restoreAndStart(
+  role: RunCommon,
+  copied: boolean,
+  from: string,
+): Promise<string | undefined> {
+  if (!(await stopAnsweringDaemon(role))) {
+    return "a daemon still holds the socket, so the database copy was not restored";
+  }
+  // why: with no copy taken, a restore would delete the live files.
+  if (copied) await restoreDatabases(role);
+  return startDaemon(role, from);
 }
 
 // why: under a service manager the service may have restarted a daemon by now; its live databases must not be overwritten.
@@ -379,7 +534,16 @@ async function stopAnsweringDaemon(options: RunCommon): Promise<boolean> {
 }
 
 async function backupDatabases(options: RunCommon): Promise<void> {
-  const { dataDirectory, filesystem } = options;
+  try {
+    await copyDatabases(options);
+  } catch (error: unknown) {
+    throw new Error(`the ${options.role} databases were not copied: ${errorMessage(error)}`, {
+      cause: error,
+    });
+  }
+}
+
+async function copyDatabases({ dataDirectory, filesystem }: RunCommon): Promise<void> {
   // why: an earlier failed rollback leaves its copies here, and a stale -wal restored beside a newer database corrupts it.
   await filesystem.rm(join(dataDirectory, BACKUP_DIRECTORY));
   await filesystem.mkdirp(join(dataDirectory, BACKUP_DIRECTORY));
@@ -425,8 +589,23 @@ async function startDaemon(
     ),
   );
   if (started === undefined) return "daemon start: did not exit within 2 minutes";
-  if (started.code !== 0) return `daemon start: ${started.stderr.trim()}`;
+  if (started.code !== 0) return `daemon start: ${startError(started.stderr)}`;
   return awaitRunning(options, version);
+}
+
+/** why: the CLI ends a failure with one JSON line; its message alone is what a person reads, and a start that timed out adds log lines to it. What Node prints when the CLI cannot even load names the reason on a later line, so that text is kept whole. Either way it is one line, as `daemon.log` and an update's failure expect. */
+function startError(stderr: string): string {
+  const text = stderr.trim();
+  try {
+    const line = JSON.parse(text.split("\n").at(-1) ?? "") as {
+      readonly error?: { readonly message?: unknown };
+    } | null;
+    const message = line?.error?.message;
+    if (typeof message === "string") return message.split("\n", 1)[0] ?? "";
+  } catch {
+    // why: not the CLI's own error line.
+  }
+  return text.replace(/\s*\n\s*/g, " ");
 }
 
 async function awaitRunning(
@@ -450,7 +629,7 @@ export type InstallCheck =
   | { readonly ok: false; readonly foundPath: string };
 
 export async function checkInstall(options: {
-  readonly npm: NpmCli;
+  readonly npm: Pick<NpmCli, "globalRoot">;
   readonly filesystem: Filesystem;
   readonly packageRoot: string;
 }): Promise<InstallCheck> {

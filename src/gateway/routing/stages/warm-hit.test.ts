@@ -200,7 +200,13 @@ describe("warm-hit", () => {
           lastSeenAt: 1,
           leases: [],
         },
-        { model: "Pixel 9", osVersion: "36", platform: "android", requires: [backend] },
+        {
+          model: "Pixel 9",
+          osVersion: "36",
+          platform: "android",
+          requires: [backend],
+          backend: { id: backend, imageTags: backend === "avd" },
+        },
       );
 
     expect(score("redroid", ready("redroid"))).toBe(1);

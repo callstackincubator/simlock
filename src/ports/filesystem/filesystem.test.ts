@@ -174,6 +174,27 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
     }
   });
 
+  it("says whether this user may put something in a folder, or make it in the nearest one there is", async () => {
+    // why: a root account writes in any folder.
+    const ordinaryUser = name === "memory filesystem" || process.getuid?.() !== 0;
+    const filesystem = create();
+    const folder = `${temporaryDirectory}/lib`;
+    await filesystem.mkdirp(folder);
+    await filesystem.writeFileAtomic(`${temporaryDirectory}/file`, "");
+
+    expect(await filesystem.isFolderWritable(folder)).toBe(true);
+    expect(await filesystem.isFolderWritable(`${folder}/node_modules/simlock`)).toBe(true);
+    if (ordinaryUser && !posixOnly(name)) {
+      await filesystem.chmod(folder, 0o555);
+      expect(await filesystem.isFolderWritable(folder)).toBe(false);
+      expect(await filesystem.isFolderWritable(`${folder}/node_modules/simlock`)).toBe(false);
+      await filesystem.chmod(folder, 0o755);
+    }
+    if (name === "node filesystem") {
+      expect(await filesystem.isFolderWritable(`${temporaryDirectory}/file`)).toBe(false);
+    }
+  });
+
   it("says no for a file a deny rule locks, and leaves its content as it was", async () => {
     // why: only macOS has `chmod +a`; the ACL is the one case the mode bits cannot show.
     if (name !== "node filesystem" || process.platform !== "darwin" || process.getuid?.() === 0)
@@ -526,6 +547,24 @@ describe("NodeFilesystem.directorySize", () => {
 
     failWith("EACCES");
     await expect(filesystem.directorySize(root)).rejects.toMatchObject({ code: "EACCES" });
+  });
+});
+
+describe("NodeFilesystem.diskAt", () => {
+  it("gives two folders of one disk one id, and a folder that does not exist yet its nearest existing parent's disk", async () => {
+    const filesystem = new NodeFilesystem();
+    await filesystem.mkdirp(`${temporaryDirectory}/one`);
+    await filesystem.writeFileAtomic(`${temporaryDirectory}/file`, "");
+
+    const disk = await filesystem.diskAt(temporaryDirectory);
+
+    expect(disk).toEqual({
+      freeBytes: expect.any(Number) as number,
+      id: String((await stat(temporaryDirectory)).dev),
+    });
+    for (const path of ["one", "one/not/there", "file/below"]) {
+      expect((await filesystem.diskAt(`${temporaryDirectory}/${path}`)).id, path).toBe(disk.id);
+    }
   });
 });
 

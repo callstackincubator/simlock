@@ -13,6 +13,14 @@ export type TokenSource =
   | { readonly kind: "stdin" }
   | { readonly kind: "file"; readonly path: string };
 
+/** why: how a person wrote the flag that names a token, so a refusal names the flag they used. */
+export interface TokenFlagNames {
+  readonly file: string;
+  readonly stdin: string;
+}
+
+const TOKEN_FLAGS: TokenFlagNames = { file: "--token-file", stdin: "--token -" };
+
 /**
  * why: the one place that turns `--token -` and `--token-file` into the token every command and every
  * connect path gets. `stdinReader` is how the command that reads stdin itself is called in
@@ -23,28 +31,29 @@ export async function tokenOf(
   flag: TokenSource,
   environment: CliEnvironment,
   stdinReader: string | undefined,
+  names: TokenFlagNames = TOKEN_FLAGS,
 ): Promise<string> {
-  const named = flag.kind === "stdin" ? "--token -" : "--token-file";
+  const named = flag.kind === "stdin" ? names.stdin : names.file;
   const fromStdin = flag.kind === "stdin" || isStdin(flag.path, environment);
   if (!fromStdin) {
     const path = resolvedPath(flag.path, environment);
     const token = tokenIn(
-      await announcingWait(environment, "the file --token-file names", () =>
-        readTokenFile(environment, path),
+      await announcingWait(environment, `the file ${names.file} names`, () =>
+        readTokenFile(environment, path, names.file),
       ),
-      "The file --token-file names",
+      `The file ${names.file} names`,
     );
-    await noticeOpenMode(environment, path);
+    await noticeOpenMode(environment, path, names.file);
     return token;
   }
   if (stdinReader !== undefined) {
     throw new UsageError(
-      `${named} cannot read the token from stdin here: \`${stdinReader}\` reads stdin itself. Pass --token-file with a file`,
+      `${named} cannot read the token from stdin here: \`${stdinReader}\` reads stdin itself. Pass ${names.file} with a file`,
     );
   }
   if (await environment.stdinLine.isTerminal()) {
     throw new UsageError(
-      `${named} reads the token from stdin, and stdin is a terminal: pipe the token in, or pass --token-file with a file`,
+      `${named} reads the token from stdin, and stdin is a terminal: pipe the token in, or pass ${names.file} with a file`,
     );
   }
   const line = await announcingWait(environment, "stdin", () =>
@@ -55,7 +64,7 @@ export async function tokenOf(
   return tokenIn(line, "The first line of stdin");
 }
 
-function isStdin(path: string, environment: CliEnvironment): boolean {
+export function isStdin(path: string, environment: Pick<CliEnvironment, "hostPlatform">): boolean {
   return environment.hostPlatform !== "win32" && STDIN_PATHS.includes(path);
 }
 
@@ -68,7 +77,11 @@ function resolvedPath(path: string, environment: CliEnvironment): string {
 }
 
 // why: read as a stream and cut at the limit, never by its size: `<(op read ...)` is a pipe, whose size is 0.
-async function readTokenFile(environment: CliEnvironment, path: string): Promise<Uint8Array> {
+async function readTokenFile(
+  environment: CliEnvironment,
+  path: string,
+  flag: string,
+): Promise<Uint8Array> {
   try {
     const reader = (await environment.filesystem.openFile(path)).read().getReader();
     const chunks: Uint8Array[] = [];
@@ -82,7 +95,7 @@ async function readTokenFile(environment: CliEnvironment, path: string): Promise
     await reader.cancel();
     return Buffer.concat(chunks);
   } catch (error: unknown) {
-    throw new UsageError(`The file --token-file names cannot be read: ${reason(error)}`);
+    throw new UsageError(`The file ${flag} names cannot be read: ${reason(error)}`);
   }
 }
 
@@ -97,13 +110,17 @@ function reason(error: unknown): string {
   return words[code] ?? code;
 }
 
+/** why: an HTTP header takes nothing else, and its own refusal would print the token. */
+export function isTokenText(text: string): boolean {
+  return /^[\x21-\x7e]+$/.test(text);
+}
+
 function tokenIn(bytes: Uint8Array, source: string): string {
   if (bytes.byteLength > MAX_BYTES) throw new UsageError(`${source} is over 4 KiB`);
   // why: `trim` also drops a carriage return and a byte order mark.
   const token = Buffer.from(bytes).toString("utf8").trim();
   if (token === "") throw new UsageError(`${source} is empty; it must hold the token`);
-  // why: an HTTP header takes nothing else, and its own refusal would print the token.
-  if (!/^[\x21-\x7e]+$/.test(token)) {
+  if (!isTokenText(token)) {
     throw new UsageError(
       `${source} must hold the token alone, as plain text on one line with no spaces`,
     );
@@ -127,7 +144,11 @@ async function announcingWait<T>(
 }
 
 // why: only a real file has a mode worth a word; a pipe of the shell's does not, and Windows has no such mode.
-async function noticeOpenMode(environment: CliEnvironment, path: string): Promise<void> {
+async function noticeOpenMode(
+  environment: CliEnvironment,
+  path: string,
+  flag: string,
+): Promise<void> {
   if (environment.hostPlatform === "win32") return;
   const { filesystem } = environment;
   const details = await filesystem
@@ -137,7 +158,7 @@ async function noticeOpenMode(environment: CliEnvironment, path: string): Promis
   if (details?.kind !== "file" || (details.mode & GROUP_OR_OTHERS_READ) === 0) return;
   writeNotice(
     environment,
-    `the mode of the file --token-file names (${details.mode.toString(8)}) lets other users read the token; \`chmod 600\` it`,
+    `the mode of the file ${flag} names (${details.mode.toString(8)}) lets other users read the token; \`chmod 600\` it`,
   );
 }
 

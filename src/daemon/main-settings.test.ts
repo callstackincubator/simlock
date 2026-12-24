@@ -1185,14 +1185,18 @@ describe("old setting names in config.json", () => {
     });
     const before = await fileNow();
 
-    for (const body of [
-      { "limits.maxRunning": 4 },
-      { "limits.maxRunning": null },
-      { "limits.maxRunning": 4, "capacity.config": null },
-    ]) {
+    for (const [body, name] of [
+      [{ "limits.maxRunning": 4 }, "limits"],
+      [{ "limits.maxRunning": null }, "limits"],
+      [{ "limits.maxRunning": 4, "capacity.config": null }, "limits"],
+      [{ "ios.slim.categories": ["siri"] }, "ios.slim.categories"],
+      [{ "ios.slim.categories": null }, "ios.slim.categories"],
+      [{ "ios.slim": { categories: ["siri"] } }, "ios.slim.categories"],
+      [{ "ios.slim.include": ["com.apple.apsd"] }, "ios.slim.include"],
+    ] as const) {
       const refused = await patch(body);
       expect(refused.status).toBe(400);
-      expect(refused.body.error?.message).toContain('Unknown config key: "limits"');
+      expect(refused.body.error?.message).toContain(`Unknown config key: "${name}"`);
     }
     const strategy = await patch({ "capacity.strategy": "fixed" });
     expect(strategy.status).toBe(400);

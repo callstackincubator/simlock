@@ -30,7 +30,7 @@ export interface ExactDeviceRequest {
   readonly osVersion?: string;
   readonly mode?: DeviceMode;
   readonly imageTag?: string;
-  /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on iOS and phones, and on a request that names none. */
+  /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on a request that names none. */
   readonly backend?: string;
   readonly except?: readonly string[];
   /** why: set only by leasing's attempt with a worker's default image tag, never from the wire; the Android driver then counts only images built for its host CPU (ADR 0078 §2). */
@@ -73,6 +73,8 @@ export function isPhysicalDriverDevice(device: DriverDevice): device is Physical
 export interface EnrolledPhysical {
   readonly driverDeviceId: string;
   readonly hardwareSerial?: string;
+  /** why: ADR 0131 I8: the backend the phone's record names, so a platform of several physical backends asks the one that serves it. */
+  readonly backend?: string;
 }
 
 export interface PresentPhysical {
@@ -96,6 +98,7 @@ export function toDriverDevice(device: DeviceRecord): VirtualDriverDevice | Phys
         ...base,
         enrolledApps: device.enrolledApps,
         ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),
+        ...(device.spec.backend === undefined ? {} : { backend: device.spec.backend }),
         physical: true,
       }
     : {
@@ -260,6 +263,8 @@ export type PhysicalInspection =
       readonly apps: readonly string[];
       /** why: a network phone's `ro.serialno`, so one phone keeps one record whatever address it is reached at (ADR 0080 §2); absent for USB phones. */
       readonly hardwareSerial?: string;
+      /** why: ADR 0131 I8: the backend that read the phone, written by the platform driver; enrolment stores it. */
+      readonly backend?: string;
     }
   | {
       readonly enrollable: false;
@@ -294,6 +299,48 @@ export interface DriverSettleResult {
   readonly reason: "idle" | "cap";
 }
 
+/** why: what an install of one component needs: `bytes` at its most, on the disk `path` is or would be made on. `estimated` when the real size is not known (ADR 0148 §2). */
+export interface ComponentFootprint {
+  readonly path: string;
+  readonly bytes: number;
+  readonly estimated: boolean;
+}
+
+/** why: one version an install could fetch now. `version` is the text `installComponent` takes and `listComponents` shows, `bytes` what the install needs at its most, `estimated` when its real size is not known. */
+export interface OfferedComponent {
+  readonly version: string;
+  readonly bytes: number;
+  readonly estimated: boolean;
+  readonly installed: boolean;
+}
+
+/** why: a list shows and the vendor's tool decides (ADR 0148 §3), so an install by name can still work with `list-unreadable` and `nothing-listed`, and with `failed` unless the platform did not start. `downloads-disabled` stops every install of the platform; `license-not-accepted` and `tools-missing` stop every iOS runtime and Android emulator image, but not an image of an Android backend that needs no SDK, when the platform started. */
+export type NoComponentsCode =
+  | "downloads-disabled"
+  | "failed"
+  | "license-not-accepted"
+  | "list-unreadable"
+  | "nothing-listed"
+  | "tools-missing";
+
+export interface NoComponents {
+  readonly code: NoComponentsCode;
+  readonly reason: string;
+}
+
+/** why: ADR 0148 §1: what a driver could install now, newest first, and the disk (`path`) it would land on; or why it can offer nothing. `notices` are sentences for the reader of the list. */
+export type ComponentOffer =
+  | {
+      readonly path: string;
+      readonly components: readonly OfferedComponent[];
+      readonly notices: readonly string[];
+    }
+  | {
+      readonly unavailable: NoComponents;
+      /** why: when the list could not be read: what an install by name is counted with, an estimate, and the disk it would land on. */
+      readonly byName?: { readonly path: string; readonly bytes: number };
+    };
+
 export interface Driver {
   /** why: ADR 0119 §1: a driver whose background settle skips the quiet rule and starts after the seed's first lease; core names no platform for it. */
   readonly settlesSeedsEarly?: boolean;
@@ -323,7 +370,11 @@ export interface Driver {
   /** why: a driver whose set has no owned root (iOS under `default`, ADR 0048 §2) proves a device ours by its durable mark, read again for the `device` given. */
   revalidateRoot(device?: DriverDevice): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
-  findComponent(component: string): Promise<InstalledComponent | undefined>;
+  /** why: a component can name whatever is newest, so a driver may have to ask the vendor which release that is; `signal` ends that read. */
+  findComponent(
+    component: string,
+    options?: { readonly signal: AbortSignal },
+  ): Promise<InstalledComponent | undefined>;
   /** why: the OS version and backend a component supplies, so a model is checked against what the install makes; a driver that leaves it out has each component serve its own id as the version, on no named backend. */
   componentServes?(component: string): { readonly backend?: string; readonly osVersion: string };
   installComponent(
@@ -333,10 +384,13 @@ export interface Driver {
       readonly signal: AbortSignal;
     },
   ): Promise<ComponentInstallResult>;
-  /** why: the disk an install of this component reserves and where; undefined reserves nothing, as a component that lives outside the host's disk. */
+  /** why: ADR 0148 §1: only the driver knows what an install of this component needs, and it may read the vendor's list to answer, so it is asked once, right before an install. An unreadable list answers an estimate; undefined reserves nothing, as a component that lives outside the host's disk. `signal` ends the read. */
   componentFootprint(
     component: string,
-  ): { readonly path: string; readonly bytes: number } | undefined;
+    options: { readonly signal: AbortSignal },
+  ): Promise<ComponentFootprint | undefined>;
+  /** why: ADR 0148 §1 and §4: the versions the vendor publishes that this machine's tools and CPU run. It reads the vendor's list, so it is asked only when somebody wants the list; `signal` ends the read. */
+  availableComponents(options: { readonly signal: AbortSignal }): Promise<ComponentOffer>;
   /**
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).
@@ -441,6 +495,10 @@ export interface Driver {
     readonly fresh?: boolean;
     readonly backend?: string;
   }): Promise<DriverCatalogEntry>;
+  /** why: ADR 0131 §4: the platform's declared default backend (I5), which answers where nothing names one; a driver without backends has none. */
+  readonly defaultBackend?: string | undefined;
+  /** why: I14: how a refusal words this device when its backend declares a noun for it; undefined where the platform's wording stands. */
+  deviceNoun?(device: VirtualDriverDevice | PhysicalDriverDevice): string | undefined;
   /** why: the ids of the backends of this platform that are running, in the operator's order; a driver with one way to make devices leaves it out. */
   readonly backends?: (() => readonly string[]) | undefined;
 
@@ -619,6 +677,8 @@ export type DriverRejection =
 /** why: ADR 0102 §7: why a backend an operator listed is not running; the words are the ones `driver.backend-rejected` carries. */
 export type BackendRejectionReason = EventMap["driver.backend-rejected"]["reason"];
 
+const BACKEND_REASON_WORD = /^[a-z][a-z-]{0,63}$/;
+
 /** why: a backend that cannot start costs only itself: the platform's other backends and its phones run, and the daemon says why. */
 export class BackendRejectedError extends Error {
   constructor(
@@ -626,6 +686,9 @@ export class BackendRejectedError extends Error {
     message: string,
   ) {
     super(message);
+    if (!BACKEND_REASON_WORD.test(reason)) {
+      throw new TypeError(`A backend's rejection reason is a lowercase word, not "${reason}"`);
+    }
     this.name = "BackendRejectedError";
   }
 }
@@ -666,6 +729,8 @@ export interface DriverComponent extends InstalledComponent {
 
 export interface ComponentInstallResult extends InstalledComponent {
   readonly outcome: "installed" | "already-installed";
+  /** why: ADR 0148 §5: the disk an install that ended has kept, less than it needed while it ran. A driver that cannot measure all of it leaves it out, and the whole need stays counted. */
+  readonly keptBytes?: number;
 }
 
 export interface ComponentRemoval {
@@ -880,7 +945,7 @@ export class BootTimeoutError extends Error {
 }
 
 export class DriverCrashError extends Error {
-  /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and `AndroidPlatformDriver` keeps the error as it is. */
+  /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and the platform driver keeps the error as it is. */
   readonly answered: boolean;
   /** why: a download that broke part way: the wire answers `DOWNLOAD_FAILED`, since running the same command again may succeed. */
   readonly downloadFailed: boolean;
@@ -896,7 +961,7 @@ export class DriverCrashError extends Error {
   }
 }
 
-/** why: a call a driver made to its backend's engine ended by its time limit: still a crash to every caller, but a removal of the engine's image reads it as an engine that does not answer (`AndroidPlatformDriver`), which a slow `create` or `stop` must not. */
+/** why: a call a driver made to its backend's engine ended by its time limit: still a crash to every caller, but a removal of the engine's image reads it as an engine that does not answer (the platform driver), which a slow `create` or `stop` must not. */
 export class DriverTimeoutError extends DriverCrashError {
   constructor(message: string) {
     super(message);
@@ -906,8 +971,8 @@ export class DriverTimeoutError extends DriverCrashError {
 
 /**
  * why: thrown by a platform driver for any verb on a device of a backend that is not running (its
- * engine is down). Core and leasing treat it as a wait; `component remove` answers it as
- * `CAPABILITY_MISSING` (`ComponentHandlers.componentRemove`).
+ * engine is down). Core and leasing treat it as a wait; `component install` and `component remove` answer it as
+ * `CAPABILITY_MISSING` (`engineNotAnswering` in `daemon/dispatcher-components.ts`).
  */
 export class BackendNotRunningError extends Error {
   constructor(
@@ -954,20 +1019,13 @@ export class LicenseNotAcceptedError extends Error {
 }
 
 /**
- * why: A check of free space alone only ever sees the
- * disk at the instant it runs: two installs racing the same preflight (an iOS runtime download
- * and an Android system-image install, or two of either) can each observe enough free space and
- * both proceed, jointly overfilling the volume neither alone would have. A single shared
- * `DiskSpaceGuard` instance, held by `ComponentInstaller` (wired once in `src/daemon/worker-composition.ts`;
- * drivers never see it), fixes that by tracking bytes reserved but not yet released, keyed per
- * path, and checking free space *minus* those outstanding reservations rather than free space
- * alone.
+ * why: two copies of a seed racing the same check of free space can each see enough and together
+ * overfill the volume. One guard counts the bytes reserved but not released, per path, against the
+ * space free now. The Android driver's copies use it; component installs are counted by core's
+ * `InstallSpace`, per disk (ADR 0148 §6).
  *
- * `reserve` resolves or throws synchronously with respect to any other in-flight `reserve` call:
- * the only `await` is `filesystem.diskFree`, and the check-then-record step immediately after it
- * runs to completion before any other queued continuation gets a turn (JS's single-threaded
- * run-to-completion semantics), so two concurrent reservations against the same path can never
- * both observe headroom the other has already claimed.
+ * `reserve` checks and records with no `await` in between, so two concurrent reservations against
+ * the same path can never both be given the same space.
  */
 export class DiskSpaceGuard {
   readonly #outstandingBytesByPath = new Map<string, number>();

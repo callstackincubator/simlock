@@ -25,7 +25,7 @@ Entry: `src/daemon/main.ts` `startDaemon` → `DaemonServer.start` (`src/daemon/
 7. Instance identity — `loadInstanceId`, `instance.json`. Written once per home,
    never regenerated.
 8. Worker lock — only when the drivers are discovered (no `drivers` option, no `SIMLOCK_DRIVERS_MODULE`): `NodeWorkerLock.take` before `discoverDrivers`. A live holder in another folder fails the start with its details; a stale or unreadable lock is taken over; a live holder in the same folder is left alone and decided by the socket claim (ADR 0059).
-   Root validation — `discoverDrivers`: each driver checks its owned root against the instance id. A refused root (`OwnedRootError`), or on Android an adb server it cannot start, drops that platform as a `DriverRejection`; a missing SDK drops it silently; any other error fails the start. iOS only on macOS. The Android driver starts its adb server and reattaches running emulators here.
+   Root validation — `discoverDrivers`: each driver checks its owned root against the instance id. A refused root (`OwnedRootError`), or on Android an adb server it cannot start, drops that platform as a `DriverRejection`; a missing SDK drops it silently; any other error fails the start. iOS only on macOS, handed the simslim started just before in the background when `ios.modes` lists `slim` (`daemon/ios-slimming.ts`). The Android driver starts its adb server and reattaches running emulators here.
 9. Host facts read in the background; host load sampler built.
 10. `ComponentInstaller`, `createCore`, the optional-module host (`createModuleHost`; it loads each enabled module's worker half, agent-device's supervisor among them), `createLeasing`,
     `core.connect(leasing.corePorts)`, `CleanupReaper`, `Nuke`, `GatewayUplink` when
@@ -44,7 +44,7 @@ Entry: `src/daemon/main.ts` `startDaemon` → `DaemonServer.start` (`src/daemon/
 
 Converge (`src/daemon/worker-composition.ts` `convergeStartup`), one step after another. Once a stop
 reaches its settle step, the steps after the read are skipped. Before step 16 it
-removes the `.<name>.<pid>.<uuid>.tmp` files and `.<root>.<pid>.<id>.staging` directories of dead writers beside each device root and in
+waits for simslim's answers (at most 20 s; one that cannot run is a `warn` and a doctor finding, never a failed start), then removes the `.<name>.<pid>.<uuid>.tmp` files and `.<root>.<pid>.<id>.staging` directories of dead writers beside each device root and in
 the data directory (`sweepWriteLeftovers`).
 
 Before step 16, a driver with `deviceTcp` sweeps the reverse rules into 47000-47999 a stopped daemon's tunnels left, on its idle owned emulators; on a leased emulator it only reads the rules and reserves their ports, which its destroy frees; on a phone it only reads them and reserves their ports, which its reclaim frees once no rule points to them (Android: `AndroidDriver` manual); a failure is a `warn`.
@@ -130,10 +130,10 @@ A device of a backend the listing reports unreadable (ADR 0102 §7) keeps its le
 4. Unsubscribe pushes; dispose host load, dispatcher, reaper, health monitor, then wait for every
    cleanup run in flight (scheduled, dry-run or rule-scoped) and every health tick or
    recovery reboot in flight to end; dispose physical watcher.
-5. Settle — later converge steps are skipped; leasing drains the physical watcher and
-   background reclaims, then `stopCreations()` ends new creations and evictions; core drains the
-   warm pool, cancelling a creation inside a driver, then shuts down every ready device with no
-   lease (`core.shutdownIdle`, initiator `daemon-stop`) before any driver is disposed.
+5. Settle — later converge steps are skipped; leasing drains the physical watcher, baseline saves
+   (queued too) and background reclaims, then `stopCreations()` ends new creations and evictions;
+   core drains the warm pool, cancelling a creation inside a driver, then shuts down every ready
+   device with no lease (`core.shutdownIdle`, initiator `daemon-stop`) before any driver is disposed.
 6. Dispose — core and leasing timers, `ComponentInstaller.close`, then leasing stops planning
    and waits for every lease request already provisioning or booting (a failed boot destroys its
    device; a queued request starts nothing and ends with the daemon), then the modules' stop

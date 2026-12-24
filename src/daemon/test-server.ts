@@ -51,6 +51,7 @@ import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "..
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonServer } from "./server.js";
 import { localMinuteOfDay, startAutoUpdate } from "./auto-update.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { startVersionCheck } from "./version-check.js";
 import type { RelayTargets } from "./relay.js";
@@ -223,6 +224,8 @@ export async function createHarness(
       readonly autoUpdateFile?: string | Error;
       readonly logger?: Logger;
       readonly resultFileGate?: Promise<void>;
+      readonly supervisor?: FakeProcessSupervisor;
+      readonly lock?: string;
     };
   } = {},
 ) {
@@ -294,6 +297,10 @@ export async function createHarness(
         })();
   for (const path of ["/opt", "/opt/simlock", "/src", "/src/simlock", "/data"]) {
     await updateFilesystem.mkdir(path);
+  }
+  if (options.update?.lock !== undefined) {
+    await updateFilesystem.mkdirp("/home/simlock");
+    await updateFilesystem.writeFileAtomic("/home/simlock/updater.json", options.update.lock);
   }
   if (typeof options.update?.resultFile === "string") {
     await updateFilesystem.writeFileAtomic("/data/update-result.json", options.update.resultFile);
@@ -421,11 +428,7 @@ export async function createHarness(
     reaper,
     registry,
     resolveRole: options.resolveRole ?? { resolve: () => "admin" },
-    // why: mirrors the worker's settle, which lets an automatic attempt's write of `pending` end first.
-    settle: async () => {
-      await updateCoordinator?.settleAutomatic();
-      await (options.settle ?? (async () => engine.settle()))();
-    },
+    settle: options.settle ?? (async () => engine.settle()),
     autoUpdateStatus: () => autoUpdate?.status(),
     ...(options.dispose === undefined && !autoOn
       ? {}
@@ -467,6 +470,7 @@ export async function createHarness(
             },
             packageRoot: options.update.packageRoot ?? "/opt/simlock",
             simlockHome: "/home/simlock",
+            supervisor: options.update.supervisor ?? new FakeProcessSupervisor(),
             role: "worker",
             logPath: "/data/daemon.log",
             pid: 4242,

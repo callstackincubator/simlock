@@ -72,6 +72,7 @@ const ROLE_MATRIX: ReadonlyArray<{
   { name: "worker.update", input: { workerId: "wrk_1" }, role: "admin" },
   { name: "component.install", input: { platform: "ios", version: "26.4" }, role: "admin" },
   { name: "seed.make", input: { model: "iPhone 17", platform: "ios" }, role: "admin" },
+  { name: "component.available", input: {}, role: "admin" },
   { name: "component.list", input: {}, role: "any" },
   {
     name: "worker.install-component",
@@ -195,6 +196,7 @@ const EFFECT_MATRIX: ReadonlyArray<{
   { name: "worker.update", input: { workerId: "wrk_1" }, effect: "write" },
   { name: "component.install", input: { platform: "ios", version: "26.4" }, effect: "write" },
   { name: "seed.make", input: { model: "iPhone 17", platform: "ios" }, effect: "write" },
+  { name: "component.available", input: {}, effect: "read" },
   { name: "component.list", input: {}, effect: "read" },
   {
     name: "worker.install-component",

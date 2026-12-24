@@ -1,6 +1,6 @@
 import { createServer, type Socket } from "node:net";
 
-import { FakeTcpPeer, type LoopbackHost, type TcpStream, tcpStreamOf } from "./tcp-stream.js";
+import { FakeTcpPeer, type TcpStream, tcpStreamOf } from "./tcp-stream.js";
 
 // why: a device reached through `adb reverse` connects to a port on this machine; the driver owns
 // that port for as long as the rule stands, and every connection to it arrives on `onConnection`.
@@ -14,11 +14,12 @@ export interface TcpListener {
 
 export interface TcpListenerFactory {
   // why: `undefined` is a port someone else holds, so a caller walking a range can go on to the next.
-  listen(port: number, host?: LoopbackHost): Promise<TcpListener | undefined>;
+  // why: a host other than a loopback one is for a check whether an address is free, never for a tunnel.
+  listen(port: number, host?: string): Promise<TcpListener | undefined>;
 }
 
 export class NodeTcpListenerFactory implements TcpListenerFactory {
-  listen(port: number, host: LoopbackHost = "127.0.0.1"): Promise<TcpListener | undefined> {
+  listen(port: number, host = "127.0.0.1"): Promise<TcpListener | undefined> {
     return new Promise((resolve, reject) => {
       // why: END is a half-close, so the device ending its bytes must not end the worker's side too.
       const server = createServer({ allowHalfOpen: true });
@@ -61,7 +62,7 @@ class FakeTcpListener implements TcpListener {
 
   constructor(
     readonly port: number,
-    readonly address: LoopbackHost,
+    readonly address: string,
   ) {}
 
   onConnection(listener: (stream: TcpStream) => void): void {
@@ -89,7 +90,7 @@ export class FakeTcpListenerFactory implements TcpListenerFactory {
 
   #nextFree = 49_152;
 
-  listen(requested: number, host: LoopbackHost = "127.0.0.1"): Promise<TcpListener | undefined> {
+  listen(requested: number, host = "127.0.0.1"): Promise<TcpListener | undefined> {
     // why: port 0 asks for any free port, as on a real machine; the fake hands out its own, counting up from the dynamic range.
     const port = requested === 0 ? this.#nextFree++ : requested;
     if (this.busy.has(port) || this.busyOn.has(`${host}:${String(port)}`)) {

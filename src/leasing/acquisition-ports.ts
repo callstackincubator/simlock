@@ -66,12 +66,17 @@ export type AcquisitionQueue = Pick<
 export interface LeaseAcquisitionCoordinatorOptions {
   readonly baselines: Pick<BaselineService, "current" | "isSuperseded">;
   readonly catalog: Pick<CatalogReader, "listCatalog"> &
-    Pick<DriverCatalog, "backends" | "backendTakesImageTags" | "hasBackends" | "virtualDevices">;
+    Pick<
+      DriverCatalog,
+      "backends" | "backendTakesImageTags" | "defaultBackend" | "hasBackends" | "virtualDevices"
+    >;
   readonly claims: AcquisitionClaims;
   readonly components: Pick<ComponentInstaller, "install">;
   readonly decisions: AcquisitionDecision;
   readonly defaultModes: Readonly<Partial<Record<Platform, DeviceMode>>>;
   /** why: the modes the worker serves per platform (ADR 0082 §2); silent on a platform means every mode. */
+  /** why: why this worker cannot serve the slim mode its `ios.modes` lists (ADR 0133 §4), so a refusal names that and not `ios.modes`. */
+  readonly slimUnavailable?: (() => string | undefined) | undefined;
   readonly servedModes: Readonly<Partial<Record<Platform, readonly DeviceMode[]>>>;
   /** why: the image tag a worker gives an Android lease that names none (ADR 0078 §1). */
   readonly defaultImageTags: Readonly<Partial<Record<Platform, string>>>;

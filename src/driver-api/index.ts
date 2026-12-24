@@ -1,5 +1,13 @@
+export type {
+  BackendDefinition,
+  BackendDeviceData,
+  BackendHost,
+  BackendPrerequisites,
+  BackendSeeds,
+  BackendModule,
+  PlatformBackend,
+} from "./backend.js";
 export {
-  AVD_BACKEND,
   DEVICE_CLASSES,
   type AbsentReason,
   type DeviceClass,
@@ -28,6 +36,10 @@ export {
   COMPONENT_REMOVAL_TIMEOUT_MS,
   ComponentInUseError,
   ComponentNotOwnedError,
+  type ComponentFootprint,
+  type ComponentOffer,
+  type NoComponents,
+  type OfferedComponent,
   DiskSpaceGuard,
   DriverCrashError,
   DriverTimeoutError,

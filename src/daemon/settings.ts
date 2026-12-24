@@ -66,7 +66,7 @@ export interface ConfigSettingsOptions {
 // why: the contract holds `removed` to this many names; the log has them all.
 const REMOVED_MAX = 10;
 
-/** why: I5: what became of the old names, said once each and never with a value. */
+/** why: I5: what became of the old names, said once each and never with a value, except an unknown name in an old `ios.slim.categories` (ADR 0133). */
 export function logMigrations(
   logger: Pick<Logger, "info" | "warn">,
   found: { readonly renamed: readonly ConfigRename[]; readonly dropped: readonly ConfigDrop[] },
