@@ -1,11 +1,11 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { allowRealProcesses } from "../test-support/real-processes.js";
-import { spawnPassthrough } from "./passthrough.js";
+import { runCopy, spawnPassthrough } from "./passthrough.js";
 
 // why: `spawnPassthrough` hands the terminal to a real child process, which is what these tests start.
 allowRealProcesses();
@@ -142,4 +142,56 @@ describe("spawnPassthrough", () => {
       }
     },
   );
+});
+
+describe("runCopy", () => {
+  /** why: stands for an installed Simlock: its `dist/cli/main.js` is the script. */
+  function copyThat(script: string): { readonly root: string; readonly seen: string } {
+    const root = mkdtempSync(join(tmpdir(), "simlock-copy-"));
+    toolDirs.push(root);
+    mkdirSync(join(root, "dist", "cli"), { recursive: true });
+    writeFileSync(join(root, "dist", "cli", "main.js"), script);
+    return { root, seen: join(root, "seen") };
+  }
+
+  afterEach(() => {
+    for (const dir of toolDirs.splice(0)) rmSync(dir, { force: true, recursive: true });
+  });
+
+  it("runs the copy with this Node, the arguments, the environment it is given and nothing of this process, and answers its exit code", async () => {
+    const { root, seen } = copyThat(
+      `require("node:fs").writeFileSync(process.env.SEEN,JSON.stringify([process.execPath,process.argv.slice(2),process.env.SIMLOCK_SETUP_CONTINUED??null,process.env.OF_THIS_PROCESS??null]));process.exit(7)`,
+    );
+    process.env.OF_THIS_PROCESS = "1";
+    try {
+      const env = { PATH: process.env.PATH, SEEN: seen };
+      expect(await runCopy(root, ["setup", "--json"], { env, continued: "installed" })).toBe(7);
+    } finally {
+      delete process.env.OF_THIS_PROCESS;
+    }
+    expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual([
+      process.execPath,
+      ["setup", "--json"],
+      "installed",
+      null,
+    ]);
+  });
+
+  signalTest("hands on SIGTERM and SIGHUP, and ends when the copy has ended", async () => {
+    for (const [signal, code] of [
+      ["SIGTERM", 41],
+      ["SIGHUP", 42],
+    ] as const) {
+      const { ready, script, untilReady } = signalTool();
+      const { root } = copyThat(`process.on("SIGHUP",()=>process.exit(42));${script}`);
+      const known = new Set(process.listeners(signal));
+      const done = runCopy(root, [], { env: process.env });
+      await untilReady();
+      for (const listener of process.listeners(signal).filter((l) => !known.has(l))) {
+        listener(signal);
+      }
+      rmSync(ready);
+      expect(await done, signal).toBe(code);
+    }
+  });
 });

@@ -13,8 +13,7 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 `simlock setup` checks the machine itself. Install the tools below first, then run:
 
 ```sh
-npm i -g simlock
-simlock setup --project --tool claude-code --mcp --json   # or --user, --tool codex, --no-mcp
+npx --yes simlock setup --install-cli --as worker --project --tool claude-code --mcp --json   # or --user, --tool codex, --no-mcp
 ```
 </Aside>
 
@@ -30,18 +29,26 @@ simlock setup --project --tool claude-code --mcp --json   # or --user, --tool co
 
 Linux runs Android emulators only. iOS simulators need a Mac: an iOS lease on Linux fails with `NO_DRIVER`.
 
-Install the tools **before** you run any `simlock` command except `--help`. The daemon looks for them only when it starts. If you add a tool later, see [A tool you installed is not found](#a-tool-you-installed-is-not-found).
+Install Simlock first or the tools first: setup says what is missing, and [step 4](#4-check-the-machine) looks again.
 
 The commands below use `apt` (Debian, Ubuntu). On another distribution, install the same packages with its package manager.
 
 ## 1. Install Simlock
 
 ```sh
-npm i -g simlock
-simlock --help
+npx simlock
 ```
 
-**Check:** `simlock --help` prints the command list.
+`npx` may first ask to download Simlock: answer `y`. Setup then asks:
+
+- **Install Simlock?** Yes installs it with `npm i -g`, and setup goes on in the installed copy.
+- **How will you use Simlock here?** Keep **Lease devices to agents on this machine**. For a farm, see [Set up a gateway](/simlock/docs/gateway/setup).
+- **When should Simlock start?** When you log in, or only when an agent needs it.
+- **Where should your agents find Simlock?** In every project, or only in this folder. If Claude Code or Codex is here, it also asks whether to connect the MCP server.
+
+**Check:** it ends with `Simlock is ready.` It also lists what this machine is missing: the next steps add it.
+
+If npm's global folder is not yours to write, setup installs nothing and says what to do instead. It never runs npm with `sudo`.
 
 ## 2. Set up Android emulators
 
@@ -110,7 +117,10 @@ If it does not:
 
 ## 4. Check the machine
 
+Simlock looks for the tools when it starts. Restart it, then check:
+
 ```sh
+simlock setup --as worker
 simlock doctor
 ```
 

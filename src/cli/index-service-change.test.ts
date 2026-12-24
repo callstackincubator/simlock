@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
 import { FakeServiceManager } from "../ports/service/index.js";
-import { BOOT_PLIST, HOME, LOGIN_PLIST, TestMac } from "./test-setup.js";
+import { BOOT_PLIST, HOME, LOGIN_PLIST, TestMac, USE } from "./test-setup.js";
 
 type Step =
   | "approval"
@@ -734,7 +734,10 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
   it("lets the undoing ask for the password after a Ctrl-C at the wizard's own keys", async () => {
     const mac = await macFrom("boot");
     mac.shell = OLD;
-    const terminal = new FakeTerminal([[START, "1", "enter"]]);
+    const terminal = new FakeTerminal([
+      [USE, "enter"],
+      [START, "1", "enter"],
+    ]);
     let loads = 0;
     mac.launchd.onLoad = () => {
       loads += 1;

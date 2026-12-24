@@ -1,14 +1,17 @@
 # 0131. Every backend of a platform is one module behind one contract, phones included
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Issue:** [#2700](https://github.com/callstackincubator/simlock/issues/2700). The contract's shapes, the stored columns and the messages are in the feature's design tables.
 - **Narrows:** [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md)
   §1 (the seam becomes the same on both platforms, and the emulator is a
   module like Redroid), §2 (phones are a backend's, not the platform's;
   they are still served whatever virtual backends run), §3 (iOS
-  devices, and phones, carry a backend id) and §5 (only the id of a
+  devices, and phones, carry a backend id), §4 (the default backend is
+  loaded whether or not a record names it) and §5 (only the id of a
   backend that makes virtual devices is a tag).
+- **Narrows:** [ADR 0084](0084-a-worker-may-serve-a-platforms-enrolled-phones-only.md)
+  §1 (`ios.virtualDevices` also takes a list).
 - **Narrows:** [ADR 0022](0022-a-physical-device-is-a-second-device-type-the-core-knows.md)
   §5 (a driver routes on the device's backend, not on `physical`). The
   core still tells the two device types apart.
@@ -99,9 +102,10 @@ backend does. Then the contract grows, and no caller gets a special case.
 
 ### 4. One default per platform, declared and not assumed
 
-Where nothing names a backend (a record from before backends, a seed
-request), the platform's declared default answers: `avd` on Android,
-`simctl` on iOS. The core, leasing, the daemon and the gateway read that
+Where nothing names a backend for a virtual device (a record from before
+backends, a seed request), the platform's declared default answers: `avd`
+on Android, `simctl` on iOS. A phone's record from before backends gets the
+platform's physical backend: `adb` on Android, `devicectl` on iOS. The core, leasing, the daemon and the gateway read that
 declaration and hold no backend's name.
 
 The default backend is always loaded. Where the operator does not list it,
@@ -124,8 +128,8 @@ does today: a device root that is not Simlock's, an iOS sandbox that
 cannot run, an adb server that cannot start.
 
 A phone's record shows its backend id, but the id is no tag: a phone is
-asked for with `--physical` and the tags its operator gave it, so
-`--requires adb` does not match one.
+asked for with `--physical` and the tags its operator gave it or its
+worker. The backend id alone never makes `--requires adb` match a phone.
 
 ### 6. Shared parts belong to the driver
 

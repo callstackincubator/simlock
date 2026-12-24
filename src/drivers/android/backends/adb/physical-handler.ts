@@ -20,6 +20,7 @@ import {
   DefaultAdbServerGate,
   type DefaultAdbServerGateOptions,
 } from "./default-adb-server.js";
+import { afterWaitFor } from "../../passthrough-rules.js";
 
 export const PHYSICAL_RECLAIM_ESTIMATE_MS = 90_000;
 
@@ -572,7 +573,7 @@ function refusalReason(
   context: PassthroughContext | undefined,
   isBareShell: (args: readonly string[]) => boolean,
 ): string | undefined {
-  const [subcommand = "", target = ""] = args;
+  const [subcommand = "", target = ""] = args.slice(afterWaitFor(args, 0));
   if (subcommand.startsWith("-")) {
     return "Simlock supplies the scope, so the command stays aimed at the leased phone.";
   }

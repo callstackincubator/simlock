@@ -5,8 +5,20 @@ import { dirname, join } from "node:path";
 
 import type { DoctorReport, StatusGetOutput } from "../admin/index.js";
 import type { ToolOutcome } from "../instructions/index.js";
+import {
+  type Config,
+  checkConfigFile,
+  createLiveSettings,
+  loadConfig,
+  readConfigWithText,
+  redactConfig,
+  saveConfigFile,
+} from "../core/config/index.js";
+import { createConfigSettings, type Settings } from "../daemon/settings.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { FakeStdinLine, FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
 import { IpcError } from "../ports/link/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
@@ -17,11 +29,13 @@ import {
 } from "../ports/service/index.js";
 import { FakeLaunchd, SkippingClock } from "../ports/service/testing.js";
 import { runCli, type CliEnvironment } from "./index.js";
-import { EMPTY_STATUS, fakeClient, outputCapture } from "./test-index.js";
+import { EMPTY_STATUS, fakeClient, gibibyte, outputCapture } from "./test-index.js";
 
 export const HOME = "/Users/me";
 const ROOT = join(HOME, ".simlock");
+export const CONFIG = join(ROOT, "config.json");
 const PROJECT = "/work/project";
+export const USE = "How will you use";
 export const LOGIN_PLIST = join(
   HOME,
   "Library",
@@ -32,6 +46,10 @@ export const BOOT_PLIST = "/Library/LaunchDaemons/com.callstack.simlock.worker.u
 export const NODE = "/opt/node/bin/node";
 export const MAIN = "/opt/simlock/dist/daemon/main.js";
 
+type GatewayStatus = NonNullable<StatusGetOutput["gateway"]>;
+/** why: what a gateway makes of a worker with this token, so many ms after the worker started. `undefined` is a worker too old to say. */
+export type TestGateway = (token: string, upMs: number) => Omit<GatewayStatus, "since"> | undefined;
+
 export interface MacOptions {
   /** why: false is a checkout with no launcher built, whose plist holds the variables itself, so a changed folder changes a file of root. */
   readonly launcher?: boolean;
@@ -40,6 +58,17 @@ export interface MacOptions {
   readonly fromNpx?: boolean;
   readonly gatewayOnly?: boolean;
   readonly runtimes?: readonly string[];
+}
+
+/** why: the id this machine's worker has for a gateway. */
+export const WORKER_ID = "wrk_this-machine";
+
+/** why: the gateway beside the worker, in `test-setup-gateway.ts`. */
+export interface SecondDaemon {
+  readonly present: () => Promise<boolean>;
+  /** why: the environment of a command that reaches the gateway, and of one that reaches the worker beside it. */
+  readonly environment: (base: CliEnvironment) => CliEnvironment;
+  readonly worker: (base: CliEnvironment) => CliEnvironment;
 }
 
 export interface Visit {
@@ -60,6 +89,9 @@ export class TestMac {
   /** why: the Node and the copy of Simlock that run the command, which need not be the service's. */
   node = NODE;
   main = MAIN;
+  /** why: whether the copy that runs is in npm's npx cache, and the copies it can go on in. */
+  fromNpx: boolean;
+  copy: CliEnvironment["copy"];
   /** why: empty is a person with no admin token, whom each command tells so. */
   adminToken = "admin-token";
   /** why: a worker that is given this Android folder never answers. */
@@ -74,6 +106,8 @@ export class TestMac {
   output: CliEnvironment["stderr"] | undefined;
   /** why: a worker that answers and is not ready within the limit. */
   startFails: Error | undefined;
+  /** why: false is a worker that answers and does not say which one it is. */
+  saysWho = true;
   /** why: runs when a command asks the worker to stop. */
   onStop: () => void = () => undefined;
   /** why: runs while the check of the machine waits for the worker's answer. */
@@ -86,12 +120,29 @@ export class TestMac {
   readonly toolRuns: string[] = [];
   /** why: the Android folder each start of the worker was given, in order. */
   readonly startedWith: (string | undefined)[] = [];
+  /** why: how a worker of a release with no protocol in common answers every call but a stop. */
+  refuses: Error | undefined;
   user = "me";
+  /** why: the gateways there are, by address. */
+  readonly gateways = new Map<string, TestGateway>();
+  /** why: each gateway state a worker told, with the address and token it ran on. */
+  readonly told: string[] = [];
+  /** why: how many of the next starts are lost to a daemon another command had launched on the settings of the one that stopped. */
+  racers = 0;
+  /** why: runs when a change of the settings has reached the worker, before its answer. */
+  onSettings: () => void | Promise<void> = () => undefined;
+  /** why: runs at each start of the worker, before it answers. */
+  onStart: () => void = () => undefined;
+  second: SecondDaemon | undefined;
+  stdin: FakeStdinLine = new FakeStdinLine("");
+  #config: Config | undefined;
+  #startedAt = 0;
   windowSettings: readonly string[] = [];
   #spawned = false;
   #android = false;
 
   private constructor(readonly options: MacOptions) {
+    this.fromNpx = options.fromNpx ?? false;
     this.launchd.onStart = (environment) => this.#lookForTools(environment);
     this.launchd.answers = async ({ ANDROID_HOME }) =>
       this.diesWith === undefined || ANDROID_HOME !== this.diesWith;
@@ -163,8 +214,65 @@ export class TestMac {
     await this.#lookForTools(this.shell);
   }
 
+  get #layers() {
+    return {
+      role: "worker" as const,
+      systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+    };
+  }
+
+  /** why: a worker reads its settings once, when it starts. */
+  async #readConfig(): Promise<void> {
+    if (this.racers > 0 && this.#config !== undefined) this.racers -= 1;
+    else {
+      this.#config = await loadConfig({
+        configPath: CONFIG,
+        filesystem: this.filesystem,
+        ...this.#layers,
+      });
+    }
+    this.#startedAt = this.clock.now();
+    this.onStart();
+  }
+
+  /** why: the real settings of a worker, which never answer a secret. */
+  #settings(config: Config): Settings {
+    return createConfigSettings({
+      configPath: CONFIG,
+      dataDirectory: ROOT,
+      eventBus: { emit: (() => undefined) as never },
+      filesystem: this.filesystem,
+      layerOptions: this.#layers,
+      live: createLiveSettings(config),
+      logger: new NoopLogger(),
+      role: "worker",
+      running: config,
+      version: "1.2.3",
+    });
+  }
+
+  #gatewayOf({ gateway: { token = "", url } }: Config): GatewayStatus | undefined {
+    if (url === undefined) return undefined;
+    const answer = this.gateways.get(url) ?? (() => ({ state: "unreachable" as const }));
+    const status = answer(token, this.clock.now() - this.#startedAt);
+    this.told.push(`${url} ${token} ${status?.state ?? "nothing"}`);
+    return status === undefined ? undefined : { ...status, since: this.#startedAt };
+  }
+
+  /** why: the settings file as a person would read it, `undefined` when there is none. */
+  async config(): Promise<Record<string, unknown> | undefined> {
+    if (!(await this.filesystem.exists(CONFIG))) return undefined;
+    return JSON.parse(await this.filesystem.readFile(CONFIG)) as Record<string, unknown>;
+  }
+
+  /** why: the state the running worker has now. */
+  gatewayNow(): string | undefined {
+    return this.#config === undefined ? undefined : this.#gatewayOf(this.#config)?.state;
+  }
+
   async #lookForTools({ ANDROID_HOME }: Readonly<Record<string, string>>): Promise<void> {
     this.startedWith.push(ANDROID_HOME);
+    await this.#readConfig();
     const folder = ANDROID_HOME ?? join(HOME, "Library", "Android", "sdk");
     this.#android = await this.filesystem.exists(folder);
     await this.put(join(ROOT, "instance.json"), "{}");
@@ -187,18 +295,38 @@ export class TestMac {
   }
 
   #client() {
-    const status = {
-      ...EMPTY_STATUS,
-      leases: this.leases,
-      ...this.status,
-    } as unknown as StatusGetOutput;
+    // why: a test that starts no worker of its own talks to one on the defaults.
+    const config = this.#config;
+    if (config === undefined) throw new Error("No worker has started");
+    const settings = this.#settings(config);
     const versions = this.options.runtimes ?? [];
+    const answers =
+      <In extends unknown[], Out>(call: (...input: In) => Promise<Out>) =>
+      async (...input: In): Promise<Out> => {
+        if (this.refuses !== undefined) throw this.refuses;
+        return call(...input);
+      };
     return fakeClient({
-      getStatus: async () => status,
-      runDoctor: async () => {
+      getStatus: answers(async () => {
+        const gateway = this.#gatewayOf(config);
+        return {
+          ...EMPTY_STATUS,
+          leases: this.leases,
+          ...(gateway === undefined ? {} : { gateway }),
+          ...this.status,
+        } as unknown as StatusGetOutput;
+      }),
+      getConfig: answers(async () => redactConfig(config) as never),
+      getSettings: answers(async () => settings.get() as never),
+      setSettings: answers(async ({ set = {}, unset = [] }) => {
+        const answer = await settings.set({ set, unset }, { via: "socket" } as never);
+        await this.onSettings();
+        return answer as never;
+      }),
+      runDoctor: answers(async () => {
         await this.onDoctor();
         return this.#doctor();
-      },
+      }),
       close: async () => void (this.closed += 1),
       listComponents: async () => ({
         components: versions.map((version) => ({
@@ -209,6 +337,9 @@ export class TestMac {
           foreignDevices: 0,
         })),
       }),
+      listWorkers: answers(
+        async () => ({ workers: this.saysWho ? [{ id: WORKER_ID }] : [] }) as never,
+      ),
       updateDaemon: async () => ({ update: null }) as never,
       stopDaemon: async () => {
         this.onStop();
@@ -224,9 +355,22 @@ export class TestMac {
     return {
       clock: this.clock,
       ...(this.output === undefined ? {} : { stderr: this.output, stdout: this.output }),
+      copy: this.copy,
       signals: this.signals as unknown as CliEnvironment["signals"],
       hostPlatform: manager.manager === "launchd" ? "darwin" : "linux",
       filesystem: this.filesystem,
+      stdinLine: this.stdin,
+      configPath: CONFIG,
+      readConfigFile: async () => (await readConfigWithText(this.filesystem, CONFIG)).file,
+      validateConfig: async (file, read) => void checkConfigFile(file, this.#layers, read),
+      writeConfigFile: async (file, saved) =>
+        saveConfigFile(this.filesystem, {
+          configPath: CONFIG,
+          original: undefined,
+          file,
+          carried: saved?.carried ?? false,
+          version: "1.2.3",
+        }),
       homeDirectory: HOME,
       workingDirectory: PROJECT,
       daemonHome: this.options.gatewayOnly
@@ -265,7 +409,7 @@ export class TestMac {
         windowSettings: async () => this.windowSettings,
         updater: async () => this.updating,
         restart: async () => (this.restarts() ? { pid: 7, live: true } : undefined),
-        fromNpx: this.options.fromNpx ?? false,
+        fromNpx: this.fromNpx,
         definition: async () => this.definition(),
       },
     };
@@ -273,7 +417,8 @@ export class TestMac {
 
   async run(argv: readonly string[], terminal?: FakeTerminal): Promise<Visit> {
     const output = outputCapture();
-    const code = await runCli(argv, output.environmentWith(this.#environment(terminal)));
+    const base = output.environmentWith(this.#environment(terminal));
+    const code = await runCli(argv, await this.#withSecond(base));
     return {
       code,
       stdout: output.stdout,
@@ -282,9 +427,30 @@ export class TestMac {
     };
   }
 
-  /** why: a person at a terminal, who answers each question as it comes. */
+  /** why: a plain `simlock` reaches the worker where one was set up, and else the gateway if there is one. */
+  async #withSecond(base: CliEnvironment): Promise<CliEnvironment> {
+    const { second } = this;
+    if (second === undefined) return base;
+    const gatewayPresent = await second.present();
+    const known = { ...base, daemonHome: { ...base.daemonHome, gatewayPresent } };
+    const worker = second.worker(known);
+    const gateway = second.environment(known);
+    const reachesGateway =
+      gatewayPresent && !(await this.filesystem.exists(join(ROOT, "instance.json")));
+    const daemonOf = async (role: "gateway" | "worker"): Promise<CliEnvironment> => ({
+      ...(role === "gateway" ? gateway : worker),
+      daemonOf,
+      // why: the real one is built anew, and what another copy told this process is read once.
+      copy: this.copy && { ...this.copy, continued: undefined },
+      // why: each daemon's own folder has the token that a command without another one uses.
+      readAdminTokenFile: async () => "admin-token",
+    });
+    return { ...(reachesGateway ? gateway : worker), daemonOf };
+  }
+
+  /** why: a person at a terminal who keeps the present use of the machine, and answers each later question as it comes. */
   visit(...answers: readonly ScriptedAnswer[]): Promise<Visit> {
-    return this.run(["setup"], new FakeTerminal(answers));
+    return this.run(["setup"], new FakeTerminal([[USE, "enter"], ...answers]));
   }
 
   /** why: every file a setup leaves behind, so "nothing changed" is looked for everywhere. */
