@@ -128,16 +128,24 @@ describe("PublishedRuntimes", () => {
     }
   });
 
-  it("offers of Apple's own rows only those that name an architecture, which Xcode downloads, and still knows the size of the others", async () => {
-    const { published } = runtimes([sdk("27.3\n"), converted(APPLE_ROWS)]);
-
-    expect(await published.runnable(never)).toMatchObject({
-      runtimes: [{ bytes: 7_986_028_446, version: "26.0" }],
-    });
-    expect(await published.installBytes("18.5", never)).toEqual({
-      bytes: 8_858_598_681,
-      estimated: false,
-    });
+  it("offers Apple's own rows that name no architecture, iOS 18, to Xcode 16 and 26, and not to Xcode 27, which refuses them, and knows their size on each", async () => {
+    for (const [sdkVersion, versions] of [
+      ["18.5", ["18.5"]],
+      ["26.5", ["26.0", "18.6", "18.5"]],
+      ["27.0", ["26.0"]],
+      ["27.3", ["26.0"]],
+    ] as const) {
+      const { published } = runtimes([sdk(`${sdkVersion}\n`), converted(APPLE_ROWS)]);
+      const answer = await published.runnable(never);
+      expect(
+        "runtimes" in answer && answer.runtimes.map(({ version }) => version),
+        sdkVersion,
+      ).toEqual(versions);
+      expect(await published.installBytes("18.5", never), sdkVersion).toEqual({
+        bytes: 8_858_598_681,
+        estimated: false,
+      });
+    }
   });
 
   it("sizes a version with two images as the arm64 one on Apple silicon from Xcode 27 on, else as the larger, the same in the list and before an install", async () => {
@@ -153,7 +161,9 @@ describe("PublishedRuntimes", () => {
         [sdk(sdkOutput), converted(APPLE_ROWS), sdk(sdkOutput), sdk(sdkOutput), sdk(sdkOutput)],
         arch,
       );
-      expect(await published.runnable(never), name).toMatchObject({ runtimes: [{ bytes }] });
+      expect(await published.runnable(never), name).toMatchObject({
+        runtimes: expect.arrayContaining([{ bytes, version: "26.0" }]),
+      });
       for (const component of ["26.0", "26", "latest"]) {
         expect(await published.installBytes(component, never), `${name} ${component}`).toEqual({
           bytes,

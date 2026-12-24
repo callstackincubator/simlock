@@ -31,8 +31,8 @@ const PLUTIL_MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
 const SDK_VERSION_TIMEOUT_MS = 10_000;
 const HOST_VERSION_TIMEOUT_MS = 10_000;
 const VERSION = /^\d{1,3}(?:\.\d{1,3}){1,2}$/;
-/** why: from this SDK on `xcodebuild` was seen to fetch the arm64 image on Apple silicon, where a version also has a universal one; an older Xcode may fetch the larger. */
-const FETCHES_ARM64_SINCE = "27.0";
+/** why: with the SDK of this Xcode, `xcodebuild` was seen to refuse the rows that name no architecture (iOS 18) and to fetch the arm64 image on Apple silicon where a version also has a universal one. An older Xcode is untested: it is offered those rows, and the larger image is counted. */
+const GOES_BY_ARCHITECTURE_SINCE = "27.0";
 const REQUIREMENTS = [
   "minXcodeVersion",
   "maxXcodeVersion",
@@ -45,7 +45,7 @@ type Requirements = Readonly<Partial<Record<(typeof REQUIREMENTS)[number], strin
 interface PublishedRuntime {
   readonly version: string;
   readonly bytes: number;
-  /** why: absent when Apple names none, as for iOS 18: Xcode 27 refuses exactly those rows, so they have a size and are not offered. */
+  /** why: absent when Apple names none, as for iOS 18. */
   readonly architectures?: readonly string[];
   readonly requirements: Requirements;
 }
@@ -134,7 +134,7 @@ export class PublishedRuntimes {
     const candidates = listed.filter(
       (runtime) =>
         runsOnSdk(runtime.version, sdkVersion) &&
-        runsOnCpu(runtime, this.options.hostArch) &&
+        isOfferedTo(runtime, this.options.hostArch, sdkVersion) &&
         !belowDownloadFloor(runtime.version),
     );
     const meets = await this.#requirementCheck(candidates, signal);
@@ -155,7 +155,7 @@ export class PublishedRuntimes {
     return (
       this.options.hostArch === "arm64" &&
       sdkVersion !== undefined &&
-      compareVersions(sdkVersion, FETCHES_ARM64_SINCE) >= 0
+      goesByArchitecture(sdkVersion)
     );
   }
 
@@ -253,8 +253,16 @@ function runsOnSdk(version: string, sdkVersion: string): boolean {
   return compareVersions(version, sdkVersion) <= 0 || isReleaseOf(version, sdkVersion);
 }
 
-function runsOnCpu({ architectures }: PublishedRuntime, hostArch: string | undefined): boolean {
-  if (architectures === undefined) return false;
+function goesByArchitecture(sdkVersion: string): boolean {
+  return compareVersions(sdkVersion, GOES_BY_ARCHITECTURE_SINCE) >= 0;
+}
+
+function isOfferedTo(
+  { architectures }: PublishedRuntime,
+  hostArch: string | undefined,
+  sdkVersion: string,
+): boolean {
+  if (architectures === undefined) return !goesByArchitecture(sdkVersion);
   return (
     hostArch === undefined || architectures.includes(hostArch === "arm64" ? "arm64" : "x86_64")
   );
@@ -319,7 +327,7 @@ async function fromPlist(
  * why: ADR 0148 §4: every row is a claim, and one that is not exactly as expected is left out. Only a
  * release is named `iOS <version> Simulator Runtime`; a beta or a release candidate says so in its
  * name. `xcodebuild` fetches a `mobileAsset` row only: it refused iOS 17.5, listed for the
- * developer site. A version with two downloads (arm64 and universal) keeps both rows. A row that names no architecture is kept for its size only.
+ * developer site. A version with two downloads (arm64 and universal) keeps both rows. A row that names no architecture is kept too: whether it is offered depends on the Xcode.
  */
 function publishedRuntimes(list: unknown): readonly PublishedRuntime[] {
   if (!isRecord(list) || !Array.isArray(list.downloadables)) {
