@@ -14,7 +14,7 @@ export interface SeedMaking {
     readonly osVersion?: string;
     readonly imageTag?: string;
   }): Promise<VirtualSpec>;
-  /** why: the oldest iOS version `component install` supplies, which the iOS driver holds (`drivers/ios/runtime-versions.ts`) and the worker composition hands in. */
+  /** why: the oldest iOS version `component install` supplies, which the iOS driver holds (`drivers/ios/backends/simctl/runtime-versions.ts`) and the worker composition hands in. */
   readonly iosDownloadFloor: string;
   /** why: the oldest runtime the model's own range reaches, for a refusal of a range below the download floor; `undefined` when the driver does not know. */
   oldestRuntime(platform: "ios" | "android", model: string): Promise<string | undefined>;

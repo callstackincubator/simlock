@@ -1,12 +1,18 @@
+import { redroidModule, redroidOptionsOf } from "./backends/redroid/index.js";
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { ComponentInUseError, ComponentNotOwnedError } from "../../driver-api/index.js";
 import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../device-root/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
-import { FakeTcpProbe } from "../../ports/tcp/index.js";
-import { AdbServerUnavailableError, AndroidDriver } from "./index.js";
+import { FakeTcpListenerFactory, FakeTcpProbe } from "../../ports/tcp/index.js";
 import {
+  AdbServerUnavailableError,
+  androidBackendModules,
+  createAndroidServices,
+} from "./index.js";
+import {
+  androidDriverOver,
   androidFilesystem,
   avdDirectory,
   privateAliasOf,
@@ -67,7 +73,7 @@ async function passthroughOf(
   return routed.passthrough("adb", device, args, context);
 }
 
-describe("AndroidDriver.create", () => {
+describe("the Android platform's creation", () => {
   it("creates and marks its own AVD home under SIMLOCK_HOME when none exists yet", async () => {
     const filesystem = await androidFilesystem({ withDeviceRoot: false });
     await recordRunningAdbServer(filesystem);
@@ -124,7 +130,7 @@ describe("AndroidDriver.create", () => {
   it("refuses to attach to a server on its port that it has no record of starting", async () => {
     const filesystem = await androidFilesystem();
 
-    const refusal = await AndroidDriver.create({
+    const refusal = await androidDriverOver({
       clock: new FakeClock(),
       database: await memoryAndroidSourceDatabase(),
       driverConfig: {},
@@ -173,6 +179,21 @@ describe("AndroidDriver.create", () => {
 
     expect(await passthroughOf(driver, args)).toEqual(expected);
     expect(await passthroughOf(driver, args, undefined, VIRTUAL_DEVICE)).toEqual(expected);
+  });
+
+  it("refuses adb on an iOS lease in the platform's words, though the device's backend is none of Android's", async () => {
+    const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
+
+    await expect(
+      driver.passthrough("adb", { ...VIRTUAL_DEVICE, backend: "simctl" }, ["shell", "getprop"], {
+        hasTerminal: false,
+        platform: "ios",
+      }),
+    ).rejects.toMatchObject({
+      message:
+        "Refusing `adb`: it only serves an Android device, and this lease is on the ios platform.",
+      name: "PassthroughRefusedError",
+    });
   });
 
   it("claims only the adb passthrough tool", async () => {
@@ -241,7 +262,7 @@ describe("AndroidDriver.create", () => {
       );
       await recordRunningAdbServer(filesystem);
       const runner = new EmulatorExitingRunner([processResult(binaries.adb, ["devices"], devices)]);
-      const driver = await AndroidDriver.create({
+      const { services, shared } = await createAndroidServices({
         clock: new FakeClock(),
         database: await memoryAndroidSourceDatabase(),
         driverConfig: {},
@@ -255,9 +276,11 @@ describe("AndroidDriver.create", () => {
         simlockHome,
         tcpProbe: new FakeTcpProbe(listening ?? [adbServerPort]),
       });
+      // why: ADR 0131 I11: each module's `open` says what must outlive the server, so the stop asks the modules the daemon built.
+      for (const module of androidBackendModules) module.open(services);
       processSupervisor.markDead(adbServerPid);
 
-      await driver.dispose();
+      await shared.dispose!();
 
       // why: By pid, because `ADB_REJECT_KILL_SERVER=1` means `adb kill-server` refuses Simlock too.
       expect(processSupervisor.signals).toEqual(signals);
@@ -266,7 +289,7 @@ describe("AndroidDriver.create", () => {
   );
 });
 
-describe("AndroidDriver ownership", () => {
+describe("the Android driver ownership", () => {
   it.each([
     {
       reported: "a trailing slash",
@@ -403,7 +426,7 @@ describe("AndroidDriver ownership", () => {
   });
 });
 
-describe("AndroidDriver pre-root devices", () => {
+describe("the Android driver pre-root devices", () => {
   it("accepts an intact root on revalidation", async () => {
     const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
 
@@ -452,7 +475,7 @@ describe("AndroidDriver pre-root devices", () => {
   });
 });
 
-describe("AndroidDriver listComponents()", () => {
+describe("the Android driver listComponents()", () => {
   const googleApis = `${sdk}/system-images/android-35/google_apis/arm64-v8a`;
 
   describe("removeComponent()", () => {
@@ -601,7 +624,7 @@ describe("AndroidDriver listComponents()", () => {
   });
 });
 
-describe("AndroidDriver redroidBackendOptions", () => {
+describe("the Redroid module's options over the platform's services", () => {
   it.each([
     {
       name: "carries the engine the operator named and the limits it set",
@@ -615,17 +638,15 @@ describe("AndroidDriver redroidBackendOptions", () => {
       docker: { host: "tcp://10.0.0.5:2375" },
       limits: {},
     },
-  ])("$name, and the one tunnel holder every start shares", async ({ docker, limits, redroid }) => {
+  ])("$name", async ({ docker, limits, redroid }) => {
     const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]), {
       redroid,
     });
 
-    const options = driver.redroidBackendOptions();
+    const options = redroidOptionsOf(driver.services);
 
     expect(options.docker).toStrictEqual(docker);
     expect(options.limits).toStrictEqual({ cpus: limits.cpus, memoryMiB: limits.memoryMiB });
-    expect(options.tunnels).toBeDefined();
-    expect(driver.redroidBackendOptions().tunnels).toBe(options.tunnels);
   });
   it("carries android.dnsServers as the list of servers, and none when unset", async () => {
     const withServers = await createDriver(
@@ -635,7 +656,29 @@ describe("AndroidDriver redroidBackendOptions", () => {
     );
     const unset = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
 
-    expect(withServers.redroidBackendOptions().dnsServers).toStrictEqual(["10.0.0.53", "fd00::53"]);
-    expect("dnsServers" in unset.redroidBackendOptions()).toBe(false);
+    expect(redroidOptionsOf(withServers.services).dnsServers).toStrictEqual([
+      "10.0.0.53",
+      "fd00::53",
+    ]);
+    expect("dnsServers" in redroidOptionsOf(unset.services)).toBe(false);
+  });
+
+  it("starts again over the same tunnels, so a lease that outlives a restart of the engine frees the ports it opened before", async () => {
+    const info = {
+      match: { args: ["info", "--format", "{{.OSType}} {{.Architecture}}"], command: "docker" },
+      stdoutLines: ["linux aarch64"],
+    };
+    const driver = await createDriver(
+      await androidFilesystem(),
+      new EmulatorExitingRunner([info, info]),
+      { tcpListener: new FakeTcpListenerFactory() },
+    );
+    const opened = redroidModule.open(driver.services);
+
+    const first = await opened.start();
+    const second = await opened.start();
+
+    expect(first.deviceTcp).toBeDefined();
+    expect(second.deviceTcp).toBe(first.deviceTcp);
   });
 });

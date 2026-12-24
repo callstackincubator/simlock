@@ -1,3 +1,4 @@
+import { iosDriverOver, type IosTestDriver } from "./test-driver.js";
 import { join, resolve } from "node:path";
 
 import { expect, vi, type Mock } from "vitest";
@@ -8,9 +9,9 @@ import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import type { Logger } from "../../ports/logging/index.js";
-import type { IosDriverConfig } from "./definition.js";
-import { IosSimctlDriver, type SlimmedFact, type SlimSkippedFact } from "./index.js";
-import { memorySourceDatabase } from "./testing.js";
+import type { SimctlDriverConfig } from "./backends/simctl/definition.js";
+import { type SlimmedFact, type SlimSkippedFact } from "./index.js";
+import { memorySourceDatabase } from "./test-sources.js";
 
 // why: the slim boot's fixtures, shared by the driver's two test files (index.test.ts is at its size limit).
 
@@ -95,14 +96,14 @@ export async function plantManagedDevice(filesystem: Filesystem): Promise<void> 
 export async function createSlimDriver(
   runner: ScriptedProcessRunner,
   filesystem: Filesystem,
-  slim: IosDriverConfig["slim"] | undefined,
+  slim: SimctlDriverConfig["slim"] | undefined,
   onSlimmed?: (fact: SlimmedFact) => void,
   onSlimSkipped?: (fact: SlimSkippedFact) => void,
   slimByDefault = false,
   clock = new FakeClock(),
   logger?: Logger,
-): Promise<IosSimctlDriver> {
-  return await IosSimctlDriver.create({
+): Promise<IosTestDriver> {
+  return await iosDriverOver({
     database: await memorySourceDatabase(),
     driverConfig: { deviceRoot },
     instanceId,

@@ -1,3 +1,4 @@
+import { iosDriverOver, type IosTestDriver } from "./test-driver.js";
 import { onTestFinished } from "vitest";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
@@ -10,8 +11,8 @@ import type { SqliteDatabase } from "../../ports/storage/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
-import { IosSimctlDriver, type IosSimctlDriverOptions, SLIM_CATEGORIES } from "./index.js";
-import { plantReadySeed, memorySourceDatabase, type PlantedSource } from "./testing.js";
+import { type IosDriverOptions, SLIM_CATEGORIES } from "./index.js";
+import { plantReadySeed, memorySourceDatabase, type PlantedSource } from "./test-sources.js";
 import {
   simctl,
   deviceRoot,
@@ -24,7 +25,7 @@ import {
 } from "./test-slim.js";
 
 export const listFixture = readFileSync(
-  new URL("./fixtures/simctl-list.json", import.meta.url),
+  new URL("./backends/simctl/fixtures/simctl-list.json", import.meta.url),
   "utf8",
 );
 
@@ -36,7 +37,7 @@ export const listDevicesInvocation = simctl("list", "-j", "devices");
 // dropped it, mirroring real Xcode 27) and its range caps out at iOS 18.6; iPhone 7 caps out at
 // iOS 15.0, below the 16.0 auto-download floor.
 export const pairingFixture = readFileSync(
-  new URL("./fixtures/simctl-list-pairing.json", import.meta.url),
+  new URL("./backends/simctl/fixtures/simctl-list-pairing.json", import.meta.url),
   "utf8",
 );
 
@@ -228,7 +229,7 @@ export function defaultSetListed(
   return { match: defaultSetInvocation, result: { code: 0, stderr: "", stdout } };
 }
 
-export function simctlPassthrough(driver: IosSimctlDriver, args: readonly string[]) {
+export function simctlPassthrough(driver: IosTestDriver, args: readonly string[]) {
   return driver.passthrough("simctl", undefined, args);
 }
 
@@ -239,10 +240,10 @@ export async function createDriver(
   database?: SqliteDatabase,
   logger?: Logger,
   fullBootTimeoutMs?: number,
-  extra: Partial<IosSimctlDriverOptions> = {},
+  extra: Partial<IosDriverOptions> = {},
   /** why: `simctl clone` made each ready seed's folder, which the scripted runner cannot do; a test of a seed deleted by hand turns this off. */
   plantReadySeeds = true,
-): Promise<IosSimctlDriver> {
+): Promise<IosTestDriver> {
   scopedRunners.push(runner);
   // why: a file's scope check reads the list in its `afterEach`, which runs before this; a file
   // that checks nothing leaves its runners listed, and in a worker shared between files the next
@@ -252,7 +253,7 @@ export async function createDriver(
     if (at !== -1) scopedRunners.splice(at, 1);
   });
   const sources = database ?? (await memorySourceDatabase());
-  const driver = await IosSimctlDriver.create({
+  const driver = await iosDriverOver({
     ...extra,
     database: sources,
     clock,

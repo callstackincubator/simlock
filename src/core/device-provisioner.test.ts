@@ -467,16 +467,21 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       [join("leasing", "acquisition-workflow.ts")]: 1,
       // The same, for a device the warm pool creates for a target.
       [join("core", "warm-pool", "converger.ts")]: 1,
-      // why: not a second creator: each driver's own `provision` hands the call to its seeds part,
+      // why: not a second creator: each backend's own `provision` hands the call to its seeds part,
       // and the Android test helpers (never loaded in production) drive the driver to build fixtures.
-      [join("drivers", "android", "index.ts")]: 1,
-      // why: the Android platform driver hands the call to the backend its spec names; it creates nothing itself.
-      [join("drivers", "android", "platform-driver.ts")]: 1,
-      [join("drivers", "ios", "index.ts")]: 1,
+      [join("drivers", "android", "backends", "avd", "backend.ts")]: 1,
+      [join("drivers", "ios", "backends", "simctl", "backend.ts")]: 1,
+      // why: each module hands the platform driver's call to its backend; it creates nothing itself.
+      [join("drivers", "android", "backends", "avd", "module.ts")]: 1,
+      [join("drivers", "ios", "backends", "simctl", "module.ts")]: 1,
+      // why: the platform driver hands the call to the backend its spec names; it creates nothing itself.
+      [join("drivers", "platform", "platform-driver.ts")]: 1,
+      // why: a test backend's `provision` hands the call to the fake behind it (never loaded in production).
+      [join("drivers", "platform", "testing.ts")]: 1,
       [join("drivers", "android", "test-driver-harness.ts")]: 1,
       [join("drivers", "android", "test-seed-harness.ts")]: 1,
       [join("drivers", "android", "test-seed-world.ts")]: 1,
-      [join("drivers", "android", "test-seeds.ts")]: 1,
+      [join("drivers", "android", "backends", "avd", "test-seeds.ts")]: 1,
       // why: the harness's fixture devices, as for registerDevice above.
       [join("leasing", "test-lease-acquisition.ts")]: 1,
       [join("leasing", "test-create-leasing.ts")]: 1,
@@ -484,6 +489,8 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       [join("daemon", "test-dispatcher.ts")]: 1,
       // why: the driver contract makes the one device its lifecycle cases share, on a driver no registry holds.
       [join("driver-api", "test-driver-contract.ts")]: 1,
+      // why: the backend contract provisions one device of its own for its identity case and destroys it, on a backend no registry holds.
+      [join("driver-api", "test-backend-contract.ts")]: 1,
     });
   });
 

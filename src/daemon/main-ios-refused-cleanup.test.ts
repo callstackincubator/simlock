@@ -56,7 +56,10 @@ class SimctlRunner extends ScriptedProcessRunner {
       (udid) => !this.commands.some((call) => call.endsWith(` delete ${udid}`)),
     );
     const stdout = args.includes("devicetypes")
-      ? readFileSync(new URL("../drivers/ios/fixtures/simctl-list.json", import.meta.url), "utf8")
+      ? readFileSync(
+          new URL("../drivers/ios/backends/simctl/fixtures/simctl-list.json", import.meta.url),
+          "utf8",
+        )
       : args.includes("devices")
         ? JSON.stringify({
             devices: {

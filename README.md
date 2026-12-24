@@ -11,8 +11,7 @@ machine is full, and cleans up devices nobody uses. Start on one Mac; put more M
 Windows machines behind a gateway when one is not enough.
 
 ```sh
-npm i -g simlock
-simlock doctor
+npx simlock   # installs Simlock and sets up this machine
 simlock lease --platform ios --device "iPhone 16"
 ```
 

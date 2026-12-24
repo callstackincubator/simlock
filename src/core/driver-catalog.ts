@@ -212,6 +212,14 @@ export class DriverCatalog {
     return await deviceTcp.connect(device, devicePort, signal);
   }
 
+  /** why: I14: the noun the device's backend declares for it, or none. */
+  deviceNoun(
+    platform: Platform,
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+  ): string | undefined {
+    return this.#drivers.get(platform)?.deviceNoun?.(device);
+  }
+
   supportsEmulatorPort(
     platform: Platform,
     device: VirtualDriverDevice | PhysicalDriverDevice,
@@ -229,7 +237,12 @@ export class DriverCatalog {
     if (deviceTcp?.connectEmulatorPort === undefined) {
       throw new DeviceTcpError(
         "TUNNEL_UNSUPPORTED",
-        unsupportedEmulatorPortMessage(name, platform, device.physical),
+        unsupportedEmulatorPortMessage(
+          name,
+          platform,
+          device.physical,
+          this.deviceNoun(platform, device),
+        ),
       );
     }
     return await deviceTcp.connectEmulatorPort(device, name, signal);
@@ -260,6 +273,11 @@ export class DriverCatalog {
   /** why: the running backends of a platform's driver, in order; none for a platform with no driver or one way to make devices. */
   backends(platform: Platform): readonly string[] {
     return this.#drivers.get(platform)?.backends?.() ?? [];
+  }
+
+  /** why: ADR 0131 §4: the backend the platform declares as its default, which answers where nothing names one; none for a platform whose driver has no backends. */
+  defaultBackend(platform: Platform): string | undefined {
+    return this.#drivers.get(platform)?.defaultBackend;
   }
 
   /** why: whether the platform's driver chooses among backends at all; one that does and runs none cannot make a virtual device (`NO_DRIVER`). */

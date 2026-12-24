@@ -10,6 +10,8 @@ import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
+import type { ComponentFor } from "./fleet-download-policy.js";
+import type { RequiredBackendFor } from "./fleet-request-shape.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { createRoutingPolicy, type RoutingPolicy } from "./routing.js";
 import {
@@ -96,19 +98,15 @@ class FakeDirectory implements WorkerDirectory {
   }
 }
 
-export class RecordingLogger implements Logger {
-  readonly warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+/** why: stands in for the composition root's `componentFor` (I13): the gateway's tests name one backend whose images have an id of their own, `redroid-<level>`, and every other request is its version. */
+export const testComponentFor: ComponentFor = (platform, requires, version) =>
+  platform === "android" && requires?.includes("redroid") === true ? `redroid-${version}` : version;
 
-  debug(): void {}
-  info(): void {}
-  warn(message: string, fields?: Record<string, unknown>): void {
-    this.warnings.push(fields === undefined ? { message } : { fields, message });
-  }
-  error(): void {}
-  child(): Logger {
-    return this;
-  }
-}
+/** why: stands in for the composition root's `requiredBackendFor`: the same two backends, of which only one takes an image tag. */
+export const testRequiredBackendFor: RequiredBackendFor = (platform, requires) => {
+  const id = ["avd", "redroid"].find((name) => requires?.includes(name));
+  return platform === "android" && id !== undefined ? { id, imageTags: id === "avd" } : undefined;
+};
 
 export function buildFleet(
   overrides: {
@@ -132,6 +130,8 @@ export function buildFleet(
   const directory = new FakeDirectory();
   const leaseIndex = new FleetLeaseIndex(GATEWAY_PREFIX);
   const coordinator = new FleetLeaseCoordinator({
+    componentFor: testComponentFor,
+    requiredBackendFor: testRequiredBackendFor,
     ...(overrides.admission === undefined ? {} : { admission: overrides.admission }),
     ...(overrides.downloads === undefined ? {} : { downloads: overrides.downloads }),
     clock,

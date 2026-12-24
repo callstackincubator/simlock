@@ -19,6 +19,7 @@ import { errorMessage, withStop } from "../shared/error-message/index.js";
 import { writeDoctorFindings } from "./commands/doctor.js";
 import { userForHint } from "./daemon-service.js";
 import { escapeControl as esc } from "./escape.js";
+import { mcpCommand, sharedMcpNotice } from "./installed-command.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
 import { asOtherRelease, OtherReleaseError } from "./other-release.js";
 import { Prompts, type Choice } from "./prompts.js";
@@ -435,11 +436,13 @@ async function installAgents(
     tools.some(({ mcp: server }) => server !== undefined && server.status !== "skipped")
       ? "skill and MCP server"
       : "skill";
-  await prompts.work(
+  const command = await mcpCommand(environment);
+  const report = await prompts.work(
     `Setting up ${named(found.map(({ tool }) => tool))}`,
     () =>
       setupAgentTools({
         ...environment,
+        mcpCommand: command,
         scope,
         mcp,
         interactive: false,
@@ -448,6 +451,8 @@ async function installAgents(
       }),
     { result: describe },
   );
+  const notice = await sharedMcpNotice(environment, report);
+  if (notice !== undefined) prompts.info([esc(notice)]);
   return mcp;
 }
 
@@ -611,6 +616,13 @@ function hasFailed({ failed, lost }: Visit): boolean {
   return failed || lost !== undefined;
 }
 
+/** why: npx runs the installed copy when there is one, so its command holds here and on a machine without Simlock. */
+function setupCommand({ environment: { copy } }: CommandContext, use: Use, local: string): string {
+  const command = `${AS[use] === "worker" ? local : "simlock"} setup --as ${AS[use]}`;
+  const byNpx = copy?.viaNpx === true || copy?.continued !== undefined;
+  return byNpx ? `npx ${command} --install-cli` : command;
+}
+
 function finish(visit: Visit, use: Use, leases: boolean): void {
   const { context, flags, prompts, summary } = visit;
   const local =
@@ -619,7 +631,6 @@ function finish(visit: Visit, use: Use, leases: boolean): void {
       : context.daemonFlag === "local"
         ? "simlock --local"
         : "simlock";
-  const setup = AS[use] === "worker" ? `${local} setup` : "simlock setup";
   prompts.say(
     hasFailed(visit)
       ? `${prompts.dim("○")} ${prompts.bold("Simlock is set up, but not every step worked.")}`
@@ -631,7 +642,9 @@ function finish(visit: Visit, use: Use, leases: boolean): void {
     ...nextCommands(visit, use, local, leases).map((command) => `    ${prompts.accent(command)}`),
     "",
     `  ${prompts.dim("The same setup in a script")}`,
-    ...commandRows([`${setup} --as ${AS[use]}`, ...flags]).map((row) => prompts.dim(`    ${row}`)),
+    ...commandRows([setupCommand(context, use, local), ...flags]).map((row) =>
+      prompts.dim(`    ${row}`),
+    ),
   );
   commandNote(visit, [local, ...(use === "own-gateway-and-worker" ? ["simlock --gateway"] : [])]);
   tokenNote(visit);

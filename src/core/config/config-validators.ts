@@ -9,7 +9,12 @@ import {
   capacityStrategyValidator,
   type CapacityStrategyName,
 } from "../capacity/index.js";
-import { DEVICE_CLASSES, type LeaseIdentity, type Platform } from "../../driver-api/index.js";
+import {
+  DEVICE_CLASSES,
+  type BackendDefinition,
+  type LeaseIdentity,
+  type Platform,
+} from "../../driver-api/index.js";
 import { alertDestinationsValidator } from "./config-alerts.js";
 import {
   ADMISSION_ARGUMENT_MAX_LENGTH,
@@ -21,7 +26,6 @@ import {
   LOCAL_LEASES_POLICIES,
   ROUTING_POLICIES,
   type DownloadPolicy,
-  type BackendDefinition,
   type DriverConfigEntry,
   type ModuleConfigEntry,
 } from "./config-types.js";
@@ -279,7 +283,7 @@ export function configValidators(
       defaultMode: stringUnion(["slim", "full"]),
       defaultModels: defaultModelsValidator,
       modes: modesValidator,
-      virtualDevices: booleanValue,
+      virtualDevices: backendListValidator(backends.filter((entry) => entry.platform === "ios")),
       virtualTags: tagsValidator(modules),
     }),
     android: objectValidator({
@@ -311,7 +315,8 @@ function backendListValidator(known: readonly BackendDefinition[]): Validator {
       throw invalidValue(path, "true, false, or a list of 1 to 4 backends");
     }
     const ids = value.map((id) => stringValue(id, path));
-    const knownIds = known.map((entry) => entry.id);
+    // why: ADR 0131 §5: only a backend with a virtual part may be listed; a physical-only one is always on.
+    const knownIds = known.filter((entry) => entry.virtual !== undefined).map((entry) => entry.id);
     for (const [index, id] of ids.entries()) {
       if (ids.indexOf(id) !== index) {
         throw invalidValue(path, `each backend once, "${id}" is listed twice`);
