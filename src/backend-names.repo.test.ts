@@ -61,9 +61,6 @@ const describeFinding = (finding: Finding): string =>
  */
 const KNOWN: Readonly<Record<string, readonly string[]>> = {
   "src/driver-api/device.ts": ["avd"],
-  "src/shared/android-backends/android-backends.ts": ["avd", "redroid"],
-  "src/driver-api/io/tcp/device-tcp.ts": ["redroid"],
-  "src/gateway/fleet-download-policy.ts": ["redroid"],
 };
 
 function sourceFiles(): string[] {

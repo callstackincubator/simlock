@@ -212,6 +212,14 @@ export class DriverCatalog {
     return await deviceTcp.connect(device, devicePort, signal);
   }
 
+  /** why: I14: the noun the device's backend declares for it, or none. */
+  deviceNoun(
+    platform: Platform,
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+  ): string | undefined {
+    return this.#drivers.get(platform)?.deviceNoun?.(device);
+  }
+
   supportsEmulatorPort(
     platform: Platform,
     device: VirtualDriverDevice | PhysicalDriverDevice,
@@ -229,7 +237,12 @@ export class DriverCatalog {
     if (deviceTcp?.connectEmulatorPort === undefined) {
       throw new DeviceTcpError(
         "TUNNEL_UNSUPPORTED",
-        unsupportedEmulatorPortMessage(name, platform, device.physical),
+        unsupportedEmulatorPortMessage(
+          name,
+          platform,
+          device.physical,
+          this.deviceNoun(platform, device),
+        ),
       );
     }
     return await deviceTcp.connectEmulatorPort(device, name, signal);

@@ -227,6 +227,7 @@ export async function createHarness(
               options.catalogReader!.listCatalog(platform, listing),
             backends: (platform) => catalog.backends(platform),
             hasBackends: (platform) => catalog.hasBackends(platform),
+            defaultBackend: (platform) => catalog.defaultBackend(platform),
             backendTakesImageTags: (platform, backend) =>
               catalog.backendTakesImageTags(platform, backend),
             virtualDevices: (platform) => catalog.virtualDevices(platform),

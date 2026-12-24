@@ -64,4 +64,4 @@ Tunnels (`device-tcp.ts`):
 
 - **A server with no record is `occupied`.** Find it with `lsof` (Windows: `Get-NetTCPConnection -LocalPort <port>`; the message names `lsof` only), or move `drivers.android.adbServerPort`.
 - **A physical command can restart a 5037 server of another protocol (ADR 0022 §5).** adb's client restarts one started between the gate and the command. Run every adb on the host from one platform-tools.
-- **Port checks are partial.** A port not yet booted reads as free to another instance.
+- **Port checks are partial.** Another instance reads an unbooted port as free.

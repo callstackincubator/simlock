@@ -30,7 +30,7 @@ export interface ExactDeviceRequest {
   readonly osVersion?: string;
   readonly mode?: DeviceMode;
   readonly imageTag?: string;
-  /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on iOS and phones, and on a request that names none. */
+  /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on a request that names none. */
   readonly backend?: string;
   readonly except?: readonly string[];
   /** why: set only by leasing's attempt with a worker's default image tag, never from the wire; the Android driver then counts only images built for its host CPU (ADR 0078 §2). */
@@ -73,6 +73,8 @@ export function isPhysicalDriverDevice(device: DriverDevice): device is Physical
 export interface EnrolledPhysical {
   readonly driverDeviceId: string;
   readonly hardwareSerial?: string;
+  /** why: ADR 0131 I8: the backend the phone's record names, so a platform of several physical backends asks the one that serves it. */
+  readonly backend?: string;
 }
 
 export interface PresentPhysical {
@@ -96,6 +98,7 @@ export function toDriverDevice(device: DeviceRecord): VirtualDriverDevice | Phys
         ...base,
         enrolledApps: device.enrolledApps,
         ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),
+        ...(device.spec.backend === undefined ? {} : { backend: device.spec.backend }),
         physical: true,
       }
     : {
@@ -260,6 +263,8 @@ export type PhysicalInspection =
       readonly apps: readonly string[];
       /** why: a network phone's `ro.serialno`, so one phone keeps one record whatever address it is reached at (ADR 0080 §2); absent for USB phones. */
       readonly hardwareSerial?: string;
+      /** why: ADR 0131 I8: the backend that read the phone, written by the platform driver; enrolment stores it. */
+      readonly backend?: string;
     }
   | {
       readonly enrollable: false;
@@ -455,6 +460,8 @@ export interface Driver {
   }): Promise<DriverCatalogEntry>;
   /** why: ADR 0131 §4: the platform's declared default backend (I5), which answers where nothing names one; a driver without backends has none. */
   readonly defaultBackend?: string | undefined;
+  /** why: I14: how a refusal words this device when its backend declares a noun for it; undefined where the platform's wording stands. */
+  deviceNoun?(device: VirtualDriverDevice | PhysicalDriverDevice): string | undefined;
   /** why: the ids of the backends of this platform that are running, in the operator's order; a driver with one way to make devices leaves it out. */
   readonly backends?: (() => readonly string[]) | undefined;
 

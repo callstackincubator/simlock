@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.js";
 import { fromWireError } from "../contract/errors/index.js";
 import type { GatewayDownloads } from "../core/config/index.js";
-import type { Driver, DriverDevice } from "../driver-api/index.js";
 import {
   adbModule,
   androidServicesOf,
@@ -11,6 +10,7 @@ import {
   avdModule,
 } from "../drivers/android/index.js";
 import { createPlatformDriver } from "../drivers/platform/index.js";
+import { inFakeDeviceData } from "./test-driver-data.js";
 import { createRedroidBackend, redroidModuleOver } from "../drivers/android/redroid/index.js";
 import { recorded } from "../drivers/test-recordings.js";
 import {
@@ -207,30 +207,6 @@ async function worker(
     extraDrivers: [inFakeDeviceData(driver)],
   });
   return { dispatcher, host };
-}
-
-/** why: the registry of `buildDispatcher` stores only the fake driver's `{ fakeDeviceId }` for a device, so a device the real driver made keeps its own data in that one string, and the driver gets it back on every call. */
-function inFakeDeviceData(driver: Driver): Driver {
-  const packed = <Device extends DriverDevice>(device: Device): Device => ({
-    ...device,
-    driverData: { fakeDeviceId: JSON.stringify(device.driverData) },
-  });
-  const unpacked = (value: unknown): unknown => {
-    const stored = (value as { driverData?: { fakeDeviceId?: unknown } } | null)?.driverData;
-    return typeof stored?.fakeDeviceId === "string"
-      ? { ...(value as object), driverData: JSON.parse(stored.fakeDeviceId) as unknown }
-      : value;
-  };
-  return new Proxy(driver, {
-    get(target, key) {
-      const member: unknown = Reflect.get(target, key, target);
-      if (typeof member !== "function") return member;
-      const call = (...args: unknown[]): unknown => member.apply(target, args.map(unpacked));
-      return key === "provision" || key === "makeReady"
-        ? async (...args: unknown[]) => packed((await call(...args)) as DriverDevice)
-        : call;
-    },
-  });
 }
 
 interface Row {

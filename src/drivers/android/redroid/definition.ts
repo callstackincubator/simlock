@@ -38,6 +38,7 @@ export function redroidComponentId(level: string): string {
 
 // why: the Redroid backend's light half (ADR 0102 §1): an image is chosen by API level, so a lease request names no image tag, and its devices count at the operator's `android.redroid.bytesPerDevice`.
 export const redroidBackendDefinition: BackendDefinition = {
+  deviceNoun: "a Redroid device",
   id: "redroid",
   platform: "android",
   virtual: {

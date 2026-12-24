@@ -30,7 +30,6 @@ import {
   type DeviceClass,
   type DeviceMode,
   type Platform,
-  AVD_BACKEND,
   DEVICE_CLASSES,
   type DeviceDataTable,
   type Driver,
@@ -42,6 +41,7 @@ import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig, type AndroidServices } from "../drivers/android/index.js";
+import type { IosServices } from "../drivers/ios/index.js";
 import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
@@ -91,7 +91,7 @@ import { execBaseEnvironment } from "./exec-env.js";
 import { ExecRuns } from "./exec-runs.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
-import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
+import { discoverDrivers, listedBackends, type WorkerBackendModule } from "./driver-discovery.js";
 import {
   backendDefinitionsOf,
   driversWithDefaults,
@@ -103,7 +103,7 @@ import { stableError } from "../shared/stable-error/index.js";
 
 export interface WorkerOptions {
   /** why: I15: every backend module the build knows; a test adds one of its own, with its own table, to the list. */
-  readonly backendModules?: readonly BackendModule<AndroidServices>[];
+  readonly backendModules?: readonly WorkerBackendModule[];
   /** why: test-only, which platform's tooling the host has, `process.platform` in production. */
   readonly hostPlatform?: NodeJS.Platform;
   readonly defaultRequesterId?: string;
@@ -241,12 +241,22 @@ export async function composeWorker(
   }
   // why: I15: the definitions are the modules' own, so a module a build adds is a backend the config accepts.
   const definitions = backendDefinitionsOf(options.backendModules);
-  const recordedBackends = [
-    ...new Set([
-      ...recordedAndroidBackends(registry.snapshot.virtualDevices),
-      ...recordedSourceBackends(state.database),
+  // why: ADR 0102 §4: the backends the registry's devices and the saved baselines name, of each platform, which discovery loads as drained when the list no longer holds them.
+  const recordedBackends = new Map(
+    PLATFORMS.map((platform) => [
+      platform,
+      [
+        ...new Set([
+          ...recordedDeviceBackends(registry.snapshot.virtualDevices, platform),
+          ...recordedSourceBackends(
+            state.database,
+            platform,
+            defaultBackendOf(definitions, platform),
+          ),
+        ]),
+      ],
     ]),
-  ];
+  );
   const backendStartSink = createBackendStartSink();
   const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
@@ -256,8 +266,15 @@ export async function composeWorker(
           backendStartSink,
           ...(options.backendModules === undefined
             ? {}
-            : { androidBackendModules: options.backendModules }),
-          recordedBackends: new Map([["android", recordedBackends]]),
+            : {
+                androidBackendModules: modulesOfPlatform<AndroidServices>(
+                  options.backendModules,
+                  "android",
+                ),
+                iosBackendModules: modulesOfPlatform<IosServices>(options.backendModules, "ios"),
+              }),
+          iosVirtualDevices: config.ios.virtualDevices,
+          recordedBackends,
           clock,
           database: state.database,
           ...(config.android.defaultImageTag === undefined
@@ -331,22 +348,37 @@ export async function composeWorker(
   });
   const modelPreferences = modelPreferenceWiring(config, drivers);
   // why: a drained backend's devices still count their RAM until they are gone.
-  const sizedBackends = new Set([
-    ...listedAndroidBackends(config.android.virtualDevices),
-    ...recordedBackends,
-  ]);
+  const sizedBackends = new Set(
+    PLATFORMS.flatMap((platform) => [
+      ...listedBackends(
+        definitions,
+        platform,
+        platform === "ios" ? config.ios.virtualDevices : config.android.virtualDevices,
+      ),
+      ...(recordedBackends.get(platform) ?? []),
+    ]),
+  );
   const core = createCore({
     processTable: deviceCpuTable(process.platform, processRunner),
     backendTags: {
-      backendIds: definitions.map((definition) => definition.id),
+      backends: tagBackends(definitions),
       lists: [
         { key: "tags", tags: config.tags },
         { key: "android.virtualTags", tags: config.android.virtualTags },
+        { key: "ios.virtualTags", tags: config.ios.virtualTags },
       ],
     },
-    backendBytesPerDevice: backendRamFigures(
-      definitions.filter((definition) => sizedBackends.has(definition.id)),
-      config.android,
+    // why: each backend's `bytesPerDevice` reads its own platform's section of the config.
+    backendBytesPerDevice: Object.assign(
+      {},
+      ...PLATFORMS.map((platform) =>
+        backendRamFigures(
+          definitions.filter(
+            (definition) => definition.platform === platform && sizedBackends.has(definition.id),
+          ),
+          config[platform],
+        ),
+      ),
     ),
     ...(memoryPressure === undefined
       ? {}
@@ -421,6 +453,7 @@ export async function composeWorker(
         reverse: (platform, device, devicePort, signal) =>
           catalog.reverseDevicePort(platform, device, devicePort, signal),
         supportsEmulatorPort: (platform, device) => catalog.supportsEmulatorPort(platform, device),
+        deviceNoun: (platform, device) => catalog.deviceNoun(platform, device),
         connectEmulatorPort: (platform, device, name, signal) =>
           catalog.connectEmulatorPort(platform, device, name, signal),
       },
@@ -654,13 +687,13 @@ export async function composeWorker(
       ...moduleHost.capabilitySources,
       ...workerTagSources(
         config.tags,
-        definitions.map((definition) => definition.id),
+        tagBackends(definitions).map((backend) => backend.id),
       ),
     ],
     capacity: core.capacityReader,
     warmPool: core.warmPoolReader,
     catalog: core.catalog,
-    backendIds: definitions.map((definition) => definition.id),
+    backendIds: tagBackends(definitions).map((backend) => backend.id),
     deviceModes: leasing,
     clock,
     components,
@@ -1029,39 +1062,68 @@ export function backendRamFigures(
   );
 }
 
-/** why: ADR 0102 §4 and §3: a seed or a saved baseline on disk counts as a record that names its backend (`avd` for a seed and for a baseline that names none), so `avd` loads as drained when the list leaves it out and the sources stay reachable (baseline list, remove and nuke). */
+/** why: the platforms a worker serves, in the order their backends are read. */
+const PLATFORMS = ["android", "ios"] as const;
+
+/** why: ADR 0131 §4: the backend a platform declares as its default, which a seed on disk or a baseline that names none belongs to. */
+function defaultBackendOf(
+  definitions: readonly BackendDefinition[],
+  platform: Platform,
+): string | undefined {
+  return definitions.find((definition) => definition.platform === platform && definition.default)
+    ?.id;
+}
+
+/** why: ADR 0131 §5 and X9: only an id with a virtual part is reserved as a tag; a phone's backend id (`adb`, `devicectl`) is shown and is no tag, so an operator's tag of that word stays an ordinary one. */
+export function tagBackends(
+  definitions: readonly BackendDefinition[],
+): readonly { readonly id: string; readonly platform: Platform }[] {
+  return definitions
+    .filter((definition) => definition.virtual !== undefined)
+    .map(({ id, platform }) => ({ id, platform }));
+}
+
+/** why: I15: a test hands one list for every platform; each platform's driver reads the modules that are its own. */
+function modulesOfPlatform<Services>(
+  modules: readonly WorkerBackendModule[],
+  platform: Platform,
+): readonly BackendModule<Services>[] {
+  return modules.filter(
+    (module) => module.definition.platform === platform,
+  ) as unknown as readonly BackendModule<Services>[];
+}
+
+/** why: ADR 0102 §4 and §3: a saved baseline counts as a record that names its backend (the platform's default where it names none), so that backend loads as drained when the list leaves it out and the baseline stays reachable (list, remove and nuke). The default itself is always loaded (ADR 0131 §4), so a seed on disk needs no record here. */
 export function recordedSourceBackends(
   database: Pick<SqliteDatabase, "prepare">,
+  platform: Platform,
+  defaultBackend: string | undefined,
 ): readonly string[] {
+  if (defaultBackend === undefined) return [];
   const exists = (table: string): boolean =>
     database
       .prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
       .get(table) !== undefined;
   const backends = new Set<string>();
-  if (
-    exists("android_source_data") &&
-    database.prepare("SELECT 1 AS found FROM android_source_data LIMIT 1").get() !== undefined
-  ) {
-    backends.add(AVD_BACKEND);
-  }
   if (exists("baselines")) {
     for (const row of database
-      .prepare(
-        "SELECT DISTINCT COALESCE(backend, ?) AS backend FROM baselines WHERE platform = 'android'",
-      )
-      .all(AVD_BACKEND)) {
+      .prepare("SELECT DISTINCT COALESCE(backend, ?) AS backend FROM baselines WHERE platform = ?")
+      .all(defaultBackend, platform)) {
       backends.add(String(row.backend));
     }
   }
   return [...backends];
 }
 
-/** why: ADR 0102 §4: the Android backends the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
-export function recordedAndroidBackends(devices: readonly VirtualDevice[]): readonly string[] {
+/** why: ADR 0102 §4: the backends of a platform the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
+export function recordedDeviceBackends(
+  devices: readonly VirtualDevice[],
+  platform: Platform,
+): readonly string[] {
   return [
     ...new Set(
       devices.flatMap((device) =>
-        device.spec.platform === "android" &&
+        device.spec.platform === platform &&
         device.spec.backend !== undefined &&
         device.state !== "deleted"
           ? [device.spec.backend]

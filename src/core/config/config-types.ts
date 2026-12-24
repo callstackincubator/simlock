@@ -194,8 +194,8 @@ export interface Config {
     readonly modes: readonly DeviceMode[];
     /** why: ADR 0092 §2: tags every simulator of this worker carries, which a lease's `requires` may name. */
     readonly virtualTags: readonly string[];
-    /** why: false makes this worker serve only enrolled physical iOS devices (ADR 0084 §1). */
-    readonly virtualDevices: boolean;
+    /** why: false makes this worker serve only enrolled physical iOS devices (ADR 0084 §1); a list names the simulator backends it runs in routing order (ADR 0131), and `true` stands for the platform's default backend. */
+    readonly virtualDevices: boolean | readonly string[];
   } & DriverConfigSection;
   readonly android: {
     /** why: the image tag an Android lease that names none gets where an image of it fits (ADR 0078 §1). */

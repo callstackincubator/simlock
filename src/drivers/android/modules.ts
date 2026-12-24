@@ -6,7 +6,7 @@ import {
   type PlatformBackend,
 } from "../../driver-api/index.js";
 import type { PlatformDriverShared } from "../platform/index.js";
-import { avdBackendDefinition } from "./definition.js";
+import { adbBackendDefinition, avdBackendDefinition } from "./definition.js";
 import { androidAvdDeviceData, androidDeviceDataTableOf } from "./device-data.js";
 import { consolePortsInUse, portsFromAdbDevices } from "./console-ports.js";
 import type { AndroidDriver } from "./index.js";
@@ -14,8 +14,6 @@ import { avdPrerequisites } from "./prerequisites.js";
 import { redroidModule } from "./redroid/index.js";
 import type { AndroidServices } from "./services.js";
 import { isAndroidSourceId } from "./source-data.js";
-
-const ADB_BACKEND = "adb";
 
 /** why: the channels and the lease environment both emulators and phones have, which the one driver already routes by the device it is given. */
 function sharedParts(driver: AndroidDriver): Omit<PlatformBackend, "virtual" | "physical"> {
@@ -105,7 +103,7 @@ export const avdModule: BackendModule<AndroidServices> = {
 
 /** why: ADR 0131 I11: phones on the default adb server: a backend with a physical part and no virtual one, so it starts with the platform and no list names it. */
 export const adbModule: BackendModule<AndroidServices> = {
-  definition: { id: ADB_BACKEND, platform: "android" },
+  definition: adbBackendDefinition,
   open: ({ driver }) => ({
     start: async () => ({
       ...sharedParts(driver),

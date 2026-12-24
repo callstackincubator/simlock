@@ -139,7 +139,7 @@ Warm targets and class requests do not download. A gateway also applies its own 
 | `ios.defaultModels.<class>` | Not set | Preferred iOS models for a device class, in order. |
 | `android.defaultModels.<class>` | Not set | Preferred Android models for a device class, in order. |
 | `android.defaultImageTag` | Not set | Preferred Android image tag; Simlock does not download it automatically. |
-| `ios.virtualDevices` | `true` | Set `false` to serve only enrolled physical iOS devices. |
+| `ios.virtualDevices` | `true` (`simctl`) | Set `false` to serve only enrolled physical iOS devices, or list iOS backends to serve, as `["simctl"]`. |
 | `android.virtualDevices` | `true` (`avd`) | Set `false` for physical devices only, or list Android backends to serve. |
 | `ios.virtualTags` | `[]` | Tags applied to every iOS simulator on this worker. |
 | `android.virtualTags` | `[]` | Tags applied to every Android emulator on this worker. |
@@ -248,7 +248,7 @@ Each module is controlled by `capabilities.<name>.enabled`. Modules are off by d
 
 ### Tags
 
-Worker configuration can define tags that describe capabilities available on all worker devices. Use `ios.virtualTags` or `android.virtualTags` for virtual devices only; use `simlock device tag` for an enrolled phone.
+Worker configuration can define tags that describe capabilities available on all worker devices. Use `ios.virtualTags` or `android.virtualTags` for virtual devices only; use `simlock device tag` for an enrolled phone. A tag that is the id of a virtual backend (`simctl`, `avd`, `redroid`) names that backend rather than a label of your own: `simlock doctor` reports it when this worker does not run the backend. The ids of the phone backends, `devicectl` and `adb`, name no tag, so a tag of that name stays an ordinary one: a phone shows its backend in `simlock status --json`, and `--physical --requires devicectl` is refused unless the worker's `tags` or the phone holds a tag of that name.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

@@ -85,6 +85,8 @@ export interface FakePhysicalDevice {
   readonly class?: PhysicalClass;
   readonly apps?: readonly string[];
   readonly hardwareSerial?: string;
+  /** why: I8/X16: the backend a platform driver would name on this phone's inspection; a phone that names none is a platform without backends (a fake given none reports none). */
+  readonly backend?: string;
   readonly refusal?: { readonly reason: DriverRefusalReason; readonly message: string };
 }
 
@@ -1162,6 +1164,7 @@ function readPhysical(device: FakePhysicalDevice, id: string): PhysicalInspectio
     class: device.class ?? "phone",
     driverDeviceId: device.ids[0] ?? id,
     enrollable: true,
+    ...(device.backend === undefined ? {} : { backend: device.backend }),
     model: device.model ?? "Fake Phone",
     osVersion: device.osVersion ?? "1.0",
     ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),

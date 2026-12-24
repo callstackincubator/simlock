@@ -7,7 +7,7 @@ import { type Config } from "../core/config/index.js";
 import { OwnedRootError } from "../drivers/device-root/index.js";
 import { createPlatformDriver } from "../drivers/platform/index.js";
 import {
-  AVD_BACKEND,
+  type BackendDefinition,
   type BackendModule,
   type BackendRejection,
   type DeviceDataTable,
@@ -33,14 +33,18 @@ import {
 } from "../drivers/android/index.js";
 import {
   IOS_PASSTHROUGH_TOOLS,
-  IosSimctlDriver,
   type IosDriverConfig,
-  type IosSimctlDriverOptions,
+  type IosServices,
+  type IosServicesOptions,
   type SlimmedFact,
   defaultIosDeviceRoot,
+  iosBackendModules,
   iosDeviceDataTable,
+  iosDeviceDataTableOf,
   iosDriverConfig,
   iosPrerequisites,
+  createIosCleanupDriver,
+  createIosServices,
 } from "../drivers/ios/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
@@ -81,6 +85,9 @@ const PACKAGED_SCRCPY_SERVER = fileURLToPath(
   new URL("../vendor/scrcpy/scrcpy-server-v5.0.1", import.meta.url),
 );
 
+/** why: I15: a module of either platform, as a test hands one list for both; a module typed for its own services is one a platform's driver may receive. */
+export type WorkerBackendModule = BackendModule<AndroidServices & IosServices>;
+
 export interface DriverDiscoveryContext {
   readonly acceptAndroidLicenses?: boolean;
   readonly clock: Clock;
@@ -120,6 +127,10 @@ export interface DriverDiscoveryContext {
   readonly recordedBackends?: ReadonlyMap<Platform, readonly string[]>;
   /** why: every Android backend module the build knows (`androidBackendModules`); a test adds a backend of its own to the list. */
   readonly androidBackendModules?: readonly BackendModule<AndroidServices>[];
+  /** why: ADR 0131: the ids `ios.virtualDevices` lists, in routing order (`true` is the default backend, `false` is none). */
+  readonly iosVirtualDevices?: boolean | readonly string[];
+  /** why: every iOS backend module the build knows (`iosBackendModules`); a test adds a backend of its own to the list. */
+  readonly iosBackendModules?: readonly BackendModule<IosServices>[];
   /** why: ADR 0102 §7: where a backend that starts after the daemon began is reported, for core to take its devices up again. */
   readonly backendStartSink?: BackendStartSink;
 }
@@ -136,11 +147,16 @@ export interface DriverDiscovery {
 
 /** why: both tables whatever the host's platform, so a device whose driver was refused still loads. */
 export function productionDeviceDataTables(
-  modules?: readonly BackendModule<AndroidServices>[],
+  modules?: readonly WorkerBackendModule[],
 ): ReadonlyMap<Platform, DeviceDataTable> {
+  const of = (platform: Platform) =>
+    (modules ?? []).filter((module) => module.definition.platform === platform);
   return new Map([
-    ["android", modules === undefined ? androidDeviceDataTable : androidDeviceDataTableOf(modules)],
-    ["ios", iosDeviceDataTable],
+    [
+      "android",
+      modules === undefined ? androidDeviceDataTable : androidDeviceDataTableOf(of("android")),
+    ],
+    ["ios", modules === undefined ? iosDeviceDataTable : iosDeviceDataTableOf(of("ios"))],
   ]);
 }
 
@@ -151,7 +167,7 @@ export function productionDeviceDataTables(
  */
 export async function resolveDeviceDataTables(options: {
   readonly deviceDataTables?: ReadonlyMap<Platform, DeviceDataTable> | undefined;
-  readonly backendModules?: readonly BackendModule<AndroidServices>[] | undefined;
+  readonly backendModules?: readonly WorkerBackendModule[] | undefined;
 }): Promise<ReadonlyMap<Platform, DeviceDataTable>> {
   if (options.deviceDataTables !== undefined) return options.deviceDataTables;
   const modulePath = process.env.SIMLOCK_DRIVERS_MODULE;
@@ -184,16 +200,18 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
   const drivers: Driver[] = [];
   const rejections: DriverRejection[] = [];
   const cleanupDrivers: Driver[] = [];
+  const backendRejections: BackendRejection[] = [];
   if (options.hostPlatform === "darwin") {
     const ios = await discoverIosDriver(options, logger);
     if (ios.driver !== undefined) drivers.push(ios.driver);
     if (ios.rejection !== undefined) rejections.push(ios.rejection);
     if (ios.cleanupDriver !== undefined) cleanupDrivers.push(ios.cleanupDriver);
+    backendRejections.push(...(ios.backendRejections ?? []));
   }
   const android = await discoverAndroidDriver(options, logger);
   if (android.driver !== undefined) drivers.push(android.driver);
   if (android.rejection !== undefined) rejections.push(android.rejection);
-  const backendRejections = android.backendRejections ?? [];
+  backendRejections.push(...(android.backendRejections ?? []));
   return {
     backendRejections,
     drivers,
@@ -202,7 +220,11 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
       filesystem: options.filesystem,
       homeDirectory: homedir(),
       hostPlatform: options.hostPlatform,
-      listed: listedAndroidBackends(options.androidVirtualDevices),
+      listed: listedBackends(
+        (options.androidBackendModules ?? androidBackendModules).map((module) => module.definition),
+        "android",
+        options.androidVirtualDevices,
+      ),
       modules: options.androidBackendModules ?? androidBackendModules,
       processRunner: options.processRunner,
       section: { ...options.androidConfig },
@@ -251,14 +273,45 @@ async function discoverIosDriver(
   options: DriverDiscoveryContext,
   logger: Logger,
 ): Promise<{
+  readonly backendRejections?: readonly BackendRejection[];
   readonly cleanupDriver?: Driver;
   readonly driver?: Driver;
   readonly rejection?: DriverRejection;
 }> {
   try {
-    const driver = await IosSimctlDriver.create(iosOptions(options, logger));
+    const ios = await createIosServices(iosOptions(options, logger));
+    const modules = options.iosBackendModules ?? iosBackendModules;
+    const started = await createPlatformDriver({
+      clock: options.clock,
+      listed: listedBackends(
+        modules.map((module) => module.definition),
+        "ios",
+        options.iosVirtualDevices,
+      ),
+      logger: logger.child("ios"),
+      modules,
+      // why: ADR 0102 §4: a drained backend whose engine comes back finishes the cleanups it waited for, and is no event: it is not a backend the operator listed.
+      onDrainedStarted: (backend) => options.backendStartSink?.start("ios", backend),
+      onRejected: (payload) =>
+        options.eventBus.emit("driver.backend-rejected", payload, "driver-diagnostics"),
+      onStarted: (backend) => {
+        options.eventBus.emit(
+          "driver.backend-started",
+          { backend, platform: "ios" },
+          "driver-diagnostics",
+        );
+        options.backendStartSink?.start("ios", backend);
+      },
+      platform: "ios",
+      recorded: options.recordedBackends?.get("ios") ?? [],
+      services: ios.services,
+      shared: ios.shared,
+    });
+    for (const { payload } of started.rejections) {
+      logger.warn("Skipped iOS backend", { backend: payload.backend, reason: payload.reason });
+    }
     logger.info("Discovered driver", { platform: "ios" });
-    return { driver };
+    return { backendRejections: started.rejections, driver: started.driver };
   } catch (error: unknown) {
     if (error instanceof SandboxRejectedError) {
       logger.error("Skipped iOS driver: sandbox rejected", {
@@ -298,7 +351,7 @@ async function iosCleanupDriver(
   const deviceSet = await cleanupDeviceSet(options, refusal);
   if (deviceSet === undefined) return undefined;
   try {
-    return await IosSimctlDriver.createForCleanup(
+    return await createIosCleanupDriver(
       iosOptions(
         {
           ...options,
@@ -359,7 +412,7 @@ function cleanupConfig(
     : { ...base, simulator };
 }
 
-function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlDriverOptions {
+function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosServicesOptions {
   return {
     clock: options.clock,
     coreSimulatorRoot: `${homedir()}/Library/Developer/CoreSimulator`,
@@ -480,7 +533,11 @@ async function discoverAndroidDriver(
     });
     const started = await createPlatformDriver({
       clock: options.clock,
-      listed: listedAndroidBackends(options.androidVirtualDevices),
+      listed: listedBackends(
+        (options.androidBackendModules ?? androidBackendModules).map((module) => module.definition),
+        "android",
+        options.androidVirtualDevices,
+      ),
       logger: logger.child("android"),
       modules: options.androidBackendModules ?? androidBackendModules,
       // why: ADR 0102 §4: a drained backend whose engine comes back finishes the cleanups it waited for, and is no event: it is not a backend the operator listed.
@@ -531,12 +588,17 @@ async function discoverAndroidDriver(
   }
 }
 
-/** why: `android.virtualDevices` as the ids it lists in routing order: `true` is `["avd"]`, `false` none. */
-export function listedAndroidBackends(
+/** why: `<platform>.virtualDevices` as the ids it lists in routing order: `true` is the platform's declared default backend (ADR 0131 §4), `false` none. */
+export function listedBackends(
+  definitions: readonly BackendDefinition[],
+  platform: Platform,
   virtualDevices: boolean | readonly string[] = true,
 ): readonly string[] {
-  if (typeof virtualDevices === "boolean") return virtualDevices ? [AVD_BACKEND] : [];
-  return virtualDevices;
+  if (typeof virtualDevices !== "boolean") return virtualDevices;
+  const standing = definitions.find(
+    (definition) => definition.platform === platform && definition.default === true,
+  );
+  return virtualDevices && standing !== undefined ? [standing.id] : [];
 }
 
 function adbServerRejection(error: AdbServerUnavailableError): DriverRejection {

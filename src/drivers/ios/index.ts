@@ -918,7 +918,28 @@ export type { SilenceFailedFact, WindowFailedFact } from "./boot-courtesies.js";
 export type { IosSimctlDriverOptions } from "./driver-options.js";
 export { supportsPersistentSlim, type SlimmedFact, type SlimSkippedFact } from "./slim-boot.js";
 export { type IosDriverConfig, defaultIosDeviceRoot, iosDriverConfig } from "./definition.js";
-export { iosDeviceDataTable } from "./device-data.js";
+export { iosDeviceDataTable, iosDeviceDataTableOf } from "./device-data.js";
+import { iosShared, type IosServices } from "./modules.js";
+import type { PlatformDriverShared } from "../platform/index.js";
+export { iosBackendModules, iosShared, type IosServices } from "./modules.js";
+
+/** why: the options the iOS driver is built over, under a name that no class carries, so the composition root names no iOS class. */
+export type IosServicesOptions = IosSimctlDriverOptions;
+
+/**
+ * why: ADR 0131 I12: what the iOS platform lends to its backend modules and to the platform driver, built once; the composition root hands it on and names no iOS class. An `OwnedRootError` or `SandboxRejectedError` is the platform's refusal, as before.
+ */
+export async function createIosServices(
+  options: IosSimctlDriverOptions,
+): Promise<{ readonly services: IosServices; readonly shared: PlatformDriverShared }> {
+  const driver = await IosSimctlDriver.create(options);
+  return { services: { driver }, shared: iosShared(driver) };
+}
+
+/** why: #2118: the driver nuke uses over a set whose platform driver was refused; it serves no lease and belongs to no platform driver. */
+export function createIosCleanupDriver(options: IosSimctlDriverOptions): Promise<Driver> {
+  return IosSimctlDriver.createForCleanup(options);
+}
 export { IOS_DOWNLOAD_FLOOR_VERSION } from "./runtime-versions.js";
 export { iosSourceDataOwner } from "./source-data.js";
 export { iosPrerequisites } from "./prerequisites.js";

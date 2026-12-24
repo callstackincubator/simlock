@@ -27,7 +27,13 @@ describe("the gateway's iOS download floor", () => {
         request: { model: "iPhone 17", osVersion: version, platform: "ios" },
       } as unknown as Parameters<typeof refuseDownload>[0];
 
-      const refusal = refuseDownload(waiter, verdict, { policy: "workers" }, "wrk_a");
+      const refusal = refuseDownload(
+        waiter,
+        verdict,
+        { policy: "workers" },
+        "wrk_a",
+        (_platform, _requires, osVersion) => osVersion,
+      );
 
       expect(refusal !== undefined).toBe(belowDownloadFloor(version));
       if (refusal !== undefined) {

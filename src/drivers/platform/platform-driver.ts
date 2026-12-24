@@ -64,7 +64,7 @@ export interface PlatformDriverOptions<Services> {
   readonly modules: readonly BackendModule<Services>[];
   /** why: the ids of the virtual backends the operator listed, in routing order. */
   readonly listed: readonly string[];
-  /** why: ADR 0102 §4: the ids that records, seeds or baselines name; each loads as drained when it is not listed. */
+  /** why: ADR 0102 §4: the ids that records or baselines name; each loads as drained when it is not listed. */
   readonly recorded: readonly string[];
   readonly services: Services;
   readonly shared: PlatformDriverShared;
@@ -363,6 +363,12 @@ class PlatformDriver<Services> implements Driver {
 
   async revalidateRoot(): Promise<void> {
     return this.#shared.revalidateRoot();
+  }
+
+  /** why: I14: the noun the device's own backend declares for it; a phone without a backend, or a backend that declares none, is worded by its platform. */
+  deviceNoun(device: VirtualDriverDevice | PhysicalDriverDevice): string | undefined {
+    const id = device.backend ?? (device.physical ? undefined : this.#defaultId);
+    return id === undefined ? undefined : this.#modules.get(id)?.definition.deviceNoun;
   }
 
   async resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
@@ -834,7 +840,7 @@ class PlatformDriver<Services> implements Driver {
       const inspection = await this.#guarded(entry.id, async () =>
         entry.backend.physical!.inspect(id),
       );
-      if (inspection.enrollable) return inspection;
+      if (inspection.enrollable) return writeBackend(inspection, entry.id);
       refusal ??= inspection;
     }
     return refusal!;
@@ -843,8 +849,18 @@ class PlatformDriver<Services> implements Driver {
   async listPresentPhysical(enrolled: Parameters<Driver["listPresentPhysical"]>[0]) {
     const physical = this.#physical();
     if (physical.length === 0) return [];
-    const first = physical[0]!;
-    return this.#guarded(first.id, async () => first.backend.physical!.listPresent(enrolled));
+    // why: ADR 0131 I4: each backend is asked for its own phones, by the entry's backend; an entry that names none, or one this worker does not have, goes to the first physical backend, so every enrolled phone is asked about.
+    const known = new Set(physical.map((entry) => entry.id));
+    const owner = (entry: { readonly backend?: string }) =>
+      entry.backend !== undefined && known.has(entry.backend) ? entry.backend : physical[0]!.id;
+    const answers = await Promise.all(
+      physical.map(async (entry) => {
+        const own = enrolled.filter((phone) => owner(phone) === entry.id);
+        if (own.length === 0) return [];
+        return this.#guarded(entry.id, async () => entry.backend.physical!.listPresent(own));
+      }),
+    );
+    return answers.flat();
   }
 
   /** why: every physical backend's list joined, sorted, each id once; a backend that cannot read fails the call, never an empty list. */

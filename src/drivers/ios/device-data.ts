@@ -1,4 +1,5 @@
-import type { DeviceDataTable } from "../../driver-api/index.js";
+import type { BackendDeviceData, DeviceDataTable } from "../../driver-api/index.js";
+import { platformDeviceDataTable } from "../platform/index.js";
 import { UDID_PATTERN } from "./device-set-leftovers.js";
 
 interface IosDeviceDataRow {
@@ -38,9 +39,8 @@ function isIosDriverData(value: unknown): value is IosDriverData {
   );
 }
 
-export const iosDeviceDataTable: DeviceDataTable = {
-  migrations: [
-    `CREATE TABLE ios_device_data (
+const IOS_DEVICE_DATA_MIGRATIONS: readonly string[] = [
+  `CREATE TABLE ios_device_data (
        device_id TEXT PRIMARY KEY,
        udid TEXT NOT NULL,
        name TEXT NOT NULL,
@@ -49,17 +49,20 @@ export const iosDeviceDataTable: DeviceDataTable = {
        slim_signature TEXT,
        slim_mark_token TEXT
      ) STRICT`,
-    // why: ADR 0076: the lineage of the source this device was copied from, kept so a save knows it without reading the copy; null on a device made before.
-    "ALTER TABLE ios_device_data ADD COLUMN lineage TEXT",
-  ],
-  name: "ios-device-data",
+  // why: ADR 0076: the lineage of the source this device was copied from, kept so a save knows it without reading the copy; null on a device made before.
+  "ALTER TABLE ios_device_data ADD COLUMN lineage TEXT",
+];
+
+/** why: ADR 0131 I2 and S3: the rows of a simulator in the table the platform has always had; `read` is `undefined` for a device another backend made. */
+export const iosSimctlDeviceData: BackendDeviceData = {
+  owns: isIosDriverData,
   read(database, deviceId) {
     const row = database
       .prepare(
         "SELECT udid, name, device_type_id, runtime_id, slim_signature, slim_mark_token, lineage FROM ios_device_data WHERE device_id = ?",
       )
       .get(deviceId) as IosDeviceDataRow | undefined;
-    if (row === undefined) throw new Error(`No ios driver data for device ${deviceId}`);
+    if (row === undefined) return undefined;
     return {
       deviceTypeId: row.device_type_id,
       name: row.name,
@@ -70,12 +73,8 @@ export const iosDeviceDataTable: DeviceDataTable = {
       udid: row.udid,
     };
   },
-  version: 2,
   write(database, deviceId, driverData) {
-    if (!isIosDriverData(driverData)) {
-      throw new Error(`Invalid ios driver data for device ${deviceId}`);
-    }
-    const data = driverData;
+    const data = driverData as IosDriverData;
     database
       .prepare(
         `INSERT INTO ios_device_data (device_id, udid, name, device_type_id, runtime_id, slim_signature, slim_mark_token, lineage)
@@ -97,3 +96,17 @@ export const iosDeviceDataTable: DeviceDataTable = {
       );
   },
 };
+
+/** why: S3: the one `ios-device-data` table, whose rows are read and written by the module that owns each, so a backend the build adds brings its own data; the platform keeps the migrations and the name it had. */
+export function iosDeviceDataTableOf(
+  modules: readonly { readonly data?: BackendDeviceData }[],
+): DeviceDataTable {
+  return platformDeviceDataTable({
+    data: [iosSimctlDeviceData, ...modules.flatMap((module) => (module.data ? [module.data] : []))],
+    migrations: IOS_DEVICE_DATA_MIGRATIONS,
+    name: "ios-device-data",
+    platform: "ios",
+  });
+}
+
+export const iosDeviceDataTable: DeviceDataTable = iosDeviceDataTableOf([]);

@@ -66,7 +66,10 @@ export type AcquisitionQueue = Pick<
 export interface LeaseAcquisitionCoordinatorOptions {
   readonly baselines: Pick<BaselineService, "current" | "isSuperseded">;
   readonly catalog: Pick<CatalogReader, "listCatalog"> &
-    Pick<DriverCatalog, "backends" | "backendTakesImageTags" | "hasBackends" | "virtualDevices">;
+    Pick<
+      DriverCatalog,
+      "backends" | "backendTakesImageTags" | "defaultBackend" | "hasBackends" | "virtualDevices"
+    >;
   readonly claims: AcquisitionClaims;
   readonly components: Pick<ComponentInstaller, "install">;
   readonly decisions: AcquisitionDecision;

@@ -441,7 +441,7 @@ export function createTunnelSessions(options: {
             "adb",
             device.spec.platform,
             target.physical,
-            target.physical ? undefined : target.backend,
+            options.deviceTcp.deviceNoun(device.spec.platform, target),
           ),
         });
         return;

@@ -174,6 +174,13 @@ ALTER TABLE devices ADD COLUMN backend TEXT;
 UPDATE devices SET backend = 'avd' WHERE platform = 'android' AND physical = 0;
 `;
 
+// why: ADR 0131 S1: every device names its backend. iOS simulators are `simctl`, iPhones `devicectl` and Android phones `adb`, `deleted` rows included; a row that holds a value is not touched.
+const REGISTRY_V14 = `
+UPDATE devices SET backend = 'simctl' WHERE backend IS NULL AND platform = 'ios' AND physical = 0;
+UPDATE devices SET backend = 'devicectl' WHERE backend IS NULL AND platform = 'ios' AND physical = 1;
+UPDATE devices SET backend = 'adb' WHERE backend IS NULL AND platform = 'android' AND physical = 1;
+`;
+
 export const registryOwner: SqliteSchemaOwner = {
   migrations: [
     REGISTRY_V1,
@@ -189,7 +196,8 @@ export const registryOwner: SqliteSchemaOwner = {
     REGISTRY_V11,
     REGISTRY_V12,
     REGISTRY_V13,
+    REGISTRY_V14,
   ],
   name: "registry",
-  version: 13,
+  version: 14,
 };

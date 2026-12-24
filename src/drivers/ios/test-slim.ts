@@ -10,7 +10,7 @@ import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { IosDriverConfig } from "./definition.js";
 import { IosSimctlDriver, type SlimmedFact, type SlimSkippedFact } from "./index.js";
-import { memorySourceDatabase } from "./testing.js";
+import { memorySourceDatabase } from "./test-sources.js";
 
 // why: the slim boot's fixtures, shared by the driver's two test files (index.test.ts is at its size limit).
 

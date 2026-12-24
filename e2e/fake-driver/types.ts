@@ -54,6 +54,8 @@ export interface ScriptedPhysicalDevice {
   readonly apps?: readonly string[];
   readonly installedApps?: readonly string[];
   readonly hardwareSerial?: string;
+  /** why: I8/X16: the backend a platform driver names on this phone's inspection; a fake that names none has no backends. */
+  readonly backend?: string;
   readonly present?: boolean;
   readonly absentReason?: "locked" | "untrusted" | "not-present";
   readonly refusal?: { readonly reason: FakeDriverRefusalReason; readonly message: string };

@@ -33,7 +33,7 @@ function remember(answer: ReadonlyMap<string, PhysicalRead>): void {
 }
 
 function reads(
-  enrolled: readonly EnrolledPhysical[],
+  enrolled: readonly EnrolledRead[],
   entries: readonly PresentPhysical[],
 ): ReadonlyMap<string, PhysicalRead> {
   const answer = new Map<string, PhysicalRead>(
@@ -57,17 +57,23 @@ function reads(
   return answer;
 }
 
-/** why: a caller may hand over whole records; the driver is told only the ID and the hardware serial. */
-function asked(enrolled: readonly EnrolledPhysical[]): EnrolledPhysical[] {
-  return enrolled.map(({ driverDeviceId, hardwareSerial }) => ({
+/** why: a caller may hand over whole records, whose spec names the phone's backend. */
+type EnrolledRead = EnrolledPhysical & {
+  readonly spec?: { readonly backend?: string | undefined };
+};
+
+/** why: a caller may hand over whole records; the driver is told only the ID, the hardware serial and the backend the record names (ADR 0131 I8), so every enrolled phone is asked about by the backend that serves it. */
+function asked(enrolled: readonly EnrolledRead[]): EnrolledPhysical[] {
+  return enrolled.map(({ driverDeviceId, hardwareSerial, spec }) => ({
     driverDeviceId,
     ...(hardwareSerial === undefined ? {} : { hardwareSerial }),
+    ...(spec?.backend === undefined ? {} : { backend: spec.backend }),
   }));
 }
 
 export async function readPhysicalPresenceDetail(
   driver: Pick<Driver, "listPresentPhysical">,
-  enrolled: readonly EnrolledPhysical[],
+  enrolled: readonly EnrolledRead[],
 ): Promise<ReadonlyMap<string, PhysicalRead>> {
   const answer = reads(enrolled, await driver.listPresentPhysical(asked(enrolled)));
   remember(answer);
@@ -76,7 +82,7 @@ export async function readPhysicalPresenceDetail(
 
 export async function readPhysicalPresence(
   driver: Pick<Driver, "listPresentPhysical">,
-  enrolled: readonly EnrolledPhysical[],
+  enrolled: readonly EnrolledRead[],
 ): Promise<ReadonlyMap<string, boolean>> {
   const answer = reads(enrolled, await driver.listPresentPhysical(asked(enrolled)));
   remember(answer);

@@ -6,6 +6,16 @@ import type { FleetWaiter } from "./queue.js";
 import type { Rejection } from "./routing/index.js";
 
 /**
+ * why: I13: the component id a worker's `component.install` takes for a request's runtime. The composition
+ * root builds it from the backends' definitions and hands it in, so the gateway names no backend and imports no driver.
+ */
+export type ComponentFor = (
+  platform: Platform,
+  requires: readonly string[] | undefined,
+  version: string,
+) => string;
+
+/**
  * why: ADR 0115 §2: the gateway's policy only narrows what a worker's own `downloads.policy` allows.
  * This refuses a `RUNTIME_MISSING` verdict with why the gateway started no install and, where one
  * would supply a runtime the request matches, the install command an operator would run (a reason
@@ -17,6 +27,7 @@ export function refuseDownload(
   verdict: Rejection,
   downloads: GatewayDownloads,
   workerId: string | null | undefined,
+  componentFor: ComponentFor,
 ): DispatchError | undefined {
   const { request } = waiter;
   const platform = request.platform;
@@ -40,7 +51,7 @@ export function refuseDownload(
       { ...verdict.details, ...(never === undefined ? { reason: "gateway-policy" } : {}) },
     );
   }
-  const command = installCommand(waiter, osVersion, workerId);
+  const command = installCommand(waiter, osVersion, workerId, componentFor);
   if (never !== undefined) {
     return new DispatchError(
       verdict.code,
@@ -98,15 +109,14 @@ function neverInstallsBecause(waiter: FleetWaiter): string | undefined {
     : "a request without --allow-download starts no install";
 }
 
-function installCommand(waiter: FleetWaiter, osVersion: string, workerId: string | undefined) {
-  return `simlock --gateway component install ${waiter.request.platform} ${componentOf(waiter, osVersion)} --worker ${workerId ?? "<worker id>"}`;
-}
-
-// why: a worker takes a component for a Redroid image only as `redroid-<level>` (COMPONENT_PREFIX in drivers/android/redroid/components.ts, which this copies: the gateway may not import a driver); any other id it takes as a system image.
-function componentOf(waiter: FleetWaiter, osVersion: string): string {
-  const redroid =
-    waiter.request.platform === "android" && waiter.options.requires?.includes("redroid");
-  return redroid === true ? `redroid-${osVersion}` : osVersion;
+function installCommand(
+  waiter: FleetWaiter,
+  osVersion: string,
+  workerId: string | undefined,
+  componentFor: ComponentFor,
+) {
+  const component = componentFor(waiter.request.platform, waiter.options.requires, osVersion);
+  return `simlock --gateway component install ${waiter.request.platform} ${component} --worker ${workerId ?? "<worker id>"}`;
 }
 
 /**
@@ -116,12 +126,16 @@ function componentOf(waiter: FleetWaiter, osVersion: string): string {
 export function installVersion(
   waiter: FleetWaiter,
   downloads: GatewayDownloads,
+  componentFor: ComponentFor,
 ): { readonly component: string; readonly osVersion: string } | undefined {
   const osVersion = installableVersion(waiter);
   if (osVersion === undefined || waiter.options.noWait === true) return undefined;
   if (belowIosDownloadFloor(waiter.request.platform, osVersion)) return undefined;
   return policyAllows(downloads, waiter.request.platform, osVersion)
-    ? { component: componentOf(waiter, osVersion), osVersion }
+    ? {
+        component: componentFor(waiter.request.platform, waiter.options.requires, osVersion),
+        osVersion,
+      }
     : undefined;
 }
 
