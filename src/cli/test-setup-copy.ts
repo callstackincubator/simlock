@@ -24,6 +24,8 @@ export class NpxMac {
   /** why: npm's own answer to an install, in place of one that works. */
   installFails: string | undefined;
   failsWithPart = false;
+  /** why: npm's own setting `bin-links`. */
+  binLinks = true;
   /** why: the version `simlock update` leaves, and its exit code. */
   update = { code: 0, to: VERSION };
   /** why: runs while npm installs. */
@@ -84,7 +86,7 @@ export class NpxMac {
     await this.mac.put(join(GLOBAL, "dist/cli/main.js"));
     await this.mac.filesystem.mkdirp("/opt/node/bin");
     await this.mac.filesystem.rm("/opt/node/bin/simlock");
-    await this.mac.filesystem.symlink(MAIN, "/opt/node/bin/simlock");
+    if (this.binLinks) await this.mac.filesystem.symlink(MAIN, "/opt/node/bin/simlock");
   }
 
   #access(root: string, state: Pick<CopyAccess, "continued" | "viaNpx">): CopyAccess {

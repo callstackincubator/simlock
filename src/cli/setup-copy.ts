@@ -9,7 +9,7 @@ import { errorMessage, withStop } from "../shared/error-message/index.js";
 import { checkInstall } from "../updater/index.js";
 import { HELD_SIGNALS, holdingSignals, noticeTo } from "./daemon-service.js";
 import { escapeControl as esc, escapeControlLines } from "./escape.js";
-import { foldersOf, reachedByName, type Folders } from "./installed-command.js";
+import { commandOf, foldersOf, reachedByName, type Folders } from "./installed-command.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
 import { Prompts } from "./prompts.js";
 import { SetupInstallError } from "./setup-copy-error.js";
@@ -18,6 +18,7 @@ import type { CopyAccess } from "./types.js";
 import { UsageError } from "./usage-error.js";
 
 const BY_HAND = "npm i -g simlock";
+const WITH_COMMAND = "To make it, run npm i -g simlock --bin-links";
 const GO_ON = "To go on: simlock setup";
 
 type Found =
@@ -148,6 +149,15 @@ async function makeSure(setup: Setup, { folders, here }: Copy): Promise<void> {
   );
 }
 
+/** why: npm also ends well when it makes no command, and then neither a shell nor an agent finds Simlock. */
+async function makeSureOfCommand({ context }: Setup, { folders, here }: Copy): Promise<void> {
+  if ((await commandOf(context.environment, folders)) !== undefined) return;
+  throw new SetupInstallError(
+    `Simlock ${here} is installed in ${folders.package}, but npm made no simlock command in ${folders.bin}, as when its setting bin-links is off. ${WITH_COMMAND}, then simlock setup`,
+    true,
+  );
+}
+
 /** why: npm runs in a process group of its own, so it is ended here, and what it left is known only after its end. */
 async function untilStopped<T>(
   environment: CommandContext["environment"],
@@ -208,6 +218,7 @@ function install(
       if (stop.aborted) throw stoppedWith(await afterStop(setup, copy, answer.ok));
       if (!answer.ok) throw new SetupInstallError(await afterFailure(setup, copy, answer.message));
       await makeSure(setup, copy);
+      await makeSureOfCommand(setup, copy);
     },
     asked,
   );
@@ -247,6 +258,11 @@ async function pathNotice(
   const reached = await reachedByName(environment, folders);
   const { bin } = folders;
   if (reached.by === "installed") return undefined;
+  if ((await commandOf(environment, folders)) === undefined) {
+    const finds =
+      reached.by === "other" ? `find the other copy, ${reached.file}` : "do not find it";
+    return `The Simlock in ${folders.package} has no simlock command in ${bin}, so your shell and your agents ${finds}. ${WITH_COMMAND}.`;
+  }
   if (reached.by === "none") {
     return `${bin} is not on your PATH, so your shell and your agents do not find simlock. Add it.`;
   }
@@ -325,11 +341,16 @@ function byHand(isUpdate: boolean): string {
     : `To install Simlock yourself: ${BY_HAND}`;
 }
 
-function failure(prompts: Prompts, reason: string, isUpdate: boolean): number {
+function failure(prompts: Prompts, reason: string, isUpdate: boolean, isInstalled = false): number {
   const [first = "", ...rest] = escapeControlLines(reason).split("\n");
-  prompts.failure(`Simlock was not ${isUpdate ? "updated" : "installed"}`, first);
+  prompts.failure(
+    isInstalled
+      ? "Simlock has no command"
+      : `Simlock was not ${isUpdate ? "updated" : "installed"}`,
+    first,
+  );
   prompts.info(rest.filter((line) => line !== ""));
-  prompts.say("", `Nothing was set up. ${byHand(isUpdate)}`, "");
+  prompts.say("", `Nothing was set up.${isInstalled ? "" : ` ${byHand(isUpdate)}`}`, "");
   return 1;
 }
 
@@ -400,7 +421,7 @@ async function visit(
     return (await askAndPut(setup, found, prompts)) ? undefined : 1;
   } catch (error: unknown) {
     if (error instanceof SetupInstallError) {
-      return failure(prompts, withStop(error.message), isUpdate);
+      return failure(prompts, withStop(error.message), isUpdate, error.isInstalled);
     }
     if (!(error instanceof InterruptedError)) throw error;
     prompts.say("", `Stopped. ${esc(await wordsFor(error, setup, found))}`, "");

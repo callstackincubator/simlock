@@ -298,6 +298,42 @@ describe.skipIf(process.platform === "win32")("npx simlock", () => {
     for (const { mac } of [other, none, right, wizard]) expect(mac.toolRuns).toEqual([shared]);
   });
 
+  it("fails when npm installs Simlock and makes no command, and says that it is installed and how to get the command", async () => {
+    const says =
+      "Simlock 1.2.3 is installed in /opt/node/lib/node_modules/simlock, but npm made no simlock command in /opt/node/bin, as when its setting bin-links is off. To make it, run npm i -g simlock --bin-links";
+    const flags = await NpxMac.create();
+    flags.binLinks = false;
+    const { code, stderr } = await flags.run(BY_FLAGS);
+    expect(code).toBe(1);
+    expect(errorOf(stderr)).toMatchObject({ code: "SETUP_INSTALL_FAILED" });
+    expect(errorOf(stderr).message).toContain(says);
+    expect(flags.runs).toEqual([]);
+
+    const wizard = await NpxMac.create();
+    wizard.binLinks = false;
+    const terminal = new FakeTerminal([[INSTALL, "enter"]]);
+    expect((await wizard.run([], terminal)).code).toBe(1);
+    expect(wordsOf(terminal.screen)).toContain(says);
+    expect(terminal.screen).not.toContain("was not installed");
+    expect(terminal.screen).not.toContain("To install Simlock yourself");
+    expect(wizard.runs).toEqual([]);
+  });
+
+  it("goes on in a global copy that was there without a command, and tells that nobody finds it", async () => {
+    for (const isOther of [false, true]) {
+      const npx = await NpxMac.create({ installed: "1.2.3" });
+      await npx.mac.filesystem.rm("/opt/node/bin/simlock");
+      const other = isOther ? await npx.putOther() : "";
+      const { code, stderr } = await npx.run(BY_FLAGS);
+      expect(code).toBe(0);
+      const finds = isOther ? `find the other copy, ${other}` : "do not find it";
+      expect(stderr).toContain(
+        `has no simlock command in /opt/node/bin, so your shell and your agents ${finds}. To make it, run npm i -g simlock --bin-links.`,
+      );
+      expect(npx.runs).toHaveLength(1);
+    }
+  });
+
   it("says that npm left a part when it failed and did not take it back, such as at its time limit", async () => {
     const npx = await NpxMac.create();
     npx.installFails = "npm did not finish within 10 minutes";

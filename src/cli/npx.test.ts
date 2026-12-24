@@ -78,6 +78,25 @@ describe("the person's own variables that look like npm's", () => {
     }
   });
 
+  it("stay when they name a file of the person's beside npm's own, whose default names go", () => {
+    for (const [platform, prefix, slash] of [
+      ["darwin", "/opt/node", "/"],
+      ["win32", "C:\\node", "\\"],
+    ] as const) {
+      const etc = `${prefix}${slash}etc${slash}`;
+      const files = (config: string, ignore: string) => ({
+        npm_config_globalconfig: `${etc}${config}`,
+        npm_config_global_ignore_file: `${etc}${ignore}`,
+      });
+      const npm = { npm_config_global_prefix: prefix, npm_node_execpath: `${prefix}${slash}node` };
+      const persons = files("company-npmrc", "company-npmignore");
+      expect(withoutNpm({ ...npm, ...persons }, platform), platform).toEqual(persons);
+      expect(withoutNpm({ ...npm, ...files("npmrc", "npmignore") }, platform), platform).toEqual(
+        {},
+      );
+    }
+  });
+
   it("go on Windows in any spelling when the name is npm's, since there it is one variable", () => {
     const env = { NPM_COMMAND: "exec", NPM_TOKEN: "t", npm_node_execpath: "C:\\node.exe" };
     expect(withoutNpm(env, "win32")).toEqual({ NPM_TOKEN: "t" });

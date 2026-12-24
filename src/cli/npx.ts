@@ -59,11 +59,12 @@ function workedOut(
   const { dirname, join } = windows ? win32 : posix;
   const home = env.HOME ?? env.USERPROFILE ?? "";
   const beside = windows ? dirname(node) : join(DESTDIR, dirname(dirname(node)));
-  const isInEtc = (value: string) => prefix !== undefined && dirname(value) === join(prefix, "etc");
+  const isDefault = (name: string) => (value: string) =>
+    prefix !== undefined && value === join(prefix, "etc", name);
   return {
     npm_config_prefix: (value) => value === beside,
-    npm_config_globalconfig: isInEtc,
-    npm_config_global_ignore_file: isInEtc,
+    npm_config_globalconfig: isDefault("npmrc"),
+    npm_config_global_ignore_file: isDefault("npmignore"),
     npm_config_userconfig: (value) => value === join(home, ".npmrc"),
     npm_config_cache: (value) =>
       value === (windows ? join(env.LOCALAPPDATA ?? "", "npm-cache") : join(home, ".npm")),

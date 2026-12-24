@@ -86,6 +86,15 @@ export async function reachedByName(machine: Machine, folders: Folders): Promise
     : { by: "other", file: command.file };
 }
 
+/** why: the file npm makes for the name, which it leaves out with its setting `bin-links` off. */
+export async function commandOf(machine: Machine, folders: Folders): Promise<string | undefined> {
+  const windows = machine.hostPlatform === "win32";
+  const file = (windows ? win32 : posix).join(folders.bin, windows ? "simlock.cmd" : "simlock");
+  const real = await realFile(machine.filesystem, file);
+  if (real === undefined || !(await isOf(machine, { file, real }, folders))) return undefined;
+  return file;
+}
+
 interface OwnCommand {
   readonly file: string;
   readonly folders: Folders;
@@ -93,14 +102,12 @@ interface OwnCommand {
 
 /** why: a copy with no command of npm's, such as a source checkout, has none. */
 async function ownCommand(machine: Machine): Promise<OwnCommand | undefined> {
-  const { copy, filesystem, hostPlatform } = machine;
+  const { copy, hostPlatform } = machine;
   if (copy === undefined) return undefined;
-  const { dirname, join } = hostPlatform === "win32" ? win32 : posix;
+  const { dirname } = hostPlatform === "win32" ? win32 : posix;
   const folders = foldersOf(dirname(copy.packageRoot), hostPlatform);
-  const file = join(folders.bin, hostPlatform === "win32" ? "simlock.cmd" : "simlock");
-  const real = await realFile(filesystem, file);
-  if (real === undefined || !(await isOf(machine, { file, real }, folders))) return undefined;
-  return { file, folders };
+  const file = await commandOf(machine, folders);
+  return file === undefined ? undefined : { file, folders };
 }
 
 /** why: a person's own MCP entry must start the copy that wrote it, so it has the path where the name does not reach it. */
