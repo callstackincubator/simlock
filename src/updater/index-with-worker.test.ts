@@ -91,6 +91,8 @@ async function run(
   options: {
     readonly workerStaysUp?: true;
     readonly workerDown?: true;
+    /** why: a command of the user replaced the gateway by one of the new version while the worker's stop was waited for. */
+    readonly gatewayReplacedEarly?: true;
     readonly gatewayTakenOver?: true;
     readonly copyDenied?: string;
     readonly installs?: readonly NpmOutcome[];
@@ -131,6 +133,9 @@ async function run(
       }
     }),
   };
+  if (options.gatewayReplacedEarly === true) {
+    probes.gateway.running = { health: "running", version: "0.4.0" };
+  }
   const directories = { worker: WORKER_DIRECTORY, gateway: GATEWAY_DIRECTORY };
   for (const directory of Object.values(directories)) {
     await filesystem.mkdirp(directory);
@@ -439,5 +444,17 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
     expect(late.exit).toBe(1);
     expect(late.installs).toEqual(["simlock@0.4.0", "simlock@0.3.0"]);
     expect(late.log).toEqual(["stop:worker", "start:worker"]);
+  });
+
+  it("keeps the install a gateway of the new version runs from when the worker does not stop", async () => {
+    const replaced = await run([], { workerStaysUp: true, gatewayReplacedEarly: true });
+
+    expect(replaced.exit).toBe(1);
+    expect(replaced.installs, "nothing is put back under it").toEqual(["simlock@0.4.0"]);
+    expect(replaced.log).toEqual(["stop:worker"]);
+    expect(JSON.parse((await replaced.files("update-result.json")).gateway ?? "{}")).toMatchObject({
+      message: "the worker did not stop within 10 minutes",
+      rolledBack: false,
+    });
   });
 });
