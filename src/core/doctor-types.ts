@@ -88,6 +88,14 @@ export type DoctorFinding =
       readonly remedy: string;
     }
   | {
+      /** why: ADR 0134 §6: the worker's service starts before anyone logs in, and `setting` asks for windows. Like `service-broken` it is not drift, and `--fix` never acts on it. */
+      readonly kind: "boot-service-needs-screen";
+      readonly name: string;
+      readonly setting: string;
+      readonly message: string;
+      readonly remedy: string;
+    }
+  | {
       readonly kind: "warm-pool-target-unreachable";
       readonly platform?: Platform;
       readonly target: string;
@@ -112,12 +120,17 @@ export type DoctorFinding =
 /**
  * why: the service manager's answer for this role's service, injected so the core checks no path
  * itself; `check` returns the paths the service names that are gone, none when whole or absent,
- * and the name of the service it found, which a macOS service that starts at boot has of its own.
+ * the name of the service it found, which a macOS service that starts at boot has of its own, and
+ * whether it is one.
  */
 export interface ServiceCheck {
   readonly manager: "launchd" | "systemd" | "task-scheduler";
   readonly name: string;
-  readonly check: () => Promise<{ readonly name: string; readonly missing: readonly string[] }>;
+  readonly check: () => Promise<{
+    readonly name: string;
+    readonly missing: readonly string[];
+    readonly atBoot?: true;
+  }>;
 }
 
 export type OptionalModuleFinding = Extract<
@@ -203,6 +216,8 @@ export interface DoctorOptions {
   };
   readonly prerequisiteChecks?: readonly PrerequisiteCheck[];
   readonly serviceCheck?: ServiceCheck | undefined;
+  /** why: the config keys that make a driver show its devices in a window; core reads no driver's own keys, so the daemon names them. */
+  readonly windowSettings?: readonly string[] | undefined;
   readonly runningPlatforms?: () => readonly Platform[];
   readonly registry: Registry;
 }

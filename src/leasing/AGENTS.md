@@ -44,7 +44,7 @@ Ending a lease:
 - Reclaim deletes a virtual device whatever `lease.identity` says (ADR 0061 §2), and quarantines on failure.
 - A leased physical device read not present for `health.stableObservations` reads ends its lease as `device-lost`, with no reclaim.
 - No background job acts on a leased device. The one exception is the health monitor, and it acts under the lease.
-- `releaseToSave` ends the lease `explicit`, then runs `save` in the reclaim's place under the `reclaim` claim, so nuke's maintenance waits for it.
+- `releaseToSave` ends the lease `explicit`, then runs `save` in the reclaim's place under the `reclaim` claim, so nuke's maintenance and a stop wait for it, queued or not.
 
 Holds, stop and start:
 

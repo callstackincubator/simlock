@@ -11,6 +11,7 @@ import {
   type MacOptions,
   NODE,
   TestMac,
+  USE,
 } from "./test-setup.js";
 
 const START = "When should Simlock start?";
@@ -98,7 +99,7 @@ describe.skipIf(process.platform === "win32")("simlock setup when a service chan
         mac.launchd.approved = false;
         mac.launchd.sudo = "refuses";
       };
-      const terminal = new FakeTerminal([[START, "1", "enter"], ...last]);
+      const terminal = new FakeTerminal([[USE, "enter"], [START, "1", "enter"], ...last]);
       let prompts = 0;
       mac.launchd.onPasswordPrompt = () => {
         prompts += 1;
@@ -139,7 +140,10 @@ describe.skipIf(process.platform === "win32")("simlock setup when a service chan
     mac.shell = { PATH: "/usr/bin" };
     mac.launchd.approved = false;
     const before = await serviceFiles(mac);
-    const terminal = new FakeTerminal([[START, "2", "enter"]]);
+    const terminal = new FakeTerminal([
+      [USE, "enter"],
+      [START, "2", "enter"],
+    ]);
     let starts = 0;
     // why: the wizard would report an assertion that fails in here as a step that failed.
     const screens: string[] = [];
@@ -300,18 +304,18 @@ describe.skipIf(process.platform === "win32")("what simlock setup leaves alone",
     }
     const { code, terminal } = await mac.visit([START, "enter"], ...AGENTS);
     expect(code, terminal.screen).toBe(0);
-    expect(terminal.asked[0]).not.toContain("no password needed");
-    expect(terminal.asked[0]).toContain(
+    expect(terminal.asked[1]).not.toContain("no password needed");
+    expect(terminal.asked[1]).toContain(
       "When you log in  needs you logged in at this Mac's screen",
     );
     expect(terminal.screen).not.toContain("Run from this shell");
     expect(await serviceFiles(mac)).toEqual(before);
   });
 
-  it("is what it was on a machine that runs only a gateway, and --as worker is refused there", async () => {
+  it("asks nothing with --gateway, and --as worker is refused on a machine that runs only a gateway", async () => {
     const mac = await TestMac.create({ gatewayOnly: true, manager: new FakeServiceManager() });
     const terminal = new FakeTerminal();
-    const bare = await mac.run(["setup"], terminal);
+    const bare = await mac.run(["--gateway", "setup"], terminal);
     expect(messageOf(bare.stderr)).toContain("asked Install only for this project");
     expect(terminal.screen).toBe("");
     const as = await mac.run(AS_WORKER, terminal);
@@ -356,15 +360,22 @@ describe.skipIf(process.platform === "win32")("what the wizard tells a person", 
     for (const columns of [50, 30]) {
       const narrow = await TestMac.create();
       narrow.windowSettings = ["ios.simulator.headless", "android.emulator.headless"];
-      const small = new FakeTerminal([[START, "down", "up", "ctrl-c"]], { columns });
+      const small = new FakeTerminal(
+        [
+          [USE, "enter"],
+          [START, "down", "up", "ctrl-c"],
+        ],
+        { columns },
+      );
       await narrow.run(["setup"], small);
-      const [asked = ""] = small.asked;
+      const [, asked = ""] = small.asked;
       // why: a setting's name that is wider than the line goes on in the next.
       expect(asked.replaceAll(/[\s│]/g, "")).toContain(
         "2.WhentheMacstarts,beforeloginneedsios.simulator.headlessandandroid.emulator.headlesstrue",
       );
       expect(asked).not.toContain("…");
-      for (const row of asked.split("\n")) expect(row.length, row).toBeLessThan(columns);
+      for (const row of asked.slice(asked.indexOf("◆")).split("\n"))
+        expect(row.length, row).toBeLessThan(columns);
       expect(small.screen).not.toContain(START);
     }
   });

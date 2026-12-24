@@ -2,6 +2,7 @@
 // answered without loading any component, and a `SimlockError` can only arrive from a path that
 // already loaded the module that raises it, so the `../contract/index.js` lookup is a cache hit
 // whenever it matters.
+import { SetupInstallError } from "./setup-copy-error.js";
 import { UsageError } from "./usage-error.js";
 import { errorMessage, withoutFinalStop } from "../shared/error-message/index.js";
 
@@ -42,6 +43,7 @@ export async function writeError(
 
 async function cliErrorCode(error: unknown): Promise<string> {
   if (error instanceof UsageError) return "USAGE";
+  if (error instanceof SetupInstallError) return "SETUP_INSTALL_FAILED";
   if (await isSocketPathTooLong(error)) return "USAGE";
   if (await isServiceFailed(error)) return "SERVICE_FAILED";
   if (await isSetupError(error, "SetupRefusedError")) return "SETUP_REFUSED";

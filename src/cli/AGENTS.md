@@ -9,7 +9,7 @@ Routing:
 
 - No decision logic and no state beyond the lease it holds (architecture rule 8).
 - The router loads nothing. The shared files the dependency rule `cli-router-imports-no-component-values` names import no component for a value but `agent-identity` and `shared`, which import nothing, so `--help` or a usage error loads no command module. `lazy-loading.test.ts` measures what a command loads when it runs.
-- Nothing runs without a command node: an unmatched word is a usage error before any command module is read.
+- An unmatched word is a usage error before any command module is read.
 - With `--gateway` and no gateway present, a command that needs one stops with `GATEWAY_NOT_PRESENT` before it connects.
 - `CliEnvironment` carries every port and process handle; tests build it with fakes.
 
@@ -53,7 +53,9 @@ Events and history:
 Output:
 
 - Any error is one JSON line on stderr, `{ error: { code, message } }`.
-- Every renderer and text-printing command passes remote text through `escapeControl` (`escape.ts`).
-- `ledgerCsv` (`csv.ts`) puts a `'` before a leading `=`, `+`, `-` or `@`.
+- Remote text is printed through `escapeControl`.
+- `ledgerCsv` puts a `'` before a leading `=`, `+`, `-` or `@`.
 - `setup`: a missing platform never changes the exit code; without `--as` a check that cannot run is `not checked`.
+- `setup` joins only through `joining`, which undoes a failure.
+- An npx run starts and writes through `withoutNpm`.
 - `setup` with a flag older than `--as`, or no terminal, keeps its output: agents read it.

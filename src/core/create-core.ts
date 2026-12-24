@@ -109,6 +109,7 @@ interface CoreOptions {
     | undefined;
   readonly prerequisiteChecks?: readonly PrerequisiteCheck[] | undefined;
   readonly serviceCheck?: ServiceCheck | undefined;
+  readonly windowSettings?: DoctorOptions["windowSettings"];
   readonly registry: Registry;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
@@ -475,6 +476,7 @@ export function createCore(options: CoreOptions): Core {
     optionalModules: options.optionalModules,
     prerequisiteChecks: options.prerequisiteChecks ?? [],
     serviceCheck: options.serviceCheck,
+    windowSettings: options.windowSettings,
     quarantine,
     registry,
     warmPool: {
