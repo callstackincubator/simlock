@@ -18,7 +18,7 @@ import {
 } from "./testing.js";
 import { sdk } from "./test-index.js";
 
-describe("AndroidDriver screen capture", () => {
+describe("the Android driver screen capture", () => {
   const serverPath = "/simlock/vendor/scrcpy-server-v5.0.1";
   const running = {
     address: "emulator-5586",

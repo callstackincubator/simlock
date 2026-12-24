@@ -467,11 +467,11 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       [join("leasing", "acquisition-workflow.ts")]: 1,
       // The same, for a device the warm pool creates for a target.
       [join("core", "warm-pool", "converger.ts")]: 1,
-      // why: not a second creator: each driver's own `provision` hands the call to its seeds part,
+      // why: not a second creator: each backend's own `provision` hands the call to its seeds part,
       // and the Android test helpers (never loaded in production) drive the driver to build fixtures.
-      [join("drivers", "android", "index.ts")]: 1,
-      // why: the avd module hands the call to the Android driver's seeds part; it creates nothing itself.
-      [join("drivers", "android", "modules.ts")]: 1,
+      [join("drivers", "android", "backends", "avd", "backend.ts")]: 1,
+      // why: the avd module hands the platform driver's call to its backend; it creates nothing itself.
+      [join("drivers", "android", "backends", "avd", "module.ts")]: 1,
       [join("drivers", "ios", "index.ts")]: 1,
       // why: the simctl module hands the call to the iOS driver's seeds part; it creates nothing itself.
       [join("drivers", "ios", "modules.ts")]: 1,
@@ -482,7 +482,7 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       [join("drivers", "android", "test-driver-harness.ts")]: 1,
       [join("drivers", "android", "test-seed-harness.ts")]: 1,
       [join("drivers", "android", "test-seed-world.ts")]: 1,
-      [join("drivers", "android", "test-seeds.ts")]: 1,
+      [join("drivers", "android", "backends", "avd", "test-seeds.ts")]: 1,
       // why: the harness's fixture devices, as for registerDevice above.
       [join("leasing", "test-lease-acquisition.ts")]: 1,
       [join("leasing", "test-create-leasing.ts")]: 1,

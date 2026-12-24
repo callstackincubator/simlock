@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
-import { BackendRejectedError, type BackendRejection } from "../../driver-api/index.js";
+import { BackendRejectedError } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { createPlatformDriver } from "../platform/index.js";
-import { androidServicesOf } from "./index.js";
-import { adbModule, androidShared, avdModule } from "./modules.js";
-import { redroidModuleOver } from "./redroid/index.js";
+import { avdModule } from "./backends/avd/index.js";
+import { redroidModule, redroidModuleOver } from "./backends/redroid/index.js";
+import { androidBackendModules } from "./modules.js";
 import { androidFilesystem, avdDirectory, createDriver, EmulatorHost } from "./testing.js";
 
 // why: B6 (ADR 0131): a worker that does not run `avd` keeps what the Android driver gave it before the platform driver, and gains the orphan finding's source.
@@ -19,29 +18,25 @@ describe("the Android platform driver of a worker that does not run avd", () => 
     const running = await before.makeReady(
       await before.provision(await before.resolveSpec({ model: "Pixel 5", platform: "android" })),
     );
-    const phones = await createDriver(filesystem, host.runner(), {
-      clock: new FakeClock(),
-      defaultImageTag: "default",
-    });
-    const rejected: BackendRejection["payload"][] = [];
-    const { driver } = await createPlatformDriver({
-      clock: new FakeClock(),
-      listed,
-      // why: Redroid's engine is down, as on a host without Docker.
-      modules: [
-        avdModule,
-        adbModule,
-        redroidModuleOver(() =>
-          Promise.reject(new BackendRejectedError("engine-unreachable", "docker does not answer")),
+    const driver = await createDriver(
+      filesystem,
+      host.runner(),
+      { clock: new FakeClock(), defaultImageTag: "default" },
+      {
+        listed,
+        // why: Redroid's engine is down, as on a host without Docker.
+        modules: androidBackendModules.map((module) =>
+          module.definition.id === redroidModule.definition.id
+            ? redroidModuleOver(() =>
+                Promise.reject(
+                  new BackendRejectedError("engine-unreachable", "docker does not answer"),
+                ),
+              )
+            : module,
         ),
-      ],
-      onRejected: (payload) => rejected.push(payload),
-      platform: "android",
-      recorded: [],
-      services: androidServicesOf(phones),
-      shared: androidShared(phones),
-    });
-    return { driver, filesystem, rejected, running };
+      },
+    );
+    return { driver, filesystem, running };
   }
 
   it.each([
@@ -94,7 +89,7 @@ describe("the Android platform driver of a worker that does not run avd", () => 
     await androidFilesystem({}, filesystem);
     const host = new EmulatorHost(filesystem);
     const phones = await createDriver(filesystem, host.runner(), { ids: ["one"] });
-    const opened = await avdModule.open(androidServicesOf(phones)).startDrained!();
+    const opened = await avdModule.open(phones.services).startDrained!();
     const owns = opened.virtual!.sources!.owns;
 
     expect(["seed_abc", "baseline_abc"].map(owns)).toEqual([true, true]);

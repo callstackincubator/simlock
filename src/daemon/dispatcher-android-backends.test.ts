@@ -4,7 +4,10 @@ import type { Driver } from "../driver-api/index.js";
 import { RuntimeMissingError } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { androidPlatformOver } from "../drivers/android/testing.js";
-import { createRedroidBackend, redroidModuleOver } from "../drivers/android/redroid/index.js";
+import {
+  createRedroidBackend,
+  redroidModuleOver,
+} from "../drivers/android/backends/redroid/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import type { ProcessResult, ProcessRunner } from "../ports/process/index.js";
 import { FakeTcpProbe } from "../ports/tcp/index.js";

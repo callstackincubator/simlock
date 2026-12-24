@@ -296,7 +296,7 @@ export async function composeWorker(
           simlockHome: dataDirectory,
           iosConfig: driverConfig(config, iosDriverConfig),
           slimByDefault: deviceModeWiring(config).slimByDefault,
-          androidConfig: driverConfig(config, androidDriverConfig),
+          androidConfig: { ...driverConfig(config, androidDriverConfig) },
           tcpProbe,
         })
       : {

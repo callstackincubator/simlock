@@ -27,12 +27,10 @@ What both drivers keep:
 ## Known gaps
 
 - **A root is an accident boundary, not a security boundary.** `simctl --set <root>` or a raised
-  `ADB_LOCAL_TRANSPORT_MAX_PORT` reaches in. Any lease holder can name another Simlock device
-  in `adb -s` / `simctl`. Mutually untrusted agents need OS-level isolation. A sandboxed iOS worker
+  `ADB_LOCAL_TRANSPORT_MAX_PORT` reaches in, and any lease holder can name another Simlock device. Mutually untrusted agents need OS-level isolation. A sandboxed iOS worker
   (`ios.sandbox`, ADR 0103) narrows this for iOS only, and is weaker than a VM: its gaps are on
   the website's "What the iOS sandbox covers".
-- **Ownership is proven at startup and trusted for the daemon's life.** A root swapped by `mv` or a
-  symlink is not noticed by reports. `doctor --purge-orphans` and `nuke --delete-devices` over a refused iOS driver's set re-prove (`revalidateRoot`)
+- **Ownership is proven at startup only.** Reports do not notice a root swapped by `mv` or a symlink. `doctor --purge-orphans` and `nuke --delete-devices` over a refused iOS driver's set re-prove (`revalidateRoot`)
   before destroying. A restart re-proves everything.
 - **Physical devices have no accident boundary.** Any host tool sees them; an app another agent
   installs is uninstalled on reclaim. Re-enrol (`simlock device add`) after a deliberate install.

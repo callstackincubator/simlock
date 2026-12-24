@@ -113,7 +113,7 @@ export function satisfies(version: string, constraint: OsConstraint): boolean {
 /**
  * why: ADR 0015 §2 (#2489): the SDK lists Android API 37 as `37.0`, so a bare level (digits only) has a
  * zero-minor spelling, `37.0`, and never `37.1`. The one place that reads a level as bare and spells it;
- * the Android driver cannot import the contract and keeps a copy that `drivers/android/zero-minor-parity.test.ts` holds equal.
+ * the Android driver cannot import the contract and keeps a copy that `drivers/android/backends/avd/zero-minor-parity.test.ts` holds equal.
  */
 export function zeroMinorSpelling(version: string): string | undefined {
   return /^\d+$/.test(version) ? `${version}.0` : undefined;

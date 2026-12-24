@@ -24,7 +24,7 @@ import {
   hostAbiFor,
   SdkMissingError,
   type AndroidDriverDiagnostic,
-  type AndroidDriverConfig,
+  type AndroidSection,
   androidDeviceDataTable,
   androidDeviceDataTableOf,
   androidBackendModules,
@@ -120,7 +120,7 @@ export interface DriverDiscoveryContext {
   readonly tcpProbe: TcpProbe;
   readonly iosConfig?: IosDriverConfig;
   readonly slimByDefault?: boolean;
-  readonly androidConfig?: AndroidDriverConfig;
+  readonly androidConfig?: AndroidSection;
   /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
   readonly androidVirtualDevices?: boolean | readonly string[];
   /** why: ADR 0102 §4: the backend ids the loaded records name, so a backend taken off the list while records name it is loaded for cleanup only (drained). */

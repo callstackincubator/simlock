@@ -27,9 +27,9 @@ const ID_THEN_BACKEND = new RegExp(
 );
 const ANY_ID = new RegExp(`["'\`](${NAMED_ANYWHERE.join("|")})["'\`]`, "g");
 
-// why: the places that may name a backend: a backend's folder (and Redroid's, until it moves under `backends/`), the registry, each driver's module list and the schema files that list the ids on the wire.
+// why: the places that may name a backend: a backend's folder, the registry, each driver's module list and the schema files that list the ids on the wire.
 const ALLOWED_PLACE =
-  /^src\/(?:driver-registry\/|drivers\/[^/]+\/backends\/|drivers\/android\/redroid\/|drivers\/[^/]+\/modules\.ts$)|-schema\.ts$/;
+  /^src\/(?:driver-registry\/|drivers\/[^/]+\/backends\/|drivers\/[^/]+\/modules\.ts$)|-schema\.ts$/;
 // why: test files and fakes name whatever they stand in for.
 const LEFT_OUT =
   /(?:\.test\.tsx?|\/test-[^/]+\.tsx?|\/testing\.ts|\/fake-[^/]+\.ts)$|^src\/test-support\//;

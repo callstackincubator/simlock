@@ -176,7 +176,7 @@ function appliedDefaultTag(catalog: PlatformEntry, request: RoutableRequest): st
   return request.backend?.imageTags === false ? undefined : catalog.defaultImageTag;
 }
 
-/** why: the worker's `hostAbiFor` (src/drivers/android/index.ts:898), which the gateway cannot import: arm64 runs `arm64-v8a` images, any other CPU `x86_64`. */
+/** why: the worker's `hostAbiFor` (src/drivers/android/index.ts), which the gateway cannot import: arm64 runs `arm64-v8a` images, any other CPU `x86_64`. */
 function hostAbiOf(arch: string): string {
   return arch === "arm64" ? "arm64-v8a" : "x86_64";
 }

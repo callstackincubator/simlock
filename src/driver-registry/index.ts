@@ -1,14 +1,18 @@
 import type { Config, DriverConfigEntry } from "../core/config/index.js";
 import type { BackendDefinition, Platform } from "../driver-api/index.js";
+import { androidDriverConfig } from "../drivers/android/definition.js";
 import {
   adbBackendDefinition,
-  androidDriverConfig,
+  adbDriverConfig,
+} from "../drivers/android/backends/adb/definition.js";
+import {
   avdBackendDefinition,
-} from "../drivers/android/definition.js";
+  avdDriverConfig,
+} from "../drivers/android/backends/avd/definition.js";
 import {
   redroidBackendDefinition,
   redroidDriverConfig,
-} from "../drivers/android/redroid/definition.js";
+} from "../drivers/android/backends/redroid/definition.js";
 import {
   devicectlBackendDefinition,
   iosDriverConfig,
@@ -78,6 +82,8 @@ export function requiredBackendOf(
 
 export const driverConfigEntries: readonly DriverConfigEntry[] = [
   androidDriverConfig,
+  avdDriverConfig,
+  adbDriverConfig,
   redroidDriverConfig,
   iosDriverConfig,
 ];
@@ -91,7 +97,7 @@ export function driversWithDefaults(
     ...drivers,
   };
   for (const entry of driverConfigEntries) {
-    // why: a platform's second entry (Redroid's settings, under `android.*`) has no `drivers.*` defaults, and must not replace the merge its first entry made.
+    // why: a backend's entry (its settings under `android.*` or `ios.*`) has no `drivers.*` defaults, and must not replace the merge its first entry made.
     if (entry.settingDefaults === undefined) continue;
     const settings = drivers[entry.platform] ?? {};
     const defaults = entry.settingDefaults(simlockHome, settings);

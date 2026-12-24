@@ -907,8 +907,13 @@ class PlatformDriver<Services> implements Driver {
 
   async advisories() {
     const own = (await this.#shared.advisories?.()) ?? [];
+    // why: `doctor` has always shown what concerns the phones before what concerns the virtual devices.
+    const entries = [...this.#loaded()].sort(
+      (left, right) =>
+        Number(right.backend.physical !== undefined) - Number(left.backend.physical !== undefined),
+    );
     const backends = await Promise.all(
-      this.#loaded().map(async (entry) => (await entry.backend.advisories?.()) ?? []),
+      entries.map(async (entry) => (await entry.backend.advisories?.()) ?? []),
     );
     return [...own, ...backends.flat()];
   }
