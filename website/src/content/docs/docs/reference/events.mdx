@@ -33,7 +33,7 @@ Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. 
 | `lease.rejected` | A request ended without a device. | `requestId`, `requester`, `requestSpec`, `reason`, `message`, `code`, `worker` | Own and relayed |
 | `lease.declined` | A worker refused or failed a gateway-dispatched request. | `requestId`, `fleetRequestId`, `requester`, `requestSpec`, `reason`, `message` | Relayed |
 | `fleet.update-halted` | The gateway stopped rolling its fleet to a new release: a worker failed its update, was not back in time or did not stay up, or the gateway's own update failed. Sent once, and not again after a restart. | `to` (the release), `workerId` (or `null` when the gateway failed), `reason` (`worker-failed`, `worker-unhealthy`, `gateway-failed`), `message` | Own |
-| `fleet.update-finished` | The gateway updated itself and every worker it counts is on its release. Sent once per release, and not again after a restart. | `to` (the release), `workers` (how many workers it updated since its own update) | Own |
+| `fleet.update-finished` | The gateway updated itself and every worker it counts is on its release. The last worker is watched for 10 more minutes, so a `fleet.update-halted` can still follow. Sent once per release, and not again after a restart. | `to` (the release), `workers` (how many workers it updated since its own update) | Own |
 | `request.granted` | The gateway returned a worker's grant to the caller. | `requestId`, `worker`, `leaseId`, `workerLeaseId` | Own |
 | `request.dispatched` | The gateway sent a queued request to a worker. | `requestId`, `workerId`, `requesterId`, `platform`, `model` / `class`, `mode`, `physical`, `reason` (`warm-hit`, `free-capacity`), `stage`, `queuedMs` | Own |
 

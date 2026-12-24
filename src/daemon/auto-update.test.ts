@@ -204,6 +204,23 @@ describe("pickAutoUpdate over what npm prints", () => {
       });
     },
   );
+
+  it.each([
+    ["npm 10 and 11", false],
+    ["npm 12", true],
+  ] as const)(
+    "steps a gateway with a worker counted to the release that says it serves that worker, as %s print it",
+    async (_name, npm12) => {
+      const npm = printingNpm(npm12, {
+        "simlock@0.13.0 simlock.oldestWorker": "0.12.0",
+        "simlock@0.12.0 simlock.oldestWorker": "0.11.0",
+      });
+
+      expect(
+        await pickAutoUpdate("latest", "0.11.0", 3 * DAY_MS, NOW, npm, undefined, ["0.11.0"]),
+      ).toEqual({ ok: true, to: "0.12.0", oldestWorker: "0.11.0" });
+    },
+  );
 });
 
 describe("pickAutoUpdate (ADR 0125 §2)", () => {
