@@ -800,7 +800,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const worker = await contextOf(context, "worker");
     await workerAccess(worker).checkConfig();
     const { runWizard } = await import("../setup-wizard.js");
-    return runWizard(worker, terminal);
+    return runWizard(worker, terminal, { opening: true });
   }
   const print = (report: SetupReport | MachineSetupReport): void => {
     environment.stdout.write(flags.json ? `${JSON.stringify(report)}\n` : renderReport(report));

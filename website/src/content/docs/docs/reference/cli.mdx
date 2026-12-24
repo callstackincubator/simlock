@@ -220,7 +220,7 @@ simlock setup --as <gateway|gateway+worker> [--public-url <https-url>] [--new-op
 simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
 ```
 
-- **In a terminal, with no flags**, it asks how you will use Simlock here: for agents on this machine, for a gateway on another one, as a gateway, or as a gateway with this machine as its worker. Then it sets that up and checks it, asks when Simlock should start and sets up your agents. It ends with the same setup as one command. Ctrl-C stops it with exit 130.
+- **In a terminal, with no flags**, it asks how you will use Simlock here: for agents on this machine, for a gateway on another one, as a gateway, or as a gateway with this machine as its worker. Then it sets that up and checks it, asks when Simlock should start and sets up your agents. It ends with the same setup as one command. Ctrl-C stops it with exit 130. A short animation opens it: any key skips it, and `NO_COLOR` or a window under 80 by 24 leaves it out.
 - **With `--as`** it never asks, and does only what the flags name. Without a start flag it installs no service; without `--user`, `--project`, `--tool` or `--mcp` it installs no skill.
 - **With only the agent flags**, or with no terminal (`TERM=dumb` counts as none), it installs the skill, connects the MCP server when you ask for it, and checks the machine.
 
