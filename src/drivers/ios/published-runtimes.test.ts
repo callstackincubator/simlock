@@ -148,19 +148,15 @@ describe("PublishedRuntimes", () => {
     }
   });
 
-  it("sizes a version with two images as the arm64 one on Apple silicon from Xcode 27 on, else as the larger, the same in the list and before an install", async () => {
-    const arm64 = 7_986_028_446;
-    const universal = 10_066_611_438;
-    for (const [arch, sdkOutput, bytes] of [
-      ["arm64", "27.3\n", arm64],
-      ["arm64", "26.5\n", universal],
-      ["x64", "27.3\n", universal],
+  it("sizes a version with two images as the larger, which Xcode fetches for Rosetta, on every Xcode and Mac, the same in the list and before an install", async () => {
+    const bytes = 10_066_611_438;
+    for (const [arch, sdkOutput] of [
+      ["arm64", "27.3\n"],
+      ["arm64", "26.5\n"],
+      ["x64", "27.3\n"],
     ] as const) {
       const name = `${arch} ${sdkOutput}`;
-      const { published } = runtimes(
-        [sdk(sdkOutput), converted(APPLE_ROWS), sdk(sdkOutput), sdk(sdkOutput), sdk(sdkOutput)],
-        arch,
-      );
+      const { published } = runtimes([sdk(sdkOutput), converted(APPLE_ROWS), sdk(sdkOutput)], arch);
       expect(await published.runnable(never), name).toMatchObject({
         runtimes: expect.arrayContaining([{ bytes, version: "26.0" }]),
       });
@@ -171,8 +167,6 @@ describe("PublishedRuntimes", () => {
         });
       }
     }
-    const { published } = runtimes([converted(APPLE_ROWS), sdk("no SDK\n")]);
-    expect((await published.installBytes("26.0", never)).bytes).toBe(universal);
   });
 
   it("leaves out a version for another Xcode or macOS, or whose need cannot be checked, and keeps those whose range holds this machine's", async () => {

@@ -1,6 +1,7 @@
 import type { ComponentOffer } from "../../driver-api/index.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 import {
+  goesByArchitecture,
   IOS_RUNTIME_ESTIMATE_BYTES,
   type PublishedRuntimes,
   type RunnableRuntimes,
@@ -47,7 +48,11 @@ export async function offeredRuntimes(options: {
       installed: findInstalledRuntime(catalog, version) !== undefined,
       version,
     })),
-    notices: [byHand(`iOS versions older than ${oldest.version}`)],
+    notices: [
+      byHand(
+        `${goesByArchitecture(sdkVersion) ? "This Xcode does not download" : "This list has no"} iOS versions older than ${oldest.version}.`,
+      ),
+    ],
     path: IOS_RUNTIME_ASSET_ROOT,
   };
 }
@@ -69,14 +74,14 @@ function withoutList(
       },
     ],
     notices: [
-      `Apple's list could not be read (${unreadable}), so only the newest version is here: the one that Xcode's iOS ${sdkVersion} SDK runs. Any other still installs by its version.`,
-      byHand("some older iOS versions"),
+      `Apple's list could not be read (${unreadable}), so only the newest version is here: the one that Xcode's iOS ${sdkVersion} SDK runs. Another version may still install by its number.`,
+      byHand("Xcode does not download every older iOS version."),
     ],
     path: IOS_RUNTIME_ASSET_ROOT,
   };
 }
 
-function byHand(which: string): string {
+function byHand(what: string): string {
   // why: Apple has iOS 16.0 and later as disk images, which `simctl` adds; an older one is an installer package for older Macs.
-  return `Apple does not list ${which} for this Xcode. Look for one on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on it is a disk image: add it with \`xcrun simctl runtime add <file>\`. Some need an older Xcode or macOS.`;
+  return `${what} Look for one on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on it is a disk image: add it with \`xcrun simctl runtime add <file>\`. Some need an older Xcode or macOS.`;
 }

@@ -584,7 +584,7 @@ describe("IosSimctlDriver", () => {
           { bytes: 7 * gibibyte, estimated: false, installed: true, version: "18.4" },
         ],
         notices: [
-          "Apple does not list iOS versions older than 18.4 for this Xcode. Look for one on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on it is a disk image: add it with `xcrun simctl runtime add <file>`. Some need an older Xcode or macOS.",
+          "This list has no iOS versions older than 18.4. Look for one on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on it is a disk image: add it with `xcrun simctl runtime add <file>`. Some need an older Xcode or macOS.",
         ],
         path: IOS_RUNTIME_ASSET_ROOT,
       });
@@ -595,6 +595,26 @@ describe("IosSimctlDriver", () => {
           { version: "26.5" },
           { installed: true, version: "18.6" },
           { version: "18.4" },
+        ],
+      });
+    });
+
+    it("says of the versions older than its list that this Xcode does not download them, from Xcode 27 on", async () => {
+      const publishedLists = new FakePublishedListReader();
+      publishAppleList(publishedLists);
+      const driver = await driverReading(
+        new ScriptedProcessRunner([
+          sdkVersion("27.3\n"),
+          appleRows([{ version: "26.0" }, { architectures: undefined, version: "18.6" }]),
+          listed(listFixture),
+        ]),
+        publishedLists,
+      );
+
+      expect(await offerOf(driver)).toMatchObject({
+        components: [{ version: "26.0" }],
+        notices: [
+          expect.stringMatching(/^This Xcode does not download iOS versions older than 26\.0\. /),
         ],
       });
     });
@@ -612,7 +632,9 @@ describe("IosSimctlDriver", () => {
         expect(await offerOf(driver)).toMatchObject({
           components: [{ ...row, bytes: 10 * 1024 ** 3, estimated: true }],
           notices: [
-            expect.stringMatching(/^Apple's list could not be read \(no answer scripted/),
+            expect.stringMatching(
+              /^Apple's list could not be read \(no answer scripted.*Another version may still install by its number\.$/,
+            ),
             expect.stringContaining("xcrun simctl runtime add <file>"),
           ],
         });
