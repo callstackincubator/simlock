@@ -281,7 +281,7 @@ interface JudgedPlan extends SlimPlan {
   readonly failed: string | undefined;
 }
 
-/** why: the outcome table of #2703, a row per answer of `verify`, since an `on` that exited 0 proves nothing; a failed `on` takes the proof away, and with no answer either, nothing says a service is off. */
+/** why: the outcome table of #2703, a row per answer of `verify`, since an `on` that exited 0 proves nothing; a failed `on` takes the proof away, and with no answer either, nothing confirms the simulator is slim. */
 function judge(
   answer: VerifyAnswer | { readonly kind: "none"; readonly why: string },
   plan: JudgedPlan,

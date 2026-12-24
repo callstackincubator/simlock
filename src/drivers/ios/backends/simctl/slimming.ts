@@ -1,6 +1,6 @@
 import { BadDeviceRequestError } from "../../../../driver-api/index.js";
 
-/** why: how a simulator booted after a slimming write came up: `slimmed` is proven and announced, `slim` could not be proven, and `refused` is a boot that fails because a service the lease asked for is off or was not checked. */
+/** why: how a simulator booted after a slimming write came up: `slimmed` is proven and announced, `slim` was written or checked but not both, `full` is not slim or has neither to show for it, and `refused` is a boot that fails because a service the lease asked for is off or was not checked. */
 export type SlimOutcome =
   | { readonly kind: "slimmed"; readonly durationMs: number }
   | { readonly kind: "slim"; readonly detail: string }

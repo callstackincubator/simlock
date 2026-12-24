@@ -6,7 +6,9 @@
   Commands, limits, messages and cases are in the feature.
 - **Supersedes:** [ADR 0060](0060-ios-slim-writes-launchd-overrides-while-the-simulator-is-shut-down.md).
   What stays of it is restated in §2 and §5.
-- **Narrows:** [ADR 0066](0066-a-slim-lease-may-keep-named-categories-running.md)
+- **Narrows:** [ADR 0007](0007-a-lease-request-chooses-the-device-mode.md) §8
+  (an uncertain pass reports `full` when a write failed too);
+  [ADR 0066](0066-a-slim-lease-may-keep-named-categories-running.md)
   §2 (who writes and checks the list) and §6 (there is no copied list);
   [ADR 0082](0082-a-worker-may-serve-only-some-ios-device-modes.md) §1 (a
   worker also stops serving `slim` when simslim cannot run) and §4 (a
@@ -57,8 +59,10 @@ flowchart LR
    simulator, Simlock boots it once, simslim checks it. A simulator that
    does not come up as asked is judged by ADR 0060's table, with one row
    changed: `full` when the check disagrees, `slim` when only the check
-   gives no answer, `full` when the write failed too, since then nothing
-   says a service is off. The boot fails when the lease asked for a
+   gives no answer, `full` when a write failed too, since then nothing
+   confirms the simulator is slim. Such a simulator may still be slim from
+   an earlier boot, which its lease is not told; it stays in the slim pool
+   and never serves a full lease. The boot fails when the lease asked for a
    service that is off or cannot be checked. A recovery boot runs
    neither.
 3. **One tested version ships in the package.** Its licence and those of

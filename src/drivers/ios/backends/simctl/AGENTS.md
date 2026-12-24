@@ -14,7 +14,7 @@ Resolve and boot:
 - `RuntimeMissingError` is only for what a download can fix; an OS outside the type's range, an unpaired runtime and iOS below 16 are refused.
 - A boot is `simctl rename` (prepare only: label, else stored name), `boot`, `bootstatus -b`, then `listapps`, on one deadline: bootstatus can end before the installer does.
 - The boot line (ADR 0117): each simulator boot takes a turn, in arrival order, `ios.simulator.maxConcurrentBoots` at a time. `makeReady` holds its turn to its last readiness step; a seed's throwaway and a settle's boot, for the boot only. A boot's limit starts at its turn.
-- Slim (ADR 0133), on `prepare` of a slim spec only: [simslim](../../../../simslim/AGENTS.md) writes before the boot takes its turn and checks after it. `refused` throws `KeptCategoriesError`; an unproven slim is only logged.
+- Slim (ADR 0133), on `prepare` of a slim spec only: [simslim](../../../../simslim/AGENTS.md) writes before the boot takes its turn and checks after it. `refused` throws `KeptCategoriesError`; an unproven slim is logged, and is `full` when the write failed too.
 - A recovery boot runs no simslim. DeviceHub clipboard isolation is set and read back before prepare and recovery boots; a failure warns.
 - Volume (`ios.simulator.audio: false`): apps play at volume 0; a baseline is not silenced.
 - Window (`ios.simulator.headless: false`): DeviceHub opens in the background and leaves started devices running when it quits. Only a non-zero exit of that open means it is missing, and Simulator.app is opened, detached. It overrides clipboard isolation.

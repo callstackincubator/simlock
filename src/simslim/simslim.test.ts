@@ -385,5 +385,10 @@ describe("simslim", () => {
       kind: "slim",
     });
     expect(program.simulatorCalls.map((args) => args[2])).toEqual(["on", "verify"]);
+
+    program.faults.verify = "not-executable";
+    expect(await (await simslim.write(lease)).check(), "nor slim, unchecked").toMatchObject({
+      kind: "full",
+    });
   });
 });
