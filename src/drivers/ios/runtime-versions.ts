@@ -83,8 +83,9 @@ export class IosRuntimeUnavailableForDownloadError extends RuntimeMissingError {
   constructor(requested: string) {
     super("ios", requested, { downloadable: false });
     this.message =
-      `iOS ${requested} is not currently offered for download by Apple (likely superseded by a ` +
-      `newer point release); request a different --os, or omit --os for the newest available runtime`;
+      `This Mac's Xcode does not offer iOS ${requested} for download; request a different --os, or ` +
+      "omit --os for the newest available runtime. Apple's developer site may have it as a disk image, " +
+      "to add with `xcrun simctl runtime add <file>`: https://developer.apple.com/download/all/";
   }
 }
 

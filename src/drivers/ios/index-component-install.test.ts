@@ -245,7 +245,7 @@ describe("IosSimctlDriver", () => {
       );
     });
 
-    it("fails with a non-downloadable RuntimeMissingError when Apple no longer offers the version", async () => {
+    it("fails with a non-downloadable RuntimeMissingError that says how to add the version by hand when Xcode does not offer it", async () => {
       const runner = new ScriptedProcessRunner([
         listed(listFixture),
         imagesListed(imagesBefore),
@@ -258,7 +258,12 @@ describe("IosSimctlDriver", () => {
       const result = await install(driver, "18.6").catch((error: unknown) => error);
 
       expect(result).toBeInstanceOf(RuntimeMissingError);
-      expect(result).toMatchObject({ downloadable: false });
+      expect(result).toMatchObject({
+        downloadable: false,
+        message: expect.stringMatching(
+          /^This Mac's Xcode does not offer iOS 18\.6 for download; .*xcrun simctl runtime add/,
+        ),
+      });
     });
 
     it("reports each percentage xcodebuild prints as progress, and nothing for a line without one", async () => {
@@ -579,7 +584,7 @@ describe("IosSimctlDriver", () => {
           { bytes: 7 * gibibyte, estimated: false, installed: true, version: "18.4" },
         ],
         notices: [
-          "iOS versions older than 18.4 are on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on, download the disk image and add it with `xcrun simctl runtime add <file>`; some need an older Xcode or macOS.",
+          "This Xcode does not download iOS versions older than 18.4. Look for one on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on it is a disk image: add it with `xcrun simctl runtime add <file>`. Some need an older Xcode or macOS.",
         ],
         path: IOS_RUNTIME_ASSET_ROOT,
       });
