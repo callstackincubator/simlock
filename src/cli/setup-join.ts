@@ -425,27 +425,40 @@ export class JoinChange {
     }
   }
 
-  async #try(
-    answer: JoinAnswer,
-    { busy, isIn, readBusy }: JoinAttempt,
-    stop: AbortSignal,
-  ): Promise<JoinOutcome> {
+  async #try(answer: JoinAnswer, attempt: JoinAttempt, stop: AbortSignal): Promise<JoinOutcome> {
     const same = !this.changes(answer);
     if (!same) await this.#write(answer);
-    let seen = same ? await this.#wait(stop) : "old-settings";
+    const seen = await this.#lookOnNew(
+      same ? await this.#wait(stop) : "old-settings",
+      attempt,
+      stop,
+    );
+    if (!isConnected(seen)) return this.#missed(answer, seen);
+    const { isIn } = attempt;
+    const here = isIn === undefined || (await isIn(stop));
+    goOn(stop);
+    if (!here) return ANOTHER_GATEWAY;
+    this.#settled = true;
+    return { joined: true, changed: !same };
+  }
+
+  /** why: a worker on the old settings starts again, unless it is in use. */
+  async #lookOnNew(
+    first: Look | undefined,
+    { busy, readBusy }: JoinAttempt,
+    stop: AbortSignal,
+  ): Promise<Look | undefined> {
+    let seen = first;
     for (let round = 0; seen === "old-settings" && round < START_ROUNDS; round += 1) {
       const now = await readBusy();
       if (now !== undefined && now !== busy) throw new ServiceFailedError(busyJoin(now));
       await this.#restart(stop);
       seen = await this.#wait(stop);
     }
-    if (isConnected(seen)) {
-      const here = isIn === undefined || (await isIn(stop));
-      goOn(stop);
-      if (!here) return ANOTHER_GATEWAY;
-      this.#settled = true;
-      return { joined: true, changed: !same };
-    }
+    return seen;
+  }
+
+  async #missed(answer: JoinAnswer, seen: Look | undefined): Promise<JoinOutcome> {
     const reason = withoutToken(await whyNot(this.context, seen), answer);
     return {
       joined: false,

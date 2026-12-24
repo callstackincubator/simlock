@@ -269,6 +269,30 @@ async function refuseBusy({ worker }: OwnJoin, { busy }: Attempt): Promise<void>
   if (now !== undefined && now !== busy) throw new ServiceFailedError(busyJoin(now));
 }
 
+/** why: while one of these lives the gateway refuses the worker a second, so they cannot wait for the join to end. The settings that a failed join puts back hold none of them. `gone` has the ones that went, also when a later one fails. */
+async function revokeHeld(
+  gateway: CommandContext,
+  held: readonly string[],
+  gone: string[],
+): Promise<void> {
+  for (const id of held) {
+    await askGateway(gateway, (client) => client.revokeToken({ id }));
+    gone.push(id);
+  }
+}
+
+async function takeBack(
+  gateway: CommandContext,
+  id: string,
+  gone: readonly string[],
+): Promise<void> {
+  await revokeMade(gateway, id);
+  if (gone.length === 0) return;
+  noticeTo(gateway.environment)(
+    "The token this worker had on this machine's gateway before was revoked for the join that failed. Setup makes a new one when you run it again.",
+  );
+}
+
 /** why: every way out but a worker that is connected takes back the token made here, also a signal, because the caller holds signals until this ends. */
 async function joinWithNewToken(
   own: OwnJoin,
@@ -283,38 +307,34 @@ async function joinWithNewToken(
     label: label ?? present.label ?? TOKEN_LABEL,
   });
   let joined = false;
-  let revoked = false;
+  const gone: string[] = [];
   try {
     if (attempt.stopped?.aborted === true) throw new InterruptedError();
-    // why: while one of these lives the gateway refuses the worker a second, so they cannot wait for the join to end. The settings that a failed join puts back hold none of them.
-    for (const id of held) {
-      await askGateway(gateway, (client) => client.revokeToken({ id }));
-      revoked = true;
-    }
+    await revokeHeld(gateway, held, gone);
     const answer: JoinAnswer = {
       url: uplinkOf(url),
       token: made.secret,
       label,
       ...(oldGateway && { oldGateway }),
     };
-    if (oldGateway === "unknown" && unused.length > 0) {
-      attempt.say([...ownNotes(own, answer), unusedNote(gateway, unused)]);
-    }
+    attempt.say([...ownNotes(own, answer), ...unusedNotes(gateway, answer, unused)]);
     const done = await tryJoin(own, change, answer, attempt);
     joined = done.outcome.joined;
     return done;
   } finally {
-    if (!joined) await revokeMade(gateway, made.token.id);
-    if (!joined && revoked) {
-      noticeTo(gateway.environment)(
-        "The token this worker had on this machine's gateway before was revoked for the join that failed. Setup makes a new one when you run it again.",
-      );
-    }
+    if (!joined) await takeBack(gateway, made.token.id, gone);
   }
 }
 
-function unusedNote(gateway: CommandContext, unused: readonly string[]): string {
-  return `No worker has used ${unused.join(" or ")} of this gateway yet. If one was made for this worker, take it back with ${followUp(gateway, "token revoke <id>")}.`;
+function unusedNotes(
+  gateway: CommandContext,
+  { oldGateway }: JoinAnswer,
+  unused: readonly string[],
+): readonly string[] {
+  if (oldGateway !== "unknown" || unused.length === 0) return [];
+  return [
+    `No worker has used ${unused.join(" or ")} of this gateway yet. If one was made for this worker, take it back with ${followUp(gateway, "token revoke <id>")}.`,
+  ];
 }
 
 /** why: the settings file may hold the one token this worker can use here, so setup does not revoke it. */
