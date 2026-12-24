@@ -57,6 +57,5 @@ Output:
 - `ledgerCsv` puts a `'` before a leading `=`, `+`, `-` or `@`.
 - `setup`: a missing platform never changes the exit code; without `--as` a check that cannot run is `not checked`.
 - `setup` joins only through `joining`, which undoes a failure.
-- `setup` installs versions last, so a failed or stopped install loses no join and no token. Per platform one after another: the wait for a turn counts as download time.
 - An npx run starts and writes through `withoutNpm`.
 - `setup` with a flag older than `--as`, or no terminal, keeps its output: agents read it.
