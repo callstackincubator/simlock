@@ -24,8 +24,8 @@ name: Release
 # Why it is shaped this way:
 # - Every action is pinned to a commit. Nothing is cached (no actions/cache, no setup-node cache):
 #   a cache another run wrote cannot hand this one its files. Dependencies come from the lockfile
-#   with lifecycle scripts off; the scrcpy server is checked against its pinned SHA-256 by the
-#   build.
+#   with lifecycle scripts off; the scrcpy server and the two simslim programs are checked against
+#   their pinned SHA-256 by the build, and the packed simslim programs are run before anything ships.
 # - Each job holds the one permission it needs, and the checkout keeps no credentials: the push in
 #   tag is the only step that sees a write token, and publish has only the OIDC token, in the
 #   `release` environment that npm's trusted publisher is bound to, so no other workflow, job or
@@ -271,6 +271,20 @@ jobs:
           fi
           rm contents.txt
           shasum -a 256 "simlock-$VERSION.tgz" "simlock-e2e-$VERSION.tgz" | tee SHA256SUMS.txt
+      # why: the Intel simslim program runs on this Apple silicon runner only under Rosetta, and a
+      # runner image may not have it; without it the check below would blame the program.
+      - name: Rosetta for the Intel simslim program
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+      # why: the check unpacks the tarball Pack made and runs what is in it, so a package that holds a
+      # program without its execute permission, or without its licences, stops the release here and
+      # not at a user's machine.
+      - name: The packed simslim runs
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: node scripts/check-packed-simslim.mjs "$RUNNER_TEMP/package" "$VERSION"
       # why: read from the tarball, because that copy is what a worker installs. The two certificate
       # fields are the ones Apple puts in a Developer ID certificate and its issuer, so an ad hoc
       # signature or another kind of certificate fails.

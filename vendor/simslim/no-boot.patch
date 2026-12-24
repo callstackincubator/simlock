@@ -1,0 +1,249 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 3e85593..2126404 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -91,6 +91,10 @@ one `launchctl unload -w` per 64 plists, which writes the same override as
+ `launchctl list` back, and only labels still enabled or loaded take the
+ per-label path; any failure in the batch just means more labels do.
+ 
++`EnableSlimNoBoot` (`on --no-boot`) writes the same offline store as
++`ensureOffline` below, to a shutdown device only, and never boots it, so it
++cannot read the result back: the caller boots the device and runs `verify`.
++
+ **The offline fast path.** On a runtime with persistent overrides `ensureOffline`
+ takes over: `disabled_store.go` writes the overrides directly and boots the
+ device once, already slim, skipping every `launchctl` spawn *and* the reboot that
+diff --git a/README.md b/README.md
+index 00a90da..f7fc93f 100644
+--- a/README.md
++++ b/README.md
+@@ -115,6 +115,7 @@ simslim profiles         # what a slim boot turns off
+ simslim profiles <id>    # the launchd labels in one category
+ simslim on <udid>        # slim a simulator and reboot it slim
+ simslim on <udid> --no-reboot   # slim the current boot session, no reboot
++simslim on <udid> --no-boot     # slim a shutdown simulator, leave it off
+ simslim off <udid>       # put it back to stock
+ simslim auto <udid>      # slim it, with services starting when an app needs them (iOS)
+ simslim auto off <udid>  # back to a plain slim simulator
+@@ -278,6 +279,20 @@ Where `doctor` answers "do the features my tests need still work?", `verify`
+ answers "is this simulator in exactly the slim state I configured?". Supports
+ `--json`.
+ 
++### Slimming before another tool boots the simulator
++
++`simslim on --no-boot` configures a shutdown simulator and leaves it off, so a
++tool that does its own boot gets a slim simulator from that boot. It takes the
++same `--profile`/`--except`/`--keep` selection as `on`, and needs a runtime with
++persistent overrides (iOS/tvOS 18.5, watchOS 11.5, visionOS 2.5 or newer).
++
++```sh
++simslim on <udid> --no-boot --profile ci.json
++xcrun simctl boot <udid>
++xcrun simctl bootstatus <udid>
++simslim verify <udid> --profile ci.json
++```
++
+ ### Slimming without a reboot
+ 
+ `simslim on --no-reboot` slims the running boot session in place: it disables
+diff --git a/cmd/simslim/app.go b/cmd/simslim/app.go
+index 431d62f..a8a4554 100644
+--- a/cmd/simslim/app.go
++++ b/cmd/simslim/app.go
+@@ -61,6 +61,7 @@ func newApp() *cli.Command {
+ 			&cli.StringFlag{Name: "except", Usage: "comma-separated category IDs to leave fully enabled (see `simslim profiles`)"},
+ 			&cli.StringFlag{Name: "keep", Usage: "comma-separated launchd labels to keep running"},
+ 			&cli.BoolFlag{Name: "no-reboot", Usage: "stop the daemons in the current boot session without a reboot (works on every runtime; lost at the next reboot on iOS/tvOS < 18.5, watchOS < 11.5, and visionOS < 2.5)"},
++			&cli.BoolFlag{Name: "no-boot", Usage: "configure a shutdown simulator and leave it off; its next boot comes up slim"},
+ 			preserveBootStateFlag("return an initially shutdown simulator to shutdown after reconfiguration"),
+ 		}, Action: cmdOn},
+ 		{Name: "off", Flags: []cli.Flag{
+diff --git a/cmd/simslim/main.go b/cmd/simslim/main.go
+index 4d0cb0a..1f482a9 100644
+--- a/cmd/simslim/main.go
++++ b/cmd/simslim/main.go
+@@ -756,6 +756,10 @@ func cmdShutdown(ctx context.Context, cmd *cli.Command) error {
+ func cmdOn(ctx context.Context, cmd *cli.Command) error {
+ 	preserveBootState := cmd.Bool("preserve-boot-state")
+ 	noReboot := cmd.Bool("no-reboot")
++	noBoot := cmd.Bool("no-boot")
++	if noBoot && (noReboot || preserveBootState) {
++		return fmt.Errorf("--no-boot cannot be combined with --no-reboot or --preserve-boot-state: it never boots the simulator")
++	}
+ 	if noReboot && preserveBootState {
+ 		return fmt.Errorf("--no-reboot cannot be combined with --preserve-boot-state: shutting the simulator down discards a no-reboot slim")
+ 	}
+@@ -782,6 +786,9 @@ func cmdOn(ctx context.Context, cmd *cli.Command) error {
+ 	if noReboot {
+ 		return onNoReboot(tctx, device, p, report)
+ 	}
++	if noBoot {
++		return onNoBoot(tctx, device, p, report)
++	}
+ 	startedShutdown := device.State == "Shutdown"
+ 	originallyShutdown := preserveBootState && startedShutdown
+ 
+@@ -822,6 +829,21 @@ func cmdOn(ctx context.Context, cmd *cli.Command) error {
+ 	return nil
+ }
+ 
++// onNoBoot is `on --no-boot`: store the profile in a shut-down simulator and
++// leave it off, for a tool that does its own boot.
++func onNoBoot(ctx context.Context, device simslim.Device, p simslim.Profile, report simslim.Reporter) error {
++	changed, err := simslim.EnableSlimNoBoot(ctx, device.Set, device.UDID, p, report)
++	if err != nil {
++		return err
++	}
++	if changed {
++		fmt.Println("Done. The simulator is still shut down; its next boot comes up slim. `simslim verify` confirms it once booted.")
++	} else {
++		fmt.Println("Already configured. The simulator is still shut down.")
++	}
++	return nil
++}
++
+ // onNoReboot is `on --no-reboot`: stop the profile's daemons now, no reboot.
+ // The closing line says what the next boot brings, since on iOS < 18.5 the
+ // state is gone after a reboot and someone will otherwise report that as a bug.
+@@ -1101,6 +1123,10 @@ COMMANDS
+                        reboot. Works on every runtime, including iOS 17.x and
+                        18.3, where it is the only way to slim; there the state
+                        is gone at the next reboot
++      --no-boot        Configure a shutdown simulator and leave it off, for a
++                       tool that boots it itself; ` + "`verify`" + ` after that boot
++                       confirms it. Needs iOS/tvOS 18.5, watchOS 11.5, or
++                       visionOS 2.5 or newer
+       --preserve-boot-state
+                        Return an initially shutdown simulator to shutdown
+   off <udid>           Restore a simulator to stock (re-enable + reboot)
+diff --git a/slim.go b/slim.go
+index a5685d8..d08cc72 100644
+--- a/slim.go
++++ b/slim.go
+@@ -228,6 +228,37 @@ func EnableSlim(ctx context.Context, set, udid string, p Profile, report Reporte
+ 	return ensure(ctx, set, udid, p.Desired(), report)
+ }
+ 
++// EnableSlimNoBoot writes the profile into a shut-down device's launchd store
++// and leaves the device off, for a caller that boots it itself: its next boot
++// comes up slim. Nothing is read back, because only a booted device can say
++// whether it honoured the store; VerifyProfile answers that after the boot.
++func EnableSlimNoBoot(ctx context.Context, set, udid string, p Profile, report Reporter) (changed bool, err error) {
++	d, err := FindDevice(ctx, udid, set)
++	if err != nil {
++		return false, err
++	}
++	if !d.SupportsPersistentOverrides() {
++		return false, fmt.Errorf("%s runtime cannot persist launchd disable overrides, so it cannot be slimmed before it boots; simslim requires %s %s or newer", d.RuntimeName(), d.PlatformName(), d.minimumPersistentVersion())
++	}
++	// launchd_sim reads the store only when it starts, and rewrites it while it runs.
++	if d.State != "Shutdown" {
++		return false, fmt.Errorf("simulator must be shut down to be slimmed without a boot (it is %s)", d.State)
++	}
++	if AutoEnabled(d) {
++		return false, ErrAutoEnabled
++	}
++	current, err := readDisabledStore(udid)
++	if err != nil {
++		return false, err
++	}
++	toDisable, toEnable := delta(current, p.DesiredForDevice(d), managedSet())
++	if len(toDisable) == 0 && len(toEnable) == 0 {
++		return false, nil
++	}
++	report.report(fmt.Sprintf("Reconfiguring %d background services while the simulator is off...", len(toDisable)+len(toEnable)))
++	return true, writeDisabledStore(udid, toDisable, toEnable)
++}
++
+ // EnableSlimNoReboot slims the running boot session without a reboot: each
+ // daemon the profile disables is booted out of launchd, and the disable
+ // override keeps launchd from respawning it. It works on every runtime, but on
+diff --git a/slim_no_boot_test.go b/slim_no_boot_test.go
+new file mode 100644
+index 0000000..af9133a
+--- /dev/null
++++ b/slim_no_boot_test.go
+@@ -0,0 +1,83 @@
++package simslim
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestEnableSlimNoBootStoresTheProfileAndLeavesTheDeviceOff(t *testing.T) {
++	const udid = "00000000-0000-0000-0000-0000000000F1"
++	useTempStoreRoot(t)
++	logPath := fakeSimctl(t, udid, "iOS-26-5", "Shutdown")
++	kept := twoSlimmableLabels(t)[0]
++	// A service the profile keeps, an unmanaged one, and the profile's own.
++	if err := writeDisabledStore(udid, []string{kept, "com.example.other"}, nil); err != nil {
++		t.Fatal(err)
++	}
++	p := Profile{Keep: map[string]bool{kept: true}}
++
++	changed, err := EnableSlimNoBoot(context.Background(), "default", udid, p, nil)
++	if err != nil || !changed {
++		t.Fatalf("EnableSlimNoBoot = %v, %v; want true, nil", changed, err)
++	}
++	disabled, err := readDisabledStore(udid)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if disabled[kept] {
++		t.Errorf("kept label %q is still disabled", kept)
++	}
++	if !disabled["com.example.other"] {
++		t.Error("an unmanaged label lost its override")
++	}
++	for l := range p.Desired() {
++		if !disabled[l] {
++			t.Errorf("label %q not disabled", l)
++		}
++	}
++	if changed, err := EnableSlimNoBoot(context.Background(), "default", udid, p, nil); err != nil || changed {
++		t.Errorf("second EnableSlimNoBoot = %v, %v; want false, nil", changed, err)
++	}
++	for _, call := range xcrunCalls(t, logPath) {
++		if call != "simctl list devices -j" {
++			t.Errorf("unexpected xcrun call %q: --no-boot may only look the device up", call)
++		}
++	}
++}
++
++func TestEnableSlimNoBootRefusesWhatItCannotSlim(t *testing.T) {
++	const udid = "00000000-0000-0000-0000-0000000000F2"
++	for _, tc := range []struct{ name, runtime, state, want string }{
++		{"booted device", "iOS-26-5", "Booted", "must be shut down"},
++		{"runtime without persistent overrides", "iOS-18-3", "Shutdown", "cannot persist"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			useTempStoreRoot(t)
++			fakeSimctl(t, udid, tc.runtime, tc.state)
++			changed, err := EnableSlimNoBoot(context.Background(), "default", udid, Profile{}, nil)
++			if changed || err == nil || !strings.Contains(err.Error(), tc.want) {
++				t.Errorf("EnableSlimNoBoot = %v, %v; want an error containing %q", changed, err, tc.want)
++			}
++			if _, err := os.Stat(disabledStorePath(udid)); !errors.Is(err, os.ErrNotExist) {
++				t.Errorf("the store was written (stat: %v)", err)
++			}
++		})
++	}
++}
++
++func TestEnableSlimNoBootReportsAStoreItCannotWrite(t *testing.T) {
++	const udid = "00000000-0000-0000-0000-0000000000F3"
++	blocked := filepath.Join(useTempStoreRoot(t), "blocked")
++	if err := os.WriteFile(blocked, nil, 0o644); err != nil {
++		t.Fatal(err)
++	}
++	disabledStoreRoot = blocked
++	fakeSimctl(t, udid, "iOS-26-5", "Shutdown")
++	if _, err := EnableSlimNoBoot(context.Background(), "default", udid, Profile{}, nil); err == nil {
++		t.Error("EnableSlimNoBoot succeeded without a store")
++	}
++}
