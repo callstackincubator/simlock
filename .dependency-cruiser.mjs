@@ -240,11 +240,36 @@ export default {
       comment:
         "a module's or a driver's definition.ts imports its own module only for types, not even by dynamic import, so reading a registry loads no module or driver code, and a test that reads one reaches none of it",
       severity: "error",
-      from: { path: "^src/((?:drivers/)?[^/]+)/definition\\.ts$" },
+      // why: ADR 0131 I7: a backend's folder is a driver's child (`drivers/<platform>/backends/<id>/`, and `drivers/<platform>/<id>/` until it moves there), so its definition is as light as its driver's.
+      from: {
+        path: "^src/(drivers/[^/]+/(?:backends/)?[^/]+|(?:drivers/)?[^/]+)/definition\\.ts$",
+      },
       to: {
         dependencyTypesNot: ["type-only"],
         path: "^src/$1/",
         pathNot: "^src/$1/definition\\.ts$",
+      },
+    },
+    {
+      name: "backends-not-each-other",
+      comment:
+        "a backend's folder (ADR 0131 §3) imports no other backend's: what two backends share is the driver's, beside backends/, or the contract",
+      severity: "error",
+      from: { path: "^src/drivers/([^/]+)/backends/([^/]+)/" },
+      to: {
+        path: "^src/drivers/$1/backends/",
+        pathNot: "^src/drivers/$1/backends/$2/",
+      },
+    },
+    {
+      name: "backend-by-its-index",
+      comment:
+        "code outside a backend's folder imports only its index.ts or its definition.ts (ADR 0131 §3); the backend's own files, tests included, import each other",
+      severity: "error",
+      from: { pathNot: "^src/drivers/[^/]+/backends/" },
+      to: {
+        path: "^src/drivers/[^/]+/backends/[^/]+/",
+        pathNot: "^src/drivers/[^/]+/backends/[^/]+/(index|definition)\\.ts$",
       },
     },
     {

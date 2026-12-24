@@ -153,7 +153,11 @@ describe("the registered warm-then-free policy", () => {
     const pick = (backend: "avd" | "redroid", other: "avd" | "redroid") => {
       const first = both(`wrk_0_${other}`, pixel(`dev_${other}`, other));
       const second = both(`wrk_1_${backend}`, pixel(`dev_${backend}`, backend));
-      const request = { ...android, requires: [backend] };
+      const request = {
+        ...android,
+        requires: [backend],
+        backend: { id: backend, imageTags: backend === "avd" },
+      };
       return [backend, policy.select(request, [first, second]), warmHit.score(first, request)];
     };
 

@@ -580,8 +580,11 @@ export class Doctor {
   #backendTagFindings(): DoctorFinding[] {
     const { backendTags } = this.options;
     if (backendTags === undefined) return [];
-    const android = this.options.drivers.find((driver) => driver.platform === "android");
-    return absentBackendTagFindings(backendTags, android?.backends?.() ?? []);
+    return absentBackendTagFindings(
+      backendTags,
+      (platform) =>
+        this.options.drivers.find((driver) => driver.platform === platform)?.backends?.() ?? [],
+    );
   }
 
   /**

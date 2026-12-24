@@ -206,6 +206,7 @@ describe("DriverCatalog", () => {
     const android = new FakeDriver({
       backend: "avd",
       clock,
+      defaultBackend: "avd",
       drainedBackends: ["redroid"],
       platform: "android",
     });
@@ -216,6 +217,14 @@ describe("DriverCatalog", () => {
     expect(catalog.backends("android")).toEqual(["avd"]);
     expect(catalog.backends("ios")).toEqual([]);
     expect(new DriverCatalog([ios]).backends("android")).toEqual([]);
+    expect(
+      [
+        catalog.defaultBackend("android"),
+        catalog.defaultBackend("ios"),
+        new DriverCatalog([ios]).defaultBackend("android"),
+      ],
+      "the default is the driver's declaration, none where it has no backends",
+    ).toEqual(["avd", undefined, undefined]);
     expect(catalog.drainedBackends("android")).toEqual(["redroid"]);
     expect(catalog.drainedBackends("ios")).toEqual([]);
     expect(new DriverCatalog([ios]).drainedBackends("android")).toEqual([]);

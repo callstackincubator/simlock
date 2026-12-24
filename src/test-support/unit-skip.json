@@ -41,6 +41,9 @@
   "ios-driver": {
     "files": [],
     "folders": ["src/drivers/ios/"],
-    "keep": ["src/drivers/ios/definition.test.ts", "src/drivers/ios/device-data.test.ts"]
+    "keep": [
+      "src/drivers/ios/backends/simctl/definition.test.ts",
+      "src/drivers/ios/device-data.test.ts"
+    ]
   }
 }

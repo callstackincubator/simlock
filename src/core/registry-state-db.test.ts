@@ -596,7 +596,7 @@ describe("Registry: the backend migration", () => {
       upgradeStep: "",
     });
 
-  it("a state.db from before backends gives each Android virtual row and Android baseline the backend avd, and no other row one", async () => {
+  it("a state.db from before backends gives every device and baseline its backend: Android virtual rows avd, simulators simctl, iPhones devicectl, Android phones adb, deleted rows too, and leaves a row that holds one", async () => {
     const directory = await mkdtemp(join(tmpdir(), "simlock-backend-migration-"));
     directories.push(directory);
     const before = await openAt(directory, [
@@ -626,6 +626,12 @@ describe("Registry: the backend migration", () => {
     insertDevice("android-virtual", "android", 0);
     insertDevice("android-physical", "android", 1);
     insertDevice("ios-virtual", "ios", 0);
+    insertDevice("ios-physical", "ios", 1);
+    insertDevice("ios-deleted", "ios", 0);
+    insertDevice("android-redroid", "android", 0);
+    before.database
+      .prepare("UPDATE devices SET state = 'deleted', deleted_at = 1 WHERE id = 'ios-deleted'")
+      .run();
     for (const [name, platform] of [
       ["android-base", "android"],
       ["ios-base", "ios"],
@@ -638,6 +644,18 @@ describe("Registry: the backend migration", () => {
         .run(name, platform, `src-${name}`);
     }
     before.close();
+
+    // why: the owners of the version before this one, which gave Android's virtual rows their backend: a row that holds one is what S1 must leave as it is.
+    const previous = await openAt(directory, [
+      { ...registryOwner, migrations: registryOwner.migrations.slice(0, 13), version: 13 },
+      warmPoolOwner,
+      { ...baselinesOwner, migrations: baselinesOwner.migrations.slice(0, 2), version: 2 },
+      fakeDeviceDataTable,
+    ]);
+    previous.database
+      .prepare("UPDATE devices SET backend = 'redroid' WHERE id = 'android-redroid'")
+      .run();
+    previous.close();
 
     const after = await openAt(directory, [
       registryOwner,
@@ -657,15 +675,18 @@ describe("Registry: the backend migration", () => {
       registry.snapshot.devices.map((device) => [device.id, device.spec.backend]),
     );
     expect(backends).toEqual({
-      "android-physical": undefined,
+      "android-physical": "adb",
+      "android-redroid": "redroid",
       "android-virtual": "avd",
-      "ios-virtual": undefined,
+      "ios-deleted": "simctl",
+      "ios-physical": "devicectl",
+      "ios-virtual": "simctl",
     });
     expect(
       after.database.prepare("SELECT name, backend FROM baselines ORDER BY name").all(),
     ).toEqual([
       { backend: "avd", name: "android-base" },
-      { backend: null, name: "ios-base" },
+      { backend: "simctl", name: "ios-base" },
     ]);
     after.close();
 
@@ -676,9 +697,12 @@ describe("Registry: the backend migration", () => {
       fakeDeviceDataTable,
     ]);
     expect(again.database.prepare("SELECT id, backend FROM devices ORDER BY id").all()).toEqual([
-      { backend: null, id: "android-physical" },
+      { backend: "adb", id: "android-physical" },
+      { backend: "redroid", id: "android-redroid" },
       { backend: "avd", id: "android-virtual" },
-      { backend: null, id: "ios-virtual" },
+      { backend: "simctl", id: "ios-deleted" },
+      { backend: "devicectl", id: "ios-physical" },
+      { backend: "simctl", id: "ios-virtual" },
     ]);
     again.close();
   });

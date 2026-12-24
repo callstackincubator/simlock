@@ -43,14 +43,15 @@ What the vendors publish, tried read-only on macOS 26.6.1 with Xcode 27.2:
   one second, and the sizes of the runtimes installed there
   were within 0.05 GiB. A reader given 16 good, bad and odd answers used only
   valid rows or gave up within its limits. A listed row is not always
-  downloadable. On 2026-12-24, on Apple silicon, `xcodebuild` of Xcode 27.3
-  refused iOS 18.0, 18.3.1, 18.4, 18.5 and 18.6 (27.1 also refused 18.4 and
-  18.5) and began every one of 11 versions from 26.0 to 27.3. The refused rows
-  are those that name no architecture. Of the two images 26.x has, Xcode 27
-  took the arm64 one (26.5: 7.9 GiB, not 9.9). So from Xcode 27 on, a row with
-  no architecture is not offered and the arm64 size counts. Older Xcodes are
-  untested: they still get those rows, with the larger size, and an install
+  downloadable. On 2026-12-24, on macOS 27.0.1 and Apple silicon, `xcodebuild`
+  of Xcode 27.3 refused iOS 18.0, 18.3.1, 18.4, 18.5 and 18.6 (27.1 refused 18.4
+  and 18.5) and began every one of 11 versions from 26.0 to 27.3. The refused
+  rows are those that name no architecture, so from Xcode 27 on such a row is
+  not offered. Older Xcodes are untested and still get those rows; an install
   that Xcode refuses says so and how to add the version by hand.
+  iOS 26.x has two images. Apple's documentation says that Xcode downloads the
+  universal one for Rosetta run destinations and else the one for Apple silicon,
+  so the larger is counted: 26.5 is listed with 9.9 GiB and took 7.9 on that Mac.
 - **Google** publishes one list per image tag, with each archive's size and
   licence. The size on disk is not in it, but the end of the archive holds it. About
   70 KB per image, read by range, gave the size on disk of four installed

@@ -336,6 +336,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     const slowCatalog: CatalogReader = {
       backends: () => [],
       hasBackends: () => false,
+      defaultBackend: () => undefined,
       backendTakesImageTags: () => true,
       async listCatalog(...arguments_) {
         // why: a later macrotask, so status's own answer has already been taken by then.
@@ -458,6 +459,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       catalog: {
         backends: () => [],
         hasBackends: () => false,
+        defaultBackend: () => undefined,
         backendTakesImageTags: () => true,
         listCatalog: async () => {
           calls += 1;
@@ -1110,6 +1112,7 @@ describe("Dispatcher: #parseOutput", () => {
     const badCatalog: CatalogReader = {
       backends: () => [],
       hasBackends: () => false,
+      defaultBackend: () => undefined,
       backendTakesImageTags: () => true,
       listCatalog: async () => [{ notAValidCatalogEntry: true } as never],
     };

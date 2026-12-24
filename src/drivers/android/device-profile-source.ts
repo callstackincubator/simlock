@@ -58,7 +58,7 @@ export interface DeviceProfileSourceDiagnostic {
 }
 
 /**
- * why: A read-only place `AndroidDriver` can load device profiles from. Simlock never writes to
+ * why: A read-only place the avd backend can load device profiles from. Simlock never writes to
  * any of these locations -- see safety rule 1 -- sources only load. Implementations must
  * never throw for a missing or malformed backing store; report that through the
  * `onDiagnostic` callback they were constructed with instead, and return no profiles.

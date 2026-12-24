@@ -16,7 +16,7 @@ function section(text: string, heading: string): string {
   return start === -1 ? "" : text.slice(start, end === -1 ? undefined : end);
 }
 
-// why: the Redroid backend runs on the Android driver's adb (backends.ts), and the driver does not
+// why: the Redroid backend runs on the Android driver's adb (`android/modules.ts`), and the driver does not
 // start without one: `discoverSdk` (drivers/android/index.ts) throws `SdkMissingError` when
 // `locateSdk` finds adb under no SDK root and nowhere on the daemon's PATH. An adb alone is
 // enough: only the `avd` backend asks for the emulator and the command-line tools (#2400).

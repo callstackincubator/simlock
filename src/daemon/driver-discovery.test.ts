@@ -1,3 +1,4 @@
+import { iosDriverOver } from "../drivers/ios/testing.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -9,15 +10,20 @@ import { OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../drivers/device-r
 import { androidDriverConfig } from "../drivers/android/index.js";
 import {
   binaries,
-  fakeBackendFactory,
+  fakeBackendModule,
   installedImage,
   memoryAndroidSourceDatabase,
   withWindowsExtension,
 } from "../drivers/android/testing.js";
-import { androidBackendFactories, type AndroidBackendFactory } from "../drivers/android/index.js";
-import { BackendNotRunningError, BackendRejectedError, type Driver } from "../driver-api/index.js";
-import { FakeDriver } from "../driver-api/testing.js";
-import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";
+import { androidBackendModules, type AndroidServices } from "../drivers/android/index.js";
+import { testBackendModule } from "../drivers/platform/testing.js";
+import {
+  BackendNotRunningError,
+  BackendRejectedError,
+  type BackendModule,
+  type Driver,
+} from "../driver-api/index.js";
+import { simctlDriverConfig } from "../drivers/ios/backends/simctl/definition.js";
 import { EventBus } from "../bus/index.js";
 import { loadTestRegistry } from "../core/testing.js";
 import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
@@ -29,13 +35,7 @@ import type { SqliteDatabase } from "../ports/storage/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
-import {
-  appleList,
-  memorySourceDatabase,
-  plantReadySeed,
-  plantSource,
-  publishAppleList,
-} from "../drivers/ios/testing.js";
+import { memorySourceDatabase, plantReadySeed, plantSource } from "../drivers/ios/testing.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { deviceModeWiring, modelPreferenceWiring, processRunnerFor } from "./worker-composition.js";
 import {
@@ -125,6 +125,9 @@ describe("discoverDrivers", () => {
       hostPlatform: NodeJS.Platform = "linux",
     ) => {
       const { prerequisiteChecks } = await discoverDrivers({
+        androidConfig: {
+          redroid: { bytesPerDevice: 1, context: "colima", host: "tcp://engine:2375" },
+        } as never,
         androidVirtualDevices: virtualDevices,
         clock: new FakeClock(),
         database: await memorySourceDatabase(),
@@ -143,7 +146,6 @@ describe("discoverDrivers", () => {
         processRunner: runner,
         processSupervisor: new FakeProcessSupervisor(),
         publishedLists: new FakePublishedListReader(),
-        redroidSettings: { bytesPerDevice: 1, context: "colima", host: "tcp://engine:2375" },
         registry: await emptyRegistry(),
         simlockHome: "/home/.simlock",
         tcpProbe: new FakeTcpProbe(),
@@ -236,13 +238,11 @@ describe("discoverDrivers", () => {
       );
       if (adbOnPath) {
         await filesystem.mkdirp("/opt/platform-tools");
-        await filesystem.writeFileAtomic(
-          withWindowsExtension("/opt/platform-tools/adb", process.platform, ".exe"),
-          "binary",
-        );
+        await filesystem.writeFileAtomic("/opt/platform-tools/adb", "binary");
       }
       const previousPath = process.env.PATH;
-      process.env.PATH = ["/usr/bin", "/opt/platform-tools"].join(delimiter);
+      // why: the worker is built for `hostPlatform: "linux"`, whose PATH separator is a colon whatever host runs the test.
+      process.env.PATH = ["/usr/bin", "/opt/platform-tools"].join(":");
       try {
         const { prerequisiteChecks } = await discoverDrivers({
           androidVirtualDevices: virtualDevices,
@@ -340,7 +340,7 @@ describe("discoverDrivers", () => {
     const sink = new MemoryLogSink();
     const { drivers, rejections } = await discoverIos({
       iosConfig: {
-        ...iosDriverConfig.defaults,
+        ...simctlDriverConfig.defaults,
         sandbox: { enabled: true, reversePorts: [8081] },
       },
       processRunner: new ScriptedProcessRunner([
@@ -384,7 +384,7 @@ describe("discoverDrivers", () => {
       return filesystem;
     };
     const headlessFalse = {
-      ...iosDriverConfig.defaults,
+      ...simctlDriverConfig.defaults,
       simulator: { audio: true, createTimeoutMs: 30_000, headless: false },
     };
     const leftover = async () => {
@@ -603,7 +603,7 @@ describe("discoverDrivers", () => {
             code: 0,
             stderr: "",
             stdout: readFileSync(
-              new URL("../drivers/ios/fixtures/simctl-list.json", import.meta.url),
+              new URL("../drivers/ios/backends/simctl/fixtures/simctl-list.json", import.meta.url),
               "utf8",
             ),
           },
@@ -647,8 +647,8 @@ describe("discoverDrivers", () => {
         filesystem,
         processRunner,
         iosConfig: {
-          ...iosDriverConfig.defaults,
-          sandbox: { ...iosDriverConfig.defaults.sandbox, ...sandbox },
+          ...simctlDriverConfig.defaults,
+          sandbox: { ...simctlDriverConfig.defaults.sandbox, ...sandbox },
         },
       });
 
@@ -816,8 +816,8 @@ describe("discoverDrivers", () => {
       }),
       filesystem,
       iosConfig: {
-        ...iosDriverConfig.defaults,
-        simulator: { ...iosDriverConfig.defaults.simulator, headless: false },
+        ...simctlDriverConfig.defaults,
+        simulator: { ...simctlDriverConfig.defaults.simulator, headless: false },
       },
       processRunner,
     });
@@ -865,7 +865,7 @@ describe("discoverDrivers", () => {
           new MemoryFilesystem(),
           {
             iosConfig: {
-              ...iosDriverConfig.defaults,
+              ...simctlDriverConfig.defaults,
               simulator: { audio: true, createTimeoutMs: 30_000, headless: false },
             },
           },
@@ -984,9 +984,9 @@ describe("discoverDrivers on a host with an Android SDK", () => {
   it("starts the Android platform driver with each listed backend in list order, reports one that cannot start as one driver.backend-rejected payload, and serves the phones whatever the list holds", async () => {
     const down = new BackendRejectedError("engine-unreachable", "the engine does not answer");
     const factories = [
-      fakeBackendFactory("fake"),
-      fakeBackendFactory("down", { rejectWith: down }),
-      ...androidBackendFactories,
+      fakeBackendModule("fake"),
+      fakeBackendModule("down", { rejectWith: down }),
+      ...androidBackendModules,
     ];
     const start = async (
       overrides: Parameters<typeof discoverAndroid>[3],
@@ -1000,6 +1000,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
       );
       const previousPath = process.env.PATH;
+      // why: the driver locates the SDK for `process.platform`, not for the `hostPlatform` the test names, so this PATH is the running host's own.
       if (adbOnPath) {
         await filesystem.mkdirp("/opt/tools");
         await filesystem.writeFileAtomic(
@@ -1009,12 +1010,16 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         process.env.PATH = ["/usr/bin", "/opt/tools"].join(delimiter);
       }
       try {
-        const found = await discoverAndroid(
-          filesystem,
-          new FakeTcpProbe([5038]),
-          [4242],
-          overrides,
-        );
+        // why: the default backend is loaded drained when no list names it, and a listing reads its devices too.
+        const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
+          processRunner: new ScriptedProcessRunner([
+            {
+              match: { args: ["devices"], command: binaries.adb },
+              result: { code: 0, stderr: "", stdout: "List of devices attached\n" },
+            },
+          ]),
+          ...overrides,
+        });
         const driver = found.drivers.find((candidate) => candidate.platform === "android");
         return { driver, rejected: found.backendRejections.map((rejection) => rejection.payload) };
       } finally {
@@ -1045,7 +1050,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     ] as const;
 
     for (const [name, overrides, running, rejected] of cases) {
-      const found = await start({ ...overrides, androidBackendFactories: factories });
+      const found = await start({ ...overrides, androidBackendModules: factories });
       expect(backendsOf(found.driver), name).toEqual(running);
       expect(found.driver?.deviceRoot, name).toBe(ANDROID_ROOT);
       expect(found.rejected, name).toEqual(rejected);
@@ -1059,15 +1064,15 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       );
     }
 
-    const boom = { id: "boom", start: async () => Promise.reject(new Error("engine bug")) };
+    const boom = brokenModule("boom");
     await expect(
-      start({ androidBackendFactories: [boom], androidVirtualDevices: ["boom"] }),
+      start({ androidBackendModules: [boom], androidVirtualDevices: ["boom"] }),
       "a failure that is no rejection",
     ).rejects.toThrow("engine bug");
     await expect(
-      start({ androidBackendFactories: factories, androidVirtualDevices: ["nope"] }),
+      start({ androidBackendModules: factories, androidVirtualDevices: ["nope"] }),
       "an id no backend is registered under",
-    ).rejects.toThrow('No Android backend is registered as "nope"');
+    ).rejects.toThrow('No android backend is registered as "nope"');
 
     const incomplete = await start({ androidVirtualDevices: ["avd"] }, ["emulator"]);
     expect(incomplete.driver?.deviceRoot).toBe(ANDROID_ROOT);
@@ -1100,9 +1105,9 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
       );
       const { drivers } = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
-        androidBackendFactories: [
-          ...androidBackendFactories.filter((factory) => factory.id === "avd"),
-          fakeBackendFactory("redroid"),
+        androidBackendModules: [
+          ...androidBackendModules.filter((module) => module.definition.id !== "redroid"),
+          fakeBackendModule("redroid"),
         ],
         androidVirtualDevices: listed,
         recordedBackends: new Map([["android", recorded]]),
@@ -1131,30 +1136,26 @@ describe("discoverDrivers on a host with an Android SDK", () => {
   });
 
   it("loads a backend taken off the list while records name it as drained: it serves the verbs of the devices it made but provisions none, is in no catalog, and one whose engine is down is unreadable, refuses a baseline save from its factory, is never rejected, and tells the start sink when its engine answers", async () => {
-    const started = new Map<string, FakeDriver>();
     const gone = new BackendRejectedError("engine-unreachable", "the engine does not answer");
-    const factories = [
-      fakeBackendFactory("fake", { models: ["Pixel 8"], started }),
-      fakeBackendFactory("old", { models: ["Old Phone"], started }),
-      fakeBackendFactory("down", { rejectWith: gone }),
-    ];
+    const fakeModule = fakeBackendModule("fake", { models: ["Pixel 8"] });
+    const oldModule = fakeBackendModule("old", { models: ["Old Phone"] });
+    const factories = [fakeModule, oldModule, fakeBackendModule("down", { rejectWith: gone })];
+    const loadedCount = (module: typeof fakeModule) =>
+      module.started.running + module.started.drained;
     let engineAnswers = false;
-    const engineLike = (id: string): AndroidBackendFactory => {
-      const factory = fakeBackendFactory(id);
-      return {
-        ...factory,
+    const engineLike = (id: string) =>
+      testBackendModule({
+        clock: new FakeClock(),
+        engineDown: () => (engineAnswers ? undefined : gone),
+        id,
+        platform: "android",
         saveRefusal: `${id} cannot be saved`,
-        start: async (phones) => {
-          if (!engineAnswers) throw gone;
-          return factory.start(phones);
-        },
-      };
-    };
+      });
     const start = async (
       listed: readonly string[],
       recorded: readonly string[],
       without: readonly (keyof typeof binaries)[] = [],
-      factoriesToStart: readonly AndroidBackendFactory[] = factories,
+      factoriesToStart: readonly BackendModule<AndroidServices>[] = factories,
     ) => {
       const filesystem = await androidSdk(without);
       await filesystem.mkdirp(SIMLOCK_HOME);
@@ -1167,7 +1168,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       const sink = createBackendStartSink();
       sink.bind((platform, backend) => resumed.push(`${platform}:${backend}`));
       const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
-        androidBackendFactories: factoriesToStart,
+        androidBackendModules: factoriesToStart,
         androidVirtualDevices: listed,
         backendStartSink: sink,
         clock,
@@ -1182,9 +1183,9 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     expect(drainedOf(withOld.driver)).toEqual(["old", "down"]);
     expect(backendsOf(withOld.driver)).toEqual(["fake"]);
     expect(withOld.rejected).toEqual([]);
-    expect([...started.keys()].sort()).toEqual(["fake", "old"]);
+    expect([fakeModule, oldModule].map(loadedCount)).toEqual([1, 1]);
 
-    const old = started.get("old")!;
+    const old = oldModule.fake;
     const device = await old.provision(
       await old.resolveSpec({ model: "Old Phone", platform: "android" }),
     );
@@ -1219,7 +1220,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       ["fake"],
       ["avd"],
       ["emulator"],
-      [...factories, ...androidBackendFactories],
+      [...factories, ...androidBackendModules],
     );
     expect(drainedOf(emulatorless.driver), "an emulator drained loads with no emulator").toEqual([
       "avd",
@@ -1239,18 +1240,18 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       "the drained emulator takes the verb and reads the device's own data",
     ).toMatchObject({ message: "Android device x has invalid driver data" });
 
-    const brokenOnLoad = {
-      id: "broken",
-      start: async () => Promise.reject(new Error("engine bug")),
-    };
+    const brokenOnLoad = brokenModule("broken");
     await expect(start(["fake"], ["broken"], [], [...factories, brokenOnLoad])).rejects.toThrow(
       "engine bug",
     );
 
-    started.clear();
+    const loadedBefore = [fakeModule, oldModule].map(loadedCount);
     const unrecorded = await start(["fake"], ["fake"]);
     expect(drainedOf(unrecorded.driver)).toEqual([]);
-    expect([...started.keys()]).toEqual(["fake"]);
+    expect([fakeModule, oldModule].map(loadedCount)).toEqual([
+      loadedBefore[0]! + 1,
+      loadedBefore[1],
+    ]);
 
     const late = await start(
       ["listed"],
@@ -1598,7 +1599,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       const { drivers } = await discoverIos({
         clock,
         filesystem,
-        iosConfig: { ...iosDriverConfig.defaults, full: { bootTimeoutMs: 400_000 } },
+        iosConfig: { ...simctlDriverConfig.defaults, full: { bootTimeoutMs: 400_000 } },
         processRunner: runner,
       });
       const driver = drivers.find((candidate) => candidate.platform === "ios");
@@ -1647,7 +1648,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         androidConfig: {
           ...androidDriverConfig.defaults,
           bootTimeoutMs: 600_000,
-          emulator: { ...androidDriverConfig.defaults.emulator, gpu: "auto" },
+          emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: true },
         },
         clock,
         processRunner: runner,
@@ -1742,58 +1743,6 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     ]);
   });
 
-  it("starts an iOS driver that offers no runtime for another CPU than this machine's", async () => {
-    const publishedLists = new FakePublishedListReader();
-    publishAppleList(publishedLists);
-    for (const [hostArch, code] of [
-      ["arm64", undefined],
-      ["x64", "nothing-listed"],
-    ] as const) {
-      const { drivers } = await discoverIos({
-        hostArch,
-        processRunner: new ScriptedProcessRunner([
-          {
-            match: {
-              args: ["-version", "-sdk", "iphonesimulator", "SDKVersion"],
-              command: "xcodebuild",
-            },
-            result: { code: 0, stderr: "", stdout: "26.5\n" },
-          },
-          {
-            match: { args: ["-convert", "json", "-o", "-", "-"], command: "/usr/bin/plutil" },
-            result: {
-              code: 0,
-              stderr: "",
-              stdout: appleList([{ architectures: ["arm64"], version: "26.5" }]),
-            },
-          },
-          {
-            match: {
-              args: ["simctl", "--set", IOS_ROOT, "list", "-j", "devicetypes", "runtimes"],
-              command: "xcrun",
-            },
-            result: {
-              code: 0,
-              stderr: "",
-              stdout: JSON.stringify({
-                devicetypes: [{ identifier: "iPhone-16", name: "iPhone 16" }],
-                runtimes: [],
-              }),
-            },
-          },
-        ]),
-        publishedLists,
-      });
-      const offer = await drivers
-        .find(({ platform }) => platform === "ios")
-        ?.availableComponents({ signal: new AbortController().signal });
-
-      expect(offer, hostArch).toMatchObject(
-        code === undefined ? { components: [{ version: "26.5" }] } : { unavailable: { code } },
-      );
-    }
-  });
-
   it("tells the daemon once, through the bus and the sink, that a listed backend which could not start has started, and nothing more at its next check", async () => {
     const clock = new FakeClock();
     const eventBus = new EventBus(clock);
@@ -1802,8 +1751,13 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     const sink = createBackendStartSink();
     const resumed: string[] = [];
     const down = new BackendRejectedError("engine-unreachable", "the engine does not answer");
-    const late = fakeBackendFactory("late");
     let engineAnswers = false;
+    const late = testBackendModule({
+      clock,
+      engineDown: () => (engineAnswers ? undefined : down),
+      id: "late",
+      platform: "android",
+    });
     const filesystem = await androidSdk();
     await filesystem.mkdirp(SIMLOCK_HOME);
     await filesystem.writeFileAtomic(
@@ -1815,15 +1769,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       new FakeTcpProbe([5038]),
       [4242],
       {
-        androidBackendFactories: [
-          {
-            ...late,
-            start: async (phones) => {
-              if (!engineAnswers) throw down;
-              return late.start(phones);
-            },
-          },
-        ],
+        androidBackendModules: [late],
         androidVirtualDevices: ["late"],
         backendStartSink: sink,
         clock,
@@ -1854,8 +1800,13 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     const eventBus = new EventBus(clock);
     const rejected: unknown[] = [];
     eventBus.subscribe("driver.backend-rejected", (envelope) => rejected.push(envelope.payload));
-    const late = fakeBackendFactory("late");
     let engineAnswers = true;
+    const late = fakeBackendModule("late", {
+      checkFails: () =>
+        engineAnswers
+          ? undefined
+          : new BackendRejectedError("engine-unreachable", "the engine stopped"),
+    });
     const filesystem = await androidSdk();
     await filesystem.mkdirp(SIMLOCK_HOME);
     await filesystem.writeFileAtomic(
@@ -1863,19 +1814,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
     );
     const { drivers } = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
-      androidBackendFactories: [
-        {
-          ...late,
-          start: async (phones) =>
-            Object.assign(await late.start(phones), {
-              check: async () => {
-                if (!engineAnswers) {
-                  throw new BackendRejectedError("engine-unreachable", "the engine stopped");
-                }
-              },
-            }),
-        },
-      ],
+      androidBackendModules: [late],
       androidVirtualDevices: ["late"],
       clock,
       eventBus,
@@ -1897,6 +1836,139 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     expect(backendsOf(driver)).toEqual([]);
   });
 
+  /** why: a module whose engine bug is no rejection: the platform driver does not swallow it. */
+  function brokenModule(id: string): BackendModule<AndroidServices> {
+    return {
+      definition: { id, platform: "android", virtual: { imageTags: false } },
+      open: () => ({ start: async () => Promise.reject(new Error("engine bug")) }),
+    };
+  }
+
+  /** why: a runner that answers every adb call with nothing, and `adb devices` with an emulator attached, as a worker on a host whose emulator outlived the last daemon. */
+  function runnerWithEmulatorAttached(): ScriptedProcessRunner {
+    return Object.assign(new ScriptedProcessRunner([]), {
+      run: async (_command: string, args: readonly string[]) => ({
+        code: 0,
+        stderr: "",
+        stdout: args[0] === "devices" ? "List of devices attached\nemulator-5554\tdevice\n" : "",
+      }),
+    });
+  }
+
+  async function ownedAndroidRoot(filesystem: MemoryFilesystem): Promise<void> {
+    await filesystem.mkdirp(ANDROID_ROOT);
+    await filesystem.writeFileAtomic(
+      join(ANDROID_ROOT, OWNED_ROOT_MARKER_FILE),
+      JSON.stringify({
+        instanceId: INSTANCE_ID,
+        owner: "simlock",
+        platform: "android",
+        schemaVersion: 1,
+      }),
+    );
+  }
+
+  // why: B6 (ADR 0131): a worker that does not list `avd` still keeps the emulator folder a record no longer names, for doctor to list, and its SDK components and estimates answer.
+  it.each([
+    ["lists no backend", [] as readonly string[]],
+    ["lists only a backend whose engine is down", ["down"] as readonly string[]],
+  ])(
+    "leaves an emulator folder of Simlock's root in place at the start of a worker that %s, and still answers for the SDK's components",
+    async (_name, listed) => {
+      const filesystem = await androidSdk();
+      await filesystem.mkdirp(SIMLOCK_HOME);
+      await ownedAndroidRoot(filesystem);
+      await installedImage(
+        filesystem,
+        "/android-sdk/system-images/android-34/google_apis/arm64-v8a",
+      );
+      await filesystem.writeFileAtomic(
+        join(SIMLOCK_HOME, "adb-server.json"),
+        JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+      );
+      const leftover = join(ANDROID_ROOT, "simlock_left", "config.ini");
+      await filesystem.mkdirp(join(ANDROID_ROOT, "simlock_left"));
+      await filesystem.writeFileAtomic(leftover, "hw.lcd.density=420\n");
+      const down = testBackendModule({
+        clock: new FakeClock(),
+        engineDown: () => new BackendRejectedError("engine-unreachable", "the engine is down"),
+        id: "down",
+        platform: "android",
+      });
+
+      const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
+        androidBackendModules: [...androidBackendModules, down],
+        androidVirtualDevices: listed,
+        processRunner: runnerWithEmulatorAttached(),
+      });
+      const driver = found.drivers.find((candidate) => candidate.platform === "android")!;
+
+      expect(await filesystem.exists(leftover), "the folder is there after the start").toBe(true);
+      expect(driver.backends!()).toEqual([]);
+      expect(driver.drainedBackends!()).toEqual([]);
+      expect((await driver.findComponent("34"))?.serves, "an SDK image is still found").toEqual({
+        backend: "avd",
+        osVersion: "34",
+      });
+      await driver.dispose!();
+      expect(await filesystem.exists(leftover), "and after the stop").toBe(true);
+    },
+  );
+
+  it.each([
+    ["an emulator is attached", true, "no signal", []],
+    ["no emulator is attached", false, "a SIGTERM by its pid", [{ pid: 4242, signal: "SIGTERM" }]],
+  ] as const)(
+    "at the stop of a worker whose avd backend was listed and rejected as sdk-incomplete, when %s Simlock's adb server gets %s",
+    async (_name, attached, _outcome, signals) => {
+      const filesystem = await androidSdk(["emulator"]);
+      await filesystem.mkdirp(SIMLOCK_HOME);
+      await ownedAndroidRoot(filesystem);
+      await filesystem.writeFileAtomic(
+        join(SIMLOCK_HOME, "adb-server.json"),
+        JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+      );
+      const supervisor = new FakeProcessSupervisor([4242]);
+      supervisor.answerCommandLine(4242, `${binaries.adb} -P 5038 nodaemon server`);
+      const runner = Object.assign(new ScriptedProcessRunner([]), {
+        run: async (_command: string, args: readonly string[]) => ({
+          code: 0,
+          stderr: "",
+          stdout:
+            args[0] === "devices"
+              ? `List of devices attached\n${attached ? "emulator-5554\tdevice\n" : ""}`
+              : "",
+        }),
+      });
+
+      const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038, 5554]), [4242], {
+        androidVirtualDevices: ["avd"],
+        processRunner: runner,
+        processSupervisor: supervisor,
+      });
+      const driver = found.drivers.find((candidate) => candidate.platform === "android")!;
+
+      expect(found.backendRejections.map((rejection) => rejection.payload)).toEqual([
+        expect.objectContaining({ backend: "avd", reason: "sdk-incomplete" }),
+      ]);
+      expect(driver.backends!()).toEqual([]);
+      expect((await driver.listManaged()).unreadableBackends, "its devices are unreadable").toEqual(
+        ["avd"],
+      );
+      expect(await driver.listComponents(), "its components answer").toEqual(expect.any(Array));
+      expect(
+        driver.estimate(
+          { operation: "provision" },
+          { model: "Pixel 7", osVersion: "34", physical: false, platform: "android" },
+        ),
+        "an estimate answers",
+      ).toBeGreaterThan(0);
+      supervisor.markDead(4242);
+      await driver.dispose!();
+      expect(supervisor.signals).toEqual(signals);
+    },
+  );
+
   async function discoverAndroid(
     filesystem: MemoryFilesystem,
     tcpProbe: FakeTcpProbe,
@@ -1906,7 +1978,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         DriverDiscoveryContext,
         | "androidVirtualDevices"
         | "recordedBackends"
-        | "androidBackendFactories"
+        | "androidBackendModules"
         | "backendStartSink"
         | "eventBus"
         | "androidConfig"
@@ -1915,6 +1987,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         | "hostArch"
         | "logger"
         | "processRunner"
+        | "processSupervisor"
         | "publishedLists"
       >
     > = {},
@@ -1938,7 +2011,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
           sink: new MemoryLogSink(),
         }),
       processRunner: overrides.processRunner ?? new ScriptedProcessRunner([]),
-      processSupervisor: new FakeProcessSupervisor(livePids),
+      processSupervisor: overrides.processSupervisor ?? new FakeProcessSupervisor(livePids),
       publishedLists: overrides.publishedLists ?? new FakePublishedListReader(),
       registry: await emptyRegistry(),
       simlockHome: SIMLOCK_HOME,
@@ -1971,7 +2044,7 @@ async function foreignOwnedRoot(): Promise<MemoryFilesystem> {
 
 async function refusedRoot(filesystem: MemoryFilesystem): Promise<OwnedRootError> {
   try {
-    await IosSimctlDriver.create({
+    await iosDriverOver({
       clock: new FakeClock(),
       database: await memorySourceDatabase(),
       driverConfig: {},
@@ -2014,7 +2087,6 @@ async function discoverIos(
     readonly clock?: FakeClock;
     readonly database?: SqliteDatabase;
     readonly filesystem?: MemoryFilesystem;
-    readonly hostArch?: string;
     readonly hostPlatform?: NodeJS.Platform;
     readonly idGenerator?: IdGenerator;
     readonly iosConfig?: DriverDiscoveryContext["iosConfig"];
@@ -2024,11 +2096,7 @@ async function discoverIos(
     readonly sink?: MemoryLogSink;
   } = {},
 ) {
-  const { hostArch, publishedLists } = {
-    hostArch: "arm64",
-    publishedLists: new FakePublishedListReader(),
-    ...overrides,
-  };
+  const { publishedLists } = { publishedLists: new FakePublishedListReader(), ...overrides };
   return discoverDrivers({
     database: await databaseOf(overrides),
     clock: overrides.clock ?? new FakeClock(),
@@ -2036,7 +2104,7 @@ async function discoverIos(
     driversConfig: overrides.driversConfig ?? {},
     eventBus: new EventBus(new FakeClock()),
     filesystem: overrides.filesystem ?? new MemoryFilesystem(),
-    hostArch,
+    hostArch: "arm64",
     hostPlatform: overrides.hostPlatform ?? "darwin",
     idGenerator: overrides.idGenerator ?? new CryptoIdGenerator(),
     instanceId: INSTANCE_ID,
@@ -2185,7 +2253,7 @@ describe("slim diagnostic bridging", () => {
     eventBus.subscribeAll((envelope) => seen.push(envelope));
     const bridge = emitSlimDiagnostic(eventBus, registry);
 
-    // why: the iOS driver's device id is the simulator's UDID, the same value as its address (`IosSimctlDriver.listManaged`).
+    // why: the iOS driver's device id is the simulator's UDID, the same value as its address (`IosTestDriver.listManaged`).
     bridge({
       address: "22CC76C9-90EC-480F-B94F-B1522949F549",
       categories: ["siri", "spotlight"],
