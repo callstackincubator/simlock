@@ -5,7 +5,17 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { renderSkill } from "../src/instructions/index.js";
-import { REPO_ROOT, withDaemon, type TestEnv } from "./helpers/index.js";
+import {
+  mintJoinToken,
+  REPO_ROOT,
+  setGatewayPort,
+  startOnFreePort,
+  waitFor,
+  withDaemon,
+  withHttpDaemon,
+  type CliResult,
+  type TestEnv,
+} from "./helpers/index.js";
 
 async function operatorDirectories(env: TestEnv): Promise<{ home: string; project: string }> {
   const home = join(env.home, "operator-home");
@@ -28,22 +38,32 @@ async function fakeClaude(env: TestEnv): Promise<{ bin: string; record: string }
 const IN_A_TERMINAL =
   "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))";
 
+/** why: a pseudo-terminal has no size until someone gives it one. */
+const AT_80_BY_24 = 'stty cols 80 rows 24 && exec "$0" "$@"';
+
 const VISIT_LIMIT_MS = 60_000;
 
-/** why: types `keys` once `question` is on the screen, as a person would. A visit that never gets there ends at the limit: a group of its own takes the wrapper, and the terminal that goes away with it takes the wizard. */
+/** why: types each step's keys once its text is on the screen after the step before, as a person would. A visit that never gets there ends at the limit: a group of its own takes the wrapper, and the terminal that goes away with it takes the wizard. */
 function inTerminal(
   env: NodeJS.ProcessEnv,
-  { cwd, keys, question }: { cwd: string; keys: string; question: string },
+  { cwd, steps }: { cwd: string; steps: readonly (readonly [text: string, keys: string])[] },
 ): Promise<{ code: number | null; screen: string }> {
   return new Promise((resolve, reject) => {
     const cli = [process.execPath, join(REPO_ROOT, "dist/cli/main.js"), "setup"];
-    const child = spawn("python3", ["-c", IN_A_TERMINAL, ...cli], { cwd, env, detached: true });
+    const child = spawn("python3", ["-c", IN_A_TERMINAL, "sh", "-c", AT_80_BY_24, ...cli], {
+      cwd,
+      env,
+      detached: true,
+    });
     let screen = "";
-    let typed = false;
+    let step = 0;
+    let read = 0;
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
       screen += text;
-      if (typed || !screen.includes(question)) return;
-      typed = true;
+      const [wanted, keys = ""] = steps[step] ?? [];
+      if (wanted === undefined || !screen.includes(wanted, read)) return;
+      step += 1;
+      read = screen.length;
       child.stdin.write(keys);
     });
     const limit = setTimeout(() => {
@@ -59,6 +79,48 @@ function inTerminal(
       resolve({ code, screen });
     });
   });
+}
+
+/** why: a gateway of its own on a free port, as a worker on another machine dials it. */
+async function gatewayOnAPort(): Promise<{ gateway: TestEnv; url: string }> {
+  const { env: gateway, port } = await withHttpDaemon((free) => ({
+    configOverrides: { http: { enabled: true, host: "127.0.0.1", port: free } },
+    role: "gateway",
+    driver: "none",
+  }));
+  return { gateway, url: `ws://127.0.0.1:${String(port)}` };
+}
+
+async function gatewayState(worker: TestEnv): Promise<string | undefined> {
+  const { json } = await worker.cli(["status", "--json"]);
+  return (json as { gateway?: { state: string } }).gateway?.state;
+}
+
+function outcomes({ json }: CliResult): Record<string, string> {
+  const { steps } = json as { steps: { step: string; outcome: string }[] };
+  return Object.fromEntries(steps.map(({ outcome, step }) => [step, outcome]));
+}
+
+function gatewayLog(env: TestEnv): Promise<string> {
+  return readFile(join(env.home, "gateway", "daemon.log"), "utf8").catch(() => "");
+}
+
+/** why: another process can take a free port before the gateway binds it, and the setup then runs again on a new one. */
+async function setUpOnFreePort(
+  env: TestEnv,
+  flags: readonly string[],
+): Promise<{ port: number; result: CliResult }> {
+  const { port, started: result } = await startOnFreePort(async (free) => {
+    const before = (await gatewayLog(env)).length;
+    const set = await setGatewayPort(env, free);
+    expect(set.code, set.stderr).toBe(0);
+    const done = await env.cli(["setup", ...flags, "--json"]);
+    if ((await gatewayLog(env)).slice(before).includes("EADDRINUSE")) {
+      throw Object.assign(new Error("the gateway lost its port"), { code: "EADDRINUSE" });
+    }
+    return done;
+  });
+  return { port, result };
 }
 
 describe("simlock setup", () => {
@@ -143,26 +205,143 @@ describe("simlock setup", () => {
       tools: [{ skill: { status: "unchanged" } }],
     });
 
-    const wrong = await env.cli(["setup", "--as", "gateway"], options);
+    const wrong = await env.cli(["setup", "--as", "gateways"], options);
     expect(wrong.code).toBe(2);
     expect(wrong.stderr).toContain("--as takes worker");
   });
 
   it.skipIf(process.platform === "win32")(
-    "opens the wizard in a real terminal, and Ctrl-C at its first question gives the terminal back and leaves no service or skill",
+    "opens the wizard in a real terminal with the fleet, which a key skips without an answer to the first question, and Ctrl-C there gives the terminal back and leaves no service or skill",
     async () => {
       const env = await withDaemon({ mode: "auto" });
       const { home, project } = await operatorDirectories(env);
       const visit = await inTerminal(
-        { ...env.env, HOME: home, TERM: "xterm-256color" },
-        { cwd: project, keys: "\u0003", question: "When should Simlock start?" },
+        { ...env.env, HOME: home, TERM: "xterm-256color", COLORTERM: "truecolor", NO_COLOR: "" },
+        {
+          cwd: project,
+          steps: [
+            ["\u2580", "\r"],
+            ["How will you use Simlock here?", "\u0003"],
+          ],
+        },
       );
       expect(visit.code, visit.screen).toBe(130);
+      expect(visit.screen).toContain(" SIMLOCK ");
       expect(visit.screen).toContain("Stopped. Nothing more was changed.");
+      expect(visit.screen).not.toContain("Checking this machine");
       expect(visit.screen.lastIndexOf("\u001b[?25h")).toBeGreaterThan(
         visit.screen.lastIndexOf("\u001b[?25l"),
       );
       expect(await readdir(home)).toEqual([]);
     },
   );
+
+  it("a join of another gateway with a bad token exits 1 and leaves the worker connected to the old one, and with a good token moves it, with no token in the output or the log", async () => {
+    const [{ gateway: a, url: urlA }, { gateway: b, url: urlB }] = await Promise.all([
+      gatewayOnAPort(),
+      gatewayOnAPort(),
+    ]);
+    const tokenA = await mintJoinToken(a);
+    const tokenB = await mintJoinToken(b);
+    const bad = "slk_not-a-token-of-this-gateway";
+    const worker = await withDaemon({
+      mode: "auto",
+      configOverrides: { gateway: { url: urlA, token: tokenA, label: "mac-mini-2" } },
+    });
+    const { project } = await operatorDirectories(worker);
+    await writeFile(join(project, "bad"), `${bad}\n`);
+    await writeFile(join(project, "good"), `${tokenB}\n`);
+    await worker.startDaemon();
+    await waitFor(async () => (await gatewayState(worker)) === "connected", {
+      label: "the worker joins A",
+    });
+    const config = await readFile(worker.configPath, "utf8");
+    const joinB = (file: string) =>
+      worker.cli(["setup", "--as", "worker", "--join", urlB, "--join-token-file", file, "--json"], {
+        cwd: project,
+      });
+
+    const refused = await joinB("./bad");
+    expect(refused.code, refused.stderr).toBe(1);
+    expect(refused.json).toMatchObject({
+      steps: expect.arrayContaining([
+        {
+          step: "join",
+          outcome: "failed",
+          reason: expect.stringMatching(/^refused: .*HTTP 401.*The old settings are back\.$/),
+        },
+      ]),
+    });
+    expect(JSON.parse(await readFile(worker.configPath, "utf8"))).toEqual(JSON.parse(config));
+    expect(await gatewayState(worker)).toBe("connected");
+    expect((await a.cli(["worker", "list"])).stdout).toContain("(mac-mini-2): connected");
+    expect((await b.cli(["worker", "list"])).stdout).not.toContain("mac-mini-2");
+
+    const joined = await joinB("./good");
+    expect(joined.code, joined.stdout + joined.stderr).toBe(0);
+    expect(joined.json).toMatchObject({
+      steps: expect.arrayContaining([expect.objectContaining({ step: "join", outcome: "done" })]),
+    });
+    expect((await b.cli(["worker", "list"])).stdout).toContain("(mac-mini-2): connected");
+
+    const seen = [refused, joined].map(({ stderr, stdout }) => stdout + stderr);
+    seen.push(await readFile(worker.logPath, "utf8"));
+    for (const token of [tokenA, tokenB, bad]) expect(seen.join("\n")).not.toContain(token);
+  });
+
+  it("sets up a gateway and joins this machine's worker to it over loopback, with no token in any output or log, and a second run makes no token", async () => {
+    const env = await withDaemon({ mode: "auto" });
+    try {
+      const { port, result: first } = await setUpOnFreePort(env, ["--as", "gateway+worker"]);
+      expect(first.code, first.stdout + first.stderr).toBe(0);
+      expect(outcomes(first)).toMatchObject({ gateway: "done", machine: "done", join: "done" });
+      const { gateway } = JSON.parse(await readFile(env.configPath, "utf8")) as {
+        gateway: { url: string; token: string };
+      };
+      expect(gateway.url).toBe(`ws://127.0.0.1:${String(port)}`);
+      const list = await env.cli(["--gateway", "worker", "list"]);
+      expect(list.stdout).toContain(": connected");
+
+      const again = await env.cli(["setup", "--as", "gateway+worker", "--json"]);
+      expect(again.code, again.stdout + again.stderr).toBe(0);
+      expect(outcomes(again)).toMatchObject({ gateway: "unchanged", join: "unchanged" });
+      const tokens = await env.cli(["--gateway", "token", "list"]);
+      expect((tokens.json as { tokens: object[] }).tokens).toMatchObject([
+        { role: "worker", label: "this machine" },
+      ]);
+      const seen = [first, again].map(({ stderr, stdout }) => stdout + stderr);
+      seen.push(await readFile(env.logPath, "utf8"), await gatewayLog(env));
+      expect(seen.join("\n")).not.toContain(gateway.token);
+    } finally {
+      await env.cli(["--gateway", "daemon", "stop"]);
+    }
+  });
+
+  it("leaves a gateway running whose public address does not answer, exits 1, and answers the new secrets once", async () => {
+    const env = await withDaemon({ mode: "auto" });
+    try {
+      const { port, result } = await setUpOnFreePort(env, [
+        "--as",
+        "gateway",
+        "--public-url",
+        "https://gateway.invalid",
+        "--new-operator-token",
+        "alex-laptop",
+        "--new-join-token",
+        "mac-mini-2",
+      ]);
+      expect(result.code, result.stderr).toBe(1);
+      expect(outcomes(result)).toMatchObject({ gateway: "done", "public-url": "failed" });
+      expect(result.stderr).toContain(`reverse_proxy 127.0.0.1:${String(port)}`);
+      expect((await fetch(`http://127.0.0.1:${String(port)}/v1/healthz`)).status).toBe(200);
+      const report = result.json as Record<"operatorToken" | "joinToken", { secret: string }>;
+      for (const { secret } of [report.operatorToken, report.joinToken]) {
+        expect(secret).toMatch(/^slk_/);
+        expect((result.stdout + result.stderr).split(secret)).toHaveLength(2);
+        expect(await gatewayLog(env)).not.toContain(secret);
+      }
+    } finally {
+      await env.cli(["--gateway", "daemon", "stop"]);
+    }
+  });
 });

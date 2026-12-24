@@ -7,8 +7,8 @@ export interface HttpJsonAnswer {
 }
 
 export interface HttpJsonClient {
-  // why: one GET with a bearer token; a connection that fails, a silent server and a body past 1 MiB all reject.
-  get(url: string, token: string): Promise<HttpJsonAnswer>;
+  // why: one GET, with a bearer token when there is one; a connection that fails, a silent server and a body past 1 MiB all reject.
+  get(url: string, token?: string): Promise<HttpJsonAnswer>;
 }
 
 async function readCapped(response: Response): Promise<string> {
@@ -30,9 +30,9 @@ async function readCapped(response: Response): Promise<string> {
 }
 
 export class FetchHttpJsonClient implements HttpJsonClient {
-  async get(url: string, token: string): Promise<HttpJsonAnswer> {
+  async get(url: string, token?: string): Promise<HttpJsonAnswer> {
     const response = await fetch(url, {
-      headers: { authorization: `Bearer ${token}` },
+      headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -48,11 +48,11 @@ export class FetchHttpJsonClient implements HttpJsonClient {
 }
 
 export class FakeHttpJsonClient implements HttpJsonClient {
-  readonly requests: { readonly url: string; readonly token: string }[] = [];
+  readonly requests: { readonly url: string; readonly token: string | undefined }[] = [];
   // why: a test scripts each URL's answer; a URL with no entry rejects, as an unreachable host does.
   readonly answers = new Map<string, HttpJsonAnswer>();
 
-  async get(url: string, token: string): Promise<HttpJsonAnswer> {
+  async get(url: string, token?: string): Promise<HttpJsonAnswer> {
     this.requests.push({ token, url });
     const answer = this.answers.get(url);
     if (answer === undefined) throw new Error(`no answer scripted for ${url}`);

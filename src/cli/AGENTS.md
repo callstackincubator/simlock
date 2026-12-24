@@ -53,7 +53,8 @@ Events and history:
 Output:
 
 - Any error is one JSON line on stderr, `{ error: { code, message } }`.
-- Every renderer and text-printing command passes remote text through `escapeControl` (`escape.ts`).
-- `ledgerCsv` (`csv.ts`) puts a `'` before a leading `=`, `+`, `-` or `@`.
+- Every text-printing command passes remote text through `escapeControl`.
+- `ledgerCsv` puts a `'` before a leading `=`, `+`, `-` or `@`.
 - `setup`: a missing platform never changes the exit code; without `--as` a check that cannot run is `not checked`.
+- `setup` joins only through `joining`, which undoes a failure.
 - `setup` with a flag older than `--as`, or no terminal, keeps its output: agents read it.
