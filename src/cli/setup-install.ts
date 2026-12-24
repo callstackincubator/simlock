@@ -87,13 +87,15 @@ interface Need {
   readonly disk: NonNullable<Offer["disk"]>;
 }
 
-/** why: the size of a bare major is the largest of its releases, as the worker counts it. A version that is not in a list nobody could read is counted with the estimate, as the worker does. */
+/** why: which release of a bare major Xcode fetches is not known, so the largest one offered counts. The worker counts every release Apple lists, also those this Xcode does not run, so its own check can still ask for more. With no list a version is counted with the estimate, as the worker does. */
 function sizeOf(
   offer: Offer,
   row: Offered | undefined,
   version: string,
 ): Pick<Need, "bytes" | "estimated"> | undefined {
   if (row === undefined) {
+    // why: the estimate is that of an emulator image, and a component of another kind takes no name like an API level.
+    if (offer.platform === "android" && !/^\d+(?:\.\d+)*$/.test(version)) return undefined;
     const bytes =
       offer.unavailable?.installBytes ??
       offer.versions.find(({ estimated }) => estimated)?.installBytes;
@@ -263,6 +265,11 @@ export async function untilStopped<T>(
   }
 }
 
+/** why: the status names an install only while it runs, so the list tells how it ended. */
+export function howToFollow(context: CommandContext): string {
+  return `To follow it: ${followUp(context, "status")}. To see whether it is there: ${followUp(context, "component list")}`;
+}
+
 /** why: what one version that was not installed says, in the report and on the screen: why, and what to run. */
 export function whyNot(context: CommandContext, installed: Installed): string {
   const command = installByHand(context, installed);
@@ -270,7 +277,7 @@ export function whyNot(context: CommandContext, installed: Installed): string {
     case "failed":
       return `${withStop(installed.reason)} To try again: ${command}`;
     case "going-on":
-      return `Setup was stopped, and the worker goes on with it. To follow it: ${followUp(context, "status")}`;
+      return `Setup was stopped, and the worker goes on with it. ${howToFollow(context)}`;
     case "not-started":
       return `Setup was stopped before it began. To install it: ${command}`;
     default:

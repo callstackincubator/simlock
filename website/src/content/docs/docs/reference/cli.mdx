@@ -270,11 +270,11 @@ A `join` step is there with `--join`, with `gateway+worker`, or when the worker 
 
 The wizard shows [the versions this machine can install](/simlock/docs/worker/runtimes-and-images#see-what-you-can-install) with their sizes. Choose as many as you want: Space ticks a version, Enter goes on. The newest is ticked when you have none. An installed version is shown and cannot be changed. One that the worker is installing already is shown as such and ticked.
 
-- **Together they must fit.** iOS and Android versions on one disk are added up, and `diskPressure.freeBytesThreshold` must stay free. The wizard does not take a choice that is too much. With `--install`, nothing is downloaded and the command exits 1. A version that is being downloaded already needs no more space. A bare iOS major, such as `ios:26`, counts with the size of its largest release.
+- **Together they must fit.** iOS and Android versions on one disk are added up, and `diskPressure.freeBytesThreshold` must stay free. The wizard does not take a choice that is too much. With `--install`, nothing is downloaded and the command exits 1. A version that is being downloaded already needs no more space. A bare iOS major, such as `ios:26`, counts with the size of its largest release in the list.
 - **Without Apple's list**, the wizard asks yes or no for the newest iOS version, with an estimated size. Without Google's, it gives the command for Android.
 - **An Android SDK licence that is not accepted** is named before the question. Setup never accepts one for you.
 - **The downloads come last.** iOS and Android download side by side, and two versions of one platform one after the other. When one fails, the others go on; setup names it with the command that tries again, and exits 1.
-- **Ctrl-C, or a closed terminal**, ends setup with exit 130. The worker goes on with what setup asked it for: follow it with `simlock status`. Setup names the versions it had not asked for yet. Everything else stays set up.
+- **Ctrl-C, or a closed terminal**, ends setup with exit 130. The worker goes on with what setup asked it for: follow it with `simlock status`, and see whether it is there with `simlock component list`. Setup names the versions it had not asked for yet. Everything else stays set up.
 
 With `--json`, each version is a step `install` with its `platform` and `version`. One that was there already is `unchanged`; one that setup was stopped before the end of is `skipped`, with what to do in `reason`. Progress prints on stderr.
 

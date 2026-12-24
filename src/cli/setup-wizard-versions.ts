@@ -3,10 +3,10 @@
 import { errorMessage, withStop } from "../shared/error-message/index.js";
 import { gibibytes, PLATFORM_NAMES } from "./available-components.js";
 import { escapeControl as esc } from "./escape.js";
-import { followUp } from "./follow-up.js";
 import { InterruptedError } from "./interrupted.js";
 import type { Prompts, Tally } from "./prompts.js";
 import {
+  howToFollow,
   installByHand,
   installVersions,
   LATEST,
@@ -260,9 +260,7 @@ function sayEnd({ context, prompts }: Part, ended: readonly Installed[]): void {
       .join(", ");
   const goingOn = names("going-on");
   if (goingOn !== "") {
-    prompts.info([
-      `The worker goes on with ${goingOn}. To follow it: ${followUp(context, "status")}`,
-    ]);
+    prompts.info([`The worker goes on with ${goingOn}. ${howToFollow(context)}`]);
   }
   for (const one of ended) {
     if (one.outcome === "installed" || one.outcome === "already-installed") {

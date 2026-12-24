@@ -291,7 +291,7 @@ describe.skipIf(process.platform === "win32")("simlock setup offers versions in 
       expect(code, terminal.screen).toBe(130);
       const words = wordsOf(terminal.screen);
       expect(words, how).toContain(
-        "The worker goes on with iOS 27.2, Android 37.0. To follow it: simlock status",
+        "The worker goes on with iOS 27.2, Android 37.0. To follow it: simlock status. To see whether it is there: simlock component list",
       );
       expect(words, how).toContain(
         "iOS 27.0 was not begun. To install it: simlock component install ios 27.0",
@@ -519,6 +519,38 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
     expect(installsOf(await there.run(argv))).toEqual(["android 36 done", "ios 26.5 unchanged"]);
   });
 
+  it("counts a bare iOS major and a release of it named together once, with the larger size, in either order", async () => {
+    const rows: readonly Row[] = [
+      ["26.4", 7],
+      ["26.2", 9],
+    ];
+    for (const names of [
+      ["ios:26", "ios:26.4"],
+      ["ios:26.4", "ios:26"],
+    ]) {
+      const visit = await (
+        await macWith([offer("ios", rows, { free: 18 })])
+      ).run([...AS_WORKER, ...install(...names), "--json"]);
+      expect(visit.code, names.join()).toBe(1);
+      expect(reasonsOf(visit), names.join()).toContain("they need 9.0 GiB");
+    }
+  });
+
+  it("leaves a container image out of the space, since the estimate is that of an emulator image", async () => {
+    const mac = await macWith([
+      offer("ios", [["27.2", 8]], { free: 19 }),
+      {
+        ...nothing("android", "list-unreadable", "No answer."),
+        disk: { id: "disk1", freeBytes: 19 * GIB, keepFreeBytes: 10 * GIB },
+        unavailable: { code: "list-unreadable", reason: "No answer.", installBytes: 11 * GIB },
+      },
+    ]);
+    const argv = [...AS_WORKER, ...install("android:redroid-36", "ios:27.2"), "--json"];
+    const visit = await mac.run(argv);
+    expect(visit.code, visit.stdout).toBe(0);
+    expect([...mac.installs].sort()).toEqual(["android redroid-36", "ios 27.2"]);
+  });
+
   it("with no list counts any iOS version by name with the estimate, and a major that has a release here not", async () => {
     const offers = [
       offer("ios", [["latest", 10, "estimated"]], { free: 26 }),
@@ -607,7 +639,7 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
       expect(reportOf(visit)).toHaveProperty("joinToken.secret");
       expect(installsOf(visit)).toEqual(["ios 27.2 skipped", "ios 18.5 skipped"]);
       expect(reasonsOf(visit)).toMatch(
-        /the worker goes on with it\. To follow it: simlock .*status/,
+        /the worker goes on with it\. To follow it: simlock .*status\. To see whether it is there: simlock .*component list/,
       );
       expect(reasonsOf(visit)).toMatch(/before it began\. .* component install ios 18\.5/);
       expect(mac.installs).toEqual(["ios 27.2"]);
