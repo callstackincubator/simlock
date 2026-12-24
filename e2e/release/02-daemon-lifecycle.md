@@ -13,11 +13,14 @@ Fast tests (do not widen): `e2e/daemon-restart.test.ts`, `src/daemon/server.test
 5. From a second home: `SIMLOCK_HOME=$RUN/home2 $SL daemon start`; read its `daemon status`; remove `$RUN/home2`.
 6. `stat -f %Lp $WORKER $WORKER/admin.token $WORKER/config.json`; `SIMLOCK_HOME=$RUN/home3 $SL config
    set log.level info`, then `stat -f %Lp $RUN/home3`; remove it.
-7. In a terminal, `$SL setup`: keep use 1, choose "When you log in", then the defaults. Run its closing command with
-   `--json`. Log out and in, then `$SL daemon status`. Last, `$SL daemon uninstall`.
+7. In a terminal, `$SL setup`: keep use 1, choose "When you log in", then the defaults, but tick no version (Space takes the
+   mark away). Run its closing command with `--json`. Log out and in, then `$SL daemon status`. Last, `$SL daemon uninstall`.
 8. Set `HOME`, `SIMLOCK_HOME`, `npm_config_prefix` and `npm_config_cache` to new folders under `$RUN`, and put
    the prefix's `bin` on PATH. `npm i -g <tarball>`, then in a terminal `npx --package <tarball> simlock`. Choose
    "Only when an agent needs it", then Ctrl-C. Delete `$npm_config_cache/_npx`, then `simlock daemon restart`.
+9. `df -h /`, then `$SL component list --available`. When it has a small version that fits, `$SL setup` again: tick it
+   and press Ctrl-C while it downloads. Then `$SL status` until the install is gone, and `$SL setup --as worker
+   --install <platform>:<version> --json`.
 
 ## Must see
 
@@ -33,6 +36,8 @@ Fast tests (do not widen): `e2e/daemon-restart.test.ts`, `src/daemon/server.test
   After the login, `daemon status` says the worker runs, and `Service: installed (launchd, ...)`.
 - Step 8: "How will you use Simlock here?" is asked once. The restart after the delete works, and `ps` shows the
   worker running from the prefix, not from `_npx`.
+- Step 9: Setup says that the worker may go on with the version, and exits 130. The last command answers `unchanged`
+  for it and downloads nothing.
 
 ## Failure
 

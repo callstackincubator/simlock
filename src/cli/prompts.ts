@@ -16,6 +16,9 @@ const FRAME_MS = 1000 / 12;
 /** why: a key that skipped a picture may still be held down, or have been pressed twice. */
 const QUIET_MS = 150;
 const MAX_WIDTH = 100;
+/** why: a terminal that does not say its height is taken for the usual one. */
+const USUAL_ROWS = 24;
+const MAX_OPTIONS = 8;
 const RAIL_WIDTH = 2;
 const CLEAR_ROW = "\u001b[2K";
 const CLEAR_BELOW = "\u001b[J";
@@ -33,6 +36,22 @@ export interface Choice<T> {
   readonly hint?: string | undefined;
   /** why: shown beside the row, which then cannot be picked. */
   readonly refused?: string | undefined;
+}
+
+/** why: one row of a question with any number of answers. */
+export interface Option<T> {
+  readonly value: T;
+  readonly label: string;
+  readonly hint: string;
+  readonly ticked?: boolean;
+  /** why: it is there already, so it is shown and cannot be changed. */
+  readonly fixed?: boolean;
+}
+
+/** why: what the rows that are ticked add up to. With a `problem` they cannot be the answer. */
+export interface Tally {
+  readonly text: string;
+  readonly problem?: boolean;
 }
 
 export interface TextQuestion {
@@ -276,7 +295,13 @@ export class Prompts {
   }
 
   #settle(question: string, answer: string): void {
-    this.#draw([`${this.dim("◇")} ${question}`, `${this.#rail} ${this.dim(answer)}`, this.#rail]);
+    this.#draw([
+      `${this.dim("◇")} ${question}`,
+      ...wrap(answer, this.#width() - RAIL_WIDTH - 1).map(
+        (line) => `${this.#rail} ${this.dim(line)}`,
+      ),
+      this.#rail,
+    ]);
   }
 
   #ask<T>(paint: () => readonly string[], answerOf: (key: string) => { answer: T } | undefined) {
@@ -331,6 +356,92 @@ export class Prompts {
     );
   }
 
+  #keys(text: string): string[] {
+    return fold(text, this.#width() - RAIL_WIDTH - 1).map(
+      (line, index) => `${index === 0 ? this.accent("└") : " "} ${this.dim(line)}`,
+    );
+  }
+
+  /** why: the rows a person cannot see. The line is there also when it is empty, so the question keeps its height. */
+  #beyond(above: number, below: number): string {
+    const parts = [
+      ...(above > 0 ? [`${String(above)} more above`] : []),
+      ...(below > 0 ? [`${String(below)} more below`] : []),
+    ];
+    return `${this.accent("│")}       ${this.dim(parts.join(", "))}`.trimEnd();
+  }
+
+  #tally({ problem, text }: Tally): string[] {
+    const mark = problem === true ? `${this.#inverse(ERR)} ` : "";
+    const width = this.#width() - RAIL_WIDTH - 1 - (mark === "" ? 0 : ERR.length + 1);
+    return fold(text, width).map(
+      (line, index) => `${this.accent("│")} ${index === 0 ? mark : ""}${line}`,
+    );
+  }
+
+  /** why: the rows left for a list beside `taken` others, since what is drawn live and is taller than the window cannot be drawn over. */
+  room(taken: number): number {
+    const rows = this.terminal.rows();
+    return Math.max(1, (rows === 0 ? USUAL_ROWS : rows) - taken - 1);
+  }
+
+  async selectMany<T>(
+    question: string,
+    options: readonly Option<T>[],
+    tally: (chosen: readonly T[]) => Tally,
+  ): Promise<readonly T[]> {
+    const ticked = new Set(
+      options.filter(({ fixed, ticked: on }) => on === true && fixed !== true),
+    );
+    const chosen = (): Option<T>[] => options.filter((option) => ticked.has(option));
+    const sum = (): Tally => tally(chosen().map(({ value }) => value));
+    const wide = Math.max(...options.map(({ label }) => label.length));
+    let at = Math.max(
+      0,
+      options.findIndex(({ fixed }) => fixed !== true),
+    );
+    let top = 0;
+    const row = (option: Option<T>, index: number): string => {
+      const here = index === at;
+      const box = option.fixed ? this.dim("[•]") : ticked.has(option) ? this.accent("[x]") : "[ ]";
+      const label = option.label.padEnd(wide);
+      return `${this.accent("│")} ${here ? this.accent("›") : " "} ${box} ${here ? this.bold(label) : label}  ${this.dim(option.hint)}`;
+    };
+    const paint = (): string[] => {
+      const head = this.#question(question);
+      const foot = [
+        ...this.#tally(sum()),
+        ...this.#keys("up/down to move, Space to choose, Enter to go on"),
+      ];
+      const most = Math.min(MAX_OPTIONS, options.length);
+      const fits = this.room(head.length + foot.length);
+      const size = fits >= options.length ? most : Math.min(most, Math.max(1, fits - 1));
+      top = Math.min(Math.max(top, at - size + 1), at, options.length - size);
+      const below = options.length - top - size;
+      return [
+        ...head,
+        ...options.slice(top, top + size).map((option, index) => row(option, top + index)),
+        ...(size < options.length ? [this.#beyond(top, below)] : []),
+        ...foot,
+      ];
+    };
+    const picked = await this.#ask(paint, (key) => {
+      if (key === "enter") return sum().problem === true ? undefined : { answer: chosen() };
+      const option = options[at];
+      if (key === "up") at = Math.max(0, at - 1);
+      else if (key === "down") at = Math.min(options.length - 1, at + 1);
+      else if (key === " " && option !== undefined && option.fixed !== true) {
+        if (!ticked.delete(option)) ticked.add(option);
+      }
+      return undefined;
+    });
+    this.#settle(
+      question,
+      picked.length === 0 ? "None" : picked.map(({ label }) => label).join(", "),
+    );
+    return picked.map(({ value }) => value);
+  }
+
   async select<T>(question: string, choices: readonly Choice<T>[], present: T): Promise<T> {
     const open = (at: number): boolean => choices[at] !== undefined && !choices[at].refused;
     const chosen = choices.findIndex(({ value }) => value === present);
@@ -350,9 +461,7 @@ export class Prompts {
       () => [
         ...this.#question(question),
         ...choices.flatMap(row),
-        ...fold("up/down or a number, then Enter", this.#width() - RAIL_WIDTH - 1).map(
-          (line, index) => `${index === 0 ? this.accent("└") : " "} ${this.dim(line)}`,
-        ),
+        ...this.#keys("up/down or a number, then Enter"),
       ],
       (key) => {
         if (key === "enter") return { answer: choices[at] as Choice<T> };
