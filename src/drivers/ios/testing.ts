@@ -11,4 +11,5 @@ export {
   listInvocation,
 } from "./test-index.js";
 
+export { appleList, publishAppleList } from "./test-published-runtimes.js";
 export { IosVersionOutOfRangeError } from "./backends/simctl/index.js";

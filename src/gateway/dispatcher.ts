@@ -19,8 +19,8 @@
  * 2. **Refused permanently** (`unsupportedByDesign`): `nuke.run`, `cleanup.run`, `warm.forget` and
  *    `driver.passthrough` (§34) -- operations that act on one machine's devices as a whole --
  *    and `component.install` (ADR 0010 §7), which installs on one machine; its message points at
- *    `worker.install-component`, which names the workers to install on. `component.list` and
- *    `component.remove` (§8) list and remove one machine's components.
+ *    `worker.install-component`, which names the workers to install on. `component.list`,
+ *    `component.available` and `component.remove` (§8) are about one machine's components.
  * 3. *(Formerly "refused until #118" -- the fleet queue, routing, and lease/exec forwarding this
  *    module now implements. Nothing is left in this population; the type below still enforces
  *    that every operation but `daemon.stop` is accounted for.)*
@@ -303,6 +303,10 @@ export class GatewayDispatcher {
       "seed.make": unsupportedByDesign(
         "seed.make",
         "seed acts on one machine's devices; run it against a worker",
+      ),
+      "component.available": unsupportedByDesign(
+        "component.available",
+        "component list --available lists what one machine can install; run it against a worker",
       ),
       "component.list": unsupportedByDesign(
         "component.list",

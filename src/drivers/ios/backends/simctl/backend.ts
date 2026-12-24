@@ -4,6 +4,7 @@ import {
   type ComponentFootprint,
   type ComponentInstallProgress,
   type ComponentInstallResult,
+  type ComponentOffer,
   type ComponentReceipt,
   type ComponentRemoval,
   type ExactDeviceRequest,
@@ -60,6 +61,7 @@ import { simctlPassthrough } from "./passthrough-rules.js";
 import { parseManagedDevices } from "./simctl-parse.js";
 
 import { type IosDriverData, iosDriverData, requireIosPlatform } from "./simulator-data.js";
+import { offeredRuntimes } from "./offered-runtimes.js";
 import { PublishedRuntimes } from "./published-runtimes.js";
 import { IOS_RUNTIME_ASSET_ROOT } from "./runtime-images.js";
 import { errorMessage } from "../../../../shared/error-message/index.js";
@@ -135,6 +137,7 @@ export class SimctlBackend {
     this.#logger = options.logger;
     this.#publishedRuntimes = new PublishedRuntimes({
       clock: options.clock,
+      hostArch: options.hostArch,
       logger: options.logger,
       processRunner: options.processRunner,
       reader: options.publishedLists,
@@ -339,6 +342,14 @@ export class SimctlBackend {
       ...(await this.#publishedRuntimes.installBytes(component, options.signal)),
       path: IOS_RUNTIME_ASSET_ROOT,
     };
+  }
+
+  availableComponents({ signal }: { readonly signal: AbortSignal }): Promise<ComponentOffer> {
+    return offeredRuntimes({
+      loadCatalog: () => this.#simctl.loadCatalog(),
+      published: this.#publishedRuntimes,
+      signal,
+    });
   }
 
   async findComponent(

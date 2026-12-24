@@ -357,6 +357,12 @@ describe("GatewayDispatcher", () => {
         "component.list lists one machine's components; run it against a worker",
       ],
       [
+        "component.available",
+        {},
+        "admin",
+        "component list --available lists what one machine can install; run it against a worker",
+      ],
+      [
         "component.remove",
         { platform: "ios", version: "26.4" },
         "admin",

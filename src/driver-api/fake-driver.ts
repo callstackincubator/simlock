@@ -12,6 +12,7 @@ import {
   type ComponentInstallProgress,
   type ComponentFootprint,
   type ComponentInstallResult,
+  type ComponentOffer,
   type ComponentReceipt,
   type ComponentRemoval,
   type ExactDeviceRequest,
@@ -29,6 +30,8 @@ import {
   type DriverRefusalReason,
   type InstalledComponent,
   type LegacyDevice,
+  type NoComponents,
+  type OfferedComponent,
   type ObservedRunState,
   type PassthroughCommand,
   PassthroughRefusedError,
@@ -54,6 +57,7 @@ import type { ScreenCapture } from "./io/screen/index.js";
 export type FakeDriverOperation =
   | "resolveSpec"
   | "findComponent"
+  | "availableComponents"
   | "componentFootprint"
   | "installComponent"
   | "provision"
@@ -118,6 +122,13 @@ export interface FakeDriverOptions {
   readonly componentServes?: Readonly<Record<string, { backend?: string; osVersion: string }>>;
   /** why: components whose install reserves no disk space, as a Docker image's does. */
   readonly componentsWithoutFootprint?: readonly string[];
+  /** why: what an install could fetch, or why nothing; the fake says which are installed. Absent: the vendor lists nothing. */
+  readonly offer?:
+    | {
+        readonly components: readonly Omit<OfferedComponent, "installed">[];
+        readonly notices?: readonly string[];
+      }
+    | Extract<ComponentOffer, { readonly unavailable: NoComponents }>;
   readonly installProgress?: readonly number[];
   readonly keptBytes?: number;
   readonly componentSizes?: Readonly<Record<string, number>>;
@@ -221,6 +232,7 @@ export class FakeDriver implements Driver {
     | "foreignDevices"
     | "installProgress"
     | "keptBytes"
+    | "offer"
     | "removalResidue"
   >;
   #holdInstalls = false;
@@ -521,6 +533,23 @@ export class FakeDriver implements Driver {
       serves: this.#serves(version),
       version,
       ...(keptBytes === undefined ? {} : { keptBytes }),
+    };
+  }
+
+  async availableComponents(): Promise<ComponentOffer> {
+    await this.#beforeCall("availableComponents");
+    const { offer } = this.#install;
+    if (offer === undefined) {
+      return { unavailable: { code: "nothing-listed", reason: "The fake vendor lists nothing" } };
+    }
+    if ("unavailable" in offer) return offer;
+    return {
+      components: offer.components.map((component) => ({
+        ...component,
+        installed: this.#installed(component.version) !== undefined,
+      })),
+      notices: offer.notices ?? [],
+      path: this.#install.componentFootprint?.path ?? this.deviceRoot,
     };
   }
 

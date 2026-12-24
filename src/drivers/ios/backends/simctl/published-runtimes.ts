@@ -6,11 +6,17 @@ import {
   bytesOrEstimate,
   type ComponentBytes,
   isPlausibleSize,
+  MAX_OFFERED,
   PublishedList,
   withinReadTime,
 } from "../../../published-list.js";
 import { errorMessage } from "../../../../shared/error-message/index.js";
-import { compareVersions, isReleaseOf, LATEST_COMPONENT } from "./runtime-versions.js";
+import {
+  belowDownloadFloor,
+  compareVersions,
+  isReleaseOf,
+  LATEST_COMPONENT,
+} from "./runtime-versions.js";
 import { isRecord } from "./simctl-parse.js";
 
 /** why: not documented by Apple; Xcode's own `DVTFoundation` names the same address (ADR 0148). */
@@ -18,20 +24,42 @@ export const IOS_RUNTIME_LIST_URL =
   "https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex";
 
 // why: the largest runtime measured on 2026-12-23 (iOS 26.5, 9.9 GiB), rounded up.
-const IOS_RUNTIME_ESTIMATE_BYTES = 10 * 1024 ** 3;
+export const IOS_RUNTIME_ESTIMATE_BYTES = 10 * 1024 ** 3;
 
 const PLUTIL_TIMEOUT_MS = 5_000;
 const PLUTIL_MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
 const SDK_VERSION_TIMEOUT_MS = 10_000;
+const HOST_VERSION_TIMEOUT_MS = 10_000;
 const VERSION = /^\d{1,3}(?:\.\d{1,3}){1,2}$/;
+/** why: with the SDK of this Xcode, `xcodebuild` was seen to refuse the rows that name no architecture (iOS 18). An older Xcode is untested, so it is offered those rows. */
+const GOES_BY_ARCHITECTURE_SINCE = "27.0";
+const REQUIREMENTS = [
+  "minXcodeVersion",
+  "maxXcodeVersion",
+  "minHostVersion",
+  "maxHostVersion",
+] as const;
+
+type Requirements = Readonly<Partial<Record<(typeof REQUIREMENTS)[number], string>>>;
 
 interface PublishedRuntime {
   readonly version: string;
   readonly bytes: number;
+  /** why: absent when Apple names none, as for iOS 18. */
+  readonly architectures?: readonly string[];
+  readonly requirements: Requirements;
 }
+
+/** why: `runtimes` is every release this machine runs, newest first; `unreadable` says why Apple's list gave none, and then only the SDK's own version is known. */
+export type RunnableRuntimes = { readonly sdkVersion: string } & (
+  | { readonly runtimes: readonly { readonly version: string; readonly bytes: number }[] }
+  | { readonly unreadable: string }
+);
 
 export interface PublishedRuntimesOptions {
   readonly clock: Clock;
+  /** why: Node's name for the CPU (`arm64`, `x64`): Apple lists some runtimes for Apple silicon only. Absent: no runtime is left out for its CPU. */
+  readonly hostArch?: string | undefined;
   readonly logger: Logger | undefined;
   readonly processRunner: ProcessRunner;
   /** why: with none given nothing is read and every size is the estimate. */
@@ -90,6 +118,81 @@ export class PublishedRuntimes {
     }
   }
 
+  /** why: rejects when Xcode names no SDK version, since nothing then says which of Apple's versions this Mac runs. */
+  async runnable(signal: AbortSignal): Promise<RunnableRuntimes> {
+    const { clock, logger } = this.options;
+    const [sdkVersion, listed] = await Promise.all([
+      withinReadTime({ clock, read: (bounded) => this.#sdkVersion(bounded), signal }),
+      withinReadTime({ clock, read: (bounded) => this.#rows(bounded), signal }).catch(
+        (error: unknown) => errorMessage(error),
+      ),
+    ]);
+    if (typeof listed === "string") {
+      logger?.warn("Apple's list of simulator runtimes could not be read", { reason: listed });
+      return { sdkVersion, unreadable: listed };
+    }
+    const candidates = listed.filter(
+      (runtime) =>
+        runsOnSdk(runtime.version, sdkVersion) &&
+        isOfferedTo(runtime, this.options.hostArch, sdkVersion) &&
+        !belowDownloadFloor(runtime.version),
+    );
+    const meets = await this.#requirementCheck(candidates, signal);
+    const versions = new Set(candidates.filter(meets).map(({ version }) => version));
+    return {
+      runtimes: [...versions]
+        .toSorted((left, right) => compareVersions(right, left))
+        .slice(0, MAX_OFFERED)
+        .map((version) => ({
+          bytes: bytesOf(listed, version) ?? 0,
+          version,
+        })),
+      sdkVersion,
+    };
+  }
+
+  #rows(signal: AbortSignal): Promise<readonly PublishedRuntime[]> {
+    if (this.#list === undefined) throw new Error("this worker reads no published list");
+    return this.#list.rows(signal);
+  }
+
+  /** why: Xcode and macOS are asked for their versions only when a row depends on them, and a row whose need cannot be checked is left out. */
+  async #requirementCheck(
+    runtimes: readonly PublishedRuntime[],
+    signal: AbortSignal,
+  ): Promise<(runtime: PublishedRuntime) => boolean> {
+    if (runtimes.every(({ requirements }) => Object.keys(requirements).length === 0)) {
+      return () => true;
+    }
+    const [xcode, host] = await Promise.all([
+      this.#hostVersion("xcodebuild", ["-version"], /^Xcode (\d+(?:\.\d+){0,2})$/m, signal),
+      this.#hostVersion("sw_vers", ["-productVersion"], /^(\d+(?:\.\d+){0,2})$/m, signal),
+    ]);
+    return ({ requirements }) =>
+      within(xcode, requirements.minXcodeVersion, requirements.maxXcodeVersion) &&
+      within(host, requirements.minHostVersion, requirements.maxHostVersion);
+  }
+
+  async #hostVersion(
+    command: string,
+    args: readonly string[],
+    pattern: RegExp,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    const { logger, processRunner } = this.options;
+    try {
+      const options = { signal, timeoutMs: HOST_VERSION_TIMEOUT_MS };
+      const result = await processRunner.run(command, args, options);
+      return result.code === 0 ? pattern.exec(result.stdout)?.[1] : undefined;
+    } catch (error: unknown) {
+      logger?.warn("A version of this Mac's tools could not be read", {
+        command,
+        reason: errorMessage(error),
+      });
+      return undefined;
+    }
+  }
+
   async #newestListed(major: string, signal: AbortSignal): Promise<string | undefined> {
     const runtimes = (await this.#list?.rows(signal)) ?? [];
     return runtimes
@@ -109,12 +212,12 @@ export class PublishedRuntimes {
       this.#sdkVersion(signal),
     ]);
     // why: `xcodebuild` fetches what its own SDK runs, which can be older than the newest in the list.
-    return runtimes
-      .filter(
-        ({ version }) =>
-          compareVersions(version, sdkVersion) <= 0 || isReleaseOf(version, sdkVersion),
-      )
-      .toSorted((left, right) => compareVersions(right.version, left.version))[0]?.bytes;
+    const newest = runtimes
+      .map(({ version }) => version)
+      .filter((version) => runsOnSdk(version, sdkVersion))
+      .toSorted(compareVersions)
+      .at(-1);
+    return newest === undefined ? undefined : bytesOf(runtimes, newest);
   }
 
   async #sdkVersion(signal: AbortSignal): Promise<string> {
@@ -131,7 +234,49 @@ export class PublishedRuntimes {
   }
 }
 
-/** why: a bare major (`18`) is whichever release Apple serves for it, so the largest one of that major is the safe size. */
+function runsOnSdk(version: string, sdkVersion: string): boolean {
+  return compareVersions(version, sdkVersion) <= 0 || isReleaseOf(version, sdkVersion);
+}
+
+export function goesByArchitecture(sdkVersion: string): boolean {
+  return compareVersions(sdkVersion, GOES_BY_ARCHITECTURE_SINCE) >= 0;
+}
+
+function isOfferedTo(
+  { architectures }: PublishedRuntime,
+  hostArch: string | undefined,
+  sdkVersion: string,
+): boolean {
+  if (architectures === undefined) return !goesByArchitecture(sdkVersion);
+  return (
+    hostArch === undefined || architectures.includes(hostArch === "arm64" ? "arm64" : "x86_64")
+  );
+}
+
+function within(
+  version: string | undefined,
+  min: string | undefined,
+  max: string | undefined,
+): boolean {
+  if (min === undefined && max === undefined) return true;
+  if (version === undefined) return false;
+  return (
+    (min === undefined || compareNumbers(version, min) >= 0) &&
+    (max === undefined || compareNumbers(version, max) <= 0)
+  );
+}
+
+/** why: Apple writes `27.1.0` where Xcode says `27.1`, and `compareVersions` keeps those two apart. */
+function compareNumbers(left: string, right: string): number {
+  const withoutZeros = (version: string): string => version.replace(/(?:\.0+)+$/, "");
+  return compareVersions(withoutZeros(left), withoutZeros(right));
+}
+
+/**
+ * why: the most an install can fetch. Xcode takes the universal image of a version for Rosetta run
+ * destinations and else the arm64 one, and nothing says which it will be. A bare major (`18`) is
+ * whichever release Apple serves for it.
+ */
 function bytesOf(runtimes: readonly PublishedRuntime[], component: string): number | undefined {
   const sizes = runtimes
     .filter(({ version }) =>
@@ -161,29 +306,61 @@ async function fromPlist(
  * why: ADR 0148 §4: every row is a claim, and one that is not exactly as expected is left out. Only a
  * release is named `iOS <version> Simulator Runtime`; a beta or a release candidate says so in its
  * name. `xcodebuild` fetches a `mobileAsset` row only: it refused iOS 17.5, listed for the
- * developer site. A version with two downloads (arm64 and universal) counts as the larger.
+ * developer site. A version with two downloads (arm64 and universal) keeps both rows. A row that names no architecture is kept too: whether it is offered depends on the Xcode.
  */
 function publishedRuntimes(list: unknown): readonly PublishedRuntime[] {
   if (!isRecord(list) || !Array.isArray(list.downloadables)) {
     throw new Error("Apple's list holds no downloads");
   }
-  const largest = new Map<string, number>();
-  for (const row of list.downloadables as readonly unknown[]) {
-    const runtime = publishedRuntime(row);
-    if (runtime === undefined) continue;
-    largest.set(runtime.version, Math.max(runtime.bytes, largest.get(runtime.version) ?? 0));
-  }
-  if (largest.size === 0) throw new Error("Apple's list holds no iOS runtime Simlock can read");
-  return [...largest].map(([version, bytes]) => ({ bytes, version }));
+  const runtimes = (list.downloadables as readonly unknown[])
+    .map(publishedRuntime)
+    .filter((runtime) => runtime !== undefined);
+  if (runtimes.length === 0) throw new Error("Apple's list holds no iOS runtime Simlock can read");
+  return runtimes;
 }
 
 function publishedRuntime(row: unknown): PublishedRuntime | undefined {
   if (!isRecord(row) || !isRecord(row.simulatorVersion)) return undefined;
   const { version } = row.simulatorVersion;
   if (typeof version !== "string" || !VERSION.test(version)) return undefined;
-  if (row.platform !== "com.apple.platform.iphoneos" || row.downloadMethod !== "mobileAsset") {
-    return undefined;
-  }
-  if (row.name !== `iOS ${version} Simulator Runtime`) return undefined;
-  return isPlausibleSize(row.fileSize, 1) ? { bytes: row.fileSize, version } : undefined;
+  if (!isReleaseXcodeDownloads(row, version)) return undefined;
+  const needs = publishedNeeds(row);
+  if (needs === undefined || !isPlausibleSize(row.fileSize, 1)) return undefined;
+  return { ...needs, bytes: row.fileSize, version };
+}
+
+function isReleaseXcodeDownloads(row: Readonly<Record<string, unknown>>, version: string): boolean {
+  return (
+    row.platform === "com.apple.platform.iphoneos" &&
+    row.downloadMethod === "mobileAsset" &&
+    row.name === `iOS ${version} Simulator Runtime`
+  );
+}
+
+/** why: what a machine must be to run the row; `undefined` for a need Simlock cannot read, whose row is then left out. */
+function publishedNeeds({
+  architectures,
+  hostRequirements,
+}: Readonly<Record<string, unknown>>):
+  | Pick<PublishedRuntime, "architectures" | "requirements">
+  | undefined {
+  const requirements = publishedRequirements(hostRequirements);
+  if (requirements === undefined) return undefined;
+  if (architectures === undefined) return { requirements };
+  return isNameList(architectures) ? { architectures, requirements } : undefined;
+}
+
+function isNameList(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((name) => typeof name === "string");
+}
+
+function publishedRequirements(value: unknown): Requirements | undefined {
+  if (value === undefined) return {};
+  if (!isRecord(value)) return undefined;
+  const named = REQUIREMENTS.filter((name) => value[name] !== undefined).map(
+    (name) => [name, value[name]] as const,
+  );
+  return named.every(([, version]) => typeof version === "string" && VERSION.test(version))
+    ? (Object.fromEntries(named) as Requirements)
+    : undefined;
 }

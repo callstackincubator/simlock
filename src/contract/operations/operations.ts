@@ -28,6 +28,7 @@ import {
 import {
   alertsTest,
   componentInstall,
+  componentAvailable,
   componentList,
   componentRemove,
   deviceAdd,
@@ -167,6 +168,7 @@ export const OPERATIONS = {
   "worker.update": workerUpdate,
   "component.install": componentInstall,
   "seed.make": seedMake,
+  "component.available": componentAvailable,
   "component.list": componentList,
   "worker.install-component": workerInstallComponent,
   "component.remove": componentRemove,

@@ -307,6 +307,7 @@ export class TestMac {
         return call(...input);
       };
     return fakeClient({
+      listAvailableComponents: answers(async () => ({ platforms: [] })),
       getStatus: answers(async () => {
         const gateway = this.#gatewayOf(config);
         return {

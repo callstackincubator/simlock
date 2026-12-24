@@ -639,6 +639,16 @@ class PlatformDriver<Services> implements Driver {
     return backend?.virtual?.components?.footprint(...args);
   }
 
+  /** why: ADR 0148 §1: the default backend's images only: another backend's list and sizes belong to its engine (ADR 0102). A platform that cannot say rejects, never an empty offer. */
+  async availableComponents(...args: Parameters<Driver["availableComponents"]>) {
+    const owner = this.#moduleOwning(() => false);
+    const available = owner && this.#componentBackendOf(owner)?.virtual?.components?.available;
+    if (owner === undefined || available === undefined) {
+      throw new Error(`No ${this.#platform} backend says what it could install`);
+    }
+    return this.#guarded(owner.definition.id, async () => available(...args));
+  }
+
   async listComponents(options: Parameters<Driver["listComponents"]>[0] = {}) {
     const { component, partial } = options;
     return component === undefined

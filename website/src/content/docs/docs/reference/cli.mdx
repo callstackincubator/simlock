@@ -440,10 +440,11 @@ Install, list, and remove iOS runtimes, Android system images, and Redroid image
 ```text
 simlock component install <ios|android> <version> [--worker <id>... | --all-workers]
 simlock component list [--platform <ios|android>]
+simlock component list --available [--platform <ios|android>] [--json]
 simlock component remove <ios|android> <version> [--dry-run] [--yes]
 ```
 
-`install` and `remove` require admin access. On a gateway, pass `--worker` or `--all-workers` to `install`; `remove` only deletes components Simlock installed that are not in use.
+`install`, `remove` and `list --available` require admin access. `list --available` shows [what a worker can install](/simlock/docs/worker/runtimes-and-images#see-what-you-can-install), with sizes. On a gateway, pass `--worker` or `--all-workers` to `install`; `remove` only deletes components Simlock installed that are not in use.
 
 ## simlock baseline
 

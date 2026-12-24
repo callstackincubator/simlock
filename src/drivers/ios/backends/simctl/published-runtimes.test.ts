@@ -7,7 +7,7 @@ import {
   ScriptedProcessRunner,
 } from "../../../../ports/process/testing.js";
 import { IOS_RUNTIME_LIST_URL, PublishedRuntimes } from "./published-runtimes.js";
-import { appleList } from "./test-published-runtimes.js";
+import { APPLE_ROWS, appleList } from "../../test-published-runtimes.js";
 
 const gibibyte = 1024 ** 3;
 const DAY_MS = 24 * 60 * 60_000;
@@ -32,13 +32,18 @@ function sdk(stdout: string): ScriptedProcessExpectation {
   };
 }
 
-function runtimes(expectations: readonly ScriptedProcessExpectation[]) {
+function answers(command: string, args: string[], stdout: string): ScriptedProcessExpectation {
+  return { match: { args, command }, result: { code: 0, stderr: "", stdout } };
+}
+
+function runtimes(expectations: readonly ScriptedProcessExpectation[], hostArch = "arm64") {
   const clock = new FakeClock();
   const reader = new FakePublishedListReader();
   reader.lists.set(IOS_RUNTIME_LIST_URL, { body: "<plist/>", etag: '"one"' });
   const runner = new ScriptedProcessRunner(expectations);
   const published = new PublishedRuntimes({
     clock,
+    hostArch,
     logger: undefined,
     processRunner: runner,
     reader,
@@ -102,6 +107,108 @@ describe("PublishedRuntimes", () => {
       expect(await published.installBytes("18.4", never), name).toEqual(ESTIMATE);
       expect((await published.installBytes("18.5", never)).estimated, name).toBe(false);
     }
+  });
+
+  it("runs only the versions that name its CPU", async () => {
+    const list = appleList([
+      { architectures: undefined, version: "18.5" },
+      { architectures: ["arm64"], version: "27.0" },
+      { architectures: ["x86_64"], version: "26.0" },
+      { architectures: ["arm64", "x86_64"], version: "26.5" },
+    ]);
+    for (const [arch, versions] of [
+      ["arm64", ["27.0", "26.5"]],
+      ["x64", ["26.5", "26.0"]],
+    ] as const) {
+      const { published } = runtimes([sdk("27.0\n"), converted(list)], arch);
+      const answer = await published.runnable(never);
+      expect("runtimes" in answer && answer.runtimes.map(({ version }) => version), arch).toEqual(
+        versions,
+      );
+    }
+  });
+
+  it("offers Apple's own rows that name no architecture, iOS 18, to Xcode 16 and 26, and not to Xcode 27, which refuses them, and knows their size on each", async () => {
+    for (const [sdkVersion, versions] of [
+      ["18.5", ["18.5"]],
+      ["26.5", ["26.0", "18.6", "18.5"]],
+      ["27.0", ["26.0"]],
+      ["27.3", ["26.0"]],
+    ] as const) {
+      const { published } = runtimes([sdk(`${sdkVersion}\n`), converted(APPLE_ROWS)]);
+      const answer = await published.runnable(never);
+      expect(
+        "runtimes" in answer && answer.runtimes.map(({ version }) => version),
+        sdkVersion,
+      ).toEqual(versions);
+      expect(await published.installBytes("18.5", never), sdkVersion).toEqual({
+        bytes: 8_858_598_681,
+        estimated: false,
+      });
+    }
+  });
+
+  it("sizes a version with two images as the larger, which Xcode fetches for Rosetta, on every Xcode and Mac, the same in the list and before an install", async () => {
+    const bytes = 10_066_611_438;
+    for (const [arch, sdkOutput] of [
+      ["arm64", "27.3\n"],
+      ["arm64", "26.5\n"],
+      ["x64", "27.3\n"],
+    ] as const) {
+      const name = `${arch} ${sdkOutput}`;
+      const { published } = runtimes([sdk(sdkOutput), converted(APPLE_ROWS), sdk(sdkOutput)], arch);
+      expect(await published.runnable(never), name).toMatchObject({
+        runtimes: expect.arrayContaining([{ bytes, version: "26.0" }]),
+      });
+      for (const component of ["26.0", "26", "latest"]) {
+        expect(await published.installBytes(component, never), `${name} ${component}`).toEqual({
+          bytes,
+          estimated: false,
+        });
+      }
+    }
+  });
+
+  it("leaves out a version for another Xcode or macOS, or whose need cannot be checked, and keeps those whose range holds this machine's", async () => {
+    const needing = (version: string, hostRequirements: Record<string, string>) => ({
+      hostRequirements,
+      version,
+    });
+    const list = appleList([
+      { version: "18.0" },
+      needing("18.1", { minXcodeVersion: "26.4" }),
+      needing("18.2", { minXcodeVersion: "26.5" }),
+      needing("18.3", { maxXcodeVersion: "26.3" }),
+      needing("18.4", { minHostVersion: "15.6", maxHostVersion: "26.10" }),
+      needing("18.5", { maxHostVersion: "15.9" }),
+    ]);
+    for (const [name, xcode, versions] of [
+      ["both known", "Xcode 26.4.0\nBuild version 17E1\n", ["18.4", "18.1", "18.0"]],
+      ["no Xcode version", "?", ["18.4", "18.0"]],
+    ] as const) {
+      const { published } = runtimes([
+        sdk("26.4\n"),
+        converted(list),
+        answers("xcodebuild", ["-version"], xcode),
+        answers("sw_vers", ["-productVersion"], "26.9\n"),
+      ]);
+      const answer = await published.runnable(never);
+      expect("runtimes" in answer && answer.runtimes.map(({ version }) => version), name).toEqual(
+        versions,
+      );
+    }
+  });
+
+  it("lists the 100 newest of more versions", async () => {
+    const versions = Array.from({ length: 101 }, (_, index) => `18.${index}`);
+    const list = appleList(versions.map((version) => ({ version })));
+    const { published } = runtimes([sdk("27.0\n"), converted(list)]);
+
+    const answer = await published.runnable(never);
+
+    expect("runtimes" in answer && answer.runtimes.map(({ version }) => version)).toEqual(
+      versions.slice(1).toReversed(),
+    );
   });
 
   it("puts no text of the list in a command", async () => {

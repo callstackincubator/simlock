@@ -154,6 +154,7 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
               return fake.listManaged();
             },
             components: {
+              available: async () => fake.availableComponents(),
               find: async (component) => {
                 verbFailure();
                 return fake.findComponent(component);

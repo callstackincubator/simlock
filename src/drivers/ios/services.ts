@@ -37,6 +37,8 @@ export interface IosDriverOptions {
   readonly database: SqliteDatabase;
   readonly driverConfig: Readonly<Record<string, string | number | boolean>>;
   readonly filesystem: Filesystem;
+  /** why: Node's name for the CPU, by which the runtimes this Mac cannot run are left out of what it offers. */
+  readonly hostArch?: string | undefined;
   readonly idGenerator: IdGenerator;
   readonly instanceId: string;
   readonly processRunner: ProcessRunner;
@@ -101,6 +103,7 @@ export interface IosServices extends Pick<
   | "coreSimulatorRoot"
   | "database"
   | "filesystem"
+  | "hostArch"
   | "idGenerator"
   | "instanceId"
   | "jail"

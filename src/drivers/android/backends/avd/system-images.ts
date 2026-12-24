@@ -121,8 +121,33 @@ export class SystemImages {
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
-    const image = this.#matchingImage(await this.installedImages(), component, undefined);
+    const image = this.#matchingImage(await this.#runnableImages(), component, undefined);
     return image === undefined ? undefined : this.#installedComponent(image);
+  }
+
+  /** why: an image this machine cannot run does not stand in for the one an install fetches. An x86_64 machine also runs a 32-bit `x86` image, and for some levels (27) Google has no other. */
+  async #runnableImages(): Promise<readonly SystemImage[]> {
+    const abis = this.#hostAbi === "x86_64" ? ["x86_64", "x86"] : [this.#hostAbi];
+    return (await this.installedImages()).filter((image) => abis.includes(image.abi));
+  }
+
+  /** why: which of these levels an install would find there already, by the same match `findComponent` makes, with the SDK folder read once. */
+  async installedAmong(levels: readonly string[]): Promise<ReadonlySet<string>> {
+    const images = await this.#runnableImages();
+    return new Set(
+      levels.filter((level) => this.#matchingImage(images, level, undefined) !== undefined),
+    );
+  }
+
+  /** why: `sdkmanager` keeps one file per accepted license; whether its text is still the current one is `sdkmanager`'s to say. `all` under `downloads.acceptAndroidLicenses`, where an install accepts them itself. */
+  async acceptedLicences(): Promise<readonly string[] | "all"> {
+    if (this.#acceptAndroidLicenses) return "all";
+    try {
+      return await this.#filesystem.readdir(`${this.#sdk.root}/licenses`);
+    } catch (error: unknown) {
+      if (isMissingPathError(error)) return [];
+      throw error;
+    }
   }
 
   async installComponent(

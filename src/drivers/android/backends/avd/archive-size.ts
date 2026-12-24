@@ -7,8 +7,8 @@ const FILE_HEADER = 0x02014b50;
 const FILE_HEADER_BYTES = 46;
 const ZIP64_EXTRA = 0x0001;
 const IN_ZIP64 = 0xffffffff;
-// why: the end record and its comment take at most 64 KiB and 22 bytes; the list of a system image's few files fits in what is left.
-const TAIL_BYTES = 72 * 1024;
+// why: measured on 2026-12-23, the list of files and the end record of Google's 38 archives take 0.7 to 7.6 KB, most under 4, and none has a comment. What is missing is read after it.
+const TAIL_BYTES = 4 * 1024;
 const MAX_DIRECTORY_BYTES = 5 * 1024 * 1024;
 
 export type ReadRange = (start: number, end: number) => Promise<Uint8Array>;
@@ -21,7 +21,7 @@ interface Directory {
 
 /**
  * why: ADR 0148: what a zip takes once it is unpacked, added up from the list of files at its end, so
- * about 70 KB of a gigabyte archive is read. Rejects on anything that is not a whole, consistent
+ * a few KB of a gigabyte archive are read. Rejects on anything that is not a whole, consistent
  * list: a size read from a broken one would be too small.
  */
 export async function unpackedBytes(totalBytes: number, readRange: ReadRange): Promise<number> {

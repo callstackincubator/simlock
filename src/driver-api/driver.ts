@@ -306,6 +306,41 @@ export interface ComponentFootprint {
   readonly estimated: boolean;
 }
 
+/** why: one version an install could fetch now. `version` is the text `installComponent` takes and `listComponents` shows, `bytes` what the install needs at its most, `estimated` when its real size is not known. */
+export interface OfferedComponent {
+  readonly version: string;
+  readonly bytes: number;
+  readonly estimated: boolean;
+  readonly installed: boolean;
+}
+
+/** why: a list shows and the vendor's tool decides (ADR 0148 §3), so an install by name can still work with `list-unreadable` and `nothing-listed`, and with `failed` unless the platform did not start. `downloads-disabled` stops every install of the platform; `license-not-accepted` and `tools-missing` stop every iOS runtime and Android emulator image, but not an image of an Android backend that needs no SDK, when the platform started. */
+export type NoComponentsCode =
+  | "downloads-disabled"
+  | "failed"
+  | "license-not-accepted"
+  | "list-unreadable"
+  | "nothing-listed"
+  | "tools-missing";
+
+export interface NoComponents {
+  readonly code: NoComponentsCode;
+  readonly reason: string;
+}
+
+/** why: ADR 0148 §1: what a driver could install now, newest first, and the disk (`path`) it would land on; or why it can offer nothing. `notices` are sentences for the reader of the list. */
+export type ComponentOffer =
+  | {
+      readonly path: string;
+      readonly components: readonly OfferedComponent[];
+      readonly notices: readonly string[];
+    }
+  | {
+      readonly unavailable: NoComponents;
+      /** why: when the list could not be read: what an install by name is counted with, an estimate, and the disk it would land on. */
+      readonly byName?: { readonly path: string; readonly bytes: number };
+    };
+
 export interface Driver {
   /** why: ADR 0119 §1: a driver whose background settle skips the quiet rule and starts after the seed's first lease; core names no platform for it. */
   readonly settlesSeedsEarly?: boolean;
@@ -354,6 +389,8 @@ export interface Driver {
     component: string,
     options: { readonly signal: AbortSignal },
   ): Promise<ComponentFootprint | undefined>;
+  /** why: ADR 0148 §1 and §4: the versions the vendor publishes that this machine's tools and CPU run. It reads the vendor's list, so it is asked only when somebody wants the list; `signal` ends the read. */
+  availableComponents(options: { readonly signal: AbortSignal }): Promise<ComponentOffer>;
   /**
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).

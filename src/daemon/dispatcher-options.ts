@@ -52,7 +52,10 @@ export interface DispatcherOptions {
   /** why: the ids of every backend the registry defines, running or not, so a configured tag equal to one names that backend (ADR 0102 §5). */
   readonly backendIds?: readonly string[];
   readonly clock: Clock;
-  readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
+  readonly components: Pick<
+    ComponentInstaller,
+    "available" | "install" | "inProgress" | "list" | "remove"
+  >;
   readonly config: Config;
   readonly doctor?: Doctor;
   readonly eventHistory: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;

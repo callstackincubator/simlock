@@ -16,6 +16,8 @@ import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 // why: Docker's first line is one line of a failure; 240 characters keep it readable in a terminal.
 const REASON_MAX_LENGTH = 240;
 
+const DOWNLOADS_DISABLED = 'Downloads are disabled by configuration: downloads.policy is "never"';
+
 export class ComponentHandlers {
   constructor(private readonly options: DispatcherOptions) {}
 
@@ -110,12 +112,8 @@ export class ComponentHandlers {
 
   readonly componentInstall: Handler<"component.install"> = async (input, session) => {
     assertRequesterAllowed(input.requesterId, session);
-    if (!effectiveAllowDownload(this.options.config.downloads.policy, true)) {
-      throw new DispatchError(
-        "DOWNLOADS_DISABLED",
-        'Downloads are disabled by configuration: downloads.policy is "never"',
-        { policy: "never" },
-      );
+    if (this.#downloadsDisabled()) {
+      throw new DispatchError("DOWNLOADS_DISABLED", DOWNLOADS_DISABLED, { policy: "never" });
     }
     const onComponentProgress = session.onComponentProgress;
     const onStarted = session.onStarted;
@@ -147,6 +145,26 @@ export class ComponentHandlers {
       version: result.version,
     };
   };
+
+  readonly componentAvailable: Handler<"component.available"> = async (input) => {
+    const platforms = await this.options.components.available({
+      platform: input.platform,
+      ...(this.#downloadsDisabled()
+        ? { refusal: { code: "downloads-disabled", reason: `${DOWNLOADS_DISABLED}.` } }
+        : {}),
+    });
+    return {
+      platforms: platforms.map((entry) => ({
+        ...entry,
+        notices: [...entry.notices],
+        versions: [...entry.versions],
+      })),
+    };
+  };
+
+  #downloadsDisabled(): boolean {
+    return !effectiveAllowDownload(this.options.config.downloads.policy, true);
+  }
 
   readonly componentList: Handler<"component.list"> = async (input) => ({
     components: await this.options.components.list(input.platform),
