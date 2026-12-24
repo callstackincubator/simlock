@@ -102,6 +102,7 @@ export function isDrift(finding: DoctorFinding): boolean {
     finding.kind !== "driver-advisory" &&
     finding.kind !== "prerequisite-missing" &&
     finding.kind !== "service-broken" &&
+    finding.kind !== "boot-service-needs-screen" &&
     finding.kind !== "warm-pool-target-unreachable" &&
     finding.kind !== "tag-names-absent-backend" &&
     finding.kind !== "module-unavailable" &&
