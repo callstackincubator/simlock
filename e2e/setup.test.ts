@@ -54,6 +54,12 @@ const AT_80_BY_24 = 'stty cols 80 rows 24 && exec "$0" "$@"';
 
 const VISIT_LIMIT_MS = 60_000;
 
+type Keys = string | ((screen: string) => string);
+
+function typedAt(keys: Keys, screen: string): string {
+  return typeof keys === "string" ? keys : keys(screen);
+}
+
 const NO_SERVICE = "Only when an agent needs it";
 
 /** why: macOS has one start more than the others, and Enter on a number that is not there takes the first, which installs a real service. Ctrl-C when none is shown. */
@@ -76,7 +82,7 @@ function inTerminal(
   }: {
     argv?: readonly string[];
     cwd: string;
-    steps: readonly (readonly [text: string, keys: string | ((screen: string) => string)])[];
+    steps: readonly (readonly [text: string, keys: Keys])[];
     /** why: sent to the wizard alone once the last text is on the screen, since the terminal must stay to show what it says. */
     signal?: "SIGHUP" | "SIGTERM" | undefined;
   },
@@ -95,7 +101,7 @@ function inTerminal(
       screen += text;
       const [wanted, keys = ""] = steps[step] ?? [];
       if (wanted === undefined || !screen.includes(wanted, read)) return;
-      const typed = typeof keys === "string" ? keys : keys(screen.slice(read));
+      const typed = typedAt(keys, screen.slice(read));
       step += 1;
       read = screen.length;
       child.stdin.write(typed);

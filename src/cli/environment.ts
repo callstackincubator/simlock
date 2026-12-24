@@ -107,17 +107,12 @@ class AutoLaunchAdminConnector {
     resolveCredential: () => Promise<string | undefined>,
     options: LaunchOptions | undefined = undefined,
   ): Promise<SimlockAdminClient> {
-    const signal = options?.signal;
-    const attempt = (): Promise<SimlockAdminClient> =>
-      this.finishConnection(this.connectClient(resolveCredential, signal), options);
     try {
-      return await attempt();
+      return await this.attempt(resolveCredential, options);
     } catch (error: unknown) {
       if (!(await isUnavailable(error))) throw error;
     }
-    await this.checkConfig();
-    await endIfAborted(signal);
-    const launched = await this.launcher.launch();
+    const launched = await this.launch(options);
     this.launched = launched;
     let exit: DaemonExit | undefined;
     void launched.exited.then((value) => {
@@ -130,14 +125,14 @@ class AutoLaunchAdminConnector {
     let lastError: unknown;
     while (this.clock.now() < deadline) {
       try {
-        const client = await attempt();
+        const client = await this.attempt(resolveCredential, options);
         return options?.untilStarted === true ? await this.untilStarted(client, launched) : client;
       } catch (error: unknown) {
         await this.failStoppingStart(error, options, launched);
         if (!(await isUnavailable(error))) throw error;
         lastError = error;
         if (exit !== undefined)
-          return await this.connectAfterExit(launched, exit, resolveCredential, signal);
+          return await this.connectAfterExit(launched, exit, resolveCredential, options);
         await new Promise<void>((resolve) => this.clock.setTimer(50, resolve));
       }
     }
@@ -150,6 +145,19 @@ class AutoLaunchAdminConnector {
       startTimeoutMessage(errorMessage(lastError), output),
       {},
     );
+  }
+
+  private attempt(
+    resolveCredential: () => Promise<string | undefined>,
+    options: LaunchOptions | undefined,
+  ): Promise<SimlockAdminClient> {
+    return this.finishConnection(this.connectClient(resolveCredential, options?.signal), options);
+  }
+
+  private async launch(options: LaunchOptions | undefined): Promise<LaunchedDaemon> {
+    await this.checkConfig();
+    await endIfAborted(options?.signal);
+    return this.launcher.launch();
   }
 
   /** why: the first `status.get` answer arrives while the daemon is still converging, and a start that fails later (an HTTP port it cannot bind) must not be reported as running. */
@@ -219,14 +227,11 @@ class AutoLaunchAdminConnector {
     launched: LaunchedDaemon,
     exit: DaemonExit,
     resolveCredential: () => Promise<string | undefined>,
-    signal: AbortSignal | undefined,
+    options: LaunchOptions | undefined,
   ): Promise<SimlockAdminClient> {
     const output = await launched.readOutput().catch(() => "");
     try {
-      return await this.finishConnection(
-        this.connectClient(resolveCredential, signal),
-        signal && { signal },
-      );
+      return await this.attempt(resolveCredential, options?.signal && { signal: options.signal });
     } catch (error: unknown) {
       if (!(await isUnavailable(error))) throw error;
     }
