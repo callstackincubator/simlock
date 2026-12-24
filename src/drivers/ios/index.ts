@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import { AppDatabaseWatch } from "./app-database.js";
 import {
   type ComponentInstallProgress,
+  type ComponentFootprint,
   type ComponentInstallResult,
   type ComponentReceipt,
   type ComponentRemoval,
@@ -73,6 +74,7 @@ import { IosPhysicalHandler } from "./physical.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
 import { sourcesSetFor } from "./source-data.js";
 import {
+  cameraAdvisoriesFor,
   configuredDeviceRoot,
   configuredDeviceSet,
   createInputFor,
@@ -85,7 +87,8 @@ import { parseManagedDevices } from "./simctl-parse.js";
 
 import { type IosDriverData, iosDriverData, requireIosPlatform } from "./simulator-data.js";
 import { IOS_PASSTHROUGH_TOOLS, passthroughCommand } from "./passthrough-rules.js";
-import { IOS_RUNTIME_MIN_FREE_BYTES } from "./runtime-images.js";
+import { PublishedRuntimes } from "./published-runtimes.js";
+import { IOS_RUNTIME_ASSET_ROOT } from "./runtime-images.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 
 const DEFAULT_FULL_BOOT_TIMEOUT_MS = 300_000;
@@ -155,8 +158,9 @@ export class IosSimctlDriver implements Driver {
   readonly defaultModels = IOS_DEFAULT_MODELS;
   readonly #clock: Clock;
   readonly #logger: Logger | undefined;
-  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #publishedRuntimes: PublishedRuntimes;
   readonly #processRunner: ProcessRunner;
+  readonly #cameraAdvisories: () => Promise<readonly DriverAdvisory[]>;
   readonly #physical: IosPhysicalHandler;
   readonly #simctl: Simctl;
   readonly #boot: SimulatorBoot;
@@ -191,10 +195,12 @@ export class IosSimctlDriver implements Driver {
     this.#clock = options.clock;
     this.#cleanupOnly = cleanupOnly;
     this.#logger = options.logger;
-    this.#componentFootprint = {
-      bytes: IOS_RUNTIME_MIN_FREE_BYTES,
-      path: options.coreSimulatorRoot ?? ".",
-    };
+    this.#publishedRuntimes = new PublishedRuntimes({
+      clock: options.clock,
+      logger: options.logger,
+      processRunner: options.processRunner,
+      reader: options.publishedLists,
+    });
     this.#bootLine = new BootLine({
       clock: options.clock,
       limit: options.config?.simulator?.maxConcurrentBoots ?? 1,
@@ -301,8 +307,10 @@ export class IosSimctlDriver implements Driver {
       options,
       deviceRoot,
       rootOptions !== undefined,
-      (udid) => this.#physical.osVersion(udid),
+      (udid) => this.#physical.phoneFacts(udid),
     );
+    this.#cameraAdvisories = () =>
+      cameraAdvisoriesFor(options, () => this.#physical.attachedPhones());
     this.input = createInputFor(options, deviceRoot, rootOptions !== undefined);
     this.#offerSettle(options.processTable);
     this.deviceTcp = createIosDeviceTcpFor(options, this.#sandboxTunnelsFor(options));
@@ -465,12 +473,23 @@ export class IosSimctlDriver implements Driver {
     return this.#catalog.resolveSpec(request);
   }
 
-  componentFootprint(): { readonly path: string; readonly bytes: number } {
-    return this.#componentFootprint;
+  async componentFootprint(
+    component: string,
+    options: { readonly signal: AbortSignal },
+  ): Promise<ComponentFootprint> {
+    return {
+      ...(await this.#publishedRuntimes.installBytes(component, options.signal)),
+      path: IOS_RUNTIME_ASSET_ROOT,
+    };
   }
 
-  async findComponent(component: string): Promise<InstalledComponent | undefined> {
-    const found = await this.#components.findComponent(component);
+  async findComponent(
+    component: string,
+    options: { readonly signal: AbortSignal } = { signal: new AbortController().signal },
+  ): Promise<InstalledComponent | undefined> {
+    const found = await this.#components.findComponent(component, (named) =>
+      this.#publishedRuntimes.releaseOf(named, options.signal),
+    );
     // why: a runtime found installed that no Simlock install put there (Xcode did) is one a kept catalog may not list yet.
     if (found !== undefined) this.#catalog.forgetCatalog();
     return found;
@@ -828,6 +847,7 @@ export class IosSimctlDriver implements Driver {
       ...(await this.#catalog.slimAdvisories()),
       ...(await this.#simulatorAppAdvisories()),
       ...this.#deviceHub.advisories(),
+      ...(await this.#cameraAdvisories()),
     ];
   }
 

@@ -105,7 +105,7 @@ export interface BaselineServiceOptions {
  * `baselines` table holds the name, version and spec, and the driver holds the source itself.
  */
 export class BaselineService {
-  #queue: Promise<unknown> = Promise.resolve();
+  #queue: Promise<void> = Promise.resolve();
   /** why: two overlapping stale checks must not both see the old reason, or one transition emits twice; it is apart from `#queue` so a list does not wait behind a save. */
   #staleQueue: Promise<unknown> = Promise.resolve();
   /** why: a provision reads a version's source in one gate section and registers its copy in a later one; the count keeps a replace from deleting the source in between. */
@@ -117,15 +117,40 @@ export class BaselineService {
 
   constructor(private readonly options: BaselineServiceOptions) {}
 
-  /** why: one save or remove runs at a time per worker, in arrival order, so a second save of a name becomes the next version and a remove sees the rows a save left. */
-  #serial<Result>(run: () => Promise<Result>): Promise<Result> {
-    const result = this.#queue.then(run, run);
-    this.#queue = result.catch(() => undefined);
-    return result;
+  /**
+   * why: one save or remove runs at a time per worker, in arrival order, so a second save of a name
+   * becomes the next version and a remove sees the rows a save left. `turn` settles when every
+   * earlier slot is done; `release` hands the slot on.
+   */
+  #slot(): { readonly turn: Promise<void>; readonly release: () => void } {
+    const earlier = this.#queue;
+    let release = (): void => undefined;
+    const done = new Promise<void>((resolve) => (release = resolve));
+    this.#queue = earlier.then(() => done);
+    return { release, turn: earlier.then(() => undefined) };
   }
 
-  save(request: BaselineSaveRequest): Promise<BaselineSaveResult> {
-    return this.#serial(() => this.#save(request));
+  async #serial<Result>(run: () => Promise<Result>): Promise<Result> {
+    const slot = this.#slot();
+    await slot.turn;
+    try {
+      return await run();
+    } finally {
+      slot.release();
+    }
+  }
+
+  /**
+   * why: a save ends its lease when it is asked for and waits for its turn with the device held, so
+   * the lease's TTL or idle end cannot delete the device while an earlier save runs (#2801).
+   */
+  async save(request: BaselineSaveRequest): Promise<BaselineSaveResult> {
+    const slot = this.#slot();
+    try {
+      return await this.#save(request, slot.turn);
+    } finally {
+      slot.release();
+    }
   }
 
   /** why: ADR 0061 §4: a device whose driver keeps no sources is refused before its lease ends, so the lease goes on. */
@@ -140,11 +165,12 @@ export class BaselineService {
     if (refusal !== undefined) throw new BadDeviceRequestError(refusal);
   }
 
-  async #save(request: BaselineSaveRequest): Promise<BaselineSaveResult> {
+  async #save(request: BaselineSaveRequest, turn: Promise<void>): Promise<BaselineSaveResult> {
     this.#refuseUnsavable(request.leaseId);
     const baseline = await this.options
       .leaseSave()
       .releaseToSave(request.leaseId, async (released) => {
+        await turn;
         const device = assertVirtual(released.device);
         const recorded: { entry?: BaselineEntry } = {};
         try {

@@ -87,7 +87,7 @@ Each target uses `platform` (`ios` or `android`), `model`, and positive `count`;
 | `idle.deleteAfterMs` | `3600000` (1 h) | Delete a shut-down device after this long. |
 | `devices.deletedRetentionMs` | `3600000` (1 h) | How long a deleted device stays in `simlock status` and the console. At least `lease.requestRetentionMs`: to go below it, lower that key first. |
 | `devices.autoEnroll` | `false` | Automatically enroll connected USB phones. Lease cleanup removes apps that were not present at enrollment; use only with test phones. |
-| `diskPressure.freeBytesThreshold` | `10737418240` (10 GiB) | Below this free disk space, idle devices are deleted sooner. Applies immediately. |
+| `diskPressure.freeBytesThreshold` | `10737418240` (10 GiB) | Below this free disk space, idle devices are deleted sooner. A runtime or image install that would leave less is refused. Applies immediately. |
 | `memoryPressure.enabled` | `true` | Pause warming or new devices in response to host memory pressure. |
 | `memoryPressure.pauseWarming.level` | `warn` | Memory pressure level that pauses warming; `off` ignores the level. |
 | `memoryPressure.pauseWarming.minAvailablePercent` | `20` | Available-memory percentage below which warming pauses; `0` disables this threshold. |

@@ -46,6 +46,7 @@ import {
 } from "../drivers/ios/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
+import type { PublishedListReader } from "../ports/http/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import {
@@ -63,7 +64,7 @@ import type { ProcessRunner } from "../ports/process/index.js";
 import { deviceIdFields, registryIdOf, type RegistryDevices } from "./driver-device-id.js";
 import { logSilenceFailure, logSlimSkipped, logWindowFailure } from "./ios-driver-logging.js";
 
-// why: `pnpm build` puts both capture artifacts beside the compiled daemon (scripts/build-capture.mjs),
+// why: `pnpm build` puts the capture programs beside the compiled daemon (scripts/build-capture.mjs),
 // so a checkout that built finds them without configuration, and no config key names another program (ADR 0099 §5).
 const PACKAGED_SCREEN_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-screen-capture", import.meta.url),
@@ -75,6 +76,8 @@ const PACKAGED_JAIL = fileURLToPath(new URL("../jail", import.meta.url));
 const PACKAGED_DEVICE_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-device-capture", import.meta.url),
 );
+
+const PACKAGED_USB_CAPTURE = fileURLToPath(new URL("../bin/simlock-usb-capture", import.meta.url));
 
 const PACKAGED_SCRCPY_SERVER = fileURLToPath(
   new URL("../vendor/scrcpy/scrcpy-server-v5.0.1", import.meta.url),
@@ -104,6 +107,8 @@ export interface DriverDiscoveryContext {
   /** why: the drivers' idle check reads the booted tree's CPU from it (ADR 0090). */
   readonly processTable?: ProcessTable;
   readonly processSupervisor: ProcessSupervisor;
+  /** why: how the drivers read what Apple and Google publish about component sizes (ADR 0148). */
+  readonly publishedLists: PublishedListReader;
   /** why: the registry is loaded before the drivers are discovered; a driver's fact names its device by the driver's own id, which the bridge and the log lines translate into the registry's. */
   readonly registry: RegistryDevices;
   readonly simlockHome: string;
@@ -388,10 +393,12 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlD
       deviceCommand: PACKAGED_DEVICE_CAPTURE,
       launcher: new NodeBytePipeLauncher(),
       onLog: (line) => logger.debug("Screen capture", { line }),
+      usbCommand: PACKAGED_USB_CAPTURE,
     },
     onSlimSkipped: logSlimSkipped(logger, options.registry),
     processRunner: options.processRunner,
     processSupervisor: options.processSupervisor,
+    publishedLists: options.publishedLists,
     ...(options.processTable === undefined ? {} : { processTable: options.processTable }),
     simlockHome: options.simlockHome,
     tcpListener: new NodeTcpListenerFactory(),
@@ -467,6 +474,7 @@ async function discoverAndroidDriver(
       processRunner: options.processRunner,
       processTable: options.processTable,
       processSupervisor: options.processSupervisor,
+      publishedLists: options.publishedLists,
       scrcpyServerPath: PACKAGED_SCRCPY_SERVER,
       simlockHome: options.simlockHome,
       tcpListener: new NodeTcpListenerFactory(),

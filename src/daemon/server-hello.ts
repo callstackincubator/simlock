@@ -115,6 +115,7 @@ export class Handshake {
       // never restarts the daemon on mismatch").
       connection.helloReceived = true;
       connection.protocolMismatch = { message, details };
+      connection.gatewayReport?.helloUnshared(clientRange, this.options.protocolRange);
       this.options.logger.info("Connection opened with unsupported protocol version", {
         clientVersion: payload.clientVersion,
         principal: connection.principal,
@@ -130,6 +131,7 @@ export class Handshake {
       return;
     }
     connection.helloReceived = true;
+    connection.gatewayReport?.helloShared();
     this.options.logger.info("Connection opened", {
       clientVersion: payload.clientVersion,
       principal: connection.principal,

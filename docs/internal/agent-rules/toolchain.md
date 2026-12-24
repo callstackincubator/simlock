@@ -127,9 +127,16 @@ pull request that changes source, and weekly). One run per machine: ports 4180,
 `pnpm build` runs `scripts/build-capture.mjs`: it copies the vendored scrcpy
 server into `dist/vendor/scrcpy/` after checking its pinned SHA-256, and on a
 Mac with Xcode selected it builds `vendor/screen-capture/` (Swift) into
-`dist/bin/simlock-screen-capture` and `dist/bin/simlock-device-capture`, one
-product per `swift build`, each whether or not the other built. Elsewhere the
-Swift build is skipped and iOS streams report unavailable. Neither build checks
+`dist/bin/simlock-screen-capture`, `dist/bin/simlock-device-capture` and
+`dist/bin/simlock-usb-capture`, one product per `swift build`, each whether or
+not the others built. The USB program needs the Camera permission, which macOS
+ties to its signature. An ad hoc build that changed it is asked again: run
+`simlock device allow-camera` from that build at the Mac.
+`SIMLOCK_CODESIGN_IDENTITY` names a codesigning certificate to sign it with, and
+one answer then lasts across builds. The release workflow sets it from the
+secrets `APPLE_DEVELOPER_ID_P12` (base64) and `APPLE_DEVELOPER_ID_P12_PASSWORD`,
+and fails without them. Elsewhere the
+Swift build is skipped and iOS streams report unavailable. No build checks
 a CoreDevice version: the device program is the one place that enforces that
 pin.
 
@@ -196,6 +203,27 @@ What the jail changes for whoever boots under it: `simctl install`,
 simulator, so it must be in a folder the profile allows; `simctl spawn` of a
 program of the Mac's is refused; a loopback port is reachable only when it
 was named at compile time.
+
+## The service launcher
+
+On a Mac with Xcode the same script builds `src/ports/service/launcher/` (Swift)
+into `dist/bin/Simlock.app`, whose program `simlock-daemon` starts and supervises
+the installed Node of a macOS service (ADR 0138). The top of `main.swift` states
+what it reads, what it hands Node and its exit codes. Both CPUs are in one file,
+signed as `dev.simlock.daemon` the way `simlock-usb-capture` is: ad hoc, or with
+`SIMLOCK_CODESIGN_IDENTITY`. An app that did not build or could not be signed is
+left out with a warning. The release job checks the Developer ID signature of the
+packed app for each CPU. `src/ports/service/simlock-daemon.test.ts` runs the
+launcher against real processes on a Mac with Xcode or its command line tools; CI
+has no such unit run.
+
+`simlock daemon install` copies the app into the role's data directory, and a build
+without it installs the plist of ADR 0112. `e2e/service-launcher.test.ts` runs the real
+daemon under the built app, on a Mac that has one. launchd itself, `sudo` and Login Items
+are in no test.
+
+To run it by hand, copy `Simlock.app` to an empty folder, write a `service.json`
+beside it and start `Simlock.app/Contents/MacOS/simlock-daemon`.
 
 ## Slow lane
 

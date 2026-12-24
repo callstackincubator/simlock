@@ -367,7 +367,11 @@ describe("startDaemon", () => {
       },
     ]) {
       const { daemon } = await start({
-        serviceCheck: { manager: "launchd", name, check: async () => testCase.missing },
+        serviceCheck: {
+          manager: "launchd",
+          name,
+          check: async () => ({ name, missing: testCase.missing }),
+        },
       });
       const report = (await daemon.dispatch("doctor.run", {}, admin)) as {
         readonly findings: readonly { readonly kind: string }[];
@@ -376,6 +380,89 @@ describe("startDaemon", () => {
         report.findings.filter((finding) => finding.kind === "service-broken"),
         testCase.label,
       ).toEqual(testCase.expected);
+    }
+  });
+
+  it("a worker's doctor names each setting that shows devices in a window while its service starts at boot, and never for a login service, no service or settings that show none; --fix changes nothing", async () => {
+    const boot = "com.callstack.simlock.worker.u501";
+    const atBoot = { state: "installed", path: "/p", name: boot, atBoot: true } as const;
+    const ios = { simulator: { headless: false } };
+    const android = { emulator: { headless: false } };
+    const admin = {
+      manageEventSubscription: () => undefined,
+      via: "socket",
+      principal: "operator",
+      role: "admin",
+    } as const;
+    const both = ["ios.simulator.headless", "android.emulator.headless"];
+    const cases: readonly {
+      readonly label: string;
+      readonly state: ServiceState;
+      readonly config: Readonly<Record<string, unknown>>;
+      readonly settings: readonly string[];
+    }[] = [
+      { label: "ios", state: atBoot, config: { ios }, settings: [both[0]!] },
+      { label: "android", state: atBoot, config: { android }, settings: [both[1]!] },
+      { label: "both", state: atBoot, config: { ios, android }, settings: both },
+      {
+        label: "both, not loaded",
+        state: { ...atBoot, state: "not-loaded" },
+        config: { ios, android },
+        settings: both,
+      },
+      {
+        label: "both, broken",
+        state: { ...atBoot, state: "broken", missing: ["/gone/node"] },
+        config: { ios, android },
+        settings: both,
+      },
+      { label: "defaults", state: atBoot, config: {}, settings: [] },
+      {
+        label: "login service",
+        state: { state: "installed", path: "/p" },
+        config: { ios, android },
+        settings: [],
+      },
+      {
+        label: "no service",
+        state: { state: "not-installed" },
+        config: { ios, android },
+        settings: [],
+      },
+    ];
+    for (const { label, state, config, settings } of cases) {
+      const manager = new FakeServiceManager({ state });
+      const { daemon } = await start({
+        configOverrides: config,
+        ...productionServiceCheck("worker", {
+          manager,
+          root: join("/Users/me", ".simlock"),
+          home: "/Users/me",
+          nodePath: "/here/node",
+          mainPath: "/here/main.js",
+          env: {},
+        }),
+      });
+      for (const input of [{}, { fix: true }, {}]) {
+        const { findings } = (await daemon.dispatch("doctor.run", input, admin)) as {
+          readonly findings: readonly Readonly<Record<string, unknown>>[];
+        };
+        const found = findings.filter(({ kind }) => kind === "boot-service-needs-screen");
+        expect(
+          found.map(({ setting }) => setting),
+          label,
+        ).toEqual(settings);
+        for (const { name, setting, remedy } of found) {
+          expect(name, label).toBe(boot);
+          expect(remedy, label).toContain(`simlock config set ${String(setting)} true`);
+          expect(remedy, label).toContain("simlock daemon install --at-login");
+        }
+      }
+      expect([manager.current, manager.installs, manager.uninstalls], label).toEqual([
+        state,
+        [],
+        [],
+      ]);
     }
   });
 
@@ -416,9 +503,34 @@ describe("startDaemon", () => {
       };
       const { serviceCheck } = productionServiceCheck("worker", host);
       expect(serviceCheck?.manager, label).toBe("task-scheduler");
-      expect(await serviceCheck?.check(), label).toEqual(missing);
+      expect((await serviceCheck?.check())?.missing, label).toEqual(missing);
       expect(productionServiceCheck("gateway", host), label).toEqual({});
     }
+  });
+
+  it("productionServiceCheck names a broken service that starts at boot by the name it is installed under", async () => {
+    const { serviceCheck } = productionServiceCheck("worker", {
+      manager: new FakeServiceManager({
+        state: {
+          state: "broken",
+          path: "/p",
+          name: "com.callstack.simlock.worker.u501",
+          missing: ["/gone/node"],
+          atBoot: true,
+        },
+      }),
+      root: join("/Users/me", ".simlock"),
+      home: "/Users/me",
+      nodePath: "/gone/node",
+      mainPath: "/here/main.js",
+      env: {},
+    });
+
+    expect(await serviceCheck?.check()).toEqual({
+      name: "com.callstack.simlock.worker.u501",
+      missing: ["/gone/node"],
+      atBoot: true,
+    });
   });
 
   it("productionServiceCheck builds the service definition from the process facts and reads its state: the missing paths when broken, none otherwise, and no check on a gateway or without a manager", async () => {
@@ -429,7 +541,18 @@ describe("startDaemon", () => {
         seen.push(definition);
         return { state: "broken", path: definition.path, missing: [definition.command] };
       },
-      install: async () => undefined,
+      isAtBoot: async () => false,
+      nodeVersion: async () => undefined,
+      saved: async () => undefined,
+      backup: async () => ({
+        kind: "none",
+        restore: async () => undefined,
+        remains: async () => ({ remains: "new" }),
+      }),
+      stage: async () => undefined,
+      startChoices: async () => ({ atLogin: {} }),
+      prepare: async () => undefined,
+      install: async ({ name, path }) => ({ name, path }),
       uninstall: async () => undefined,
       start: async () => undefined,
     };
@@ -447,7 +570,7 @@ describe("startDaemon", () => {
     const { serviceCheck } = productionServiceCheck("worker", host);
 
     expect(serviceCheck?.name).toBe("com.callstack.simlock.worker");
-    expect(await serviceCheck?.check()).toEqual(["/gone/node"]);
+    expect((await serviceCheck?.check())?.missing).toEqual(["/gone/node"]);
     expect(seen).toEqual([
       serviceDefinition({
         role: "worker",
@@ -479,7 +602,9 @@ describe("startDaemon", () => {
       });
       expect(checked.serviceCheck?.manager).toBe("launchd");
       expect(checked.serviceCheck?.name).toBe("com.callstack.simlock.worker");
-      expect(await checked.serviceCheck?.check(), testCase.state.state).toEqual(testCase.missing);
+      expect((await checked.serviceCheck?.check())?.missing, testCase.state.state).toEqual(
+        testCase.missing,
+      );
     }
     expect(
       productionServiceCheck("worker", {

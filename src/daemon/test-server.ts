@@ -46,9 +46,11 @@ import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { createConfigSettings } from "./settings.js";
 import { DaemonEndpointHost, type ConnectionHost } from "./connection-host.js";
 import { describeLeaseRequestFailure } from "./error-code.js";
+import { ExecRuns } from "./exec-runs.js";
 import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonServer } from "./server.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import type { RelayTargets } from "./relay.js";
 import { type PhysicalDeviceWatcher } from "../leasing/index.js";
@@ -211,6 +213,8 @@ export async function createHarness(
       readonly otherRoleRunning?: boolean;
       readonly resultFile?: string | Error;
       readonly resultFileGate?: Promise<void>;
+      readonly supervisor?: FakeProcessSupervisor;
+      readonly lock?: string;
     };
   } = {},
 ) {
@@ -272,6 +276,10 @@ export async function createHarness(
         })();
   for (const path of ["/opt", "/opt/simlock", "/src", "/src/simlock", "/data"]) {
     await updateFilesystem.mkdir(path);
+  }
+  if (options.update?.lock !== undefined) {
+    await updateFilesystem.mkdirp("/home/simlock");
+    await updateFilesystem.writeFileAtomic("/home/simlock/updater.json", options.update.lock);
   }
   if (typeof options.update?.resultFile === "string") {
     await updateFilesystem.writeFileAtomic("/data/update-result.json", options.update.resultFile);
@@ -369,6 +377,7 @@ export async function createHarness(
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     passthrough: engine,
     leaseFiles: testLeaseFiles,
+    execRuns: new ExecRuns(clock),
     ...(options.processRunner === undefined ? {} : { processRunner: options.processRunner }),
     ...(options.protocolVersion === undefined ? {} : { protocolVersion: options.protocolVersion }),
     queue: engine,
@@ -400,6 +409,7 @@ export async function createHarness(
             otherRoleRunning: async () => options.update?.otherRoleRunning ?? false,
             packageRoot: options.update.packageRoot ?? "/opt/simlock",
             simlockHome: "/home/simlock",
+            supervisor: options.update.supervisor ?? new FakeProcessSupervisor(),
             role: "worker",
             logPath: "/data/daemon.log",
             pid: 4242,
@@ -582,6 +592,10 @@ class ControllableStreamingHandle implements StreamingProcessHandle {
   finish(code: number): void {
     this.settled = true;
     this.#resolve({ code, signal: null });
+  }
+
+  get exited(): boolean {
+    return this.settled;
   }
 
   kill(): void {

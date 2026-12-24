@@ -37,7 +37,26 @@ A sandboxed iOS worker keeps an app in a simulator away from the worker's files.
 
 A worker that joins a gateway gives that gateway admin over itself: the gateway grants and releases its leases and runs commands on its devices. Join a worker only to a gateway you run, and treat everyone with operator rights on the gateway as an operator of every worker.
 
+## What a worker asks Apple and Google
+
+To know how much disk a runtime or image needs, a worker reads the lists Apple and Google publish. It does so only when an install is about to start: from `simlock component install`, from a lease that may download, or from a gateway. It never does at startup, on a timer, with `downloads.policy` set to `never`, or for something already installed. The one exception is an iOS version with no minor number, such as `26`: if a 26 release is installed, the worker reads the list to learn whether it is the newest.
+
+| Installing | The worker contacts | It asks for |
+| --- | --- | --- |
+| An iOS runtime | `devimages-cdn.apple.com` | The list of simulator runtimes, under 1 MB. |
+| An Android image | `dl.google.com` | The list of system images, under 1 MB, then about 70 KB from the end of the image it installs. |
+
+- These are plain HTTPS downloads. They carry no token, name, machine ID or Simlock version. As with any download, the server sees the worker's IP address, and Google sees which image is asked for.
+- A list is kept in memory for 24 hours, then asked for again.
+- The worker follows no redirect and gives up after 10 seconds. It then counts an estimate, and the install goes on if that fits.
+- A list only tells Simlock a size. Xcode and the Android SDK do the installing, and nothing from a list becomes part of a command.
+- A Redroid image reads neither list.
+
+The download itself is made by Xcode, `sdkmanager` or the container engine.
+
 ## Deployment checklist
+
+`simlock doctor` on a worker, and `simlock --gateway doctor` on a gateway, warn about several of these. See [Findings about settings and tokens](/simlock/docs/troubleshooting/worker#findings-about-settings-and-tokens).
 
 <Aside type="caution">
 Simlock does no TLS. Without HTTPS, every token, join tokens included, crosses the network in plain text.
@@ -47,6 +66,7 @@ Simlock does no TLS. Without HTTPS, every token, join tokens included, crosses t
 - **`wss://` in every worker's `gateway.url`.** See [Add a worker](/simlock/docs/gateway/add-a-worker).
 - **One token per agent**, each with a label, so you can see and revoke one without the others. See [Give agents and people access](/simlock/docs/gateway/access).
 - **Expiring tokens for people and CI:** `simlock token create --role agent --label ci-ios-runner-3 --expires-in 7d`. Revoke a token as soon as its holder no longer needs it.
+- **Tokens out of the process list:** pass one with `--token-file`, `--token -` (stdin) or an environment variable, never written out after `--token`.
 - **A viewer token for anyone who only watches.**
 - **Only operators past the sign-in proxy.** Restrict who may pass it in your identity provider or proxy policy. See [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy).
 - **An owner-only data folder.** `config.json` and the daemon's credential live in it. Anyone who can open it can lease devices. On macOS and Linux, Simlock creates it readable by your user only; it does not change a folder that already exists. On Windows the folder keeps the permissions it inherits. When the daemon finds that other users can open it, its log says so at each start with the command that fixes it; run that command. See [Where files live](/simlock/docs/worker/daemon#where-files-live).

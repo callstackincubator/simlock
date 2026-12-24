@@ -15,7 +15,7 @@ In the console you can only watch; you cannot tap or type. To stream and send in
 ## Before you start
 
 - You can sign in to the console with an operator or viewer token, and screen streaming is on for the worker that holds the device (it is off by default). Both are set up in [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http).
-- For a physical iPhone: the worker runs Xcode 27 or later, and the iPhone runs iOS 27 or later. Simulators stream on any Xcode the worker supports.
+- For a physical iPhone on iOS 27 or later, with a worker on Xcode 27 or later: nothing more. Any other iPhone streams over its USB cable, and needs the Camera permission on the worker's Mac, because macOS treats that screen as a camera. Someone at that Mac runs `simlock device allow-camera` and selects **Allow**. An update that changes the capture program can ask again. Simulators stream on any Xcode the worker supports.
 - Nothing is captured until someone watches a device. Capture stops when the last viewer selects **Stop watching**, leaves the page, or the device stops running.
 
 ## Watch one device
@@ -46,6 +46,7 @@ A device that is not running has no picture, and the page says why: shut down, s
 ## What to expect
 
 - **The first picture can take a while.** A simulator usually shows within seconds; a physical Android phone takes longer. The console waits up to 200 seconds.
+- **An iPhone on USB can take 10 seconds longer** when you open it again shortly after a stream ended.
 - **A phone with its screen off is woken first.** If it does not wake, you are told to turn it on. While a phone streams and charges, it is kept awake; its setting is put back when the stream ends. A phone that went dark off its charger shows no picture to a viewer who joins later.
 - **The picture ends when the device stops or is handed back.** When the device shuts down, loses its connection, is quarantined or deleted, or its lease ends, the stream stops, so nobody watches a device after it is handed back. A lease end shows why: "The lease was released.", "The lease expired.", "The lease was ended by an operator.", "The lease ended: its device was not used for the worker's idle limit." or "The device was lost."
 - **A dropped stream reconnects.** If the stream ends without a reason, such as when your sign-in through a proxy expires, the page opens it again.
@@ -59,7 +60,9 @@ A device that is not running has no picture, and the page says why: shut down, s
 | What you see | Cause | Fix |
 | --- | --- | --- |
 | "Streaming is off on mac-studio-2." | `capabilities.stream.enabled` is not `true` on that worker. | Ask the operator to [turn streaming on](/simlock/docs/worker/console-and-http). |
-| The panel says the screen cannot be captured, naming iOS 27 or Xcode 27 | A physical iPhone below iOS 27, or a worker on Xcode older than 27. | Update the iPhone or the worker's Xcode. |
+| The panel names the Camera permission | The iPhone streams over USB, and nobody allowed it on the worker's Mac, or a Simlock update changed the capture program. | At the worker's Mac, run `simlock device allow-camera` and select **Allow**. |
+| The panel says another connected iPhone has the same name | macOS identifies an iPhone's USB screen by its name only. Simlock refuses rather than risk showing you another phone. | Give each iPhone its own name in **Settings > General > About > Name**, or unplug the others. An iPhone on iOS 27 or later, with a worker on Xcode 27 or later, is not affected. |
+| The panel says Simlock could not read the name of another iPhone or iPad | A phone on the same Mac is locked, does not trust the Mac, or was just plugged in. | Unlock it and trust the Mac, or unplug it. |
 | "The phone's screen is off and did not turn on." | The phone did not wake. | Unlock the phone, then select **Stop watching** and **Watch** again. |
 | The page gives up waiting for the first picture | The device showed nothing in time. | Select **Stop watching**, then **Watch** again. |
 | The picture stops on a device that is still running | The device stopped sending frames for 30 seconds. | Select **Stop watching**, then **Watch** again. |
@@ -67,7 +70,7 @@ A device that is not running has no picture, and the page says why: shut down, s
 A physical iPhone that cannot stream says why, for example:
 
 ```text
-Physical iPhone streams need iOS 27 or later on the iPhone; 00008110-001A2B3C4D5E801E runs iOS 18.6. Update the iPhone and ask for the stream again.
+The screen capture program exited with code 1: The iPhone sent no picture; wake and unlock it, and ask for the stream again
 ```
 
 Every console page: [Web console reference](/simlock/docs/reference/console).

@@ -71,6 +71,12 @@ export interface EventMap {
     readonly baseline?: { readonly name: string; readonly version: number };
   };
   "lease.renewed": { readonly leaseId: string; readonly newDeadline: number };
+  /** why: `requesterId` made the credential; it is not always the lease's owner, since an operator can hand over any lease (ADR 0098 §2). */
+  "lease.handover-created": {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly requesterId: string;
+  };
   "lease.released": {
     readonly leaseId: string;
     readonly deviceId: string;
@@ -348,6 +354,20 @@ export interface EventMap {
   "config.changed": {
     readonly keys: readonly string[];
     readonly applied: "live" | "restart";
+    readonly requesterId: string;
+  };
+  /** why: never the secret or its hash: every operator and viewer reads the event stream. */
+  "token.created": {
+    readonly tokenId: string;
+    readonly role: "agent" | "viewer" | "operator" | "worker";
+    readonly label?: string;
+    readonly expiresAt?: number;
+    readonly requesterId: string;
+  };
+  "token.revoked": {
+    readonly tokenId: string;
+    readonly role: "agent" | "viewer" | "operator" | "worker";
+    readonly label?: string;
     readonly requesterId: string;
   };
   "daemon.started": { readonly version: string; readonly configSnapshot: unknown };

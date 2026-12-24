@@ -6,7 +6,7 @@ sidebar:
   label: "Set up a gateway"
 ---
 
-import { Steps, Aside } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
 **Result:** workers and agents reach your gateway at an `https://` address, and you hold an operator token for it. How workers and a gateway fit together: [Workers and gateways](/simlock/docs/concepts/workers-and-gateways).
 
@@ -18,40 +18,28 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 ## 1. Start the gateway
 
-<Steps>
+Run setup, and choose **Run a gateway**. To lease this machine's devices through it too, choose **Run a gateway, and lease this machine's devices through it**: setup then joins this machine's worker by itself, and shows no token for it.
 
-1. Start the gateway daemon:
+```sh
+simlock setup
+```
 
-   ```sh
-   simlock --gateway daemon start
-   ```
+It starts the gateway, then asks for:
 
-   ```text
-   Daemon running
-   Console: http://127.0.0.1:4700/
-   ```
+- **When Simlock should start.** A gateway starts when you log in, or only when you start it. Installing or removing the login service restarts a running gateway: requests waiting for a lease end, and workers join again by themselves.
+- **The public address**, if other machines will reach the gateway. Setup checks it. If your proxy is not up yet, setup prints an example for it and leaves the gateway running: go on with [step 2](#2-put-https-in-front).
+- **An operator token** for you, and **a join token** for a worker on another machine. Each secret is shown once. With the join token comes the command to run on that worker.
 
-   The gateway keeps its configuration, tokens, log and usage history in `~/.simlock/gateway`, apart from any worker on the same machine.
+The gateway keeps its configuration, tokens, log and usage history in `~/.simlock/gateway`, apart from any worker on the same machine. What it needs to start after a reboot: [Start, stop and update the daemon](/simlock/docs/worker/daemon).
 
-2. Start it at login, so it comes back after a reboot:
+In a script, pass the same answers as flags:
 
-   ```sh
-   simlock --gateway daemon install
-   ```
+```sh
+simlock setup --as gateway --public-url https://gateway.example.com --new-operator-token alex-laptop --start-at-login
+simlock setup --as gateway+worker --start-at-login   # this machine is the worker
+```
 
-   ```text
-   Stopped the running daemon; leases are kept.
-   Service installed: com.callstack.simlock.gateway (launchd)
-   Daemon running
-   Console: http://127.0.0.1:4700/
-   To start after a reboot, turn on automatic login for this user.
-   ```
-
-   It stops the gateway you started in step 1 and starts it again through the service.
-
-   The service manager is `launchd` on macOS, `systemd` on Linux and Task Scheduler on Windows. What each needs to start after a reboot: [Start, stop and update the daemon](/simlock/docs/worker/daemon).
-
-</Steps>
+Every flag: [`simlock setup`](/simlock/docs/reference/cli#simlock-setup).
 
 **Check:** `curl http://127.0.0.1:4700/v1/healthz` prints `{"ok":true}`.
 
@@ -87,15 +75,19 @@ You can instead set `http.host` to `0.0.0.0` and let workers and agents connect 
 
 ## 3. Make your operator token
 
+Skip this if setup made one. To make one yourself, or one that expires:
+
 ```sh
-simlock --gateway token create --role operator --label alex-laptop
+simlock --gateway token create --role operator --label alex-laptop --expires-in 90d
 ```
 
 ```json
-{"secret":"slk_Qm9vdHN0cmFwIHRoZSBjb25zb2xlIGFuZCBzaWduIGl","token":{"id":"tok_3f9c2a1e-7b4d-4e8a-9c61-2d5f0b7a8e14","role":"operator","label":"alex-laptop","createdAt":1792569600000}}
+{"secret":"slk_Qm9vdHN0cmFwIHRoZSBjb25zb2xlIGFuZCBzaWduIGl","token":{"id":"tok_3f9c2a1e-7b4d-4e8a-9c61-2d5f0b7a8e14","role":"operator","label":"alex-laptop","createdAt":1792569600000,"expiresAt":1800345600000}}
 ```
 
 Copy the `secret`: it is printed once. Paste it into the console at the gateway's address.
+
+The token stops working after 90 days. To replace it, before or after that, run the same command again on the gateway's machine, as the user who runs the gateway: there it needs no token. Then [revoke the old one](/simlock/docs/gateway/access#revoke-a-token).
 
 **Check:** the console at `https://gateway.example.com` signs you in.
 
@@ -142,5 +134,6 @@ Device settings, such as `capacity`, `warmPool` or `ios`, belong on the workers.
 | `"mode" is no longer a config key. …` | A `mode` key left from an older Simlock. | Remove `mode` from `config.json`. A daemon started with `--gateway` is a gateway. |
 | `DAEMON_STARTUP_FAILED` (exit 1), the message names the port | Something else holds `http.port`. | Stop it, or set another `http.port`. |
 | `GATEWAY_NOT_PRESENT` (exit 2) | A `--gateway` command that requires a gateway on a machine where none is set up (`daemon stop`, `restart` and `status` answer `Gateway not running` instead). | Run `simlock --gateway daemon start` first. |
+| The console says `Token tok_1 expired at 2026-11-30T10:00:00.000Z` | The token was made with `--expires-in` and that time has passed. | Make a new one on the gateway's machine: [Make your operator token](#3-make-your-operator-token). |
 | Workers do not join through the proxy | The proxy does not pass WebSocket upgrades to `/v1/uplink`. | Fix the proxy, then see [Add a worker](/simlock/docs/gateway/add-a-worker#when-it-fails). |
 | Lease progress or command output arrives all at once | The proxy buffers responses. | Turn buffering off (Caddy: `flush_interval -1`). |

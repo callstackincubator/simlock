@@ -2,6 +2,8 @@ import type { z } from "zod";
 
 import type { OPERATIONS } from "../contract/operations/index.js";
 import { toDriverDevice, type PassthroughCommand } from "../driver-api/index.js";
+import type { LeaseRecord } from "../core/domain/index.js";
+import type { PassthroughResolver } from "../core/index.js";
 import { UnknownLeaseError } from "../core/errors/index.js";
 import {
   LeaseFilesError,
@@ -21,18 +23,25 @@ import {
 import type { TimerHandle } from "../ports/clock/index.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
-
-/**
- * why: How long a timed-out `device.exec` child gets between SIGTERM and SIGKILL (ADR 0005 §19e).
- * Fixed rather than derived from `exec.timeoutMs`: it is a termination-cleanup budget, not a
- * fraction of the command's own allowance -- the same reasoning, and the same ten seconds, as
- * `NodeProcessRunner`'s `SIGTERM_TO_SIGKILL_GRACE_MS`.
- */
-const EXEC_SIGKILL_GRACE_MS = 10_000;
+import type { ExecRun, ExecRuns } from "./exec-runs.js";
 
 /** why: The `Promise.race` marker for "the timeout won". A unique object rather than a string, so
  * it can never collide with something a `StreamingProcessHandle` could resolve with. */
 const EXEC_EXPIRED = Symbol("exec-expired");
+
+/** why: The same marker for "the lease or the daemon ended first". */
+const EXEC_STOPPED = Symbol("exec-stopped");
+
+type ExecInput = z.infer<(typeof OPERATIONS)["device.exec"]["input"]>;
+
+type LeasedDeviceRecord = DispatcherOptions["registry"]["snapshot"]["devices"][number];
+
+interface ExecPorts {
+  readonly execRuns: ExecRuns;
+  readonly files: Pick<LeaseFiles, "folderOf" | "openFile">;
+  readonly passthrough: PassthroughResolver;
+  readonly processRunner: ProcessRunner;
+}
 
 export class ExecHandlers {
   constructor(private readonly options: DispatcherOptions) {}
@@ -90,41 +99,73 @@ export class ExecHandlers {
    * first line while the command is still running.
    */
   readonly deviceExec: Handler<"device.exec"> = async (input, session) => {
-    if (this.options.passthrough === undefined) {
-      throw new DispatchError("INTERNAL", "Tool passthrough is unavailable");
-    }
-    const processRunner = this.options.processRunner;
-    if (processRunner === undefined) {
-      throw new DispatchError("INTERNAL", "Command execution is unavailable");
-    }
+    const ports = this.#execPorts();
     // why: checked here, not as a refinement on the shared input, which `.omit()` could no longer build `run_on_device` from.
     if (input.stdin !== undefined && input.stdinFile !== undefined) {
       throw new DispatchError("BAD_REQUEST", "Give stdin or stdinFile, not both");
     }
-    const lease = this.options.registry.snapshot.leases.find(
-      (candidate) => candidate.id === input.leaseId,
-    );
-    if (lease === undefined) throw new UnknownLeaseError(input.leaseId);
-    const record = this.options.registry.snapshot.devices.find(
-      (candidate) => candidate.id === lease.deviceId,
-    );
-    if (record === undefined) throw new UnknownLeaseError(input.leaseId);
+    const { lease, record } = this.#leasedDevice(input.leaseId);
+    // why: ADR 0139 §1: begun in the same step as the lease's read, so an end of the lease from here on is seen, also while the command is still being resolved.
+    return ports.execRuns.during(lease, async (run) => {
+      try {
+        return await this.#execOnLease({ input, lease, ports, record, run }, session);
+      } catch (error) {
+        // why: a lease that ended before the command started took its folder with it, so whatever failed after that is the lease's end.
+        if (!run.started) run.throwIfStopped(commandLine(input));
+        throw error;
+      }
+    });
+  };
 
+  #execPorts(): ExecPorts {
+    const { execRuns, leaseFiles, passthrough, processRunner } = this.options;
+    if (passthrough === undefined) {
+      throw new DispatchError("INTERNAL", "Tool passthrough is unavailable");
+    }
+    if (processRunner === undefined || execRuns === undefined) {
+      throw new DispatchError("INTERNAL", "Command execution is unavailable");
+    }
+    if (leaseFiles === undefined) {
+      throw new DispatchError("INTERNAL", "Lease files are unavailable");
+    }
+    return { execRuns, files: leaseFiles, passthrough, processRunner };
+  }
+
+  #leasedDevice(leaseId: string): {
+    readonly lease: LeaseRecord;
+    readonly record: LeasedDeviceRecord;
+  } {
+    const { devices, leases } = this.options.registry.snapshot;
+    const lease = leases.find((candidate) => candidate.id === leaseId);
+    const record = devices.find((candidate) => candidate.id === lease?.deviceId);
+    if (lease === undefined || record === undefined) throw new UnknownLeaseError(leaseId);
+    return { lease, record };
+  }
+
+  async #execOnLease(
+    exec: {
+      readonly input: ExecInput;
+      readonly lease: LeaseRecord;
+      readonly ports: ExecPorts;
+      readonly record: LeasedDeviceRecord;
+      readonly run: ExecRun;
+    },
+    session: DispatchSession,
+  ): Promise<{ readonly exitCode: number }> {
+    const { input, lease, ports, record, run } = exec;
+    const { files, passthrough, processRunner } = ports;
     // why: `hasTerminal: false` tells the driver its caller has no terminal: the command runs
     // here, with pipes and no pty (ADR 0005 §19c), so a driver may refuse something it allows
     // a local `simlock <tool>` invocation -- a bare `adb shell` would otherwise sit on those
     // pipes until `exec.timeoutMs` killed it. `platform` is the leased device's own.
-    const files = this.options.leaseFiles;
-    if (files === undefined) throw new DispatchError("INTERNAL", "Lease files are unavailable");
     const grant = { grantedAt: lease.grantedAt, id: lease.id, platform: record.spec.platform };
     // why: ADR 0103 §7: the driver grants the simulator read access to this folder, so it is resolved (and created) before the command is built.
     const leaseFolder = await this.#folderOf(files, grant);
-    const command = await this.options.passthrough.passthrough(
-      input.tool,
-      toDriverDevice(record),
-      input.args,
-      { hasTerminal: false, leaseFolder, platform: record.spec.platform },
-    );
+    const command = await passthrough.passthrough(input.tool, toDriverDevice(record), input.args, {
+      hasTerminal: false,
+      leaseFolder,
+      platform: record.spec.platform,
+    });
     // why: ADR 0094 §2: from here the command is resolved and about to run, so it counts as use for as long as it runs; a refused one never gets here.
     const endUse = this.options.leases.use.hold(lease.id);
     try {
@@ -135,47 +176,46 @@ export class ExecHandlers {
           grant,
           input,
           processRunner,
+          run,
         },
         session,
       );
     } finally {
       endUse();
     }
-  };
+  }
 
   async #runExec(
-    run: {
+    exec: {
       readonly command: PassthroughCommand;
       readonly files: Pick<LeaseFiles, "folderOf" | "openFile">;
       readonly grant: LeaseFilesGrant;
-      readonly input: z.infer<(typeof OPERATIONS)["device.exec"]["input"]>;
+      readonly input: ExecInput;
       readonly processRunner: ProcessRunner;
+      readonly run: ExecRun;
     },
     session: DispatchSession,
   ): Promise<{ readonly exitCode: number }> {
-    const { command, files, grant, input, processRunner } = run;
-    const execEnv: NodeJS.ProcessEnv = { ...this.options.execEnv, ...command.env };
-    for (const key of command.unsetEnv ?? []) {
-      // why: the base comes from the daemon's environment, so a key it kept could re-aim the command.
-      delete execEnv[key];
-    }
+    const { command, files, grant, input, processRunner, run } = exec;
     const cwd = await this.#folderOf(files, grant);
     const file =
       input.stdinFile === undefined
         ? undefined
         : await this.#openStdinFile(files, grant, input.stdinFile);
     try {
+      run.throwIfStopped(commandLine(input));
       const handle = spawnForExec(processRunner, command, input.output, session, {
         cwd,
-        env: execEnv,
+        env: this.#envOf(command),
         ...(input.stdin === undefined ? {} : { input: input.stdin }),
         ...(file === undefined ? {} : { inputStream: file.read() }),
       });
+      run.attach(handle);
       // why: Announced before the first chunk can arrive, because "it started" is what a transport
       // needs to decide its response shape on -- see `DispatchSession.onStarted`.
       session.onStarted?.();
       return {
-        exitCode: await this.#awaitExec(handle, input.tool, input.args, input.stdinFile),
+        exitCode: await this.#awaitExec(handle, run, input),
       };
     } catch (error) {
       if (error instanceof ProcessSpawnError) {
@@ -186,6 +226,15 @@ export class ExecHandlers {
     } finally {
       await file?.close();
     }
+  }
+
+  #envOf(command: PassthroughCommand): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...this.options.execEnv, ...command.env };
+    for (const key of command.unsetEnv ?? []) {
+      // why: the base comes from the daemon's environment, so a key it kept could re-aim the command.
+      delete env[key];
+    }
+    return env;
   }
 
   async #folderOf(files: Pick<LeaseFiles, "folderOf">, grant: LeaseFilesGrant): Promise<string> {
@@ -220,9 +269,8 @@ export class ExecHandlers {
 
   async #awaitExec(
     handle: StreamingProcessHandle,
-    tool: string,
-    args: readonly string[],
-    stdinFile: string | undefined,
+    run: ExecRun,
+    input: ExecInput,
   ): Promise<number> {
     const timeoutMs = this.options.config.exec.timeoutMs;
     const waited = handle.wait();
@@ -232,7 +280,6 @@ export class ExecHandlers {
     const expired = new Promise<typeof EXEC_EXPIRED>((resolve) => {
       timer = this.options.clock.setTimer(timeoutMs, () => resolve(EXEC_EXPIRED));
     });
-    let killTimer: TimerHandle | undefined;
     try {
       // why: Raced rather than decided by a flag the timer sets: a command that exits in the same
       // turn the timer fires has *finished*, and reporting that as a timeout would blame the
@@ -241,19 +288,12 @@ export class ExecHandlers {
       const outcome = await Promise.race([
         waited,
         expired,
+        run.stopRequested.then(() => EXEC_STOPPED),
         ...(inputFailed === undefined ? [] : [inputFailed]),
       ]);
-      if (outcome !== EXEC_EXPIRED && !(outcome instanceof InputStreamFailedError)) {
-        return exitCodeOf(outcome as StreamingProcessResult);
-      }
+      if (!isStop(outcome)) return exitCodeOf(outcome as StreamingProcessResult);
 
-      // why: SIGTERM first, SIGKILL after a grace window: a tool that ignores the first must not be
-      // able to hold this operation -- and the caller's connection -- open forever. The same
-      // escalation `NodeProcessRunner#run` makes for its own timeout.
-      killQuietly(handle, "SIGTERM");
-      killTimer = this.options.clock.setTimer(EXEC_SIGKILL_GRACE_MS, () => {
-        killQuietly(handle, "SIGKILL");
-      });
+      run.terminate();
       // why: Once the kill is issued, the timeout is the authoritative fact (ADR 0005 §19e) --
       // `waited` rejecting with `ExecOutputDeliveryStalledError` (a consumer that stopped
       // reading is *why* the command outran its timeout in the first place: the pause that
@@ -261,34 +301,43 @@ export class ExecHandlers {
       // timeout, not a competing answer to it. Swallowed here rather than left to reject
       // this `await` and skip the throw below.
       await waited.catch(() => undefined);
-      if (outcome instanceof InputStreamFailedError && stdinFile !== undefined) {
-        throw new DispatchError(
-          "STDIN_FILE_FAILED",
-          `Reading ${stdinFile} failed after ${String(outcome.bytesWritten)} bytes; the command was stopped`,
-          { bytesRead: outcome.bytesWritten, name: stdinFile },
-        );
-      }
-      // why: `EXEC_TIMEOUT` rather than the exit code the kill produced: "we stopped it" and "it
-      // failed" are different facts, and only the first tells a caller to raise the limit.
-      throw new DispatchError(
-        "EXEC_TIMEOUT",
-        `\`${tool} ${args.join(" ")}\` exceeded exec.timeoutMs (${String(timeoutMs)}ms) and was killed`,
-      );
+      throw this.#stoppedError(outcome, run, input);
     } finally {
       if (timer !== undefined) this.options.clock.cancel(timer);
-      if (killTimer !== undefined) this.options.clock.cancel(killTimer);
     }
+  }
+
+  #stoppedError(outcome: ExecStopOutcome, run: ExecRun, input: ExecInput): DispatchError {
+    if (outcome === EXEC_STOPPED) run.throwIfStopped(commandLine(input));
+    if (outcome instanceof InputStreamFailedError && input.stdinFile !== undefined) {
+      return new DispatchError(
+        "STDIN_FILE_FAILED",
+        `Reading ${input.stdinFile} failed after ${String(outcome.bytesWritten)} bytes; the command was stopped`,
+        { bytesRead: outcome.bytesWritten, name: input.stdinFile },
+      );
+    }
+    // why: `EXEC_TIMEOUT` rather than the exit code the kill produced: "we stopped it" and "it
+    // failed" are different facts, and only the first tells a caller to raise the limit.
+    return new DispatchError(
+      "EXEC_TIMEOUT",
+      `\`${commandLine(input)}\` exceeded exec.timeoutMs (${String(this.options.config.exec.timeoutMs)}ms) and was killed`,
+    );
   }
 }
 
-/** why: A child that exited between the timer firing and the signal landing is not an error worth
- * failing the operation over -- the wait below is about to report how it ended anyway. */
-function killQuietly(handle: StreamingProcessHandle, signal: NodeJS.Signals): void {
-  try {
-    handle.kill(signal);
-  } catch {
-    // why: Already gone.
-  }
+/** why: everything that ends the race but the command itself; the command is then stopped. */
+type ExecStopOutcome = typeof EXEC_EXPIRED | typeof EXEC_STOPPED | InputStreamFailedError;
+
+function isStop(outcome: unknown): outcome is ExecStopOutcome {
+  return (
+    outcome === EXEC_EXPIRED ||
+    outcome === EXEC_STOPPED ||
+    outcome instanceof InputStreamFailedError
+  );
+}
+
+function commandLine(input: ExecInput): string {
+  return `${input.tool} ${input.args.join(" ")}`;
 }
 
 // why: `onChunk`'s result is returned, not fired and forgotten: whatever the transport hands back is what pauses the child until the chunk has actually gone somewhere (ADR 0005 §19e). The two spawns differ only in the chunk type the option names (ADR 0108).

@@ -190,6 +190,9 @@ describe("events mark keys stale", () => {
       ["baseline.saved", {}, ["/v1/baselines"]],
       ["baseline.removed", {}, ["/v1/baselines"]],
       ["baseline.stale", {}, ["/v1/baselines"]],
+      ["token.created", {}, ["/v1/tokens"]],
+      ["token.revoked", {}, ["/v1/tokens"]],
+      ["lease.handover-created", { leaseId: "l_1" }, []],
       ["disk.pressure-detected", {}, []],
       ["lease.something-new", {}, []],
     ];

@@ -4,6 +4,7 @@ import type { DoctorReport } from "../../admin/index.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl as esc } from "../escape.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
+import { nameOf, nodeWarningLine, serviceNode } from "../service-node.js";
 import type { CommandContext } from "../tree.js";
 import { withoutFinalStop, withStop } from "../../shared/error-message/index.js";
 
@@ -31,6 +32,7 @@ async function run(
   try {
     const response = await client.runDoctor({ fix: values.fix === true, purgeOrphans });
     writeDoctorFindings(environment, response);
+    await writeOutdatedNode(environment);
     writeResult((value) => environment.stdout.write(value), response);
     return 0;
   } finally {
@@ -45,11 +47,32 @@ function writeDoctorFindings(
   writeDriverAdvisoryWarnings(environment, report);
   writeUnavailableDrivers(environment, report);
   writeMissingPrerequisites(environment, report);
+  // why: before the broken service, whose remedy is refused at boot until these settings are true.
+  writeBootServiceNeedsScreen(environment, report);
   writeBrokenService(environment, report);
   writeUnreachableWarmTargets(environment, report);
   writeAbsentBackendTags(environment, report);
   writeModuleUnavailable(environment, report);
   writeModuleAdvisories(environment, report);
+  writeSecurityFindings(environment, report);
+}
+
+/** why: #2788: the CLI computes this itself, as the daemon cannot know which Node a command runs; a service it cannot read is no finding. With --url the report is another machine's, and this one's service is no part of it. */
+async function writeOutdatedNode(environment: CommandContext["environment"]): Promise<void> {
+  const { remote, service } = environment;
+  if (remote !== undefined || service?.manager === undefined) return;
+  try {
+    const definition = await service.definition();
+    const state = await service.manager.state(definition);
+    if (state.state === "not-installed") return;
+    const outdated = (await serviceNode(service, definition))?.outdated;
+    if (outdated === undefined) return;
+    const { daemonCommand } = await import("../../ports/service/index.js");
+    const install = daemonCommand(environment.daemonHome.role, "install");
+    environment.stderr.write(`${nodeWarningLine(nameOf(state, definition), outdated, install)}\n`);
+  } catch {
+    // why: a service lookup that fails must not fail a doctor run that has reported its findings.
+  }
 }
 
 function writeDriverAdvisoryWarnings(
@@ -100,6 +123,18 @@ function writeBrokenService(
   }
 }
 
+function writeBootServiceNeedsScreen(
+  environment: CommandContext["environment"],
+  report: DoctorReport,
+): void {
+  for (const finding of report.findings) {
+    if (finding.kind !== "boot-service-needs-screen") continue;
+    environment.stderr.write(
+      `Warning [${finding.kind}] ${esc(finding.message)} ${esc(finding.remedy)}\n`,
+    );
+  }
+}
+
 function writeUnreachableWarmTargets(
   environment: CommandContext["environment"],
   report: DoctorReport,
@@ -146,6 +181,24 @@ function writeModuleAdvisories(
     environment.stderr.write(
       `Warning [${esc(finding.module)}] ${esc(finding.message)} ${esc(finding.remedy)}\n`,
     );
+  }
+}
+
+function writeSecurityFindings(
+  environment: CommandContext["environment"],
+  report: DoctorReport,
+): void {
+  for (const finding of report.findings) {
+    switch (finding.kind) {
+      case "uplink-unencrypted":
+      case "http-exposed":
+      case "operator-token-never-expires":
+      case "proxy-signs-in-operators":
+      case "alert-destination-private":
+        environment.stderr.write(
+          `Warning [${finding.kind}] ${esc(finding.message)} ${esc(finding.remedy)}\n`,
+        );
+    }
   }
 }
 

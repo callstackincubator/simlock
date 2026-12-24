@@ -8,6 +8,7 @@ import type { CliEnvironment } from "./types.js";
 export interface CommandContext {
   readonly path: readonly string[];
   readonly environment: CliEnvironment;
+  /** why: already read, whichever of `--token`, `--token -` and `--token-file` named it. */
   readonly token: string | undefined;
   /** why: `--url`, else `SIMLOCK_URL`; `simlock tunnel` reads it even with `--local`, as it always has. */
   readonly url: string | undefined;
@@ -21,6 +22,8 @@ export interface CommandContext {
 
 export interface CommandModule {
   run(argv: readonly string[], context: CommandContext): Promise<number>;
+  /** why: a command that reads stdin itself names the form of it that does, so `--token -` is refused before a byte is taken. */
+  stdinReader?(argv: readonly string[], path: readonly string[]): string | undefined;
 }
 
 export interface CommandNode {
@@ -153,6 +156,7 @@ export const COMMANDS: readonly CommandNode[] = [
     children: [
       { name: "add", load: deviceModule },
       { name: "remove", load: deviceModule },
+      { name: "allow-camera", load: deviceModule },
     ],
   },
   { name: "simctl", load: () => import("./commands/passthrough.js") },

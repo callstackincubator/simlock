@@ -77,13 +77,21 @@ export type DoctorFinding =
     }
   | {
       /**
-       * why: the worker's login service names a Node or `main.js` that is gone. Like
+       * why: the worker's service names a Node or `main.js` that is gone. Like
        * `driver-advisory` it is not drift: `--fix` never acts on it, and `doctor.reconciled` does not carry it.
        */
       readonly kind: "service-broken";
       readonly manager: "launchd" | "systemd" | "task-scheduler";
       readonly name: string;
       readonly missing: readonly string[];
+      readonly remedy: string;
+    }
+  | {
+      /** why: ADR 0134 §6: the worker's service starts before anyone logs in, and `setting` asks for windows. Like `service-broken` it is not drift, and `--fix` never acts on it. */
+      readonly kind: "boot-service-needs-screen";
+      readonly name: string;
+      readonly setting: string;
+      readonly message: string;
       readonly remedy: string;
     }
   | {
@@ -110,12 +118,18 @@ export type DoctorFinding =
 
 /**
  * why: the service manager's answer for this role's service, injected so the core checks no path
- * itself; `check` returns the paths the service names that are gone, none when whole or absent.
+ * itself; `check` returns the paths the service names that are gone, none when whole or absent,
+ * the name of the service it found, which a macOS service that starts at boot has of its own, and
+ * whether it is one.
  */
 export interface ServiceCheck {
   readonly manager: "launchd" | "systemd" | "task-scheduler";
   readonly name: string;
-  readonly check: () => Promise<readonly string[]>;
+  readonly check: () => Promise<{
+    readonly name: string;
+    readonly missing: readonly string[];
+    readonly atBoot?: true;
+  }>;
 }
 
 export type OptionalModuleFinding = Extract<
@@ -189,6 +203,8 @@ export interface DoctorOptions {
   };
   readonly prerequisiteChecks?: readonly PrerequisiteCheck[];
   readonly serviceCheck?: ServiceCheck;
+  /** why: the config keys that make a driver show its devices in a window; core reads no driver's own keys, so the daemon names them. */
+  readonly windowSettings?: readonly string[] | undefined;
   readonly runningPlatforms?: () => readonly Platform[];
   readonly registry: Registry;
 }

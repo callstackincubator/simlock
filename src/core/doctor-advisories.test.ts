@@ -493,20 +493,27 @@ describe("Doctor", () => {
       expect(report.findings.map((finding) => finding.kind)).not.toContain("service-broken");
     });
 
-    it("leaves prerequisite-missing and service-broken findings out of doctor.reconciled", async () => {
+    it("leaves prerequisite-missing, service-broken and boot-service-needs-screen findings out of doctor.reconciled", async () => {
       const { doctor, eventBus } = await doctorWith({
         prerequisiteChecks: [prerequisiteCheck("android", [EMULATOR])],
         serviceCheck: {
           manager: "launchd",
           name: "com.callstack.simlock.worker",
-          check: async () => ["/gone/node"],
+          check: async () => ({
+            name: "com.callstack.simlock.worker",
+            missing: ["/gone/node"],
+            atBoot: true,
+          }),
         },
+        windowSettings: ["ios.simulator.headless"],
       });
 
       const report = await doctor.reconcile({ prerequisites: true });
 
       expect(prerequisiteFindings(report)).toHaveLength(1);
-      expect(report.findings.map((finding) => finding.kind)).toContain("service-broken");
+      expect(report.findings.map((finding) => finding.kind)).toEqual(
+        expect.arrayContaining(["service-broken", "boot-service-needs-screen"]),
+      );
       const reconciled = eventBus.replay().find((event) => event.event === "doctor.reconciled");
       const payload = reconciled!.payload as {
         readonly driftFindings: readonly { readonly kind: string }[];

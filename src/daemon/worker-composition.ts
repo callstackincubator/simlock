@@ -35,7 +35,6 @@ import {
   type Driver,
   type PrerequisiteCheck,
   type VirtualDevice,
-  DiskSpaceGuard,
   toDriverDevice,
 } from "../driver-api/index.js";
 import { createLeasing, type LeaseUse } from "../leasing/index.js";
@@ -45,6 +44,7 @@ import { androidDriverConfig, redroidDriverConfig } from "../drivers/android/ind
 import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
+import { createTokenConnections } from "../http/token-connections.js";
 import { appFilesRefusal } from "./app-files-refusal.js";
 import { createLeaseFiles, LeaseFilesError, type LeaseFilesLimits } from "../lease-files/index.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
@@ -65,6 +65,7 @@ import {
   NodeWorkerLock,
   type WorkerLockHandle,
 } from "../ports/host/index.js";
+import { FetchPublishedListReader } from "../ports/http/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { IpcConnector, IpcListenerFactory, UplinkConnector } from "../ports/link/index.js";
 import type { Logger, LogLevel } from "../ports/logging/index.js";
@@ -86,10 +87,15 @@ import { DaemonEndpointHost } from "./connection-host.js";
 import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
+import { ExecRuns } from "./exec-runs.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
-import { backendDefinitions, driversWithDefaults } from "../driver-registry/index.js";
+import {
+  backendDefinitions,
+  driversWithDefaults,
+  windowSettings,
+} from "../driver-registry/index.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
@@ -258,6 +264,7 @@ export async function composeWorker(
           processRunner,
           processSupervisor,
           processTable: new NodeProcessTable({ platform: process.platform, processRunner }),
+          publishedLists: new FetchPublishedListReader(),
           registry,
           simlockHome: dataDirectory,
           iosConfig: driverConfig(config, iosDriverConfig),
@@ -305,10 +312,10 @@ export async function composeWorker(
   const components = new ComponentInstaller({
     clock,
     decisions,
-    diskSpace: new DiskSpaceGuard(),
     drivers: new DriverCatalog(drivers),
     eventBus,
     filesystem,
+    keepFreeBytes: () => config.diskPressure.freeBytesThreshold,
     logger: logger.child("components"),
     registry,
     timeoutMs: config.downloads.timeoutMs,
@@ -355,6 +362,7 @@ export async function composeWorker(
     optionalModules: () => moduleHost.findings(),
     prerequisiteChecks,
     ...(options.serviceCheck === undefined ? {} : { serviceCheck: options.serviceCheck }),
+    windowSettings: windowSettings(config),
     registry,
     state,
     systemStats,
@@ -477,6 +485,7 @@ export async function composeWorker(
     ...(options.leaseFilesLimits === undefined ? {} : { limits: options.leaseFilesLimits }),
     logger: logger.child("lease-files"),
   });
+  const execRuns = new ExecRuns(clock);
   const leasing = createLeasing({
     clock,
     components,
@@ -489,6 +498,8 @@ export async function composeWorker(
     eventBus,
     idGenerator,
     leaseEndParticipants: [
+      // why: first, so a running command has its signal before the lease's folder goes.
+      execRuns.leaseEnd,
       leaseInputs.leaseEnd,
       leaseFiles.leaseEnd,
       ...moduleHost.leaseEndParticipants,
@@ -526,7 +537,7 @@ export async function composeWorker(
     config.gateway.url === undefined || config.gateway.token === undefined
       ? undefined
       : new GatewayUplink({
-          accept: (connection) => daemon.acceptUplink(connection),
+          accept: (connection, report) => daemon.acceptUplink(connection, report),
           clock,
           connector: uplinkConnector(),
           logger: logger.child("uplink"),
@@ -621,7 +632,9 @@ export async function composeWorker(
     });
     leasing.announceQueueDepth();
   };
+  const tokenConnections = createTokenConnections();
   const daemon = new DaemonServer({
+    closeConnectionsForToken: (tokenId) => tokenConnections.closeForToken(tokenId),
     // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop.
     beginStop: () => {
       core.closeWarmPool();
@@ -658,6 +671,7 @@ export async function composeWorker(
     autoEnrollment: core.autoEnrollment,
     hostFacts: () => fitHostFacts(hostFacts.current()),
     ...(hostLoad === undefined ? {} : { hostLoad, load: () => fitHostLoad(hostLoad.current()) }),
+    ...(gatewayUplink === undefined ? {} : { gatewayState: () => gatewayUplink.state.current() }),
     ...(memoryPressure === undefined
       ? {}
       : {
@@ -685,6 +699,7 @@ export async function composeWorker(
     passthrough: core.catalog,
     inputs: leaseInputs,
     processRunner,
+    execRuns,
     leaseFiles,
     execEnv: execBaseEnvironment(process.env),
     queue: leasing,
@@ -727,6 +742,7 @@ export async function composeWorker(
         filesystem,
         ipc,
         npm,
+        processSupervisor,
         role,
         settings,
         version,
@@ -740,6 +756,8 @@ export async function composeWorker(
     converge: convergeStartup,
     settle: async () => {
       stopping = true;
+      // why: ADR 0139 §3: before anything acts on the devices, and no command outlives the daemon.
+      await execRuns.stop();
       await leasing.settle();
       await core.autoEnrollment.settle();
       // why: before the drain cancels a creation: a cancelled make frees its slot, and a queued request would start its own creation in front of the stop.
@@ -859,6 +877,7 @@ export async function composeWorker(
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry,
       auth,
+      tokenConnections,
     });
     const gateway = new HttpGateway(app, {
       clock,

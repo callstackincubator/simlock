@@ -41,6 +41,7 @@ import { openMemoryStateDatabase } from "../auth/testing.js";
 import { type DispatcherOptions, Dispatcher } from "./dispatcher.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import { describeLeaseRequestFailure } from "./error-code.js";
+import { ExecRuns } from "./exec-runs.js";
 import { deviceModeWiring } from "./worker-composition.js";
 import { createTestEngine, type TestEngine } from "../leasing/testing.js";
 
@@ -232,6 +233,8 @@ export async function buildDispatcher(
       ComponentInstaller,
       "claimProvision" | "inProgress" | "install" | "list" | "remove"
     >;
+    /** why: what a worker with a gateway says of it; absent, the worker has none. */
+    readonly gatewayState?: DispatcherOptions["gatewayState"];
     readonly health?: "starting" | "running" | "failed";
     readonly gatewayLabel?: string;
     /** why: a joined worker's `gateway.url` and `gateway.localLeases`, for a test of a worker that denies local leases. */
@@ -350,6 +353,7 @@ export async function buildDispatcher(
     eventBus: eventBus,
     registry: registry,
   });
+  const execRuns = new ExecRuns(clock);
   const engine = createTestEngine({
     ...wiring,
     clock,
@@ -365,6 +369,8 @@ export async function buildDispatcher(
     drivers: [driver, ...(overrides.extraDrivers ?? [])],
     eventBus,
     idGenerator: sequence(),
+    // why: only a test that runs commands needs them ended with their lease; every other keeps leasing's shorter path with no participant.
+    ...(overrides.processRunner === undefined ? {} : { leaseEndParticipants: [execRuns.leaseEnd] }),
     memoryPressure,
     registry,
     state: testStateOf(registry),
@@ -425,6 +431,7 @@ export async function buildDispatcher(
     eventBus,
     eventHistory: resolveEventHistoryOverride(eventBus, overrides.eventHistory),
     ...(overrides.historyPath === undefined ? {} : { historyPath: overrides.historyPath }),
+    ...(overrides.gatewayState === undefined ? {} : { gatewayState: overrides.gatewayState }),
     health: () => overrides.health ?? "running",
     hostFacts: overrides.hostFacts ?? (() => ({ ...HOST_SYSTEM, tools: [] })),
     instanceId: "instance-1",
@@ -446,6 +453,7 @@ export async function buildDispatcher(
     passthrough: resolvePassthroughOverride(engine, overrides.passthroughOverride),
     ...(overrides.processRunner === undefined ? {} : { processRunner: overrides.processRunner }),
     ...(overrides.inputs === undefined ? {} : { inputs: overrides.inputs }),
+    execRuns,
     leaseFiles: overrides.leaseFiles ?? testLeaseFiles,
     execEnv: overrides.execEnv ?? { PATH: "/usr/bin" },
     queue: engine,
@@ -467,6 +475,7 @@ export async function buildDispatcher(
     driver,
     engine,
     eventBus,
+    execRuns,
     registry,
     setMemoryPressure: (step: MemoryPressureStep) => {
       pressureStep = step;

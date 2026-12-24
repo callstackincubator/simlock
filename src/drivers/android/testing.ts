@@ -2,6 +2,7 @@ import { BackendRejectedError } from "../../driver-api/index.js";
 import { FakeDriver } from "../../driver-api/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import type { AndroidBackendFactory } from "./backends.js";
+export { SAVE_MARKER } from "./guest-writes.js";
 export {
   ANDROID_SDK_ROOT,
   ANDROID_HOME_DIRECTORY,
@@ -42,6 +43,7 @@ export {
   defaultWindowFlags,
   bootingAt,
   seedStages,
+  guestWriteSteps,
   makingTheSeed,
   writeSeedFiles,
   androidFilesystem,

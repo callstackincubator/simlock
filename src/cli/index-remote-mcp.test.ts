@@ -144,7 +144,10 @@ async function noTokenStopsAtStart(): Promise<void> {
   );
   expect(code).toBe(2);
   expect(JSON.parse(output.stderr)).toEqual({
-    error: { code: "USAGE", message: "No token: pass --token or set SIMLOCK_TOKEN" },
+    error: {
+      code: "USAGE",
+      message: "No token: pass --token-file or --token, or set SIMLOCK_TOKEN",
+    },
   });
   expect(launched).toBe(false);
 }

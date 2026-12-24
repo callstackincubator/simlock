@@ -121,6 +121,8 @@ export interface ModuleIdentity {
     readonly grantedAt: number;
   };
   readonly signOutUrl?: string;
+  // why: a module that answers with a long-lived body ends it when the caller's token is revoked: `end` runs then, and the returned function forgets it.
+  readonly onRevoked?: (end: () => void) => () => void;
 }
 
 export type ModuleHandler = (request: Request, identity: ModuleIdentity) => Promise<Response>;
@@ -321,6 +323,9 @@ export interface GatewayModule {
   readonly hooks?: GatewayHooks;
 }
 
+/** why: the gateway's `RelayExpects` by shape: what the relayed answer may carry beyond a plain one. */
+export type ModuleRelayExpects = "upload-chunk" | "artifact";
+
 export interface GatewayContext<C> {
   readonly name: string;
   readonly config: C;
@@ -335,7 +340,13 @@ export interface GatewayContext<C> {
   serving(): readonly WorkerView[];
   grantedDevices(): readonly FleetGrantedDevice[];
   readonly leases: FleetLeases;
-  relay(workerId: string, request: Request, tenant: string, leaseId?: string): Promise<Response>;
+  relay(
+    workerId: string,
+    request: Request,
+    tenant: string,
+    leaseId?: string,
+    expects?: ModuleRelayExpects,
+  ): Promise<Response>;
   // why: a 2xx head hands back both directions of the channel; a refusal is a `Response`, as `relay` gives it.
   relayTwoWay(
     workerId: string,
@@ -378,7 +389,7 @@ export interface ModuleTokens {
     label?: string,
   ): Promise<{ record: ModuleTokenRecord; secret: string }>;
   list(): Promise<ModuleTokenRecord[]>;
-  revoke(id: string): Promise<boolean>;
+  revoke(id: string): Promise<ModuleTokenRecord | undefined>;
   verify(secret: string): Promise<ModuleTokenRecord | undefined>;
 }
 
@@ -443,6 +454,7 @@ export interface GatewayParts {
       readonly target: string;
       readonly tenant: string;
       readonly leaseId?: string;
+      readonly expects?: ModuleRelayExpects;
     },
   ): Promise<Response>;
   relayTwoWay(
