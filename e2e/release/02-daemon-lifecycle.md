@@ -36,7 +36,7 @@ Fast tests (do not widen): `e2e/daemon-restart.test.ts`, `src/daemon/server.test
   After the login, `daemon status` says the worker runs, and `Service: installed (launchd, ...)`.
 - Step 8: "How will you use Simlock here?" is asked once. The restart after the delete works, and `ps` shows the
   worker running from the prefix, not from `_npx`.
-- Step 9: Setup says that the worker goes on with the version, and exits 130. The last command answers `unchanged`
+- Step 9: Setup says that the worker may go on with the version, and exits 130. The last command answers `unchanged`
   for it and downloads nothing.
 
 ## Failure

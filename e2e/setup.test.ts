@@ -448,7 +448,7 @@ describe("simlock setup", () => {
 
   // why: Windows gives a program no SIGINT from another one.
   it.skipIf(process.platform === "win32")(
-    "a stop before the first progress says that the worker goes on, and the same command again joins that download on a disk with room for one",
+    "a stop before the first progress says that the worker may go on, and the same command again joins that download on a disk with room for one",
     async () => {
       const env = await withDaemon({
         mode: "auto",
@@ -484,7 +484,7 @@ describe("simlock setup", () => {
       const stopped = await first.waitForExit();
       expect(stopped.code, stopped.stdout + stopped.stderr).toBe(130);
       expect(stopped.stderr).not.toContain('"stage"');
-      expect(stopped.stdout).toContain("the worker goes on with it");
+      expect(stopped.stdout).toContain("the worker may go on with it");
 
       await waitFor(async () => (await installs())?.[0]?.state === "downloading", {
         label: "the worker downloads",
@@ -535,7 +535,7 @@ describe("simlock setup", () => {
         },
       );
       expect(visit.code, visit.screen).toBe(130);
-      expect(visit.screen).toContain("The worker goes on with iOS 26.0.");
+      expect(visit.screen).toContain("The worker may go on with iOS 26.0.");
       expect(visit.screen).toContain("Stopped. Everything else is set up.");
       expect(visit.screen.lastIndexOf("\u001b[?25h")).toBeGreaterThan(
         visit.screen.lastIndexOf("\u001b[?25l"),

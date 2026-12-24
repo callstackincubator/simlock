@@ -260,7 +260,7 @@ function sayEnd({ context, prompts }: Part, ended: readonly Installed[]): void {
       .join(", ");
   const goingOn = names("going-on");
   if (goingOn !== "") {
-    prompts.info([`The worker goes on with ${goingOn}. ${howToFollow(context)}`]);
+    prompts.info([`The worker may go on with ${goingOn}. ${howToFollow(context)}`]);
   }
   for (const one of ended) {
     if (one.outcome === "installed" || one.outcome === "already-installed") {
@@ -277,7 +277,7 @@ function sayEnd({ context, prompts }: Part, ended: readonly Installed[]): void {
   }
 }
 
-/** why: Ctrl-C ends only the wait, so what the worker goes on with is said before the visit ends. */
+/** why: Ctrl-C ends only the wait, so what the worker may go on with is said before the visit ends. */
 export async function installChosen(part: Part, versions: readonly Version[]): Promise<void> {
   const { context, prompts } = part;
   const [first] = versions;

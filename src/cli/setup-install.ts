@@ -94,8 +94,8 @@ function sizeOf(
   version: string,
 ): Pick<Need, "bytes" | "estimated"> | undefined {
   if (row === undefined) {
-    // why: the estimate is that of an emulator image, and a component of another kind takes no name like an API level.
-    if (offer.platform === "android" && !/^\d+(?:\.\d+)*$/.test(version)) return undefined;
+    // why: the estimate is that of an emulator image, whose name can be `36`, `36-ext19` or `Baklava`. A container image is named by a lowercase word, a dash and a level, and has a size of its own.
+    if (offer.platform === "android" && /^[a-z]+-\d+(?:\.\d+)*$/.test(version)) return undefined;
     const bytes =
       offer.unavailable?.installBytes ??
       offer.versions.find(({ estimated }) => estimated)?.installBytes;
@@ -171,7 +171,7 @@ export type Installed = Version &
   (
     | { readonly outcome: "installed" | "already-installed"; readonly exact: string }
     | { readonly outcome: "failed"; readonly reason: string }
-    /** why: setup was stopped. The worker goes on with an install it was asked for. `not-started` is one that still waited for its turn here. */
+    /** why: setup was stopped. The worker has the request and goes on with it, unless it then finds a reason to refuse it. `not-started` is one that still waited for its turn here. */
     | { readonly outcome: "going-on" | "not-started" }
   );
 
@@ -244,7 +244,7 @@ export async function installVersions(
 
 /**
  * why: a signal, or a terminal that closed, ends only the wait, so setup can still say what the worker
- * goes on with. `asked` is a Ctrl-C the wizard read as a key.
+ * may go on with. `asked` is a Ctrl-C the wizard read as a key.
  */
 export async function untilStopped<T>(
   { environment: { signals, stderr, stdout } }: CommandContext,
@@ -277,7 +277,7 @@ export function whyNot(context: CommandContext, installed: Installed): string {
     case "failed":
       return `${withStop(installed.reason)} To try again: ${command}`;
     case "going-on":
-      return `Setup was stopped, and the worker goes on with it. ${howToFollow(context)}`;
+      return `Setup was stopped, and the worker may go on with it. ${howToFollow(context)}`;
     case "not-started":
       return `Setup was stopped before it began. To install it: ${command}`;
     default:

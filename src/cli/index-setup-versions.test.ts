@@ -272,7 +272,7 @@ describe.skipIf(process.platform === "win32")("simlock setup offers versions in 
     expect(terminal.screen).toContain("Simlock is set up, but not every step worked.");
   });
 
-  it("at Ctrl-C, SIGTERM or a closed terminal ends the wait, says what the worker goes on with, how to follow it and what was not begun, and leaves the rest set up", async () => {
+  it("at Ctrl-C, SIGTERM or a closed terminal ends the wait, says what the worker may go on with, how to follow it and what was not begun, and leaves the rest set up", async () => {
     for (const how of ["ctrl-c", "SIGTERM", "SIGHUP"] as const) {
       const mac = await macWith([offer("ios", IOS_ROWS), offer("android", ANDROID_ROWS)]);
       const terminal = new FakeTerminal([
@@ -291,7 +291,7 @@ describe.skipIf(process.platform === "win32")("simlock setup offers versions in 
       expect(code, terminal.screen).toBe(130);
       const words = wordsOf(terminal.screen);
       expect(words, how).toContain(
-        "The worker goes on with iOS 27.2, Android 37.0. To follow it: simlock status. To see whether it is there: simlock component list",
+        "The worker may go on with iOS 27.2, Android 37.0. To follow it: simlock status. To see whether it is there: simlock component list",
       );
       expect(words, how).toContain(
         "iOS 27.0 was not begun. To install it: simlock component install ios 27.0",
@@ -303,7 +303,7 @@ describe.skipIf(process.platform === "win32")("simlock setup offers versions in 
     }
   });
 
-  it("at Ctrl-C while the worker still looks for the version says that it goes on with it", async () => {
+  it("at Ctrl-C while the worker still looks for the version says that it may go on with it", async () => {
     const mac = await macWith([offer("ios", IOS_ROWS)]);
     const terminal = new FakeTerminal([[USE, "enter"], ...BEFORE, [IOS, "down", " ", "enter"]]);
     mac.onLookup = async () => {
@@ -312,7 +312,7 @@ describe.skipIf(process.platform === "win32")("simlock setup offers versions in 
     };
     expect((await mac.run(["setup"], terminal)).code, terminal.screen).toBe(130);
     const words = wordsOf(terminal.screen);
-    expect(words).toContain("The worker goes on with iOS 27.2. To follow it: simlock status");
+    expect(words).toContain("The worker may go on with iOS 27.2. To follow it: simlock status");
     expect(words).toContain("iOS 27.0 was not begun.");
     expect(words).not.toContain("iOS 27.2 was not begun");
   });
@@ -536,17 +536,25 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
     }
   });
 
-  it("leaves a container image out of the space, since the estimate is that of an emulator image", async () => {
-    const mac = await macWith([
+  it("with no list counts an Android emulator image by any name with the estimate, and a container image not", async () => {
+    const offers: Offers = [
       offer("ios", [["27.2", 8]], { free: 19 }),
       {
         ...nothing("android", "list-unreadable", "No answer."),
         disk: { id: "disk1", freeBytes: 19 * GIB, keepFreeBytes: 10 * GIB },
         unavailable: { code: "list-unreadable", reason: "No answer.", installBytes: 11 * GIB },
       },
-    ]);
-    const argv = [...AS_WORKER, ...install("android:redroid-36", "ios:27.2"), "--json"];
-    const visit = await mac.run(argv);
+    ];
+    const argv = (name: string) => [...AS_WORKER, ...install(name, "ios:27.2"), "--json"];
+    for (const name of ["36", "37.0", "36-ext19", "Baklava"]) {
+      const full = await macWith(offers);
+      const refused = await full.run(argv(`android:${name}`));
+      expect(refused.code, name).toBe(1);
+      expect(full.installs, name).toEqual([]);
+      expect(reasonsOf(refused), name).toContain("they need about 19.0 GiB");
+    }
+    const mac = await macWith(offers);
+    const visit = await mac.run(argv("android:redroid-36"));
     expect(visit.code, visit.stdout).toBe(0);
     expect([...mac.installs].sort()).toEqual(["android redroid-36", "ios 27.2"]);
   });
@@ -607,7 +615,7 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
     expect(stdout).not.toContain("No ios version is installed");
   });
 
-  it("stopped while the worker still looks for the version tells that the worker goes on with it", async () => {
+  it("stopped while the worker still looks for the version tells that the worker may go on with it", async () => {
     const mac = await macWith([offer("ios", IOS_ROWS)]);
     mac.onLookup = async () => {
       setImmediate(() => mac.signals.emit("SIGINT"));
@@ -615,10 +623,12 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
     };
     const visit = await mac.run([...AS_WORKER, ...install("ios:27.2"), "--json"]);
     expect(visit.code).toBe(130);
-    expect(reasonsOf(visit)).toContain("the worker goes on with it. To follow it: simlock status");
+    expect(reasonsOf(visit)).toContain(
+      "the worker may go on with it. To follow it: simlock status",
+    );
   });
 
-  it("stopped by a signal prints the one report, with a new token in it and what the worker goes on with, and exits 130", async () => {
+  it("stopped by a signal prints the one report, with a new token in it and what the worker may go on with, and exits 130", async () => {
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
       const mac = await macWith([offer("ios", IOS_ROWS)]);
       new TestOwnGateway(mac);
@@ -639,7 +649,7 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
       expect(reportOf(visit)).toHaveProperty("joinToken.secret");
       expect(installsOf(visit)).toEqual(["ios 27.2 skipped", "ios 18.5 skipped"]);
       expect(reasonsOf(visit)).toMatch(
-        /the worker goes on with it\. To follow it: simlock .*status\. To see whether it is there: simlock .*component list/,
+        /the worker may go on with it\. To follow it: simlock .*status\. To see whether it is there: simlock .*component list/,
       );
       expect(reasonsOf(visit)).toMatch(/before it began\. .* component install ios 18\.5/);
       expect(mac.installs).toEqual(["ios 27.2"]);
