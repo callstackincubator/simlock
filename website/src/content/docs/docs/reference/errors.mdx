@@ -177,7 +177,7 @@ For a lease taken through a gateway on this machine, use `simlock --gateway stat
 | `USAGE` | CLI | exit 2 | Bad flag, missing argument, or unknown command. | Run with `--help`. |
 | `SETUP_REFUSED` | CLI | exit 2 | A file or symlink blocks the `simlock` skill directory. | Move it aside and re-run `simlock setup`. |
 | `SETUP_MCP_FAILED` | CLI | exit 1 | Skill installed, but `mcp add` failed or timed out. | Run the tool's `mcp add` command manually. |
-| `SERVICE_FAILED` | CLI | exit 1 | The OS service manager failed or timed out, `sudo` got no valid password, or nobody is logged in at the screen for a macOS login service. | Fix the error shown and retry. |
+| `SERVICE_FAILED` | CLI | exit 1 | The OS service manager failed or timed out, `sudo` got no valid password, nobody is logged in at the screen for a macOS login service, the worker is in use and was not restarted, or it is another release of Simlock. | Fix what the message names and retry. |
 | `UNSUPPORTED_MEDIA_TYPE` | HTTP | 415 | Missing `Content-Type: application/json`. | Add the JSON header. |
 | `NO_LEASE` | MCP | tool error | Device tool called without an active session lease. | Call `lease_simulator` first. |
 | `UNKNOWN_LEASE_REQUEST` | HTTP | 404 | Lease request ID not found. | Check the ID returned when creating the request. |

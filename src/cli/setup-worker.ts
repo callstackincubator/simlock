@@ -28,6 +28,7 @@ import {
 } from "./daemon-service.js";
 import { asDaemonRefusal } from "./errors.js";
 import { InterruptedError } from "./interrupted.js";
+import { asOtherRelease } from "./other-release.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { CommandContext } from "./tree.js";
 
@@ -117,6 +118,8 @@ async function readWorker(
       await client.close();
     }
   } catch (error: unknown) {
+    const other = await asOtherRelease(context, error);
+    if (other !== undefined) throw other;
     const refusal = (await asDaemonRefusal(error)) as { readonly code: string } | undefined;
     if (refusal !== undefined) return { running: true, busy: `it answered ${refusal.code}` };
     if (!(await environment.isDaemonAbsent(error))) throw error;
@@ -218,8 +221,13 @@ export function busyMessage(busy: string): string {
   return `The worker was not restarted and its service was not changed: ${busy}. Run setup again when that has ended.`;
 }
 
+/** why: what a restart would break off now. */
+export async function readBusy(context: CommandContext): Promise<string | undefined> {
+  return (await readWorker(context)).busy;
+}
+
 async function refuseWhileBusy(context: CommandContext): Promise<void> {
-  const { busy } = await readWorker(context);
+  const busy = await readBusy(context);
   if (busy !== undefined) throw new ServiceFailedError(busyMessage(busy));
 }
 
@@ -269,6 +277,8 @@ export async function changeStart(
   try {
     await (start === "never" ? uninstallService : installService)(context, change);
   } catch (error: unknown) {
+    const other = await asOtherRelease(context, error);
+    if (other !== undefined) throw other;
     if (error instanceof ServiceFailedError || error instanceof InterruptedError) throw error;
     // why: a worker that does not start with the new service is a change of the service that failed, and not a machine that was not checked.
     throw new ServiceFailedError(errorMessage(error), { cause: error });
@@ -326,7 +336,7 @@ export async function refreshWorker(
   }
   // why: the plan may be as old as a question a person thought about, and a restart that runs brings another daemon.
   await waitForRestartEnd(context.environment);
-  const late = (await readWorker(context)).busy;
+  const late = await readBusy(context);
   if (late !== undefined) return leftAlone(plan, late);
   await holdingSignals(context.environment, async () => {
     if (running) {

@@ -1,6 +1,6 @@
 # 0134. A macOS worker may run as a LaunchDaemon under its own user
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Accepted:** by the maintainer on 2026-12-22, as revised that day
 - **Issue:** [#2733](https://github.com/callstackincubator/simlock/issues/2733)
@@ -139,7 +139,8 @@ The shapes, messages and tests belong to the feature (#2733).
 - Once the disk is unlocked, a worker comes back after a reboot without
   anyone logging in at the screen, and no setting of the system changes.
 - After a power cut on a Mac with FileVault on, the worker stays down until
-  someone unlocks the disk. The docs say so and name the ways above.
+  someone unlocks the disk. The docs say so and name the ways that were
+  seen to work.
 - Install, a change of kind and uninstall need the user's `sudo` password.
   Starts, stops, restarts and updates do not, so an unattended agent or a
   gateway's update brings the worker back.
@@ -149,10 +150,16 @@ The shapes, messages and tests belong to the feature (#2733).
   with nobody logged in: the worker answered within half a minute of boot,
   stops, starts and restarts needed no password, and an iOS lease was granted
   and drew an app's screen.
-- Not measured: a macOS older than 26.4, the ways past FileVault, an
-  Android lease, and what needs the login keychain, such as signing for a
-  physical iPhone. The feature's completion conditions hold the
-  Android lease, and #2789 the ways past FileVault.
+- Measured on a macOS 26.6.1 Mac with FileVault on (#2789): after
+  `fdesetup authrestart`, with nobody logged in, the worker answered within
+  about 32 s, granted an iOS and an Android lease, and finished a gateway's
+  update. After an ordinary restart it stayed down until someone unlocked
+  the disk at the screen, then started by itself.
+- Not measured: a macOS older than 26.4, the unlock over SSH, and what needs
+  the login keychain, such as signing for a physical iPhone.
+- A Mac whose `sudo` keeps no approval (`timestamp_timeout=0`) cannot
+  install the service, because §2 takes several steps after one password
+  (#2848).
 
 ## Alternatives considered
 

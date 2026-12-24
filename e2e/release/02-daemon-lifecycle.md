@@ -13,7 +13,7 @@ Fast tests (do not widen): `e2e/daemon-restart.test.ts`, `src/daemon/server.test
 5. From a second home: `SIMLOCK_HOME=$RUN/home2 $SL daemon start`; read its `daemon status`; remove `$RUN/home2`.
 6. `stat -f %Lp $WORKER $WORKER/admin.token $WORKER/config.json`; `SIMLOCK_HOME=$RUN/home3 $SL config
    set log.level info`, then `stat -f %Lp $RUN/home3`; remove it.
-7. In a terminal, `$SL setup`: choose "When you log in", then the defaults. Run its closing command with
+7. In a terminal, `$SL setup`: keep use 1, choose "When you log in", then the defaults. Run its closing command with
    `--json`. Log out and in, then `$SL daemon status`. Last, `$SL daemon uninstall`.
 
 ## Must see
