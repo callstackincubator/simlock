@@ -357,7 +357,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       skip(
         picked.to,
         "failed-before",
-        `${failed.to} failed before (${failed.stage}); waiting for a newer release`,
+        `${failed.to} failed before (${failed.stage}); waiting for a newer release or simlock update resume`,
       );
       return undefined;
     }

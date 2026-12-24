@@ -43,6 +43,7 @@ npx simlock
 - **How will you use Simlock here?** Keep **Lease devices to agents on this machine**. For a farm, see [Set up a gateway](/simlock/docs/gateway/setup).
 - **When should Simlock start?** When you log in, when the Mac starts, or only when an agent needs it. Only a start before login needs `sudo`.
 - **Where should your agents find Simlock?** In every project, or only in this folder. If Claude Code or Codex is here, it also asks whether to connect the MCP server.
+- **Which iOS and Android versions should your agents get?** For each platform whose tools are here: see [step 5](#5-install-an-os-to-lease). The download comes last and takes minutes.
 
 **Check:** it ends with `Simlock is ready.` It also lists what this machine is missing: the next steps add it.
 
@@ -115,7 +116,7 @@ Run the fix, then see [A tool you installed is not found](#a-tool-you-installed-
 
 ## 5. Install an OS to lease
 
-Simlock creates devices only on an OS that is installed. Install the versions your agents use:
+Simlock creates devices only on an OS that is installed. To choose from a list, run `simlock setup` again. Or name the versions your agents use:
 
 ```sh
 simlock component install ios 26.0

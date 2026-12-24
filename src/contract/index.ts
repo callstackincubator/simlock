@@ -13,3 +13,4 @@ export {
 export * from "./roles.js";
 export * from "./schemas.js";
 export type { AutoUpdateStatus, UpdateStatus } from "./auto-update-schemas.js";
+export { AUTO_UPDATE_VERSION_MAX, ROLLOUT_LABEL_MAX } from "./auto-update-schemas.js";

@@ -130,6 +130,33 @@ describe("update.status on a gateway, worker states and steps", () => {
     ]);
   });
 
+  it("answers for a worker that claims a version or a label past the report's bounds, and lists one whose status stayed unread for 10 minutes as skipped (workers-behind)", async () => {
+    const { fleet, tick } = rolloutHarness();
+    addWorker(fleet, "wrk_long", "0.13.0".padEnd(200, "9"), 0, "m".repeat(300));
+    fleet.workers.connected("wrk_unread", undefined, "0.11.0");
+    await tick();
+    const status = async () =>
+      (await fleet.dispatcher.dispatch("update.status", {}, session())).rollout?.workers;
+    const long = {
+      workerId: "wrk_long",
+      version: "0.13.0".padEnd(64, "9"),
+      label: "m".repeat(128),
+      state: "ahead",
+    };
+    expect(await status(), "a worker just connected is still being read").toEqual([long]);
+
+    fleet.clock.advance(10 * 60_000);
+    expect(await status()).toEqual([
+      long,
+      {
+        workerId: "wrk_unread",
+        version: "0.11.0",
+        state: "skipped",
+        skipReason: "workers-behind",
+      },
+    ]);
+  });
+
   it("names the step canary before a worker is back, workers once one is, gateway when only the gateway is behind, done when nothing is, and halted with the version the halt names", async () => {
     const steps = [
       { workers: [["wrk_a", "0.11.0"]], step: "canary", to: GATEWAY_VERSION },

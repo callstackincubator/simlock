@@ -81,9 +81,10 @@ export function installCommand(platform: Platform): string {
   return `simlock component install ${platform === "ios" ? "ios latest" : "android 36"}`;
 }
 
+export function hasProblem({ report }: MachineCheck, platform: Platform): boolean {
+  return platformSummary(platform, report) !== `${platform} ok`;
+}
+
 export function lacksVersion(check: MachineCheck, platform: Platform): boolean {
-  return (
-    check.versions?.[platform].length === 0 &&
-    platformSummary(platform, check.report) === `${platform} ok`
-  );
+  return check.versions?.[platform].length === 0 && !hasProblem(check, platform);
 }

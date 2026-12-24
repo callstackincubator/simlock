@@ -28,7 +28,8 @@ export class GatewayUpdateHold {
   async #take(closed: AbortSignal | undefined): Promise<boolean> {
     const { leasing, updating } = this.options;
     if (updating()) return false;
-    if (this.#held === undefined && !(await leasing.holdForUpdateIfIdle())) return false;
+    // why: asked each time, since a manual update that failed has given back the one lease hold both keep, and a hold only remembered would let leases in. One that is not idle now has lost it, so nothing stays taken.
+    if (!(await leasing.holdForUpdateIfIdle())) return this.#release();
     const hold = {};
     this.#held = hold;
     if (closed?.aborted === true) return this.#release();

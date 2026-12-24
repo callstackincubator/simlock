@@ -777,7 +777,7 @@ describe("a worker with update.auto on", () => {
         {
           to: "0.12.0",
           reason: "failed-before",
-          message: `0.12.0 failed before (${stage}); waiting for a newer release`,
+          message: `0.12.0 failed before (${stage}); waiting for a newer release or simlock update resume`,
         },
       ]);
       expect(await failed.stored()).toEqual({
@@ -884,6 +884,44 @@ describe("a worker with update.auto on", () => {
     await flush();
     expect(again.launcher.launches).toEqual([]);
     expect(again.skipped).toMatchObject([{ to: "0.12.0", reason: "failed-before" }]);
+  });
+
+  it("does not call an update done before its updater accepts the new version: rolled back, the old version remembers the failure and launches the release no more", async () => {
+    const pending = { from: "0.11.0", to: "0.12.0", at: 5 };
+    const updater = liveUpdaterOf("worker");
+    const next = await rigFor({
+      autoUpdateFile: JSON.stringify({ pending }),
+      version: "0.12.0",
+      updater,
+    });
+    next.clock.advance(60_000);
+    await flush();
+    expect(await next.stored(), "the new version runs, its updater has not accepted it").toEqual({
+      pending,
+    });
+    expect(await next.autoUpdate()).toMatchObject({ lastUpdate: null });
+
+    const back = await rigFor({
+      autoUpdateFile: JSON.stringify(await next.stored()),
+      resultFile: JSON.stringify({
+        stage: "restarting",
+        from: "0.11.0",
+        to: "0.12.0",
+        message: "0.12.0 did not start: health failed",
+        at: 9,
+      }),
+    });
+    back.clock.advance(60 * 60_000);
+    await flush();
+    expect(back.launcher.launches, "the release that was rolled back").toEqual([]);
+    expect(back.skipped).toMatchObject([{ to: "0.12.0", reason: "failed-before" }]);
+    expect(await back.autoUpdate()).toMatchObject({ lastUpdate: null });
+
+    updater.supervisor.markDead(555);
+    next.clock.advance(2_000);
+    await flush();
+    const lastUpdate = { from: "0.11.0", to: "0.12.0", at: next.clock.now() };
+    expect(await next.stored(), "accepted, once its updater has ended").toEqual({ lastUpdate });
   });
 
   it("waits, and remembers no failure, while the gateway's updater holds the install", async () => {
@@ -1123,7 +1161,8 @@ describe("a worker with update.auto on", () => {
       {
         to: "0.12.1",
         reason: "failed-before",
-        message: "0.12.2 failed before (installing); waiting for a newer release",
+        message:
+          "0.12.2 failed before (installing); waiting for a newer release or simlock update resume",
       },
     ]);
     await expect(fallback.lease("next")).resolves.toMatchObject({ ok: true });
@@ -1298,6 +1337,25 @@ describe("a worker with update.auto on", () => {
       await expect(failing.lease("next")).resolves.toMatchObject({ ok: true });
     },
   );
+
+  it("writes no pending with a pause that follows a failed pending write, so the next start reads no failure", async () => {
+    const failing = await rigFor({});
+    const write = failing.updateFilesystem.writeFileAtomic.bind(failing.updateFilesystem);
+    let refusals = 0;
+    failing.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+      if (contents.includes('"pending"') && refusals === 0) {
+        refusals += 1;
+        throw new Error("no space left on device");
+      }
+      return write(path, contents, options);
+    };
+    await advanceUntil(failing.clock, () => refusals > 0, { withinMs: DAY_MS, stepMs: 60_000 });
+    await flush();
+    await failing.client.request("update.pause", {});
+
+    expect(failing.launcher.launches).toEqual([]);
+    expect(await failing.stored()).toEqual({ paused: true });
+  });
 
   it("tries again at later ticks and keeps taking leases when the pending write and the log write both fail", async () => {
     const sink = new MemoryLogSink();

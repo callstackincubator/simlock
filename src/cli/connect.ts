@@ -102,19 +102,16 @@ export async function connectDaemonClient(
   } = {},
 ): Promise<SimlockAdminClient> {
   if (environment.remote !== undefined) return connectFarm(environment, environment.remote);
+  const signal = options.signal === undefined ? undefined : { signal: options.signal };
   const connect: (
     resolveCredential: () => Promise<string | undefined>,
   ) => Promise<SimlockAdminClient> =
     options.launch === false
-      ? (resolveCredential) =>
-          environment.connectExistingAdmin(
-            resolveCredential,
-            options.signal === undefined ? undefined : { signal: options.signal },
-          )
+      ? (resolveCredential) => environment.connectExistingAdmin(resolveCredential, signal)
       : (resolveCredential) =>
           environment.connectAdmin(
             resolveCredential,
-            options.untilStarted === true ? { untilStarted: true } : undefined,
+            options.untilStarted === true ? { untilStarted: true, ...signal } : signal,
           );
 
   let source: CredentialSource = "none";
@@ -137,6 +134,7 @@ export async function connectDaemonClient(
     if (source === "none") writeAgentFallbackNotice(environment, "none");
     return client;
   } catch (error: unknown) {
+    if (options.signal?.aborted === true) throw error;
     if (!(await isAdminAuthFailure(error)) || source === "none") throw error;
     writeAgentFallbackNotice(environment, source);
     return connect(async () => undefined);

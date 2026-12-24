@@ -216,12 +216,12 @@ Set up this machine as a worker, a gateway or both, join a worker to a gateway, 
 ```text
 npx simlock
 simlock setup
-simlock setup --as worker [--install-cli] [--join <url> --join-token-file <path|-> [--label <name>]] [--start-at-login | --start-at-boot] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
-simlock setup --as <gateway|gateway+worker> [--install-cli] [--public-url <https-url>] [--new-operator-token <label>] [--new-join-token <label>] [--label <name>] [--start-at-login] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
+simlock setup --as worker [--install-cli] [--join <url> --join-token-file <path|-> [--label <name>]] [--install <platform>:<version>]... [--start-at-login | --start-at-boot] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
+simlock setup --as <gateway|gateway+worker> [--install-cli] [--public-url <https-url>] [--new-operator-token <label>] [--new-join-token <label>] [--label <name>] [--install <platform>:<version>]... [--start-at-login] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
 simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
 ```
 
-- **In a terminal, with no flags**, it asks how you will use Simlock here: for agents on this machine, for a gateway on another one, as a gateway, or as a gateway with this machine as its worker. Then it sets that up and checks it, asks when Simlock should start and sets up your agents. It ends with the same setup as one command. Ctrl-C stops it with exit 130. A short animation opens it: any key skips it, and `NO_COLOR` or a window under 80 by 24 leaves it out.
+- **In a terminal, with no flags**, it asks how you will use Simlock here: for agents on this machine, for a gateway on another one, as a gateway, or as a gateway with this machine as its worker. Then it sets that up and checks it, asks when Simlock should start and sets up your agents. For a worker it then asks which iOS and Android versions to install, and downloads them last. It ends with the same setup as one command. Ctrl-C stops it with exit 130. A short animation opens it: any key skips it, and `NO_COLOR` or a window under 80 by 24 leaves it out.
 - **With `--as`** it never asks, and does only what the flags name. Without a start flag it installs no service; without `--user`, `--project`, `--tool` or `--mcp` it installs no skill.
 - **With only the agent flags**, or with no terminal (`TERM=dumb` counts as none), it installs the skill, connects the MCP server when you ask for it, and checks the machine.
 
@@ -236,6 +236,7 @@ simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mc
 | `--join <url>` | Joins this worker to a gateway, at a `ws://` or `wss://` address. Needs `--join-token-file`. |
 | `--join-token-file <path>` | Reads the join token from a file that holds nothing else. `-` reads the first line of stdin. |
 | `--label <name>` | The name the gateway shows for this worker, with `--join` or `--as gateway+worker`. Without it, a label that is set stays. |
+| `--install <platform>:<version>` | Installs an iOS version or an Android API level, such as `ios:26.4`, `ios:latest` or `android:36`, as the last step. Give it once for each version. Android has no `latest`. Needs `--as worker` or `--as gateway+worker`. See [Versions to install](#versions-to-install). |
 | `--start-at-login` | Starts Simlock when you log in: with `gateway+worker`, both. |
 | `--start-at-boot` | Starts Simlock when the Mac starts, before login. macOS only, and not for a gateway. It needs `sudo` but never asks for the password: run `sudo -v` first, in the same terminal. |
 
@@ -264,6 +265,18 @@ With `--as` and `--json`, the report has one entry per step. `outcome` is `done`
 With a gateway there are also the steps `gateway-service`, `gateway`, `public-url`, `operator-token` and `join-token`, and a secret you asked for is once in `operatorToken` or `joinToken`. When the public address does not answer, that step fails and the command exits 1, with the gateway left running and an example for your proxy on stderr.
 
 A `join` step is there with `--join`, with `gateway+worker`, or when the worker is joined already. A step that did not do its work, or that restarted the worker, has a `reason`. The report also has `tools`, `scope` and `machine` when agents were set up. A failed step exits 1, and the other steps still run. A missing platform is not a failure.
+
+### Versions to install
+
+The wizard shows [the versions this machine can install](/simlock/docs/worker/runtimes-and-images#see-what-you-can-install) with their sizes. Choose as many as you want: Space ticks a version, Enter goes on. The newest is ticked when you have none. An installed version is shown and cannot be changed. One that the worker is installing already is shown as such and ticked.
+
+- **Together they must fit.** iOS and Android versions on one disk are added up, and `diskPressure.freeBytesThreshold` must stay free. The wizard does not take a choice that is too much. With `--install`, nothing is downloaded and the command exits 1. A version that is being downloaded already needs no more space. A bare iOS major, such as `ios:26`, counts with the size of its largest release in the list.
+- **Without Apple's list**, the wizard asks yes or no for the newest iOS version, with an estimated size. Without Google's, it gives the command for Android.
+- **An Android SDK licence that is not accepted** is named before the question. Setup never accepts one for you.
+- **The downloads come last.** iOS and Android download side by side, and two versions of one platform one after the other. When one fails, the others go on; setup names it with the command that tries again, and exits 1.
+- **Ctrl-C, or a closed terminal**, ends setup with exit 130. The worker may go on with what setup asked it for: follow it with `simlock status`, and see whether it is there with `simlock component list`. Setup names the versions it had not asked for yet. Everything else stays set up.
+
+With `--json`, each version is a step `install` with its `platform` and `version`. One that was there already is `unchanged`; one that setup was stopped before the end of is `skipped`, with what to do in `reason`. Progress prints on stderr.
 
 ### Run it with npx
 

@@ -72,9 +72,11 @@ Commands:
   setup                       Set up Simlock on this machine, asking as it goes
   setup --as <gateway|gateway+worker> [--public-url <https-url>]
         [--new-operator-token <label>] [--new-join-token <label>] [--start-at-login]
+        [--install <platform>:<version>]...
                               Set up a gateway, alone or with this machine as its worker
   setup --as worker [--join <url> --join-token-file <path> [--label <name>]]
-        [--start-at-login | --start-at-boot] [--user | --project] [--json]
+        [--install <platform>:<version>]... [--start-at-login | --start-at-boot]
+        [--user | --project] [--json]
                               The same with no questions, for a script. With npx, add
                               --install-cli to install Simlock first
   setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]

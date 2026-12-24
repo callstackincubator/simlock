@@ -95,6 +95,8 @@ async function run(
     readonly copyDenied?: string;
     readonly installs?: readonly NpmOutcome[];
     readonly workerStopsLate?: true;
+    /** why: a command of the user starts the worker again, on the version just installed, while the gateway stops. */
+    readonly workerStartedMeanwhile?: true;
   } = {},
 ) {
   const clock = new FakeClock(EPOCH);
@@ -117,6 +119,11 @@ async function run(
     ),
     gateway: new RoleProbe("gateway", log, () => {
       supervisor.markDead(PID);
+      if (options.workerStartedMeanwhile === true) {
+        probes.worker.listeningNow = true;
+        probes.worker.running = { health: "running", version: "0.4.0" };
+        void filesystem.writeFileAtomic(`${WORKER_DIRECTORY}/state.db`, "migrated meanwhile");
+      }
       // why: another command started a gateway on the new version once the old one was gone.
       if (options.gatewayTakenOver === true) {
         probes.gateway.listeningNow = true;
@@ -343,6 +350,21 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
     });
   });
 
+  it("restores the worker's databases as its stop left them when the worker was started again while the gateway stopped", async () => {
+    const meanwhile = await run(
+      [
+        { role: "worker", running: "0.4.0" },
+        { role: "gateway", code: 1 },
+        { role: "worker", running: "0.3.0" },
+        { role: "gateway", running: "0.3.0" },
+      ],
+      { workerStartedMeanwhile: true },
+    );
+
+    expect(meanwhile.exit).toBe(1);
+    expect(meanwhile.statesAtStart).toEqual(["migrated meanwhile", "before", "before", "before"]);
+  });
+
   it("starts the gateway again when restoring the worker's databases fails", async () => {
     const restoreFails = await run(
       [
@@ -387,6 +409,10 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
         message: "the worker did not start on 0.4.0: daemon start: boom",
       });
     }
+    expect(await kept.backups(), "no copy is left that nothing restores").toEqual({
+      worker: false,
+      gateway: false,
+    });
   });
 
   it("says that the old version could not be put back after a worker that does not stop", async () => {

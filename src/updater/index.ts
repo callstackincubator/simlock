@@ -321,11 +321,30 @@ interface Replaced {
   readonly reason: string | undefined;
 }
 
+async function backUp(role: RunCommon, copied: RunCommon[]): Promise<string | undefined> {
+  try {
+    await backupDatabases(role);
+  } catch (error: unknown) {
+    return errorMessage(error);
+  }
+  copied.push(role);
+  return undefined;
+}
+
+// why: a command of the user may start the worker again on the new version while the gateway still stops, so the worker's copy is taken right after its own stop, while nothing holds its databases.
+async function copyWorker(
+  worker: RunCommon | undefined,
+): Promise<Pick<Replaced, "copied" | "reason">> {
+  const copied: RunCommon[] = [];
+  return { copied, reason: worker === undefined ? undefined : await backUp(worker, copied) };
+}
+
 async function replaceDaemons(
   options: UpdateRun,
   worker: RunCommon | undefined,
+  workerCopy: Pick<Replaced, "copied" | "reason">,
 ): Promise<Replaced> {
-  const copied: RunCommon[] = [];
+  const copied = [...workerCopy.copied];
   let kept = false;
   try {
     const old = watchOldDaemon(options);
@@ -334,11 +353,9 @@ async function replaceDaemons(
     if (settled !== "free" && settled !== "keep") return { copied, kept, reason: settled.held };
     kept = settled === "keep";
     const roles = [...(worker === undefined ? [] : [worker]), ...(kept ? [] : [options])];
-    // why: beside a kept gateway nothing is rolled back, so there is nothing to copy for.
-    for (const role of kept ? [] : roles) {
-      await backupDatabases(role);
-      copied.push(role);
-    }
+    // why: beside a kept gateway nothing is rolled back, so there is nothing to copy for and no copy to miss.
+    const notCopied = kept ? undefined : (workerCopy.reason ?? (await backUp(options, copied)));
+    if (notCopied !== undefined) return { copied, kept, reason: notCopied };
     return { copied, kept, reason: await startAll(roles, options.to) };
   } catch (error: unknown) {
     // why: every daemon is stopped by now, so whatever threw is a reason to roll back, never the end of the updater.
@@ -409,7 +426,7 @@ async function installAndReplace(options: UpdateRun): Promise<number> {
     if (!(await waitUntilStopped(worker))) return giveUpOnWorker(options, worker);
   }
   const roles = worker === undefined ? [options] : [worker, options];
-  const { copied, kept, reason } = await replaceDaemons(options, worker);
+  const { copied, kept, reason } = await replaceDaemons(options, worker, await copyWorker(worker));
   if (reason === undefined) {
     await removeBackups(roles);
     return 0;
@@ -465,6 +482,7 @@ async function reportFailedWorker(
       () => undefined,
     );
   }
+  await removeBackups(roles).catch(() => undefined);
   return 1;
 }
 

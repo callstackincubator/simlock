@@ -3,7 +3,14 @@ import { EventBus } from "../bus/index.js";
 import { testConfig } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
-import { FakeNpmCli, type NpmJsonOutcome, type NpmOutcome } from "../ports/service/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import {
+  FakeNpmCli,
+  NodeNpmCli,
+  type NpmJsonOutcome,
+  type NpmOutcome,
+} from "../ports/service/index.js";
 import { eventPayload } from "../test-support/events.js";
 import { DispatchError } from "../dispatch/index.js";
 import { pickAutoUpdate, startAutoUpdate, type AutoPick, type AutoPolicy } from "./auto-update.js";
@@ -156,6 +163,65 @@ const rows: readonly Row[] = [
     lookups: 3,
   },
 ];
+
+// why: the answers as npm itself prints them, read by the real adapter: npm 12 wraps a field of a release in a one-element array, npm 10 and 11 print it bare.
+function printingNpm(npm12: boolean, fields: Readonly<Record<string, string>>): NodeNpmCli {
+  const times = { "0.11.0": agoDays(30), "0.12.0": agoDays(9), "0.13.0": agoDays(5) };
+  const printed = (value: unknown): string => JSON.stringify(npm12 ? [value] : value);
+  const answer = ([spec, path]: readonly string[]): string => {
+    if (path === "version") return "0.13.0";
+    if (path === "versions") return JSON.stringify(Object.keys(times));
+    if (path === "time") return printed(times);
+    const field = fields[`${spec} ${path}`];
+    return field === undefined ? "" : printed(field);
+  };
+  const runner: Pick<ProcessRunner, "run"> = {
+    run: async (_command, [, , ...args]) => ({ code: 0, stdout: answer(args), stderr: "" }),
+  };
+  return new NodeNpmCli({
+    runner: runner as ProcessRunner,
+    filesystem: Object.assign(new MemoryFilesystem(), { exists: async () => true }),
+    dataDirectory: "/data",
+    execPath: "/node/node",
+  });
+}
+
+describe("pickAutoUpdate over what npm prints", () => {
+  it.each([
+    ["npm 10 and 11", false],
+    ["npm 12", true],
+  ] as const)(
+    "passes over a deprecated release and takes one whose deprecation was lifted, as %s print them",
+    async (_name, npm12) => {
+      const npm = printingNpm(npm12, {
+        "simlock@0.13.0 deprecated": "broken",
+        "simlock@0.12.0 deprecated": "",
+      });
+
+      expect(await pickAutoUpdate("latest", "0.11.0", 3 * DAY_MS, NOW, npm)).toEqual({
+        ok: true,
+        to: "0.12.0",
+      });
+    },
+  );
+
+  it.each([
+    ["npm 10 and 11", false],
+    ["npm 12", true],
+  ] as const)(
+    "steps a gateway with a worker counted to the release that says it serves that worker, as %s print it",
+    async (_name, npm12) => {
+      const npm = printingNpm(npm12, {
+        "simlock@0.13.0 simlock.oldestWorker": "0.12.0",
+        "simlock@0.12.0 simlock.oldestWorker": "0.11.0",
+      });
+
+      expect(
+        await pickAutoUpdate("latest", "0.11.0", 3 * DAY_MS, NOW, npm, undefined, ["0.11.0"]),
+      ).toEqual({ ok: true, to: "0.12.0", oldestWorker: "0.11.0" });
+    },
+  );
+});
 
 describe("pickAutoUpdate (ADR 0125 §2)", () => {
   it.each(rows)("picks $name", async (row) => {
