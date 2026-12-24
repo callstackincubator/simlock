@@ -69,7 +69,8 @@ Install one by its version: simlock component install ios 26.4
 
 - **Only releases this machine can run are listed**, newest first. Betas are not. Give a version to `simlock component install` as it is printed.
 - **The size is what the install needs at most.** An install can be smaller: some iOS versions have a smaller image for Apple silicon, and Xcode chooses. iOS 26.5 is listed with 9.9 GiB and can take about 7.9. `about` marks an estimate, and `does not fit` a version the disk has no room for.
-- **When a platform can install nothing now**, the list says why: downloads are off, the Android SDK licence is not accepted, or a tool is missing.
+- **When no iOS runtime or Android emulator image can be installed now**, the list says why: downloads are off, the Android SDK licence is not accepted, or a tool is missing.
+- **Redroid images are not listed.** [Install one by its name](/simlock/docs/worker/redroid#install-the-images), such as `redroid-34`.
 - **If Apple's list cannot be read**, only the newest iOS version is shown, with an estimated size. Android is not affected.
 
 Add `--json` for the structured form, and `--platform` for one platform.

@@ -917,7 +917,7 @@ describe("CLI: component list --available", () => {
   Older versions come from \\u009b31mApple
 
 Android
-  Nothing to install: No SDK\\u001b[2J\\u000afound.
+  No emulator image can be installed: No SDK\\u001b[2J\\u000afound.
 
 Install one by its version: simlock component install ios 27.0
 `);
@@ -961,11 +961,31 @@ Install one by its version: simlock component install ios 27.0
     }));
 
     expect(output.stdout).toBe(`Android
-  Nothing to install: No answer.
+  No emulator image is listed: No answer.
   An install by name is counted as about 11.0 GiB.
   Free disk space: 30.0 GiB. An install must leave 10.0 GiB free.
 `);
   });
+
+  it.each([
+    ["android", "tools-missing", "No emulator image can be installed"],
+    ["android", "license-not-accepted", "No emulator image can be installed"],
+    ["android", "list-unreadable", "No emulator image is listed"],
+    ["android", "nothing-listed", "No emulator image is listed"],
+    ["android", "failed", "No emulator image is listed"],
+    ["android", "downloads-disabled", "Nothing to install"],
+    ["ios", "tools-missing", "Nothing to install"],
+    ["ios", "nothing-listed", "Nothing to install"],
+  ] as const)(
+    "speaks of emulator images alone where another kind of Android image may still install, and never on iOS: %s %s",
+    async (platform, code, lead) => {
+      const { output } = await run([], async () => ({
+        platforms: [{ notices: [], platform, unavailable: { code, reason: "Why." }, versions: [] }],
+      }));
+
+      expect(output.stdout.split("\n")[1]).toBe(`  ${lead}: Why.`);
+    },
+  );
 
   const RESTART =
     "When nobody uses it, run simlock daemon stop, then simlock daemon start, and run this command again";

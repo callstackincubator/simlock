@@ -32,7 +32,18 @@ export function availableComponentsText(
   ].join("\n");
 }
 
-function platformLines({ disk, notices, unavailable, versions }: OnPlatform): string[] {
+/** why: only an emulator image needs the Android SDK, its licence and Google's list, so these codes do not say that nothing installs on Android; downloads that are off do. A list that says nothing does not stop an install by name. */
+function nothingWord(
+  platform: OnPlatform["platform"],
+  code: NonNullable<OnPlatform["unavailable"]>["code"],
+): string {
+  if (platform === "ios" || code === "downloads-disabled") return "Nothing to install";
+  return code === "tools-missing" || code === "license-not-accepted"
+    ? "No emulator image can be installed"
+    : "No emulator image is listed";
+}
+
+function platformLines({ disk, notices, platform, unavailable, versions }: OnPlatform): string[] {
   const rows = versions.map((row) => ({
     size: `${row.estimated ? "about " : ""}${gibibytes(row.installBytes, Math.ceil)}`,
     state: row.installed ? "installed" : row.fits ? "" : "does not fit",
@@ -41,7 +52,9 @@ function platformLines({ disk, notices, unavailable, versions }: OnPlatform): st
   const versionWidth = Math.max(0, ...rows.map(({ version }) => version.length));
   const sizeWidth = Math.max(0, ...rows.map(({ size }) => size.length));
   return [
-    ...(unavailable === undefined ? [] : [`Nothing to install: ${unavailable.reason}`]),
+    ...(unavailable === undefined
+      ? []
+      : [`${nothingWord(platform, unavailable.code)}: ${unavailable.reason}`]),
     ...(unavailable?.installBytes === undefined
       ? []
       : [

@@ -416,6 +416,26 @@ describe("Dispatcher: component.install", () => {
     expect(classifyError(error)).toBe("RUNTIME_MISSING");
   });
 
+  it("answers an install that meets a Redroid engine that is not running as CAPABILITY_MISSING naming redroid, never INTERNAL", async () => {
+    const { components, dispatcher } = await buildDispatcher();
+    vi.spyOn(components, "install").mockRejectedValue(
+      new BackendNotRunningError("android", "redroid"),
+    );
+
+    const error = await dispatcher
+      .dispatch("component.install", { platform: "android", version: "redroid-34" }, admin())
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      code: "CAPABILITY_MISSING",
+      details: { capabilities: ["redroid"] },
+      message: expect.stringMatching(
+        /redroid.*not running.*redroid-34 cannot be installed.*install again/is,
+      ) as unknown,
+    });
+    expect(classifyError(error)).toBe("CAPABILITY_MISSING");
+  });
+
   it("names the session's principal as the requester of the install it starts", async () => {
     const { dispatcher, eventBus } = await buildDispatcher();
     const started: unknown[] = [];

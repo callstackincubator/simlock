@@ -1,5 +1,8 @@
 import type { FakePublishedListReader } from "../../ports/http/index.js";
-import { IOS_RUNTIME_LIST_URL } from "./published-runtimes.js";
+
+/** why: spelled out here, not imported: only the simctl backend's own files may import where it reads the list. */
+const IOS_RUNTIME_LIST_URL =
+  "https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex";
 
 export interface ListedRuntime {
   readonly version: string;

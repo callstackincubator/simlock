@@ -28,14 +28,16 @@ import {
 } from "../core/index.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
 import {
-  backendDefinitions,
+  backendDefinitionsOf,
+  componentForOf,
   driversWithDefaults,
   driverConfigEntries,
+  requiredBackendOf,
 } from "../driver-registry/index.js";
 import { createConfigSettings, logMigrations, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
-import { androidSourceDataOwner } from "../drivers/android/index.js";
-import { iosSourceDataOwner } from "../drivers/ios/index.js";
+import { androidBackendModules } from "../drivers/android/index.js";
+import { iosBackendModules } from "../drivers/ios/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
@@ -200,6 +202,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
 export function stateOwners(
   role: DaemonMode,
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
+  backendModules: readonly {
+    readonly tables?: readonly SqliteSchemaOwner[];
+  }[] = [...androidBackendModules, ...iosBackendModules],
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
     ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner, relayCursorsOwner]
@@ -209,9 +214,8 @@ export function stateOwners(
         baselinesOwner,
         tokensOwner,
         handoversOwner,
-        iosSourceDataOwner,
-        androidSourceDataOwner,
         ...new Set(deviceDataTables.values()),
+        ...backendModules.flatMap((module) => module.tables ?? []),
       ];
 }
 
@@ -249,9 +253,9 @@ async function composeDaemon(
       ...moduleConfig,
       ...(enabledByDefault === undefined ? {} : { enabledByDefault }),
     })),
-    backends: backendDefinitions,
+    backends: backendDefinitionsOf(options.backendModules),
     driverSections: driverConfigEntries,
-    hostPlatform: process.platform,
+    hostPlatform: options.hostPlatform ?? process.platform,
     ...(options.configOverrides === undefined ? {} : { overrides: options.configOverrides }),
     role,
     systemStats,
@@ -326,7 +330,11 @@ async function composeDaemon(
     filesystem: new NodeFilesystem(),
     logger: logger.child("state"),
     oldFiles: role === "gateway" ? ["tokens.json", "workers.json"] : ["state.json", "tokens.json"],
-    owners: stateOwners(role, deviceDataTables),
+    owners: stateOwners(
+      role,
+      deviceDataTables,
+      options.backendModules ?? [...androidBackendModules, ...iosBackendModules],
+    ),
     sqlite: new NodeSqliteOpener(),
     upgradeStep: role === "gateway" ? GATEWAY_UPGRADE_STEP : WORKER_UPGRADE_STEP,
   });
@@ -361,6 +369,7 @@ async function composeDaemon(
   if (role === "gateway") {
     daemon = await startGatewayDaemon({
       auth,
+      ...(options.backendModules === undefined ? {} : { backendModules: options.backendModules }),
       clock,
       config,
       dataDirectory,
@@ -445,6 +454,8 @@ async function migrateOnceRunning(
 
 interface GatewayDaemonOptions {
   readonly auth: Auth;
+  /** why: I13/I15: a build that registers its own backends (a test) has their definitions give the gateway's component ids. */
+  readonly backendModules?: StartDaemonOptions["backendModules"];
   readonly clock: Clock;
   readonly config: Config;
   readonly dataDirectory: string;
@@ -539,6 +550,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           },
         }),
     clock,
+    componentFor: componentForOf(options.backendModules),
+    requiredBackendFor: requiredBackendOf(options.backendModules),
     directory: gatewayService,
     downloads: config.gateway.downloads,
     endedLeaseIds: new StateEndedLeaseIds({

@@ -192,9 +192,9 @@ export interface DoctorOptions {
   readonly optionalModules?: () =>
     | readonly OptionalModuleFinding[]
     | Promise<readonly OptionalModuleFinding[]>;
-  /** why: ADR 0102 §5: the ids of every backend the registry defines and the tag lists the operator wrote (`key` is the config key), so a tag equal to a backend this worker does not run is a finding. */
+  /** why: ADR 0102 §5: every backend with a virtual part the registry defines, with its platform, and the tag lists the operator wrote (`key` is the config key), so a tag equal to a backend this worker does not run is a finding. A phone's backend id is no tag. */
   readonly backendTags?: {
-    readonly backendIds: readonly string[];
+    readonly backends: readonly { readonly id: string; readonly platform: Platform }[];
     readonly lists: readonly { readonly key: string; readonly tags: readonly string[] }[];
   };
   readonly warmPool?: {

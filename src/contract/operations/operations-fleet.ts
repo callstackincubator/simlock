@@ -140,7 +140,7 @@ export const componentList = defineOperation({
 });
 
 /**
- * why: The iOS versions and Android API levels an install could fetch on this machine now, newest
+ * why: The iOS versions and Android emulator images (by API level) an install could fetch on this machine now, newest
  * first, as the vendors publish them (ADR 0148). Admin, as `component.install` is, because asking
  * makes the worker read the vendors' lists. `version` is the text `component.install` takes.
  * `installBytes` is what an install needs at its most, `estimated` when its real size is not known,
@@ -148,8 +148,10 @@ export const componentList = defineOperation({
  * running installs still need; two platforms with one `disk.id` share that space. `unavailable`
  * stands in place of `versions`. An install by name can still work with its `code`s
  * `list-unreadable` and `nothing-listed`, and with `failed` unless its reason says that the platform
- * did not start; `unavailable.installBytes`, when there, is the
- * estimate it is counted with on `disk`. The other codes stop every install. Every text can hold a vendor's or a tool's own words: a reader escapes it.
+ * did not start; `unavailable.installBytes`, when there, is the estimate it is counted with on
+ * `disk`. `downloads-disabled` stops every install. `license-not-accepted` and `tools-missing` stop
+ * iOS runtimes and Android emulator images; a Redroid image, which is never listed here, may still
+ * install by its name. Every text can hold a vendor's or a tool's own words: a reader escapes it.
  */
 export const componentAvailable = defineOperation({
   name: "component.available",

@@ -526,7 +526,7 @@ describe("alerts", () => {
     const h = harness([
       slackDestination({ events: ["component.install-failed", "device.quarantine-stranded"] }),
     ]);
-    // why: stableError of AndroidLicenseNotAcceptedError("system-images;android-36;google_apis;arm64-v8a"), word for word (src/drivers/android/system-images.ts).
+    // why: stableError of AndroidLicenseNotAcceptedError("system-images;android-36;google_apis;arm64-v8a"), word for word (src/drivers/android/backends/avd/system-images.ts).
     const license =
       'AndroidLicenseNotAcceptedError: sdkmanager refused to install system-images;android-36;google_apis;arm64-v8a: an Android SDK license is not accepted. Set "downloads.acceptAndroidLicenses": true in config to accept automatically, or run `sdkmanager --licenses` manually.';
     const install = (error: string) =>

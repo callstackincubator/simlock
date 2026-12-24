@@ -108,6 +108,26 @@ describe("PhysicalEnrollment", () => {
     expect(live(harness)[0]?.driverDeviceId).toBe(UDID);
   });
 
+  it("records the backend the driver's read names on the phone's record, and the presence read asks about the phone by it", async () => {
+    const harness = await build([{ ...IPHONE, backend: "devicectl" }]);
+
+    const { device } = await harness.core.enrollment.add("ios", UDID);
+
+    expect(device.spec.backend).toBe("devicectl");
+    expect(live(harness)[0]?.spec.backend).toBe("devicectl");
+    await readPhysicalPresenceDetail(
+      harness.driver,
+      harness.registry.snapshot.devices.filter((d) => d.physical),
+    );
+    expect(harness.driver.calls.filter((call) => call.operation === "listPresentPhysical")).toEqual(
+      [
+        expect.objectContaining({
+          arguments: [[expect.objectContaining({ backend: "devicectl", driverDeviceId: UDID })]],
+        }),
+      ],
+    );
+  });
+
   it("drops the presence an earlier read left for the device, when it enrols and when it re-enrols", async () => {
     const harness = await build();
     const remembersAbsent = () =>

@@ -1,9 +1,10 @@
+import { iosDriverOver } from "./test-driver.js";
 import { afterEach, expect, describe, it } from "vitest";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
-import { IosSimctlDriver } from "./index.js";
+
 import { memorySourceDatabase } from "./testing.js";
 import { deviceRoot, sourcesSetPath, instanceId } from "./test-slim.js";
 import { UNSCOPED_LEGACY_CALLS, createDriver, scopedRunners } from "./test-index.js";
@@ -28,7 +29,7 @@ afterEach(() => {
   }
 });
 
-describe("IosSimctlDriver screen capture commands", () => {
+describe("iOS simulators screen capture commands", () => {
   const physicalDevice = {
     address: "UDID-P",
     deviceId: "UDID-P",
@@ -68,7 +69,7 @@ describe("IosSimctlDriver screen capture commands", () => {
       await filesystem.writeFileAtomic("/dist/bin/simlock-screen-capture", "");
       await filesystem.writeFileAtomic("/dist/bin/simlock-device-capture", "");
       const launcher = new FakeBytePipeLauncher();
-      const driver = await IosSimctlDriver.create({
+      const driver = await iosDriverOver({
         database: await memorySourceDatabase(),
         clock: new FakeClock(),
         driverConfig: { [key]: "/worker/custom-capture" },
@@ -102,7 +103,7 @@ describe("IosSimctlDriver screen capture commands", () => {
   );
 });
 
-describe("IosSimctlDriver defaultModels", () => {
+describe("iOS simulators defaultModels", () => {
   it("lists the built-in iOS preference list per class, newest first, with phone starting at iPhone 17", async () => {
     const driver = await createDriver(new ScriptedProcessRunner([]));
 
@@ -126,7 +127,7 @@ describe("IosSimctlDriver defaultModels", () => {
   });
 });
 
-describe("IosSimctlDriver toolVersions()", () => {
+describe("iOS simulators toolVersions()", () => {
   it("reports the Xcode version and build that xcodebuild -version prints", async () => {
     const runner = new ScriptedProcessRunner([
       {

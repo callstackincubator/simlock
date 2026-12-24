@@ -3,7 +3,13 @@ import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { LogLevel } from "../../ports/logging/index.js";
 import type { SystemStats } from "../../ports/stats/index.js";
 import type { CapacityConfig, CapacityLimits, ResourceStrategyOptions } from "../capacity/index.js";
-import type { DeviceClass, DeviceMode, LeaseIdentity, Platform } from "../../driver-api/index.js";
+import type {
+  BackendDefinition,
+  DeviceClass,
+  DeviceMode,
+  LeaseIdentity,
+  Platform,
+} from "../../driver-api/index.js";
 import type { AlertDestination } from "./config-alerts.js";
 import type { Validator, Warn } from "../../shared/validation/index.js";
 import type { WarmPoolConfig } from "../warm-pool/index.js";
@@ -188,8 +194,8 @@ export interface Config {
     readonly modes: readonly DeviceMode[];
     /** why: ADR 0092 §2: tags every simulator of this worker carries, which a lease's `requires` may name. */
     readonly virtualTags: readonly string[];
-    /** why: false makes this worker serve only enrolled physical iOS devices (ADR 0084 §1). */
-    readonly virtualDevices: boolean;
+    /** why: false makes this worker serve only enrolled physical iOS devices (ADR 0084 §1); a list names the simulator backends it runs in routing order (ADR 0131), and `true` stands for the platform's default backend. */
+    readonly virtualDevices: boolean | readonly string[];
   } & DriverConfigSection;
   readonly android: {
     /** why: the image tag an Android lease that names none gets where an image of it fits (ADR 0078 §1). */
@@ -332,16 +338,6 @@ export interface DriverConfigEntry<Section = unknown> {
   readonly check?: (section: never, config: Config) => void;
   // why: ADR 0132 §1: renames and drops inside this driver's section (`file[platform]`), run in list order, a new one last.
   readonly migrations?: readonly ConfigMigration[];
-}
-
-// why: ADR 0102 §1: the light half of an Android backend, which loads no driver code, so the loader knows which ids `android.virtualDevices` may list and the leasing path knows which take an image tag.
-export interface BackendDefinition {
-  readonly platform: Platform;
-  readonly id: string;
-  /** why: whether a lease request may name an image tag on this backend (`avd` only). */
-  readonly imageTags: boolean;
-  /** why: ADR 0102 §1: the RAM one device of this backend takes, read from the worker's `android.*` settings, so the resource strategy counts a backend's devices at its own size; a backend that quotes none is counted at the platform's. */
-  readonly bytesPerDevice?: (settings: Readonly<Record<string, unknown>>) => number;
 }
 
 export interface ModuleConfigEntry {

@@ -31,8 +31,11 @@ function scratchRepo(server: string, digest: string): string {
   mkdirSync(join(root, "scripts"));
   mkdirSync(join(root, "vendor", "scrcpy"), { recursive: true });
   cpSync(SCRIPT, join(root, "scripts", "build-capture.mjs"));
-  mkdirSync(join(root, "src", "drivers", "ios", "jail"), { recursive: true });
-  writeFileSync(join(root, "src", "drivers", "ios", "jail", "profile.sb"), "the jail's profile");
+  mkdirSync(join(root, "src", "drivers", "ios", "backends", "simctl", "jail"), { recursive: true });
+  writeFileSync(
+    join(root, "src", "drivers", "ios", "backends", "simctl", "jail", "profile.sb"),
+    "the jail's profile",
+  );
   mkdirSync(join(root, "src", "ports", "service", "launcher"), { recursive: true });
   writeFileSync(join(root, "src", "ports", "service", "launcher", "Info.plist"), "the app's plist");
   writeFileSync(join(root, "vendor", "scrcpy", "scrcpy-server-v5.0.1"), server);

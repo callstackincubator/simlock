@@ -14,7 +14,7 @@ import {
 } from "../../ports/process/testing.js";
 import { type LibraryDeviceProfile } from "./profiles/index.js";
 import { adbPath, emulatorPath, withWindowsExtension } from "./sdk-paths.js";
-import { androidSourceDataOwner } from "./source-data.js";
+import { androidSourceDataOwner } from "./backends/avd/index.js";
 
 export const ANDROID_SDK_ROOT = "/android-sdk";
 export const ANDROID_HOME_DIRECTORY = "/home/simlock";
