@@ -11,7 +11,7 @@ import { commandArgs, UsageError } from "../args.js";
 import { atBootAccount, noticeTo, userForHint } from "../daemon-service.js";
 import { escapeControl } from "../escape.js";
 import { mcpCommand, sharedMcpNotice } from "../installed-command.js";
-import { InterruptedError } from "../interrupted.js";
+import { INTERRUPTED_EXIT_CODE, InterruptedError } from "../interrupted.js";
 import { asOtherRelease } from "../other-release.js";
 import {
   checkMachine,
@@ -49,6 +49,8 @@ import {
   type RunningGateway,
   type NewToken,
 } from "../setup-gateway.js";
+import { installSteps, parseInstalls, type InstallStep } from "../setup-as-install.js";
+import type { Version } from "../setup-install.js";
 import { setUpFromFlags, setUpFromNpx } from "../setup-copy.js";
 import {
   addressProblem,
@@ -88,8 +90,8 @@ import { errorMessage, withStop } from "../../shared/error-message/index.js";
 
 const AGENT_FLAGS = "[--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]";
 const USAGE = `Usage: simlock setup
-       simlock setup --as worker [--install-cli] [--join <url> --join-token-file <path|-> [--label <name>]] [--start-at-login | --start-at-boot] ${AGENT_FLAGS}
-       simlock setup --as <gateway|gateway+worker> [--install-cli] [--public-url <https-url>] [--new-operator-token <label>] [--new-join-token <label>] [--label <name>] [--start-at-login] ${AGENT_FLAGS}
+       simlock setup --as worker [--install-cli] [--join <url> --join-token-file <path|-> [--label <name>]] [--install <platform>:<version>]... [--start-at-login | --start-at-boot] ${AGENT_FLAGS}
+       simlock setup --as <gateway|gateway+worker> [--install-cli] [--public-url <https-url>] [--new-operator-token <label>] [--new-join-token <label>] [--label <name>] [--install <platform>:<version>]... [--start-at-login] ${AGENT_FLAGS}
        simlock setup ${AGENT_FLAGS}
 `;
 const USES = ["worker", "gateway", "gateway+worker"] as const;
@@ -151,6 +153,7 @@ interface SetupFlags {
   /** why: the name of the worker that joins, whichever gateway it is. */
   readonly label: string | undefined;
   readonly gateway: GatewayFlags;
+  readonly installs: readonly Version[];
 }
 
 interface JoinFlags {
@@ -274,6 +277,7 @@ function parseSetupFlags(argv: readonly string[]): SetupFlags {
     "install-cli": { type: "boolean" },
     "start-at-login": { type: "boolean" },
     "start-at-boot": { type: "boolean" },
+    install: { type: "string", multiple: true },
     ...JOIN_OPTIONS,
   });
   if (values.positionals.length > 0) throw new UsageError("setup accepts no arguments");
@@ -291,6 +295,7 @@ function parseSetupFlags(argv: readonly string[]): SetupFlags {
     start: parseStart(values),
     join: parseJoin(values, as),
     label: once(values, "label"),
+    installs: parseInstalls((values.install ?? []) as string[], as),
     gateway: parseGateway((name) => once(values, name), as),
   };
 }
@@ -306,7 +311,7 @@ type StepName =
   | "agents"
   | "operator-token"
   | "join-token";
-type Step = StepResult & { readonly step: StepName };
+type Step = (StepResult & { readonly step: StepName }) | InstallStep;
 
 type AsReport = { readonly as: Use; readonly steps: readonly Step[] } & Partial<
   SetupReport & {
@@ -506,16 +511,24 @@ async function agentStep(
   }
 }
 
+function stepSummary(context: CommandContext, step: Step, check: MachineCheck | undefined): string {
+  if (step.step === "install") return `${step.platform} ${step.version}`;
+  return step.step === "machine" && check !== undefined
+    ? machineOf(context, check.report).summary
+    : "";
+}
+
 function renderSteps(
   context: CommandContext,
   { steps, tools = [], scope = "user" }: AsReport,
   check: MachineCheck | undefined,
 ): string {
   const width = Math.max(TOOL_ID_WIDTH, ...steps.map(({ step }) => step.length));
-  const lines = steps.map(({ outcome, reason, step }) => {
-    const summary =
-      step === "machine" && check !== undefined ? machineOf(context, check.report).summary : "";
-    const words = [summary, reason ?? ""].filter((text) => text !== "").map(escapeControl);
+  const lines = steps.map((entry) => {
+    const { outcome, reason, step } = entry;
+    const words = [stepSummary(context, entry, check), reason ?? ""]
+      .filter((text) => text !== "")
+      .map(escapeControl);
     return [step.padEnd(width), outcome.padEnd(SKILL_STATUS_WIDTH), words.join(". ")]
       .join("  ")
       .trimEnd();
@@ -523,6 +536,8 @@ function renderSteps(
   const agents = tools.length === 0 ? "" : renderReport({ scope, tools });
   const versions = platformsOf(context)
     .filter((platform) => check !== undefined && lacksVersion(check, platform))
+    // why: the check is from before the installs, and each of those says itself how it ended.
+    .filter((platform) => !steps.some((step) => "platform" in step && step.platform === platform))
     .map((platform) => `No ${platform} version is installed: ${installCommand(platform)}\n`);
   return `${lines.join("\n")}\n${agents}${versions.join("")}`;
 }
@@ -550,7 +565,7 @@ function asReport(
 }
 
 /** why: the copy that was run by npx prints no report of its own, so the installed one tells what became of it. */
-function installSteps({ environment }: CommandContext, { installCli }: SetupFlags): Step[] {
+function copySteps({ environment }: CommandContext, { installCli }: SetupFlags): Step[] {
   const how = environment.copy?.continued ?? (installCli ? "present" : undefined);
   if (how === undefined) return [];
   return [{ step: "install-cli", outcome: how === "present" ? "unchanged" : "done" }];
@@ -585,17 +600,19 @@ async function runAs(flags: SetupFlags, context: CommandContext): Promise<number
   const machine = await machineStep(context, service);
   const join = await joinStep(context, asked);
   const agents = await agentStep(context, flags);
+  const installs = await installSteps(context, flags.installs, machine.check);
   const steps: Step[] = [
-    ...installSteps(context, flags),
+    ...copySteps(context, flags),
     ...workerSteps(service, machine.result, join),
     { step: "agents", ...agents.result },
+    ...installs.steps,
   ];
   const report = asReport(context, "worker", steps, { agents, check: machine.check });
   environment.stdout.write(
     flags.json ? `${JSON.stringify(report)}\n` : renderSteps(context, report, machine.check),
   );
   if (!flags.json && flags.start === "login" && service.outcome === "done") lingerHint(context);
-  return exitCodeOf(report);
+  return installs.stopped ? INTERRUPTED_EXIT_CODE : exitCodeOf(report);
 }
 
 /** why: a worker in use ends the command here, before anything changed, unless the join and the service it has are the ones asked for. */
@@ -665,7 +682,7 @@ async function ownJoinStep(own: OwnJoin, running: RunningGateway): Promise<StepR
   });
 }
 
-/** why: the last step, so nothing that fails or stops after it can lose a secret that is shown once. */
+/** why: the last step but the installs, which end in a report however they end, so nothing after it can lose a secret that is shown once. */
 async function tokenSteps(
   gateway: CommandContext,
   flags: GatewayFlags,
@@ -743,17 +760,19 @@ async function runAsGateway(as: Use, flags: SetupFlags, context: CommandContext)
       : await ownWorkerSteps(own, flags.start, running);
   const agents = await agentStep(context, flags);
   const tokens = await tokenSteps(gateway, flags.gateway, url);
+  const installs = await installSteps(own?.worker ?? context, flags.installs, check);
   const steps: Step[] = [
-    ...installSteps(context, flags),
+    ...copySteps(context, flags),
     ...gatewayDone,
     ...workerDone,
     { step: "agents", ...agents.result },
     ...tokens.steps,
+    ...installs.steps,
   ];
   const report = { ...asReport(context, as, steps, { agents, check }), ...tokens.made };
   printAsGateway(context, { flags, report, check, url });
   if (!flags.json && didInstall(flags, gatewayDone)) lingerHint(gateway);
-  return exitCodeOf(report);
+  return installs.stopped ? INTERRUPTED_EXIT_CODE : exitCodeOf(report);
 }
 
 function didInstall({ start }: SetupFlags, steps: readonly Step[]): boolean {

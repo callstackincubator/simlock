@@ -38,8 +38,16 @@ async function fakeClaude(env: TestEnv): Promise<{ bin: string; record: string }
 }
 
 // why: Node cannot open a pseudo-terminal, and Python's `pty` is on every POSIX host that runs these tests.
-const IN_A_TERMINAL =
-  "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))";
+// Before 3.10 its `spawn` waits for stdin after the terminal ended, unless the read fails.
+const IN_A_TERMINAL = `
+import os, pty, sys
+def read(fd):
+    data = os.read(fd, 1024)
+    if not data:
+        raise OSError
+    return data
+sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:], read)))
+`;
 
 /** why: a pseudo-terminal has no size until someone gives it one. */
 const AT_80_BY_24 = 'stty cols 80 rows 24 && exec "$0" "$@"';
@@ -53,10 +61,13 @@ function inTerminal(
     argv = [join(REPO_ROOT, "dist/cli/main.js"), "setup"],
     cwd,
     steps,
+    signal,
   }: {
     argv?: readonly string[];
     cwd: string;
     steps: readonly (readonly [text: string, keys: string])[];
+    /** why: sent to the wizard alone once the last text is on the screen, since the terminal must stay to show what it says. */
+    signal?: "SIGHUP" | "SIGTERM" | undefined;
   },
 ): Promise<{ code: number | null; screen: string }> {
   return new Promise((resolve, reject) => {
@@ -76,6 +87,17 @@ function inTerminal(
       step += 1;
       read = screen.length;
       child.stdin.write(keys);
+      if (signal === undefined || step < steps.length) return;
+      const pids = execFileSync("ps", ["-ax", "-o", "pid=,command="], { encoding: "utf8" });
+      for (const line of pids.split("\n")) {
+        const [pid, ...command] = line.trim().split(/\s+/);
+        if (command.join(" ") === cli.join(" ")) {
+          const parent = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
+            encoding: "utf8",
+          });
+          if (Number(parent) === child.pid) process.kill(Number(pid), signal);
+        }
+      }
     });
     const limit = setTimeout(() => {
       if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
@@ -379,6 +401,94 @@ describe("simlock setup", () => {
       expect(await workerCommands()).toEqual([
         expect.stringContaining(join(installed, "dist/daemon/main.js")),
       ]);
+    },
+  );
+
+  it("--install by flags downloads what the disk has room for, changes nothing for a version that is there, and leaves a machine that leases the new one", async () => {
+    const env = await withDaemon({ mode: "auto" });
+    const { project } = await operatorDirectories(env);
+    const offered = (version: string, bytes: number) => ({ version, bytes, estimated: false });
+    await env.driverScript.set({
+      ios: {
+        availableOsVersions: ["26.0"],
+        knownModels: ["iPhone 16"],
+        offeredComponents: [offered("26.0", 1), offered("18.5", 1), offered("18.4", 2 ** 52)],
+      },
+      android: { availableOsVersions: ["35"], offeredComponents: [offered("36", 1)] },
+    });
+    const setup = (...names: readonly string[]) =>
+      env.cli(
+        ["setup", "--as", "worker", ...names.flatMap((name) => ["--install", name]), "--json"],
+        { cwd: project },
+      );
+
+    const tooMuch = await setup("android:36", "ios:18.4");
+    expect(tooMuch.code, tooMuch.stderr).toBe(1);
+    expect(tooMuch.stdout).toContain("Nothing was downloaded");
+
+    const done = await setup("ios:latest", "ios:18.5", "android:36");
+    expect(done.code, done.stdout + done.stderr).toBe(0);
+    expect((JSON.parse(done.stdout) as { steps: object[] }).steps.slice(-3)).toEqual([
+      { step: "install", platform: "ios", version: "26.0", outcome: "unchanged" },
+      { step: "install", platform: "ios", version: "18.5", outcome: "done" },
+      { step: "install", platform: "android", version: "36", outcome: "done" },
+    ]);
+    const lease = await env.cli([
+      "lease",
+      "--platform",
+      "ios",
+      "--device",
+      "iPhone 16",
+      "--os",
+      "18.5",
+      "--detach",
+    ]);
+    expect(lease.code, lease.stderr).toBe(0);
+  });
+
+  it.skipIf(process.platform === "win32").each([
+    ["Ctrl-C", undefined],
+    ["SIGTERM", "SIGTERM"],
+    ["a closed terminal", "SIGHUP"],
+  ] as const)(
+    "%s during a download in a real terminal ends the wizard with 130 and how to follow it, and the worker finishes the download",
+    async (_how, signal) => {
+      const env = await withDaemon({ mode: "auto" });
+      const { home, project } = await operatorDirectories(env);
+      await env.driverScript.set({
+        ios: {
+          availableOsVersions: ["18.4"],
+          offeredComponents: [{ version: "26.0", bytes: 1, estimated: false }],
+          latencyMs: { installComponent: 3_000 },
+        },
+        android: { missingPrerequisites: [] },
+      });
+      const cli = join(REPO_ROOT, "dist/cli/main.js");
+      const visit = await inTerminal(
+        { ...env.env, HOME: home, PATH: "/usr/bin:/bin", TERM: "xterm-256color", NO_COLOR: "1" },
+        {
+          argv: [cli, "setup"],
+          cwd: project,
+          steps: [
+            ["How will you use Simlock here?", "\r"],
+            ["When should Simlock start?", "3\r"],
+            ["Where should your agents find Simlock?", "\r"],
+            ["Which iOS versions should your agents get?", " \r"],
+            ["downloading", signal === undefined ? "\u0003" : ""],
+          ],
+          signal,
+        },
+      );
+      expect(visit.code, visit.screen).toBe(130);
+      expect(visit.screen).toContain("The worker goes on with iOS 26.0.");
+      expect(visit.screen).toContain("Stopped. Everything else is set up.");
+      expect(visit.screen.lastIndexOf("\u001b[?25h")).toBeGreaterThan(
+        visit.screen.lastIndexOf("\u001b[?25l"),
+      );
+      await waitFor(
+        async () => (await env.cli(["component", "list"])).stdout.includes('"version":"26.0"'),
+        { label: "the worker finishes the download" },
+      );
     },
   );
 

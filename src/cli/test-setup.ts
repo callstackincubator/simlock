@@ -3,7 +3,7 @@
 import { EventEmitter } from "node:events";
 import { dirname, join } from "node:path";
 
-import type { DoctorReport, StatusGetOutput } from "../admin/index.js";
+import type { ComponentAvailableOutput, DoctorReport, StatusGetOutput } from "../admin/index.js";
 import type { ToolOutcome } from "../instructions/index.js";
 import {
   type Config,
@@ -112,6 +112,16 @@ export class TestMac {
   onStop: () => void = () => undefined;
   /** why: runs while the check of the machine waits for the worker's answer. */
   onDoctor: () => Promise<void> = async () => undefined;
+  /** why: what the worker says that could be installed. */
+  offers: ComponentAvailableOutput["platforms"] = [];
+  listFails: Error | undefined;
+  /** why: each install the worker was asked for, in order. */
+  readonly installs: string[] = [];
+  /** why: runs while a version is downloaded. A stopped setup does not wait for it, and "there" is one that needed no download. */
+  onInstall: (
+    name: string,
+    progress: (fraction: number) => void,
+  ) => Promise<"there" | undefined | void> = async () => undefined;
   /** why: how many connections to the worker were closed. */
   closed = 0;
   /** why: runs when setup starts a coding agent's own command. */
@@ -300,6 +310,11 @@ export class TestMac {
     if (config === undefined) throw new Error("No worker has started");
     const settings = this.#settings(config);
     const versions = this.options.runtimes ?? [];
+    let letGo: () => void = () => undefined;
+    const lost = new Promise<never>((_resolve, reject) => {
+      letGo = () => reject(new Error("The connection was closed"));
+    });
+    lost.catch(() => undefined);
     const answers =
       <In extends unknown[], Out>(call: (...input: In) => Promise<Out>) =>
       async (...input: In): Promise<Out> => {
@@ -307,7 +322,24 @@ export class TestMac {
         return call(...input);
       };
     return fakeClient({
-      listAvailableComponents: answers(async () => ({ platforms: [] })),
+      listAvailableComponents: answers(async () => {
+        if (this.listFails !== undefined) throw this.listFails;
+        return { platforms: [...this.offers] };
+      }),
+      installComponent: answers(async ({ platform, version }, { onProgress } = {}) => {
+        this.installs.push(`${platform} ${version}`);
+        onProgress?.({ stage: "downloading" });
+        const exact = await Promise.race([
+          this.onInstall(`${platform} ${version}`, (fraction) =>
+            onProgress?.({ stage: "downloading", fraction }),
+          ),
+          lost,
+        ]);
+        const outcome = exact === "there" ? "already-installed" : "installed";
+        const newest = this.offers.find((offer) => offer.platform === platform)?.versions[0];
+        const found = version === "latest" ? (newest?.version ?? version) : version;
+        return { platform, component: version, outcome, version: found };
+      }),
       getStatus: answers(async () => {
         const gateway = this.#gatewayOf(config);
         return {
@@ -328,7 +360,10 @@ export class TestMac {
         await this.onDoctor();
         return this.#doctor();
       }),
-      close: async () => void (this.closed += 1),
+      close: async () => {
+        this.closed += 1;
+        letGo();
+      },
       listComponents: async () => ({
         components: versions.map((version) => ({
           platform: "ios" as const,
