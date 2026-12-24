@@ -1,7 +1,7 @@
 /** why: ADR 0133 §1: every answer of simslim is read here and nowhere else, and one of another shape reads as no answer, never as an empty list. */
 
 /** why: the one version Simlock ships and was tested with (ADR 0133 §3); `scripts/check-packed-simslim.mjs` holds the packed program to it. */
-export const SIMSLIM_VERSION = "0.18.0-simlock.1";
+export const SIMSLIM_VERSION = "0.19.0";
 
 export interface SlimCategory {
   readonly name: string;

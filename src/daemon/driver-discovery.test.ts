@@ -2258,7 +2258,7 @@ describe("slim diagnostic bridging", () => {
       categories: ["siri", "spotlight"],
       deviceId: "22CC76C9-90EC-480F-B94F-B1522949F549",
       durationMs: 12_000,
-      simslimVersion: "0.18.0-simlock.1",
+      simslimVersion: "0.19.0",
     });
 
     expect(seen).toEqual([
@@ -2271,7 +2271,7 @@ describe("slim diagnostic bridging", () => {
           deviceId: "dev_slimmed-simulator",
           durationMs: 12_000,
           platform: "ios",
-          simslimVersion: "0.18.0-simlock.1",
+          simslimVersion: "0.19.0",
         },
       }),
     ]);
@@ -2281,7 +2281,7 @@ describe("slim diagnostic bridging", () => {
       categories: [],
       deviceId: "FFFFFFFF-0000-4000-8000-000000000009",
       durationMs: 1,
-      simslimVersion: "0.18.0-simlock.1",
+      simslimVersion: "0.19.0",
     });
 
     expect(seen).toHaveLength(1);

@@ -317,7 +317,7 @@ describe.skipIf(process.platform === "win32")(
       return [
         "#!/bin/sh",
         'case "$*" in',
-        `  version) echo "${over.version ?? "simslim 0.18.0-simlock.1"}" ;;`,
+        `  version) echo "${over.version ?? "simslim 0.19.0"}" ;;`,
         '  --help) echo "  --no-boot  Configure a shutdown simulator" ;;',
         `  "doctor --list --json") echo '${json(over.features ?? FEATURES)}' ;;`,
         `  "profiles --json") echo '${json(over.categories ?? CATEGORIES)}' ;;`,
@@ -358,10 +358,7 @@ describe.skipIf(process.platform === "win32")(
         "contract/slim-features/slim-features",
         `export const SLIM_FEATURE_NAMES = ${JSON.stringify(FEATURES)};\n`,
       );
-      built(
-        "simslim/answers",
-        `export const SIMSLIM_VERSION = "${names.version ?? "0.18.0-simlock.1"}";\n`,
-      );
+      built("simslim/answers", `export const SIMSLIM_VERSION = "${names.version ?? "0.19.0"}";\n`);
       built(
         "drivers/ios/backends/simctl/definition",
         `const section = { slim: { except: ${JSON.stringify(names.categories ?? CATEGORIES)} } };
@@ -401,10 +398,10 @@ describe.skipIf(process.platform === "win32")(
             `::error::${program}: profiles --json lacks [gone] and adds [] against Simlock's names\n`,
         ).join(""),
       });
-      expect(check({}, "", { version: "0.19.0" })).toEqual({
+      expect(check({}, "", { version: "0.20.0" })).toEqual({
         status: 1,
         errors: PROGRAMS.map(
-          (program) => `::error::${program} does not run, or does not print "simslim 0.19.0"\n`,
+          (program) => `::error::${program} does not run, or does not print "simslim 0.20.0"\n`,
         ).join(""),
       });
     });
@@ -419,8 +416,7 @@ describe.skipIf(process.platform === "win32")(
         ],
         "the version is not the vendored build's": [
           { version: "simslim 0.18.0" },
-          (program) =>
-            `::error::${program} does not run, or does not print "simslim 0.18.0-simlock.1"`,
+          (program) => `::error::${program} does not run, or does not print "simslim 0.19.0"`,
         ],
         "a feature differs": [
           { features: ["push", "other"] },

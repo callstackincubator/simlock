@@ -21,7 +21,7 @@ import { type Simslim, startSimslim } from "./simslim.js";
 const recorded = (name: string): string =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
-/** why: what the shipped program (0.18.0-simlock.1, arm64) printed for each start-up call and for a `verify` that could not look. */
+/** why: what the shipped program (0.19.0, arm64) printed for each start-up call and for a `verify` that could not look. */
 export const RECORDED = {
   doctorList: recorded("doctor-list.json"),
   profiles: recorded("profiles.json"),

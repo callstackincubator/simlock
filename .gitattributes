@@ -10,7 +10,6 @@ docs/internal/adr/README.md merge=union
 # why: the Windows process-table fixture is a captured PowerShell answer; its CRLF line ends are part of what the parser reads.
 src/ports/supervision/fixtures/win32-process-table.txt -text
 
-# why: the simslim programs are binaries pinned by digest and the patch is hashed as written, so
-# git must never touch their bytes (vendor/simslim/NOTICE.md rebuilds them to the same bytes).
+# why: the simslim programs are binaries pinned by digest, so git must never touch their
+# bytes (vendor/simslim/NOTICE.md says how to check them against upstream).
 vendor/simslim/simslim-darwin-* binary
-vendor/simslim/no-boot.patch -text

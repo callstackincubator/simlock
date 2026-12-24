@@ -253,7 +253,7 @@ describe("a slim boot over simslim", () => {
         simslimVersion: SIMSLIM_VERSION,
       },
     ]);
-    expect(SIMSLIM_VERSION).toMatch(/^\d+\.\d+\.\d+-simlock\.\d+$/);
+    expect(SIMSLIM_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
   it("is full when every category is left on, and slim with no category once an exclude name is off", async () => {

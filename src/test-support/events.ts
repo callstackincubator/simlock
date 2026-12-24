@@ -142,7 +142,7 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
     platform: "ios",
     categories: [],
     durationMs: 0,
-    simslimVersion: "0.18.0-simlock.1",
+    simslimVersion: "0.19.0",
   },
   "component.install-started": { platform: "ios", componentId: "18.0" },
   "component.installed": {

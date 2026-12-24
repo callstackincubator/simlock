@@ -76,6 +76,10 @@ flowchart LR
    building that one from its tag. The vendoring rule that a program is
    upstream's own bytes gets an exception for what we build, because the
    build gives the same bytes each time and anyone can repeat it.
+
+   *Done on 2026-12-24 (#2727): simslim 0.19.0 has `on --no-boot`, and that
+   release is what ships. The patch and the `-simlock` version are gone. What
+   this record says of a patch, here and below, is how it was until then.*
 4. **A worker whose simslim cannot run does not serve `slim`.** It is
    checked once, when the daemon starts. The daemon starts all the same,
    `simlock doctor` says why, and a lease that would be slim is refused

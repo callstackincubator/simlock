@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Slim iOS simulators are now made by [simslim](https://github.com/MobAI-App/simslim) 0.19.0, which comes with Simlock. It turns off the same services as Simlock 0.12.0 and adds no category. One service, `com.apple.linkd`, now also belongs to `widgets`, so `--needs widgets` and a worker that leaves the `widgets` category on keep it running.
+
 ## [0.12.0](https://github.com/callstackincubator/simlock/compare/v0.11.0...v0.12.0) (2026-12-17)
 
 ### What's Changed

@@ -42,7 +42,7 @@ function checkProgram(shipped, program, names) {
   const path = join(shipped, program);
   if (!existsSync(path)) return fail(`${program} is not in the tarball`);
   if ((statSync(path).mode & 0o111) !== 0o111) return fail(`${program} is not executable`);
-  // why: the daemon slims with no other version (src/simslim), so a package that holds another build, upstream's own release included, would serve no slim lease.
+  // why: the daemon slims with no other version (src/simslim), so a package that holds another release of simslim would serve no slim lease.
   const versionLine = `simslim ${names.version}`;
   if (run(path, "version")?.trim() !== versionLine) {
     return fail(`${program} does not run, or does not print "${versionLine}"`);
