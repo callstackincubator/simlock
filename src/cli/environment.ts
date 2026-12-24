@@ -523,7 +523,10 @@ export function buildCliEnvironment(
             nodeVersion: service.nodeVersion,
             fromNpx: service.mainPath.split(/[\\/]/).includes("_npx"),
             windowSettings: async () => {
-              const { loadConfig } = await import("../core/config/index.js");
+              const [{ loadConfig }, { windowSettings }] = await Promise.all([
+                import("../core/config/index.js"),
+                import("../driver-registry/index.js"),
+              ]);
               const config = await loadConfig({
                 configPath,
                 filesystem,
@@ -531,16 +534,7 @@ export function buildCliEnvironment(
                 role: daemonHome.role,
                 systemStats,
               });
-              const showsWindows = (platform: object, section: string): boolean => {
-                const settings = (platform as Readonly<Record<string, unknown>>)[section];
-                return (
-                  (settings as { readonly headless?: unknown } | undefined)?.headless === false
-                );
-              };
-              return [
-                ...(showsWindows(config.ios, "simulator") ? ["ios.simulator.headless"] : []),
-                ...(showsWindows(config.android, "emulator") ? ["android.emulator.headless"] : []),
-              ];
+              return windowSettings(config);
             },
             ...updaterLookups(ports, service.root),
             definition: async () => {
