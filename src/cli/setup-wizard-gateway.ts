@@ -235,21 +235,12 @@ function lingerHint(prompts: Prompts, gateway: CommandContext): void {
   prompts.info(["To start it without a login too, run:", linger], prompts.dim);
 }
 
-/** why: `undefined` brings the question back: the service is as it was, and another answer may work. */
-async function tookGatewayStart(
+/** why: says whether the gateway was restarted for it. `undefined` brings the question back: the service is as it was, and another answer may work. */
+async function changedStart(
   { prompts }: Part,
   gateway: CommandContext,
-  { plan, running, start }: StartChange,
-): Promise<RunningGateway | undefined> {
-  const before = await lookAtGateway(gateway);
-  if (start === plan.start && plan.sound) {
-    // why: an answer before this one may have failed and left the gateway down.
-    if (before !== undefined) return running;
-    return prompts.work("Starting the gateway", () =>
-      runGateway(gateway, before, { settle: false }),
-    );
-  }
-  prompts.info(["This restarts the gateway. Workers join again by themselves."]);
+  { plan, start }: Pick<StartChange, "plan" | "start">,
+): Promise<{ readonly restarted: boolean } | undefined> {
   let restarted = false;
   try {
     await prompts.work(
@@ -260,6 +251,7 @@ async function tookGatewayStart(
         }),
       { result: () => (start === "never" ? "" : `starts ${STARTS[start]}`) },
     );
+    return { restarted };
   } catch (error: unknown) {
     if (!(error instanceof ServiceFailedError) || error instanceof OtherReleaseError) throw error;
     prompts.failure("The service was not changed", esc(withStop(errorMessage(error))));
@@ -267,9 +259,28 @@ async function tookGatewayStart(
     prompts.gap();
     return undefined;
   }
+}
+
+async function tookGatewayStart(
+  part: Part,
+  gateway: CommandContext,
+  { plan, running, start }: StartChange,
+): Promise<RunningGateway | undefined> {
+  const { prompts } = part;
+  const before = await lookAtGateway(gateway);
+  if (start === plan.start && plan.sound) {
+    // why: an answer before this one may have failed and left the gateway down.
+    if (before !== undefined) return running;
+    return prompts.work("Starting the gateway", () =>
+      runGateway(gateway, before, { settle: false }),
+    );
+  }
+  prompts.info(["This restarts the gateway. Workers join again by themselves."]);
+  const changed = await changedStart(part, gateway, { plan, start });
+  if (changed === undefined) return undefined;
   if (start === "login") lingerHint(prompts, gateway);
   const now = await prompts.work("Looking at the gateway", () =>
-    runGateway(gateway, before, { restarted, settle: false }),
+    runGateway(gateway, before, { ...changed, settle: false }),
   );
   prompts.info([esc(withStop(now.result.reason ?? ""))]);
   return now;

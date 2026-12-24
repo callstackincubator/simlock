@@ -701,9 +701,11 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
         expect(await mac.config()).toEqual({
           gateway: { url: OWN, token: gateway.made.at(-1)?.secret, localLeases: "deny" },
         });
-        const waits = visit.stderr.includes(`Waiting for the worker to connect to ${url}`);
+        const waits = visit.stderr.includes(
+          `Waiting up to 60 s for the worker to connect to ${url}`,
+        );
         expect(waits).toBe(!refuses);
-        expect(visit.stdout).not.toContain("Waiting for the worker");
+        expect(visit.stdout).not.toContain("Waiting up to 60 s for the worker");
       }
     }
   });
