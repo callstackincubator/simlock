@@ -117,6 +117,8 @@ export class TestMac {
   listFails: Error | undefined;
   /** why: each install the worker was asked for, in order. */
   readonly installs: string[] = [];
+  /** why: runs before the first progress of an install, while the worker looks for the version and its size. */
+  onLookup: (name: string) => Promise<void> = async () => undefined;
   /** why: runs while a version is downloaded. A stopped setup does not wait for it, and "there" is one that needed no download. */
   onInstall: (
     name: string,
@@ -328,6 +330,7 @@ export class TestMac {
       }),
       installComponent: answers(async ({ platform, version }, { onProgress } = {}) => {
         this.installs.push(`${platform} ${version}`);
+        await Promise.race([this.onLookup(`${platform} ${version}`), lost]);
         onProgress?.({ stage: "downloading" });
         const exact = await Promise.race([
           this.onInstall(`${platform} ${version}`, (fraction) =>

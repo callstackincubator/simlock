@@ -49,7 +49,12 @@ import {
   type RunningGateway,
   type NewToken,
 } from "../setup-gateway.js";
-import { installSteps, parseInstalls, type InstallStep } from "../setup-as-install.js";
+import {
+  installSteps,
+  parseInstalls,
+  requireInstallValues,
+  type InstallStep,
+} from "../setup-as-install.js";
 import type { Version } from "../setup-install.js";
 import { setUpFromFlags, setUpFromNpx } from "../setup-copy.js";
 import {
@@ -265,6 +270,7 @@ function parseInstallCli(value: unknown, as: SetupFlags["as"]): boolean {
 }
 
 function parseSetupFlags(argv: readonly string[]): SetupFlags {
+  requireInstallValues(argv);
   const values = commandArgs(argv, {
     help: { type: "boolean", short: "h" },
     json: { type: "boolean" },

@@ -5,6 +5,8 @@ import { UsageError } from "./args.js";
 import { gibibytes } from "./available-components.js";
 import {
   installVersions,
+  isBareMajor,
+  isReleaseOf,
   LATEST,
   offeredAs,
   readOffers,
@@ -19,6 +21,8 @@ import type { MachineCheck, Platform } from "./setup-machine.js";
 import type { StepResult } from "./setup-worker.js";
 import type { CommandContext } from "./tree.js";
 
+const INSTALL_FORM =
+  "--install takes <platform>:<version>, such as ios:26.4, ios:latest or android:36";
 const FLAG = /^(ios|android):(\w[\w.-]{0,63})$/;
 
 export function parseInstalls(
@@ -29,9 +33,7 @@ export function parseInstalls(
   for (const value of values) {
     const [, platform, version] = FLAG.exec(value) ?? [];
     if (platform === undefined || version === undefined) {
-      throw new UsageError(
-        "--install takes <platform>:<version>, such as ios:26.4, ios:latest or android:36",
-      );
+      throw new UsageError(INSTALL_FORM);
     }
     if (platform === "android" && version === LATEST) {
       throw new UsageError(
@@ -68,6 +70,14 @@ function stepOf(context: CommandContext, installed: Installed): InstallStep {
   }
 }
 
+/** why: a value that is missing or looks like a flag is refused by Node in its own words, before any of Simlock's. */
+export function requireInstallValues(argv: readonly string[]): void {
+  const hasNone = argv.some(
+    (word, index) => word === "--install" && !/^[^-]/.test(argv[index + 1] ?? ""),
+  );
+  if (hasNone) throw new UsageError(INSTALL_FORM);
+}
+
 /** why: a full disk, or a worker that forbids downloads, is no reason to fail for a version that is there. */
 function isThere(
   offers: Offers,
@@ -79,6 +89,22 @@ function isThere(
   if (row !== undefined) return row.installed ? row.version : undefined;
   const isListed = check?.versions?.[platform].includes(version) === true;
   return offer?.unavailable?.code === "downloads-disabled" && isListed ? version : undefined;
+}
+
+/** why: such a version needs no space, also where the list does not say that it is there. With no list the worker takes any release of a bare major that is there. */
+function isKnownThere(
+  offers: Offers,
+  check: MachineCheck | undefined,
+  { platform, version }: Version,
+): boolean {
+  const there = check?.versions?.[platform] ?? [];
+  if (there.includes(version)) return true;
+  const offer = offers.find((entry) => entry.platform === platform);
+  return (
+    isBareMajor(platform, version) &&
+    offeredAs(offer, version) === undefined &&
+    there.some((one) => isReleaseOf(one, version))
+  );
 }
 
 /** why: all of them are refused at once, so no download begins for a set of versions that cannot be had. */
@@ -101,10 +127,7 @@ async function missingOnes(
   check: MachineCheck | undefined,
   stopped: AbortSignal,
 ): Promise<readonly Installed[]> {
-  // why: a version that is there needs no space, also where the list does not say that it is.
-  const counted = versions.filter(
-    ({ platform, version }) => check?.versions?.[platform].includes(version) !== true,
-  );
+  const counted = versions.filter((version) => !isKnownThere(offers, check, version));
   const reason = tooMuch(offers, counted);
   if (reason !== undefined) {
     return versions.map((version) => ({ ...version, outcome: "failed", reason }));

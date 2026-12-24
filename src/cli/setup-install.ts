@@ -18,8 +18,11 @@ export interface Version {
   readonly version: string;
 }
 
-export type Offers = ComponentAvailableOutput["platforms"];
-export type Offer = Offers[number];
+export type Offer = ComponentAvailableOutput["platforms"][number] & {
+  /** why: what the worker downloads now, as the list names it. `disk.freeBytes` is already less what these need. */
+  readonly installing: readonly string[];
+};
+export type Offers = readonly Offer[];
 export type Offered = Offer["versions"][number];
 
 export function nameOf({ platform, version }: Version): string {
@@ -36,7 +39,16 @@ export async function readOffers(context: CommandContext, stopped?: AbortSignal)
   try {
     stopped?.throwIfAborted();
     stopped?.addEventListener("abort", letGo, { once: true });
-    return (await client.listAvailableComponents()).platforms;
+    const { platforms } = await client.listAvailableComponents();
+    // why: asked last, so a download that begins while the vendors' lists are read is seen here too.
+    const { installs = [] } = await client.getStatus();
+    return platforms.map((offer) => ({
+      ...offer,
+      installing: installs
+        // why: the worker sets space aside when the download begins, not while an install waits.
+        .filter(({ platform, state }) => platform === offer.platform && state === "downloading")
+        .map(({ component }) => offeredAs(offer, component)?.version ?? component),
+    }));
   } catch (error: unknown) {
     throw await asOtherReleaseOfWorker(context, error, SETUP_AGAIN);
   } finally {
@@ -45,11 +57,26 @@ export async function readOffers(context: CommandContext, stopped?: AbortSignal)
   }
 }
 
-/** why: `latest` is the first row of a list that is newest first, and may be there under its own version. */
-export function offeredAs(offer: Offer | undefined, version: string): Offered | undefined {
-  return version === LATEST
-    ? offer?.versions[0]
-    : offer?.versions.find((row) => row.version === version);
+/** why: only Xcode takes `26` for the newest release of it. Android's `36` is a version of its own. */
+export function isBareMajor(platform: Platform, version: string): boolean {
+  return platform === "ios" && /^\d+$/.test(version);
+}
+
+export function isReleaseOf(version: string, major: string): boolean {
+  return version.startsWith(`${major}.`);
+}
+
+/** why: the list is newest first. `latest` is its first row, which may be there under its own version, and a bare major is the first row of that major. */
+export function offeredAs(
+  offer: Pick<Offer, "platform" | "versions"> | undefined,
+  version: string,
+): Offered | undefined {
+  if (offer === undefined) return undefined;
+  const { platform, versions } = offer;
+  if (version === LATEST) return versions[0];
+  return versions.find((row) =>
+    isBareMajor(platform, version) ? isReleaseOf(row.version, version) : row.version === version,
+  );
 }
 
 interface Need {
@@ -60,19 +87,36 @@ interface Need {
   readonly disk: NonNullable<Offer["disk"]>;
 }
 
-/** why: `undefined` for a version nobody knows the size of, which the worker counts by itself when it starts. */
+/** why: the size of a bare major is the largest of its releases, as the worker counts it. A version that is not in a list nobody could read is counted with the estimate, as the worker does. */
+function sizeOf(
+  offer: Offer,
+  row: Offered | undefined,
+  version: string,
+): Pick<Need, "bytes" | "estimated"> | undefined {
+  if (row === undefined) {
+    const bytes =
+      offer.unavailable?.installBytes ??
+      offer.versions.find(({ estimated }) => estimated)?.installBytes;
+    return bytes === undefined ? undefined : { bytes, estimated: true };
+  }
+  const meant = isBareMajor(offer.platform, version)
+    ? offer.versions.filter((one) => isReleaseOf(one.version, version))
+    : [row];
+  return {
+    bytes: Math.max(...meant.map(({ installBytes }) => installBytes)),
+    estimated: row.estimated,
+  };
+}
+
+/** why: `undefined` for a version that needs no more space, and for one nobody knows the size of, which the worker counts by itself when it starts. */
 function needOf(offers: Offers, { platform, version }: Version): Need | undefined {
   const offer = offers.find((entry) => entry.platform === platform);
   if (offer?.disk === undefined) return undefined;
-  const { disk, unavailable } = offer;
   const row = offeredAs(offer, version);
-  if (row === undefined) {
-    const bytes = unavailable?.installBytes;
-    return bytes === undefined ? undefined : { platform, version, bytes, estimated: true, disk };
-  }
-  const { installBytes: bytes, estimated } = row;
-  if (row.installed || bytes === undefined) return undefined;
-  return { platform, version: row.version, bytes, estimated, disk };
+  const exact = row?.version ?? version;
+  if (row?.installed === true || offer.installing.includes(exact)) return undefined;
+  const size = sizeOf(offer, row, version);
+  return size && { platform, version: exact, disk: offer.disk, ...size };
 }
 
 export interface DiskUse {
@@ -92,7 +136,10 @@ export function useOfDisks(
   const needs = new Map<string, Need>();
   for (const version of versions) {
     const need = needOf(offers, version);
-    if (need !== undefined) needs.set(`${need.platform} ${need.version}`, need);
+    if (need === undefined) continue;
+    const key = `${need.platform} ${need.version}`;
+    // why: `26` and `26.4` can be one version, and the first can be counted with a larger size.
+    if ((needs.get(key)?.bytes ?? 0) <= need.bytes) needs.set(key, need);
   }
   const uses = new Map<string, DiskUse>();
   // why: each platform looked at the disk by itself, a moment apart, and the lower figure is the safe one.
@@ -122,7 +169,7 @@ export type Installed = Version &
   (
     | { readonly outcome: "installed" | "already-installed"; readonly exact: string }
     | { readonly outcome: "failed"; readonly reason: string }
-    /** why: setup was stopped. The worker goes on with an install that has begun, whoever asked for it. */
+    /** why: setup was stopped. The worker goes on with an install it was asked for. `not-started` is one that still waited for its turn here. */
     | { readonly outcome: "going-on" | "not-started" }
   );
 
@@ -143,17 +190,16 @@ async function installOne(
   { onProgress }: InstallWatcher,
 ): Promise<Installed> {
   if (stopped.aborted) return { ...version, outcome: "not-started" };
-  let begun = false;
   try {
     const { outcome, version: exact } = await client.installComponent(version, {
       onProgress: (progress) => {
-        begun = true;
         if (!stopped.aborted) onProgress(version, progress);
       },
     });
     return { ...version, outcome, exact };
   } catch (error: unknown) {
-    if (stopped.aborted) return { ...version, outcome: begun ? "going-on" : "not-started" };
+    // why: the worker has the request, and looks for the version and its size before it tells of any progress.
+    if (stopped.aborted) return { ...version, outcome: "going-on" };
     return { ...version, outcome: "failed", reason: errorMessage(error) };
   }
 }

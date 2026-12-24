@@ -85,6 +85,13 @@ const reasonsOf = (visit: Visit): string =>
 const wordsOf = (screen: string): string => screen.replaceAll(/\n│?/g, " ").replaceAll(/\s+/g, " ");
 const install = (...names: readonly string[]) => names.flatMap((name) => ["--install", name]);
 
+/** why: what the worker's status says of a version it works on. */
+const working = (
+  platform: "ios" | "android",
+  component: string,
+  state: "downloading" | "waiting" = "downloading",
+) => ({ installs: [{ platform, component, state, since: 0, waiters: 0 }] });
+
 /** why: a download that never ends by itself. */
 const forever = () => new Promise<undefined>(() => undefined);
 
@@ -296,6 +303,41 @@ describe.skipIf(process.platform === "win32")("simlock setup offers versions in 
     }
   });
 
+  it("at Ctrl-C while the worker still looks for the version says that it goes on with it", async () => {
+    const mac = await macWith([offer("ios", IOS_ROWS)]);
+    const terminal = new FakeTerminal([[USE, "enter"], ...BEFORE, [IOS, "down", " ", "enter"]]);
+    mac.onLookup = async () => {
+      setImmediate(() => terminal.interrupt());
+      return forever();
+    };
+    expect((await mac.run(["setup"], terminal)).code, terminal.screen).toBe(130);
+    const words = wordsOf(terminal.screen);
+    expect(words).toContain("The worker goes on with iOS 27.2. To follow it: simlock status");
+    expect(words).toContain("iOS 27.0 was not begun.");
+    expect(words).not.toContain("iOS 27.2 was not begun");
+  });
+
+  it("shows a version that is being installed as such, ticks it in place of the newest, and counts no more space for it", async () => {
+    const mac = await macWith([offer("ios", IOS_ROWS, { free: 11 })]);
+    mac.status = working("ios", "27.0");
+    const terminal = new FakeTerminal([[USE, "enter"], ...BEFORE, [IOS, "enter"]]);
+    const { code } = await mac.run(["setup"], terminal);
+    expect(code, terminal.screen).toBe(0);
+    const asked = terminal.asked.find((screen) => screen.includes(IOS)) ?? "";
+    expect(asked).toContain("[ ] iOS 27.2  7.8 GiB");
+    expect(asked).toContain("[x] iOS 27.0  being installed now");
+    expect(asked).toContain("1 chosen. Leaves 11.0 GiB free");
+    expect(mac.installs).toEqual(["ios 27.0"]);
+    expect(terminal.screen).toContain("--install ios:27.0");
+
+    const noList = await macWith([offer("ios", [["latest", 10, "estimated"]], { free: 11 })]);
+    noList.status = working("ios", "latest");
+    const newest = new FakeTerminal([[USE, "enter"], ...BEFORE, [NEWEST, "enter"]]);
+    expect((await noList.run(["setup"], newest)).code, newest.screen).toBe(0);
+    expect(newest.received).toContain("It is being installed now.");
+    expect(noList.installs).toEqual(["ios latest"]);
+  });
+
   it("asks a worker beside a gateway too, and a gateway alone not", async () => {
     const mac = await macWith([offer("ios", [["27.2", 8]])]);
     new TestOwnGateway(mac);
@@ -366,6 +408,8 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
       [[...AS_WORKER, ...install("ios:-x")], "--install takes <platform>:<version>"],
       [[...AS_WORKER, ...install("tvos:18")], "--install takes <platform>:<version>"],
       [[...AS_WORKER, ...install("ios:18.5", "android:latest")], "Android has no latest"],
+      [[...AS_WORKER, "--install"], "--install takes <platform>:<version>"],
+      [[...AS_WORKER, "--install", "--json"], "--install takes <platform>:<version>"],
       [["setup", "--as", "gateway", ...install("ios:18.5")], "--install needs --as worker"],
       [["setup", "--user", ...install("ios:18.5")], "--install needs --as worker"],
     ];
@@ -430,6 +474,67 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
     expect(reasonsOf(byName)).toContain("they need about 11.0 GiB");
   });
 
+  it("counts no more space for a version the worker downloads already, and does for one that still waits", async () => {
+    const argv = [...AS_WORKER, ...install("ios:27.2"), "--json"];
+    for (const named of ["27.2", "27", "latest"]) {
+      const mac = await macWith([offer("ios", IOS_ROWS, { free: 11 })]);
+      mac.status = working("ios", named);
+      const visit = await mac.run(argv);
+      expect(visit.code, named + visit.stdout).toBe(0);
+      expect(mac.installs, named).toEqual(["ios 27.2"]);
+    }
+    for (const status of [working("ios", "27.2", "waiting"), working("android", "27.2")]) {
+      const mac = await macWith([offer("ios", IOS_ROWS, { free: 11 })]);
+      mac.status = status;
+      expect((await mac.run(argv)).code).toBe(1);
+      expect(mac.installs).toEqual([]);
+    }
+  });
+
+  it("counts a bare iOS major with the largest size of its releases, takes it as there when its newest one is, and keeps the name for the worker", async () => {
+    const android = offer("android", [["36", 8]], { free: 26 });
+    const rows: readonly Row[] = [
+      ["26.5", 7],
+      ["26.4", 9],
+      ["18.5", 1],
+    ];
+    const argv = [...AS_WORKER, ...install("android:36", "ios:26"), "--json"];
+    const mac = await macWith([offer("ios", rows, { free: 26 }), android]);
+    const visit = await mac.run(argv);
+    expect(visit.code).toBe(1);
+    expect(mac.installs).toEqual([]);
+    expect(reasonsOf(visit)).toContain("they need 17.0 GiB (iOS 9.0 GiB, Android 8.0 GiB)");
+
+    const roomy = await macWith([offer("ios", rows), offer("android", [["36", 8]])]);
+    expect((await roomy.run(argv)).code).toBe(0);
+    expect([...roomy.installs].sort()).toEqual(["android 36", "ios 26"]);
+
+    const there = await macWith([
+      offer("ios", [
+        ["26.5", 7, "installed"],
+        ["26.4", 9],
+      ]),
+      android,
+    ]);
+    expect(installsOf(await there.run(argv))).toEqual(["android 36 done", "ios 26.5 unchanged"]);
+  });
+
+  it("with no list counts any iOS version by name with the estimate, and a major that has a release here not", async () => {
+    const offers = [
+      offer("ios", [["latest", 10, "estimated"]], { free: 26 }),
+      offer("android", [["36", 8]], { free: 26 }),
+    ];
+    for (const name of ["ios:26", "ios:26.4"]) {
+      const mac = await macWith(offers);
+      const visit = await mac.run([...AS_WORKER, ...install(name, "android:36"), "--json"]);
+      expect(visit.code, name).toBe(1);
+      expect(mac.installs, name).toEqual([]);
+      expect(reasonsOf(visit), name).toContain("they need about 18.0 GiB");
+    }
+    const mac = await macWith(offers, { runtimes: ["26.4"] });
+    expect((await mac.run([...AS_WORKER, ...install("ios:26", "android:36")])).code).toBe(0);
+  });
+
   it("with downloads off takes a version that is there as unchanged, and tells the worker's own refusal for another", async () => {
     const mac = await macWith([nothing("ios", "downloads-disabled", "Off.")], {
       runtimes: ["18.5"],
@@ -468,6 +573,17 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
     expect(stdout).toContain("install      done       ios 27.2\n");
     expect(stdout).toContain("install      done       android 36\n");
     expect(stdout).not.toContain("No ios version is installed");
+  });
+
+  it("stopped while the worker still looks for the version tells that the worker goes on with it", async () => {
+    const mac = await macWith([offer("ios", IOS_ROWS)]);
+    mac.onLookup = async () => {
+      setImmediate(() => mac.signals.emit("SIGINT"));
+      return forever();
+    };
+    const visit = await mac.run([...AS_WORKER, ...install("ios:27.2"), "--json"]);
+    expect(visit.code).toBe(130);
+    expect(reasonsOf(visit)).toContain("the worker goes on with it. To follow it: simlock status");
   });
 
   it("stopped by a signal prints the one report, with a new token in it and what the worker goes on with, and exits 130", async () => {

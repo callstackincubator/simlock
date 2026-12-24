@@ -446,6 +446,61 @@ describe("simlock setup", () => {
     expect(lease.code, lease.stderr).toBe(0);
   });
 
+  // why: Windows gives a program no SIGINT from another one.
+  it.skipIf(process.platform === "win32")(
+    "a stop before the first progress says that the worker goes on, and the same command again joins that download on a disk with room for one",
+    async () => {
+      const env = await withDaemon({
+        mode: "auto",
+        configOverrides: { diskPressure: { freeBytesThreshold: 1 } },
+      });
+      const { project } = await operatorDirectories(env);
+      const script = (bytes: number) =>
+        env.driverScript.set({
+          ios: {
+            availableOsVersions: ["18.4"],
+            componentBytes: bytes,
+            offeredComponents: [{ version: "26.4", bytes, estimated: false }],
+            latencyMs: { findComponent: 2_000, installComponent: 5_000 },
+          },
+        });
+      await script(1);
+      const { platforms } = (await env.cli(["component", "list", "--available", "--json"]))
+        .json as {
+        platforms: { platform: string; disk: { freeBytes: number; keepFreeBytes: number } }[];
+      };
+      const disk = platforms.find(({ platform }) => platform === "ios")?.disk;
+      if (disk === undefined) throw new Error("the worker named no disk");
+      await script(Math.floor((disk.freeBytes - disk.keepFreeBytes) * 0.7));
+
+      const argv = ["setup", "--as", "worker", "--install", "ios:26.4", "--json"];
+      const first = env.cliBackground(argv);
+      const installs = async () =>
+        ((await env.cli(["status", "--json"])).json as { installs?: { state: string }[] }).installs;
+      await waitFor(async () => (await installs())?.[0]?.state === "waiting", {
+        label: "the worker looks for the version",
+      });
+      first.kill("SIGINT");
+      const stopped = await first.waitForExit();
+      expect(stopped.code, stopped.stdout + stopped.stderr).toBe(130);
+      expect(stopped.stderr).not.toContain('"stage"');
+      expect(stopped.stdout).toContain("the worker goes on with it");
+
+      await waitFor(async () => (await installs())?.[0]?.state === "downloading", {
+        label: "the worker downloads",
+      });
+      const again = await env.cli(argv, { cwd: project });
+      expect(again.code, again.stdout + again.stderr).toBe(0);
+      expect(again.json).toMatchObject({
+        steps: expect.arrayContaining([
+          { step: "install", platform: "ios", version: "26.4", outcome: "done" },
+        ]),
+      });
+      const calls = await env.driverLog.calls();
+      expect(calls.filter(({ operation }) => operation === "installComponent")).toHaveLength(1);
+    },
+  );
+
   it.skipIf(process.platform === "win32").each([
     ["Ctrl-C", undefined],
     ["SIGTERM", "SIGTERM"],

@@ -106,7 +106,8 @@ function tallyOf(count: number, use: DiskUse | undefined, platform: Platform): T
   const chosen = count === 0 ? "None chosen" : `${String(count)} chosen`;
   if (use === undefined) return { text: `${chosen}.` };
   const { bytes, estimated, fits, freeBytes, keepFreeBytes, total } = use;
-  const size = count === 0 ? "" : `, ${sizeOf(bytes[platform], estimated)}`;
+  // why: 0 for versions that are being installed, whose space is set aside already.
+  const size = bytes[platform] === 0 ? "" : `, ${sizeOf(bytes[platform], estimated)}`;
   const what = `${chosen}${size}${besideOf(use, platform)}`;
   const free = `${gibibytes(Math.max(0, freeBytes - total), Math.floor)} free`;
   if (count === 0) return { text: `${what}. ${free}` };
@@ -121,7 +122,12 @@ function tallyOf(count: number, use: DiskUse | undefined, platform: Platform): T
 async function askNewest(
   { prompts }: Part,
   { estimated, installBytes }: Offered,
-  { fits, isFirst, platform }: { fits: boolean; isFirst: boolean; platform: Platform },
+  {
+    fits,
+    isFirst,
+    isInstalling,
+    platform,
+  }: { fits: boolean; isFirst: boolean; isInstalling: boolean; platform: Platform },
 ): Promise<boolean> {
   const name = PLATFORM_NAMES[platform];
   const size = sizeOf(installBytes, estimated);
@@ -132,7 +138,16 @@ async function askNewest(
     prompts.gap();
     return false;
   }
-  return prompts.confirm(`Install the newest ${name} version?`, isFirst, `It needs ${size}.`);
+  return prompts.confirm(
+    `Install the newest ${name} version?`,
+    isFirst,
+    isInstalling ? "It is being installed now." : `It needs ${size}.`,
+  );
+}
+
+function hintOf({ estimated, installBytes, installed }: Offered, isInstalling: boolean): string {
+  if (installed) return "installed";
+  return isInstalling ? "being installed now" : sizeOf(installBytes, estimated);
 }
 
 async function askPlatform(
@@ -142,7 +157,8 @@ async function askPlatform(
   before: readonly Version[],
 ): Promise<readonly Version[]> {
   const { check, prompts } = part;
-  const { platform, versions } = offer;
+  const { installing, platform, versions } = offer;
+  const isInstalling = ({ version }: Offered): boolean => installing.includes(version);
   const [newest] = versions;
   if (newest === undefined) return [];
   const has =
@@ -152,7 +168,12 @@ async function askPlatform(
     useOf(offers, offer, [...before, ...chosen]);
   const fits = use([asVersion(newest)])?.fits !== false;
   if (newest.version === LATEST) {
-    const yes = await askNewest(part, newest, { fits, isFirst: !has, platform });
+    const yes = await askNewest(part, newest, {
+      fits,
+      isFirst: !has,
+      isInstalling: isInstalling(newest),
+      platform,
+    });
     return yes ? [asVersion(newest)] : [];
   }
   if (versions.every(({ installed }) => installed)) {
@@ -166,9 +187,10 @@ async function askPlatform(
     versions.map((row) => ({
       value: asVersion(row),
       label: `${PLATFORM_NAMES[platform]} ${esc(row.version)}`,
-      hint: row.installed ? "installed" : sizeOf(row.installBytes, row.estimated),
+      hint: hintOf(row, isInstalling(row)),
       fixed: row.installed,
-      ticked: row === newest && !has && fits,
+      // why: after a stop the same visit again takes up what the worker went on with, not one more.
+      ticked: isInstalling(row) || (row === newest && !has && installing.length === 0 && fits),
     })),
     (chosen) => tallyOf(chosen.length, use(chosen), platform),
   );
