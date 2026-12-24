@@ -78,5 +78,5 @@ function withoutList(
 
 function byHand(which: string): string {
   // why: Apple has iOS 16.0 and later as disk images, which `simctl` adds; an older one is an installer package for older Macs.
-  return `This Xcode does not download ${which}. Look for one on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on it is a disk image: add it with \`xcrun simctl runtime add <file>\`. Some need an older Xcode or macOS.`;
+  return `Apple does not list ${which} for this Xcode. Look for one on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on it is a disk image: add it with \`xcrun simctl runtime add <file>\`. Some need an older Xcode or macOS.`;
 }
