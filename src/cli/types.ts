@@ -151,6 +151,8 @@ export interface CliEnvironment {
     readonly modules: readonly ModuleConfigEntry[];
   }>;
   readonly service?: CliServiceAccess;
+  /** why: `setup` alone sets up both daemons of a machine, and each has its folder, its service and its admin token. */
+  readonly daemonOf?: (role: DaemonHome["role"]) => Promise<CliEnvironment>;
   readonly readLogFile?: () => Promise<string>;
   readonly followLogFile?: () => Promise<void>;
   readonly readEventHistory: (sinceTs: number) => Promise<readonly EventEnvelope[]>;

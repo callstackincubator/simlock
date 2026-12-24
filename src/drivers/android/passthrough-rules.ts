@@ -212,6 +212,24 @@ export const REFUSED_ADB_SEQUENCES: readonly {
 ];
 
 /**
+ * why: adb treats `wait-for[-TRANSPORT]-STATE` as a prefix: it waits, then runs the rest of the line as the
+ * command, so `wait-for-device emu kill` is `emu kill`. Skips one such prefix (adb takes one; a second is
+ * an unknown command adb rejects) and returns the index of the command; a bare `wait-for-device` is itself the command.
+ */
+export function afterWaitFor(args: readonly string[], index: number): number {
+  const argument = args[index];
+  if (argument?.startsWith("wait-for-") === true && index + 1 < args.length) return index + 1;
+  return index;
+}
+
+// why: the index of the command adb runs, past the globals and one `wait-for-*` prefix, or undefined when there is none or the globals are refused.
+function commandIndex(args: readonly string[]): number | undefined {
+  const walked = walkGlobals(args);
+  if (walked.kind !== "subcommand") return undefined;
+  return afterWaitFor(args, walked.index);
+}
+
+/**
  * why: Whether this is `adb shell` with nothing after it -- the interactive shell. Recognised by
  * walking `walkGlobals` to find the actual *subcommand* -- the first argument past any
  * `-s <serial>` / `-P <port>` / other global -- and checking that it is `shell` **and** the
@@ -224,12 +242,8 @@ export const REFUSED_ADB_SEQUENCES: readonly {
  * refused by `callerSuppliedScopeFlag`, or has nothing to run in the first place.
  */
 export function isBareShell(args: readonly string[]): boolean {
-  const walked = walkGlobals(args);
-  return (
-    walked.kind === "subcommand" &&
-    args[walked.index] === "shell" &&
-    walked.index === args.length - 1
-  );
+  const index = commandIndex(args);
+  return index !== undefined && args[index] === "shell" && index === args.length - 1;
 }
 
 /**
@@ -243,10 +257,10 @@ function containsSequence(
   sequence: readonly string[],
   allowedNext?: readonly string[],
 ): boolean {
-  const walked = walkGlobals(args);
-  if (walked.kind !== "subcommand" || args[walked.index] !== "emu") return false;
+  const index = commandIndex(args);
+  if (index === undefined || args[index] !== "emu") return false;
   const words = args
-    .slice(walked.index + 1)
+    .slice(index + 1)
     .flatMap((argument) => argument.toLowerCase().split(/\s+/))
     .filter((word) => word !== "");
   const consoleWords = sequence.slice(1);
@@ -261,8 +275,8 @@ function containsSequence(
 // why: a Redroid device has no emulator console, so `emu` as the subcommand is refused whatever follows it.
 function refuseEmuConsole(args: readonly string[], refused: boolean): void {
   if (!refused) return;
-  const walked = walkGlobals(args);
-  if (walked.kind === "subcommand" && args[walked.index] === "emu") {
+  const index = commandIndex(args);
+  if (index !== undefined && args[index] === "emu") {
     throw new PassthroughRefusedError(
       "adb",
       `Refusing \`simlock adb emu\`: a Redroid device has no emulator console. ${RECLAIM_INSTEAD}`,
@@ -341,8 +355,8 @@ export class PassthroughRules {
         `Refusing \`simlock adb ${REFUSED_ADB_VERB}\`: it would detach every leased emulator at once. Use \`simlock release\` to give a device back, or \`simlock cleanup\` to reclaim idle ones.`,
       );
     }
-    const walked = walkGlobals(args);
-    if (walked.kind === "subcommand" && args[walked.index] === REFUSED_ADB_SUBCOMMAND) {
+    const index = commandIndex(args);
+    if (index !== undefined && args[index] === REFUSED_ADB_SUBCOMMAND) {
       throw new PassthroughRefusedError(
         "adb",
         `Refusing \`simlock adb ${REFUSED_ADB_SUBCOMMAND}\`: it would detach other leased emulators, which adb treats as connections it can drop. Use \`simlock release\` to give a device back, or \`simlock cleanup\` to reclaim idle ones.`,
