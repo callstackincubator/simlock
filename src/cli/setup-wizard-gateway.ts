@@ -35,8 +35,7 @@ import {
 } from "./setup-gateway.js";
 import { joining, NotRestoredError, shownAddress } from "./setup-join.js";
 import { readBusy } from "./setup-worker.js";
-import type { JoinPicture } from "./setup-animation.js";
-import { drawnJoin, mayRestart, shellWord } from "./setup-wizard-join.js";
+import { mayRestart, shellWord } from "./setup-wizard-join.js";
 import type { CommandContext } from "./tree.js";
 
 /** why: what a visit of the wizard hands to these questions and gets back from them. */
@@ -44,7 +43,6 @@ interface Part {
   readonly prompts: Prompts;
   readonly summary: (readonly [name: string, value: string])[];
   readonly flags: string[];
-  readonly joinPicture: JoinPicture | undefined;
   failed: boolean;
 }
 
@@ -181,7 +179,7 @@ async function askToken(
 }
 
 async function joinOwn(
-  { joinPicture, prompts }: Part,
+  { prompts }: Part,
   own: OwnJoin,
   running: OwnGateway,
 ): Promise<OwnOutcome | "not-now"> {
@@ -200,7 +198,7 @@ async function joinOwn(
       prompts.work(
         "Joining the gateway",
         (stopped) => joinOwnGateway(own, change, running.url, plan, { busy, stopped, say }),
-        drawnJoin<OwnOutcome>(joinPicture, ({ outcome }) => outcome.joined),
+        { yields: true, result: ({ outcome }) => (outcome.joined ? "connected" : "") },
       ),
     (putBack) => prompts.work("Putting the old settings back", putBack, { undoes: true }),
   );

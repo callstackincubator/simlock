@@ -1,7 +1,7 @@
 // why: the questions of a join. What a join changes, and what puts it back, is in `setup-join.ts`.
 import { withStop } from "../shared/error-message/index.js";
 import { escapeControl as esc } from "./escape.js";
-import type { Prompts, WaitPicture } from "./prompts.js";
+import type { Prompts } from "./prompts.js";
 import type { JoinPicture } from "./setup-animation.js";
 import {
   addressProblem,
@@ -113,25 +113,6 @@ function askNext({ prompts }: Step, { undoes }: JoinChange): Promise<Next> {
   );
 }
 
-/** why: a join looks the same whichever gateway it is for: the groups of phones close up only when the worker is connected. */
-export function drawnJoin<T>(
-  picture: JoinPicture | undefined,
-  isConnected: (outcome: T) => boolean,
-): {
-  readonly yields: true;
-  readonly result: (outcome: T) => string;
-  readonly picture: WaitPicture<T> | undefined;
-} {
-  return {
-    yields: true,
-    result: (outcome) => (isConnected(outcome) ? "connected" : ""),
-    picture: picture && {
-      during: picture.crossing,
-      after: (outcome) => (isConnected(outcome) ? picture.closing : undefined),
-    },
-  };
-}
-
 async function tryOnce(
   step: Step,
   change: JoinChange,
@@ -143,7 +124,14 @@ async function tryOnce(
   return prompts.work(
     "Joining the gateway",
     (stopped) => change.join(answer, { busy, readBusy: () => readBusy(context), stopped }),
-    drawnJoin<JoinOutcome>(picture, ({ joined }) => joined),
+    {
+      yields: true,
+      result: ({ joined }) => (joined ? "connected" : ""),
+      picture: picture && {
+        during: picture.crossing,
+        after: ({ joined }) => (joined ? picture.closing : undefined),
+      },
+    },
   );
 }
 

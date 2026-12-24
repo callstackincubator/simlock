@@ -96,8 +96,6 @@ interface Visit {
   left: readonly FolderChange[];
   /** why: what a step wrote to stderr since the last look, such as a rejected admin token, each line once. */
   readonly notices: () => string[];
-  /** why: absent on a terminal without colours, where a join shows the plain spinner. */
-  joinPicture: JoinPicture | undefined;
 }
 
 /** why: a notice or a warning of a step would break the drawing, so it is kept and shown beside the rail, each line once. */
@@ -507,10 +505,10 @@ async function leaveJoin({ context, prompts, summary }: Visit, url: string): Pro
   prompts.gap();
 }
 
-async function joinStep(visit: Visit): Promise<void> {
+async function joinStep(visit: Visit, picture: JoinPicture | undefined): Promise<void> {
   const { context, flags, prompts, summary } = visit;
   try {
-    const { connected, settings } = await askJoin(context, prompts, visit.joinPicture);
+    const { connected, settings } = await askJoin(context, prompts, picture);
     if (!connected) visit.failed = true;
     if (settings === undefined) {
       summary.push(["Gateway", "not joined. Run simlock setup again"]);
@@ -640,10 +638,15 @@ function finish(visit: Visit, use: Use, leases: boolean): void {
   prompts.say("");
 }
 
-async function workerSteps(visit: Visit, use: Use, present: PresentJoin): Promise<void> {
+async function workerSteps(
+  visit: Visit,
+  use: Use,
+  present: PresentJoin,
+  picture: JoinPicture | undefined,
+): Promise<void> {
   const plan = await readPlan(visit.context);
   await machineStep(visit, plan);
-  if (use === "gateway") await joinStep(visit);
+  if (use === "gateway") await joinStep(visit, picture);
   else if (present.url !== undefined) await leaveJoin(visit, present.url);
   await startStep(visit, plan.used);
 }
@@ -750,13 +753,12 @@ export async function runWizard(
     declined: false,
     left: [],
     notices: lines,
-    joinPicture: undefined,
   };
   try {
-    visit.joinPicture = await openSetup(prompts, terminal, options);
+    const joinPicture = await openSetup(prompts, terminal, options);
     const present = await readJoin(context);
     const use = await askUse(visit, await presentUse(context, present));
-    if (use === "agents" || use === "gateway") await workerSteps(visit, use, present);
+    if (use === "agents" || use === "gateway") await workerSteps(visit, use, present, joinPicture);
     else await gatewaySteps(visit, use);
     const agents = await wantsAgents(visit, use);
     if (agents) await agentStep(visit);

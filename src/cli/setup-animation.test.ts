@@ -385,47 +385,38 @@ describe.skipIf(process.platform === "win32")("the picture beside a join", () =>
     expect(terminal.screen.split("Join token")[1]).not.toMatch(PIXELS);
   });
 
-  it("is the same in use 4, where the groups close up only once this machine's gateway lists the worker, and never when it does not", async () => {
-    for (const listsAfterMs of [2_000, Infinity]) {
-      const joins = listsAfterMs < Infinity;
-      const terminal = new FakeTerminal(
-        [
-          [USE, "4", "enter"],
-          ["When should Simlock start?", "enter"],
-          ["Will other machines reach this gateway?", "n"],
-          ["Make an operator token", "n"],
-          ["Make a join token", "n"],
-          ["Will agents on this machine lease devices too?", "ctrl-c"],
-        ],
-        WINDOW,
-      );
-      const seen: { listed: boolean; screen: string }[] = [];
-      let now = 0;
-      let firstLook: number | undefined;
-      let listed = false;
-      const { mac } = await visit(terminal, {
-        prepare: (made) => {
-          const gateway = new TestOwnGateway(made);
-          gateway.lists = () => {
-            firstLook ??= now;
-            listed = now - firstLook >= listsAfterMs;
-            return listed;
-          };
-        },
-        look: (at, elapsedMs) => {
-          now = elapsedMs;
-          if (elapsedMs === 0) at.type("enter");
-          if (at.screen.includes(" Joining the gateway")) seen.push({ listed, screen: at.screen });
-        },
-      });
-      const before = seen.filter((moment) => !moment.listed);
-      expect(before.some(({ screen }) => APART.test(screen))).toBe(true);
-      expect(before.some(({ screen }) => CLOSED_UP.test(screen))).toBe(false);
-      expect(seen.some(({ screen }) => CLOSED_UP.test(screen))).toBe(joins);
-      expect(mac.gatewayNow() === "connected").toBe(joins);
-      expect(terminal.screen.includes("◇ Joining the gateway  connected\n")).toBe(joins);
-      expect(terminal.screen.split(" setup\n")[1]).not.toMatch(PIXELS);
-      expect(terminal).toMatchObject(givenBack);
-    }
+  it("is not there in use 4, whose join over loopback shows the plain spinner", async () => {
+    const terminal = new FakeTerminal(
+      [
+        [USE, "4", "enter"],
+        ["When should Simlock start?", "enter"],
+        ["Will other machines reach this gateway?", "n"],
+        ["Make an operator token", "n"],
+        ["Make a join token", "n"],
+        ["Will agents on this machine lease devices too?", "ctrl-c"],
+      ],
+      WINDOW,
+    );
+    const seen: string[] = [];
+    let now = 0;
+    let firstLook: number | undefined;
+    const { mac } = await visit(terminal, {
+      prepare: (made) => {
+        new TestOwnGateway(made).lists = () => {
+          firstLook ??= now;
+          return now - firstLook >= 2_000;
+        };
+      },
+      look: (at, elapsedMs) => {
+        now = elapsedMs;
+        if (elapsedMs === 0) at.type("enter");
+        if (at.screen.includes(" Joining the gateway")) seen.push(at.screen);
+      },
+    });
+    expect(
+      seen.filter((screen) => /^[⠀-⣿] Joining the gateway/m.test(screen)).length,
+    ).toBeGreaterThan(20);
+    for (const screen of seen) expect(screen.split(" setup\n")[1]).not.toMatch(PIXELS);
+    expect(mac.gatewayNow()).toBe("connected");
   });
 });
