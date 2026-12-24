@@ -159,6 +159,34 @@ describe.skipIf(process.platform === "win32")("npx simlock", () => {
     }
   });
 
+  it("ends with the command for npx also after an update where only a gateway runs, which is then the daemon simlock reaches", async () => {
+    const npx = await NpxMac.create();
+    new TestOwnGateway(npx.mac);
+    const { copy, main } = npx.mac;
+    expect((await npx.run(["setup", "--install-cli", "--as", "gateway"])).code).toBe(0);
+    // why: a later `npx simlock`, of a newer release than the copy that set the gateway up.
+    Object.assign(npx.mac, { copy, main, fromNpx: true });
+    await npx.mac.put(
+      `${GLOBAL}/package.json`,
+      JSON.stringify({ name: "simlock", version: "1.2.0" }),
+    );
+    const terminal = new FakeTerminal([
+      [UPDATE, "y"],
+      [USE, "enter"],
+      ["When should", "enter"],
+      ["Will other machines reach this gateway?", "n"],
+      ["Make an operator token", "n"],
+      ["Make a join token", "n"],
+      ["Will agents on this machine lease devices too?", "n"],
+    ]);
+    const { code } = await npx.run([], terminal);
+    expect({ code, unexpected: terminal.unexpected }, terminal.screen).toEqual({
+      code: 0,
+      unexpected: undefined,
+    });
+    expect(terminal.screen).toContain("    npx simlock setup --as gateway --install-cli");
+  });
+
   it("ends npm for a Ctrl-C or a closed terminal while it works, says what is there then, and does not go on", async () => {
     for (const [leaves, says] of [
       ["all", "Stopped. Simlock is installed, and nothing was set up."],

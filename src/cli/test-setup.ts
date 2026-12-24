@@ -440,6 +440,8 @@ export class TestMac {
     const daemonOf = async (role: "gateway" | "worker"): Promise<CliEnvironment> => ({
       ...(role === "gateway" ? gateway : worker),
       daemonOf,
+      // why: the real one is built anew, and what another copy told this process is read once.
+      copy: this.copy && { ...this.copy, continued: undefined },
       // why: each daemon's own folder has the token that a command without another one uses.
       readAdminTokenFile: async () => "admin-token",
     });
