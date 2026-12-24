@@ -435,7 +435,10 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
     expect(stuck.log, "the gateway never stopped").toEqual(["stop:worker"]);
     expect(stuck.lines().at(-1)).toBe(JSON.stringify({ failed: { stage: "restarting", message } }));
     expect(stuck.errors()).toContain("rollback to 0.3.0 failed: npm error code E503");
-    expect((await stuck.files("update-result.json")).gateway).toContain(message);
+    expect(JSON.parse((await stuck.files("update-result.json")).gateway ?? "{}")).toMatchObject({
+      message,
+      rolledBack: false,
+    });
   });
 
   it("starts a worker again that stopped only after its 10 minutes", async () => {

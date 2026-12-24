@@ -467,7 +467,8 @@ async function giveUpOnWorker(options: UpdateRun, worker: RunCommon): Promise<nu
       ? stuck
       : `${stuck}, and ${from} was not installed again: ${notReinstalled}`;
   options.stderr.write(`update to ${to} failed: ${message}\n`);
-  await writeResult(options, "restarting", message, { rolledBack: !kept }).catch(() => undefined);
+  const rolledBack = !kept && notReinstalled === undefined;
+  await writeResult(options, "restarting", message, { rolledBack }).catch(() => undefined);
   writeLine(options, { failed: { stage: "restarting", message } });
   return 1;
 }
