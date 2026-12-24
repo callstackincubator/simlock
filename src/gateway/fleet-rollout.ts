@@ -1,7 +1,6 @@
 import type { EventBus } from "../bus/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
-import { AUTO_UPDATE_VERSION_MAX, ROLLOUT_LABEL_MAX } from "../contract/index.js";
 import type { AutoUpdateStatus, UpdateStatus } from "../contract/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -164,6 +163,9 @@ const UPDATE_BOUND_MS = 90_000;
 // why: the worker answers from memory, so one that takes longer is not idle for the updater; past it the hold it may still take is given back.
 const HOLD_BOUND_MS = 10_000;
 const MESSAGE_MAX = 2000;
+// why: the bounds of `update.status`'s answer (`updateStatusOutputSchema`).
+const VERSION_MAX = 64;
+const LABEL_MAX = 128;
 const NOW_MS = 24 * 60 * 60_000;
 const SKIPPING_CODES: Readonly<Record<string, SkipReason>> = {
   UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
@@ -987,10 +989,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return {
       workerId: view.id,
       // why: the version and the label are the worker's own claims, and one past the report's bound would fail the whole answer.
-      version: (view.version ?? "").slice(0, AUTO_UPDATE_VERSION_MAX),
+      version: (view.version ?? "").slice(0, VERSION_MAX),
       state,
       ...present({
-        label: view.label?.slice(0, ROLLOUT_LABEL_MAX),
+        label: view.label?.slice(0, LABEL_MAX),
         skipReason: state === "skipped" ? reasonOf(view) : undefined,
         leases: LEASES_SHOWN.has(state) ? leaseCount(view) : undefined,
         heldAt: held.get(view.id),

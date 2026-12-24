@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { WORKER_ID_MAX } from "./device-schemas.js";
 
-export const AUTO_UPDATE_VERSION_MAX = 64;
+const AUTO_UPDATE_VERSION_MAX = 64;
 const autoUpdateVersionSchema = z.string().max(AUTO_UPDATE_VERSION_MAX);
 const AUTO_UPDATE_MESSAGE_MAX = 2000;
 const autoUpdateTimestampSchema = z.number().int().min(0);
@@ -54,7 +54,7 @@ export const autoUpdateStatusSchema = z.object({
 export type AutoUpdateStatus = z.infer<typeof autoUpdateStatusSchema>;
 
 const ROLLOUT_WORKERS_MAX = 10_000;
-export const ROLLOUT_LABEL_MAX = 128;
+const ROLLOUT_LABEL_MAX = 128;
 
 // why: I9: `ahead` is a worker on a release newer than the gateway's, which the rollout leaves alone.
 const rolloutWorkerSchema = z.object({
