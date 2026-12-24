@@ -120,6 +120,43 @@ describe("Android physical handler: passthrough", () => {
     expect(failure).toBeInstanceOf(PassthroughRefusedError);
   });
 
+  it("refuses every refused subcommand, reboot target and the terminal-less bare shell behind a wait-for prefix too", async () => {
+    // why: #2908. adb runs `wait-for[-TRANSPORT]-STATE <command>` as a wait and then `<command>`
+    // (`adb help`, "scripting"), so a refusal of `<command>` holds only if it holds behind it.
+    const { driver } = await world();
+    expect((await passthroughOf(driver, ["wait-for-device", "shell", "getprop"])).args).toEqual([
+      "-P",
+      "5037",
+      "-s",
+      PHONE,
+      "wait-for-device",
+      "shell",
+      "getprop",
+    ]);
+    const refused = [
+      ...REFUSED_SUBCOMMANDS.map((subcommand) => [subcommand]),
+      ["tcpip", "5555"],
+      ...REFUSED_REBOOT_TARGETS.map((target) => ["reboot", target]),
+      ["shell"],
+    ];
+    for (const command of refused) {
+      expect(await rejectionOf(passthroughOf(driver, command)), command.join(" ")).toBeInstanceOf(
+        PassthroughRefusedError,
+      );
+    }
+
+    const passed: string[] = [];
+    for (const prefix of ["wait-for-device", "wait-for-usb-device", "wait-for-any-recovery"]) {
+      for (const command of refused) {
+        const args = [prefix, ...command];
+        const failure = await rejectionOf(passthroughOf(driver, args));
+        if (!(failure instanceof PassthroughRefusedError)) passed.push(`adb ${args.join(" ")}`);
+      }
+    }
+
+    expect(passed).toEqual([]);
+  });
+
   it("refuses a bare shell with no terminal", async () => {
     const { driver } = await world();
     await expectPassthroughAccepted(driver);
