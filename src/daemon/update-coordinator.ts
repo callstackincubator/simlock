@@ -217,7 +217,13 @@ class Coordinator implements UpdateCoordinator {
       finishCommit = resolve;
     });
     try {
-      await this.#storeAuto({ ...this.#auto, pending: { from, to, at: startedAt } });
+      try {
+        await this.#storeAuto({ ...this.#auto, pending: { from, to, at: startedAt } });
+      } catch (error: unknown) {
+        // why: nothing was launched, and a `pending` left in memory would reach the file with the next write of another key and read as a crash at the next start.
+        await this.#dropPending().catch(() => undefined);
+        throw error;
+      }
       if (!canStart()) {
         await this.#dropPending();
         return "cancelled";
@@ -571,10 +577,10 @@ class Coordinator implements UpdateCoordinator {
     if (pending === undefined) return kept;
     const { from, to } = pending;
     const at = this.options.clock.now();
-    if (to === this.options.version) return { ...kept, lastUpdate: { from, to, at } };
-    if (from !== this.options.version) return kept;
-    // why: a daemon started again during the install still runs `from`, and the update is neither done nor lost before its updater ends.
+    if (to !== this.options.version && from !== this.options.version) return kept;
+    // why: until its updater ends the update is neither done nor lost: `from` may run again during the install, and a `to` the updater does not accept is rolled back, whose start of `from` must still find `pending` and remember the failure, or it would launch the same release again and again.
     if (this.#earlierUpdater !== undefined) return { ...kept, pending };
+    if (to === this.options.version) return { ...kept, lastUpdate: { from, to, at } };
     return { ...kept, failed: { from, to, stage: failure?.stage ?? "installing", at } };
   }
 
