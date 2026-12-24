@@ -552,6 +552,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     );
   };
   const installAllowed = async (to: string, joined: WorkerView | undefined): Promise<boolean> => {
+    if (refusedFor !== undefined && refusedFor.joined === joined?.id) return false;
     try {
       await options.update.requireInstall(joined === undefined ? undefined : { withWorker: true });
       installRefused = false;
@@ -595,14 +596,15 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     joined: WorkerView | undefined,
   ): Promise<OwnUpdate | "idle"> => {
     if (requestWaiting(to)) return "waiting";
-    if (refusedFor !== undefined && refusedFor.joined === joined?.id) return "skipped";
     if (!(await installAllowed(to, joined))) return "skipped";
     const again = reread(joined);
     if (typeof again === "string") return again;
     // why: the launch refuses while a request waits, so the joined worker is not held for it: a hold taken and given back by the same tick changes its view twice and starts the next tick at once, for as long as the request waits.
     if (joined === undefined) return launchOwn(again.to, undefined);
-    if (requestWaiting(again.to)) return "waiting";
-    if (!joinedIdle(joined, again.to) || !(await joinedHeld(joined.id, again.to))) {
+    return requestWaiting(again.to) ? "waiting" : attemptWith(joined, again.to);
+  };
+  const attemptWith = async (joined: WorkerView, to: string): Promise<OwnUpdate | "idle"> => {
+    if (!joinedIdle(joined, to) || !(await joinedHeld(joined.id, to))) {
       return skipped.get(joined.id) === "busy" ? "skipped" : "idle";
     }
     // why: the worker's answer was awaited too, so what the launch rests on is read once more.
@@ -841,13 +843,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         ? [view]
         : [];
     });
+  // why: a sent worker lists no snapshot while it restarts, so only its leases say that it still waits.
+  const isBusy = (view: WorkerView): boolean =>
+    sent.has(view.id) ? leaseCount(view) > 0 : !isIdle(view);
   const releaseSettled = (behind: readonly WorkerView[]): void => {
     for (const [id, heldAt] of held) {
       if (id === joinedView()?.id) continue;
       const view = behind.find((candidate) => candidate.id === id);
-      // why: a sent worker lists no snapshot while it restarts, so only its leases say that it still waits.
-      const isBusy = view !== undefined && (sent.has(id) ? leaseCount(view) > 0 : !isIdle(view));
-      if (view !== undefined && !(isBusy && clock.now() - heldAt >= IDLE_WAIT_MS)) continue;
+      if (view !== undefined && !(isBusy(view) && clock.now() - heldAt >= IDLE_WAIT_MS)) continue;
       if (view !== undefined) {
         skipped.set(id, "busy");
         sent.delete(id);

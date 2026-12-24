@@ -321,24 +321,25 @@ interface Replaced {
   readonly reason: string | undefined;
 }
 
+async function backUp(role: RunCommon, copied: RunCommon[]): Promise<string | undefined> {
+  try {
+    await backupDatabases(role);
+  } catch (error: unknown) {
+    return errorMessage(error);
+  }
+  copied.push(role);
+  return undefined;
+}
+
 async function replaceDaemons(
   options: UpdateRun,
   worker: RunCommon | undefined,
 ): Promise<Replaced> {
   const copied: RunCommon[] = [];
-  const backUp = async (role: RunCommon): Promise<string | undefined> => {
-    try {
-      await backupDatabases(role);
-    } catch (error: unknown) {
-      return errorMessage(error);
-    }
-    copied.push(role);
-    return undefined;
-  };
   let kept = false;
   try {
     // why: a command of the user may start the worker again on the new version while the gateway still stops, so its copy is taken now, while nothing holds its databases.
-    const workerNotCopied = worker === undefined ? undefined : await backUp(worker);
+    const workerNotCopied = worker === undefined ? undefined : await backUp(worker, copied);
     const old = watchOldDaemon(options);
     await options.probe.stop();
     const settled = await awaitOldDaemon(options, old, keepRunning(options.to));
@@ -346,7 +347,7 @@ async function replaceDaemons(
     kept = settled === "keep";
     const roles = [...(worker === undefined ? [] : [worker]), ...(kept ? [] : [options])];
     // why: beside a kept gateway nothing is rolled back, so there is nothing to copy for and no copy to miss.
-    const notCopied = kept ? undefined : (workerNotCopied ?? (await backUp(options)));
+    const notCopied = kept ? undefined : (workerNotCopied ?? (await backUp(options, copied)));
     if (notCopied !== undefined) return { copied, kept, reason: notCopied };
     return { copied, kept, reason: await startAll(roles, options.to) };
   } catch (error: unknown) {
