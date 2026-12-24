@@ -41,7 +41,7 @@ One in who built it. **The Intel program is built by us**, because upstream
 publishes a program for Apple silicon only. It falls under the exception of the
 vendoring rules' rule 7: anyone can rebuild it to the same bytes from upstream's
 tag. It is built with `CGO_ENABLED=0`, `-trimpath` and `-buildvcs=false`, which
-upstream does not use, so that the bytes do not depend on the machine or the
+the published program is not built with, so that the bytes do not depend on the machine or the
 folder. When upstream publishes an Intel program, that one replaces ours.
 
 ## What is inside the programs

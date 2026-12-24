@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-Slim iOS simulators are now made by [simslim](https://github.com/MobAI-App/simslim) 0.19.0, which comes with Simlock. It turns off the same services as Simlock 0.12.0 and adds no category. One service, `com.apple.linkd`, now also belongs to `widgets`, so `--needs widgets` and a worker that leaves the `widgets` category on keep it running.
+Slim iOS simulators are now made by [simslim](https://github.com/MobAI-App/simslim) 0.19.0, which comes with Simlock. With the default settings it turns off the same services as Simlock 0.12.0. Three things differ:
+
+- A category you leave on now keeps all its services, even one that another category also has. A worker that leaves `store` on, for example, now keeps `passd` running too.
+- `com.apple.linkd` now also belongs to `widgets`, so `--needs widgets` and `--except widgets` keep it running.
+- `ios.slim.exclude` no longer turns off `assistantd`, `gamed` and `sharingd`. `simlock doctor` names an entry that has no effect.
+
+The slim settings have new names: `ios.slim.categories`, the categories to turn off, is now `ios.slim.except`, the categories to leave on, and `ios.slim.include` is now `ios.slim.keep`. The update carries your settings over.
 
 The `device.slimmed` event no longer has `labelCount`, `signature` and `unknownLabels`, and now has `simslimVersion`. Events stored before the update keep their old fields.
 
