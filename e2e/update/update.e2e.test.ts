@@ -25,6 +25,9 @@ async function startRegistry(directory: string): Promise<{ url: string; token: s
   await writeFile(
     configPath,
     [
+      // why: npm publish sends the 12 MB packed package base64-encoded in one JSON body (about 16 MB),
+      // and Verdaccio's 10mb default refuses it with E413.
+      "max_body_size: 100mb",
       `storage: ${join(directory, "storage")}`,
       "auth:",
       "  htpasswd:",

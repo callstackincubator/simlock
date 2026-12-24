@@ -1,4 +1,4 @@
-import type { DriverConfigEntry } from "../../../../core/config/index.js";
+import type { ConfigMigration, DriverConfigEntry } from "../../../../core/config/index.js";
 import type { BackendDefinition } from "../../../../driver-api/index.js";
 import {
   booleanValue,
@@ -29,11 +29,11 @@ export const simctlBackendDefinition: BackendDefinition = {
 /** why: the simulator backend's own keys of the `ios` section. */
 export interface SimctlDriverConfig {
   readonly slim: {
-    /** why: undefined disables every category the driver knows. */
-    readonly categories?: readonly string[];
-    /** why: services a slim device keeps running whatever the categories turn off (ADR 0083 §2). */
-    readonly include?: readonly string[];
-    /** why: services a slim device turns off beside the categories (ADR 0083 §2). */
+    /** why: the categories a slim device leaves on (ADR 0133 §6); undefined leaves none on, and a category the list does not name is off, one added later included. */
+    readonly except?: readonly string[];
+    /** why: services a slim device keeps running whatever the categories turn off (ADR 0133 §6). */
+    readonly keep?: readonly string[];
+    /** why: services a slim device turns off that simslim does not manage (ADR 0133 §5). */
     readonly exclude?: readonly string[];
     /** why: a slim device gets its own boot deadline, because CI runners are slow. */
     readonly bootTimeoutMs: number;
@@ -81,6 +81,78 @@ const reversePorts: Validator = (value, path) => {
   return [...new Set(ports as number[])];
 };
 
+// why: the slim categories as they were when `ios.slim.categories` became `ios.slim.except`. The migration turns an old list round against them, so this list is frozen: a category added later was in no old file. A simslim that drops one of them needs a migration of its own.
+const CATEGORIES_AT_RENAME = [
+  "widgets",
+  "siri",
+  "search",
+  "icloud",
+  "store",
+  "pim",
+  "web",
+  "family",
+  "health",
+  "photos",
+  "apps",
+  "messaging",
+  "connectivity",
+  "telemetry",
+  "mdm",
+  "other",
+];
+// why: a dropped name is a key in the answer of `settings.set`, which holds a key to 200 characters.
+const DROPPED_NAME_MAX = 64;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isListOfText(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string" && item !== "");
+}
+
+/** why: ADR 0133 §6: `categories` named what is off and `except` names what stays on, so the list is turned round. A value that is no list of text moves unread, and the loader refuses it under the new name. */
+const slimNamesMigration: ConfigMigration = {
+  migrate(section) {
+    const slim = section["slim"];
+    if (!isObject(slim)) return undefined;
+    const { categories, include, ...next } = slim;
+    const renamed: { from: string; to: string }[] = [];
+    const dropped: { key: string; reason: string }[] = [];
+    const carry = (from: string, to: string, value: unknown): boolean => {
+      if (!Object.hasOwn(slim, from)) return false;
+      if (Object.hasOwn(slim, to)) {
+        dropped.push({ key: `slim.${from}`, reason: `ios.slim.${to} is set too` });
+        return false;
+      }
+      next[to] = value;
+      renamed.push({ from: `slim.${from}`, to: `slim.${to}` });
+      return true;
+    };
+
+    if (!isListOfText(categories)) {
+      carry("categories", "except", categories);
+    } else if (
+      carry(
+        "categories",
+        "except",
+        CATEGORIES_AT_RENAME.filter((name) => !categories.includes(name)),
+      )
+    ) {
+      for (const name of new Set(categories)) {
+        if (CATEGORIES_AT_RENAME.includes(name)) continue;
+        dropped.push({
+          key: `slim.categories.${name.slice(0, DROPPED_NAME_MAX)}`,
+          reason: "no slim category has this name",
+        });
+      }
+    }
+    carry("include", "keep", include);
+    if (renamed.length === 0 && dropped.length === 0) return undefined;
+    return { section: { ...section, slim: next }, renamed, dropped };
+  },
+};
+
 export const simctlDriverConfig: DriverConfigEntry<SimctlDriverConfig> = {
   platform: "ios",
   defaults: {
@@ -91,17 +163,21 @@ export const simctlDriverConfig: DriverConfigEntry<SimctlDriverConfig> = {
   },
   // why: ADR 0083 §1: the two lists are checked on the merged config, because the file and the overrides are validated one layer at a time.
   check: (section: SimctlDriverConfig) => {
-    const { exclude = [], include = [] } = section.slim;
-    const both = [...new Set(include.filter((name) => exclude.includes(name)))].sort();
+    const { exclude = [], keep = [] } = section.slim;
+    const both = [...new Set(keep.filter((name) => exclude.includes(name)))].sort();
     if (both.length > 0) {
-      throw invalidValue("ios.slim", `no service in both include and exclude (${both.join(", ")})`);
+      throw invalidValue(
+        "ios.slim",
+        `no service in both ios.slim.keep and ios.slim.exclude (${both.join(", ")})`,
+      );
     }
   },
+  migrations: [slimNamesMigration],
   validators: {
     slim: objectValidator({
-      categories: stringArray,
+      except: stringArray,
       bootTimeoutMs: positiveNumber,
-      include: stringArray,
+      keep: stringArray,
       exclude: stringArray,
     }),
     full: objectValidator({ bootTimeoutMs: positiveNumber }),

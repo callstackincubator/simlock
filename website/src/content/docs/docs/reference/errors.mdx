@@ -44,7 +44,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `ADMISSION_FAILED` | 16 | 503 | Gateway admission command errored or timed out. | Check gateway logs and fix the admission command. |
 | `IDEMPOTENCY_CONFLICT` | 2 | 409 | Idempotency key reused with different request parameters. | Send a new key. |
 | `PROVISION_FAILED` | 1 | 500 | Creating or booting the device failed. | Check `simlock daemon logs` and run `simlock doctor`. |
-| `MODE_UNAVAILABLE` | 12 | 422 | Requested iOS mode is disabled or unsupported on this OS version. | Request a supported `--mode`. |
+| `MODE_UNAVAILABLE` | 12 | 422 | Requested iOS mode is disabled, unsupported on this OS version, or slim on a worker that cannot run simslim. | Request a supported `--mode`. |
 | `UNKNOWN_MODEL` | 12 | 422 | Model is unknown or virtual devices are disabled for this platform. | Check `simlock catalog`. |
 | `RUNTIME_MISSING` | 12 | 422 | Requested OS version or Android image tag is not installed, or the Android SDK has no system image for the level. When a worker's refusal includes an install command, the gateway relays it as `simlock --gateway component install <platform> <component> --worker <id>`. | Pass `--allow-download`, install it, or pick an installed OS. |
 | `NO_DRIVER` | 12 | 422 | Platform is unsupported on this host or prerequisites are missing. | Run `simlock doctor`, install missing tools, and restart. |

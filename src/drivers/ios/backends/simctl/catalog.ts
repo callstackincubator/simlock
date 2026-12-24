@@ -11,12 +11,11 @@ import {
 import type { Clock } from "../../../../ports/clock/index.js";
 import { Simctl } from "./simctl.js";
 
-import { supportsPersistentSlim, type SlimOptions } from "./slim-boot.js";
+import { supportsPersistentSlim } from "./slim-boot.js";
 
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
 
-import { resolveSlimCategories } from "./slim-labels.js";
-import { checkExcept } from "./slim-except.js";
+import { checkExcept, type SimulatorSlimming } from "./slimming.js";
 import { type DeviceType, type Runtime, type SimctlCatalog } from "./simctl-parse.js";
 import { requireIosPlatform } from "./simulator-data.js";
 
@@ -68,8 +67,8 @@ const KEPT_CATALOG_MS = 60_000;
 interface SimulatorCatalogOptions {
   readonly clock: Clock;
   readonly simctl: Simctl;
-  readonly slim: SlimOptions | undefined;
   readonly slimByDefault: boolean;
+  readonly slimming: SimulatorSlimming | undefined;
 }
 
 /** why: the part of SimctlBackend (ADR 0063) that resolves a requested model and OS version to an installed runtime and device type, lists the catalog, and reports the slim advisories. */
@@ -79,14 +78,14 @@ export class SimulatorCatalog {
   #kept: { readonly catalog: SimctlCatalog; readonly until: number } | undefined;
   readonly #resolvedSpecs = new Map<string, ResolvedIosSpec>();
   readonly #simctl: Simctl;
-  readonly #slim: SlimOptions | undefined;
   readonly #slimByDefault: boolean;
+  readonly #slimming: SimulatorSlimming | undefined;
 
   constructor(options: SimulatorCatalogOptions) {
     this.#clock = options.clock;
     this.#simctl = options.simctl;
-    this.#slim = options.slim;
     this.#slimByDefault = options.slimByDefault;
+    this.#slimming = options.slimming;
   }
 
   async resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
@@ -94,7 +93,7 @@ export class SimulatorCatalog {
     if (request.imageTag !== undefined) {
       throw new UnsupportedRequestOptionError("ios", "imageTag");
     }
-    checkExcept(request.except ?? [], resolveSlimCategories(this.#slim?.categories));
+    checkExcept(request.except ?? [], this.#slimming);
     const kept = this.#keptCatalog();
     let spec: VirtualSpec;
     try {
@@ -142,10 +141,14 @@ export class SimulatorCatalog {
     this.#kept = undefined;
   }
 
+  #serving(): boolean {
+    return this.#slimming !== undefined && this.#slimming.unavailable === undefined;
+  }
+
   #canSlim(spec: VirtualSpec): boolean {
     const runtime = this.#resolvedSpecs.get(specKey(spec))?.runtime;
     return (
-      this.#slim !== undefined &&
+      this.#serving() &&
       runtime !== undefined &&
       supportsPersistentSlim(iosRuntimeVersionFromId(runtime.identifier))
     );
@@ -288,14 +291,13 @@ export class SimulatorCatalog {
       ),
       models,
       runtimes: [...new Set(installedRuntimes.map((runtime) => runtime.version))],
-      slimCategories: resolveSlimCategories(this.#slim?.categories).categories.map(
-        (category) => category.name,
-      ),
+      // why: read anew each time, since the lists arrive once the slimming program has answered; none is what a worker that cannot slim says.
+      ...(this.#serving() ? { slimCategories: this.#slimming?.slimCategories ?? [] } : {}),
     };
   }
 
   async slimAdvisories(): Promise<readonly DriverAdvisory[]> {
-    if (this.#slim === undefined || !this.#slimByDefault) {
+    if (!this.#serving() || !this.#slimByDefault) {
       return [];
     }
 

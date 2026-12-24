@@ -98,12 +98,34 @@ const OLD_FILES: Record<Role, { file: object; now: object }> = {
       ramBudget: { iosBytesPerDevice: 999_999_937 },
       capacity: { config: { limits: { maxRunning: 7 } } },
       nope: "VALUE-4417",
+      ios: { slim: { categories: ["siri", "store"], include: ["com.apple.apsd"] } },
     },
     now: {
       capacity: {
         config: { limits: { maxRunning: 7 }, ramBudget: { iosBytesPerDevice: 999_999_937 } },
       },
       nope: "VALUE-4417",
+      ios: {
+        slim: {
+          except: [
+            "widgets",
+            "search",
+            "icloud",
+            "pim",
+            "web",
+            "family",
+            "health",
+            "photos",
+            "apps",
+            "messaging",
+            "connectivity",
+            "telemetry",
+            "mdm",
+            "other",
+          ],
+          keep: ["com.apple.apsd"],
+        },
+      },
     },
   },
   gateway: {

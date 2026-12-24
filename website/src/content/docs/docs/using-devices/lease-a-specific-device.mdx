@@ -211,7 +211,7 @@ Every `simlock lease` flag: [CLI reference](/simlock/docs/reference/cli#simlock-
 | `BAD_REQUEST` | 2 | Both `--device` and `--class`; a model name over 256 characters; an `--os` Simlock does not read; `--image-tag` on iOS; a bad `--except` or `--needs`. | Fix the option the message names. |
 | `UNKNOWN_MODEL` | 12 | The worker does not know the model. The message says when a newer Xcode may add it. | Pick a model from `simlock catalog`. |
 | `RUNTIME_MISSING` | 12 | No installed OS or image matches `--os` or `--image-tag`, and nothing may download. | Install it, or pass `--allow-download` with an exact version. |
-| `MODE_UNAVAILABLE` | 12 | The worker serves only the other iOS mode (`ios.modes`). The details carry the `mode` you asked for and the modes it `served`; `simlock catalog` prints `Modes served`. A slim request below iOS 18.5 on a slim-only worker is refused this way too. | Ask for the mode it serves, or another worker. |
+| `MODE_UNAVAILABLE` | 12 | The worker serves only the other iOS mode (`ios.modes`), or cannot slim simulators now and the message names simslim. The details carry the `mode` you asked for and the modes it `served`; `simlock catalog` prints `Modes served`. A slim request below iOS 18.5 on a slim-only worker is refused this way too. | Ask for the mode it serves, or another worker. |
 | `NO_DRIVER` | 12 | The worker has no tools for the platform. | Run `simlock doctor` on the worker. |
 | `DOWNLOAD_TIMEOUT` | 10 | The download did not finish within `downloads.timeoutMs`. | Run the lease again. |
 | `LICENSE_NOT_ACCEPTED` | 12 | The Android SDK licences are not accepted on the worker. | Ask the operator to set `downloads.acceptAndroidLicenses` to `true`. |

@@ -83,6 +83,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | shared | Small pure helpers two or more components use; imports nothing | [shared](../../src/shared/AGENTS.md) |
 | daemon-protocol | Socket framing and the protocol version | [daemon-protocol](../../src/daemon-protocol/AGENTS.md) |
 | test-support | Shared test helpers | [test-support](../../src/test-support/AGENTS.md) |
+| simslim | Runs the simslim program Simlock ships, which turns off an iOS simulator's background services, and reads its answers | [simslim](../../src/simslim/AGENTS.md) |
 | `ui/` | Web console, served by the daemon: data, model, state, design system and screens in layers | [ui](../../ui/AGENTS.md) · [console.mdx](../../website/src/content/docs/docs/reference/console.mdx) |
 | `packages/e2e` | The `@simlock/e2e` package: the device provider the `e2e` test runner leases simulators and emulators through. A second npm package of this workspace, released with `simlock` under one version | [ADR 0077](adr/0077-the-repository-is-a-workspace-and-its-packages-release-together-under-one-version.md) · [README](../../packages/e2e/README.md) |
 
@@ -104,6 +105,7 @@ Arrows point from the optional to the required (architecture rule 15).
 | `not-modules` | Core, leasing, drivers, gateway and contract import nothing from modules or module-registry |
 | `not-agent-device` | Core, leasing and drivers import nothing from agent-device |
 | `host-load-imports-ports-only`, `not-host-load` | host-load stands alone, apart from shared |
+| `simslim-imports-ports-only`, `not-simslim` | simslim imports ports and shared only; only the daemon imports it, and hands it to the iOS driver through the port the driver declares |
 | `alerts-imports-bus-ports-core-only`, `not-alerts` | alerts imports the bus, ports and core only; only `src/daemon/main.ts` imports it |
 | `not-stream`, `stream-not-edges` | Nothing required imports stream; stream imports no frontend, gateway or driver |
 | `not-input`, `input-not-edges` | Nothing required imports input; input imports no frontend, gateway or driver |

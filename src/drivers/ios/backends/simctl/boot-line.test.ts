@@ -26,8 +26,11 @@ import {
 } from "../../test-index.js";
 import type { Logger } from "../../../../ports/logging/index.js";
 import type { SqliteDatabase } from "../../../../ports/storage/index.js";
+import { startFakeSimslim } from "../../../../simslim/testing.js";
+import type { SimulatorSlimming } from "../../index.js";
 import { memorySourceDatabase } from "../../testing.js";
 import {
+  exceptAllBut,
   deviceRoot,
   driverData,
   instanceId,
@@ -109,6 +112,7 @@ describe("the iOS boot line", () => {
       readonly filesystem?: MemoryFilesystem;
       readonly processTable?: FakeProcessTable;
       readonly logger?: Logger;
+      readonly slimming?: SimulatorSlimming;
     } = {},
   ) {
     const filesystem = extra.filesystem ?? new MemoryFilesystem();
@@ -126,8 +130,9 @@ describe("the iOS boot line", () => {
       launchdOverridesRoot: overridesRoot,
       ...(extra.processTable === undefined ? {} : { processTable: extra.processTable }),
       ...(extra.logger === undefined ? {} : { logger: extra.logger }),
+      ...(extra.slimming === undefined ? {} : { slimming: extra.slimming }),
       processRunner: runner,
-      config: { slim: { bootTimeoutMs: 600_000, categories: ["widgets"] }, ...config },
+      config: { slim: { bootTimeoutMs: 600_000, except: exceptAllBut("widgets") }, ...config },
     });
   }
 
@@ -151,7 +156,7 @@ describe("the iOS boot line", () => {
     {
       title: "two slim prepares",
       calls: [slim, slim],
-      expected: [...bootOf(1), "spawn 1", ...bootOf(2), "spawn 2"],
+      expected: [...bootOf(1), ...bootOf(2)],
     },
     {
       title: "three at once",
@@ -236,14 +241,10 @@ describe("the iOS boot line", () => {
       sandboxed: false,
     },
     {
-      title: "a slim readback that hangs",
+      title: "a slim check that hangs",
       calls: [slim, slim],
-      script: [
-        {
-          match: simctlCommand("spawn", udid1, "launchctl", "print-disabled", "system"),
-          hangs: true,
-        },
-      ],
+      script: [],
+      checkHangs: true,
       failure: undefined,
       sandboxed: false,
     },
@@ -256,14 +257,22 @@ describe("the iOS boot line", () => {
     },
   ])(
     "a boot in the line that fails fails its call as today, and the next waiting boot then starts: $title",
-    async ({ calls, failure, sandboxed, script }) => {
+    async ({ calls, checkHangs, failure, sandboxed, script }) => {
       const [a, b] = calls.map((call, index) => deviceNamed(index + 1, call.runtimeId)) as [
         DriverDevice,
         DriverDevice,
       ];
       const clock = new FakeClock();
       const runner = recordingRunner(script);
-      const driver = await (sandboxed ? sandboxedDriver : lineDriver)(runner, clock);
+      const filesystem = new MemoryFilesystem();
+      const { simslim } = await startFakeSimslim({
+        clock,
+        ...(checkHangs === true ? { faults: { verify: "hangs" as const } } : {}),
+        filesystem,
+      });
+      const driver = sandboxed
+        ? await sandboxedDriver(runner, clock)
+        : await lineDriver(runner, clock, {}, { filesystem, slimming: simslim });
 
       const first = driver.makeReady(a, calls[0]!.options).then(
         (device) => ({ device }),
@@ -300,7 +309,7 @@ describe("the iOS boot line", () => {
     {
       title: "ios.slim.bootTimeoutMs",
       call: slim,
-      config: { slim: { bootTimeoutMs: 250_000, categories: ["widgets"] } },
+      config: { slim: { bootTimeoutMs: 250_000, except: exceptAllBut("widgets") } },
       limitMs: 250_000,
     },
   ])(

@@ -5,9 +5,10 @@ import {
   RuntimeMissingError,
 } from "../../driver-api/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { SLIM_CATEGORIES } from "./index.js";
-import { deviceRoot, sourcesSetPath, createSlimDriver } from "./test-slim.js";
+import { SLIM_CATEGORY_NAMES, startFakeSimslim } from "../../simslim/testing.js";
+import { exceptAllBut, deviceRoot, sourcesSetPath, createSlimDriver } from "./test-slim.js";
 import {
   UNSCOPED_LEGACY_CALLS,
   createDriver,
@@ -289,7 +290,6 @@ describe("iOS simulators", () => {
         modelRuntimes: { "iPhone 16": [] },
         models: ["iPhone 16"],
         runtimes: [],
-        slimCategories: expect.any(Array),
       });
     });
   });
@@ -321,21 +321,32 @@ describe("iOS simulators", () => {
       },
       models: ["iPhone 17 Pro", "iPhone 16", "iPhone 15 Pro"],
       runtimes: ["18.4", "26.5"],
-      slimCategories: expect.any(Array),
     });
   });
 
-  it("lists every slim category with none configured, and only the configured ones otherwise", async () => {
-    const unset = await createDriver(scriptedListRunner());
+  it("lists every slim category with no `ios.slim.except`, only those it does not name otherwise, and none where no simslim can run", async () => {
+    const slim = { bootTimeoutMs: 1000 };
+    const unset = await createSlimDriver(scriptedListRunner(), new MemoryFilesystem(), slim);
+    const { simslim: broken } = await startFakeSimslim({ faults: { version: "not-executable" } });
+    const unavailable = await createSlimDriver(
+      scriptedListRunner(),
+      new MemoryFilesystem(),
+      slim,
+      undefined,
+      undefined,
+      false,
+      new FakeClock(),
+      undefined,
+      broken,
+    );
     const configured = await createSlimDriver(scriptedListRunner(), new MemoryFilesystem(), {
       bootTimeoutMs: 1000,
-      categories: ["store"],
+      except: exceptAllBut("store"),
     });
 
-    expect((await unset.listCatalog()).slimCategories).toEqual(
-      SLIM_CATEGORIES.map((category) => category.name),
-    );
+    expect((await unset.listCatalog()).slimCategories).toEqual(SLIM_CATEGORY_NAMES);
     expect((await configured.listCatalog()).slimCategories).toEqual(["store"]);
+    expect(await unavailable.listCatalog()).not.toHaveProperty("slimCategories");
   });
 
   describe("model classes", () => {

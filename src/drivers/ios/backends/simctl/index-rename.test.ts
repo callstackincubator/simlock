@@ -5,6 +5,7 @@ import { MemoryFilesystem } from "../../../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
 import { promiseState } from "../../../../test-support/promise-state.js";
 import {
+  exceptAllBut,
   createSlimDriver,
   deviceRoot,
   driverData,
@@ -101,7 +102,7 @@ describe("iOS simulators naming a simulator at its boot", () => {
     const driver = await createSlimDriver(
       runner,
       new MemoryFilesystem(),
-      { bootTimeoutMs: 300_000, categories: ["widgets"] },
+      { bootTimeoutMs: 300_000, except: exceptAllBut("widgets") },
       undefined,
       undefined,
       false,

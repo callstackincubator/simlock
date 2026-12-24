@@ -2,7 +2,7 @@ import { backendContract } from "../../../../driver-api/testing.js";
 import { iosDeviceDataTable } from "../../modules.js";
 import { iosDriverOver } from "../../testing.js";
 import { simctlModule } from "./index.js";
-import { simctlHostOptions } from "./test-simctl-host.js";
+import { simctlHostOptions } from "../../test-simctl-host.js";
 
 const simulator = {
   deviceTypeId: "com.apple.CoreSimulator.SimDeviceType.iPhone-16",

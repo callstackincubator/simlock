@@ -82,7 +82,7 @@ The gateway does not queue a request no worker could ever serve. It fails at onc
 | --- | --- |
 | `NO_CAPACITY` | Workers could serve it, but none is connected and taking requests: all disconnected, drained or incompatible. |
 | `NO_DRIVER` | No worker supports the platform. |
-| `MODE_UNAVAILABLE` | Every worker that could serve it serves only the other iOS mode. |
+| `MODE_UNAVAILABLE` | Every worker that could serve it serves only the other iOS mode, or cannot slim simulators now. |
 | `UNKNOWN_MODEL` | No worker offers that model or class, or no worker has a matching phone enrolled, or every worker with the platform serves only phones and the request did not ask for one. |
 | `RUNTIME_MISSING` | Workers offer the model, but none has a matching OS version installed. |
 | `CAPABILITY_MISSING` | No worker that could serve it has the optional capability it needs. |

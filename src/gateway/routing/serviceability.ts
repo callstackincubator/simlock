@@ -10,10 +10,10 @@ import {
   hasPlatform,
   listsModel,
   matchRequest,
+  modeOn,
   physicalMatch,
   servesMode,
   wantedClass,
-  withBaseline,
 } from "./request-match.js";
 import { hasCapabilities } from "./stages/has-capabilities.js";
 import { keepsExcept } from "./stages/keeps-except.js";
@@ -161,6 +161,15 @@ function assessExcept(
   const slimmers = views.filter((worker) =>
     except.every((name) => catalogOf(worker, request)?.slimCategories?.includes(name) === true),
   );
+  if (slimmers.length === 0 && slimsNothingNow(request, views)) {
+    return {
+      code: "MODE_UNAVAILABLE",
+      details: { mode: "slim", platform: "ios", served: [] },
+      kind: "reject",
+      message: "No worker can slim iOS simulators now; run `simlock doctor` on the workers",
+      reason: "unresolvable-spec",
+    };
+  }
   const message =
     slimmers.length === 0
       ? `no worker slims every category in except: ${names}`
@@ -168,12 +177,21 @@ function assessExcept(
   return { code: "BAD_REQUEST", kind: "reject", message, reason: "unresolvable-spec" };
 }
 
+// why: ADR 0133 §4: a worker that cannot slim sends no list of categories, where one that leaves them all on sends an empty one, so the names are not at fault.
+function slimsNothingNow(request: RoutableRequest, views: readonly WorkerView[]): boolean {
+  const slim = views.filter(
+    (worker) =>
+      isKnown(worker) && hasPlatform(worker, request) && modeOn(worker, request) === "slim",
+  );
+  return (
+    slim.length > 0 &&
+    slim.every((worker) => catalogOf(worker, request)?.slimCategories === undefined)
+  );
+}
+
 // why: read off the workers that slim the names: either each would give a full device, or the ones that would give a slim one do not serve the model and runtime.
 function whyNotSlim(request: RoutableRequest, slimmers: readonly WorkerView[]): string {
-  const allFull = slimmers.every(
-    (worker) =>
-      (withBaseline(worker, request).mode ?? catalogOf(worker, request)?.defaultMode) !== "slim",
-  );
+  const allFull = slimmers.every((worker) => modeOn(worker, request) !== "slim");
   if (!allFull) return "no worker that slims them in slim mode serves this model and runtime";
   if (request.baseline !== undefined) return `baseline "${request.baseline}" is full`;
   if (request.mode !== undefined) return `mode is ${request.mode} on every worker that slims them`;
@@ -337,7 +355,7 @@ function assessMode(request: RoutableRequest, known: readonly WorkerView[]): Rej
 // why: ADR 0082 §4, I6: the mode is the request's own or, for a baseline, the first holder's; the message names the other mode as the way out.
 function modeUnavailable(request: RoutableRequest, withPlatform: readonly WorkerView[]): Rejection {
   const [first] = withPlatform;
-  const mode = first === undefined ? undefined : withBaseline(first, request).mode;
+  const mode = first === undefined ? undefined : modeOn(first, request);
   if (mode === undefined) return noWorker();
   const other = mode === "full" ? "slim" : "full";
   const message =

@@ -108,7 +108,8 @@ describe("startDaemon event history", () => {
     expect(ids).toContain("evt_from-the-given-generator");
   });
 
-  it("keeps component.installed and device.slimmed in the event history", async () => {
+  // why: a `device.slimmed` an older Simlock stored has label counts and no simslim version (ADR 0133 §2), and is still shown as it was written.
+  it("keeps component.installed and an older version's device.slimmed in the event history, with its own fields", async () => {
     const directory = await mkdtemp(join(tmpdir(), "simlock-main-event-file-"));
     temporaryDirectories.push(directory);
     process.env.SIMLOCK_DRIVERS_MODULE = await writeModule(
@@ -124,9 +125,12 @@ describe("startDaemon event history", () => {
 
     await start({ dataDirectory: directory, drivers: undefined });
 
-    const written = (await historyEventsWhen(directory, hasEvent("device.slimmed"))).map(
-      (event) => event.event,
+    const written = await historyEventsWhen(directory, hasEvent("device.slimmed"));
+    expect(written.map((event) => event.event)).toEqual(
+      expect.arrayContaining(["component.installed", "device.slimmed"]),
     );
-    expect(written).toEqual(expect.arrayContaining(["component.installed", "device.slimmed"]));
+    expect(written.find((event) => event.event === "device.slimmed")).toMatchObject({
+      payload: { labelCount: 0, signature: "s", unknownLabels: [] },
+    });
   });
 });

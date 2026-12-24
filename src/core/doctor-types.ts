@@ -17,6 +17,7 @@ import type { CapacityReader, LeaseExpirer, WarmPoolReader } from "./core-ports.
 import type { Registry } from "./registry.js";
 import type { SerializedDecision } from "./domain/index.js";
 import type { StartupRead } from "./startup-read.js";
+import type { IosModes } from "./ios-modes.js";
 
 export type DoctorFinding =
   | {
@@ -189,20 +190,32 @@ export interface DoctorOptions {
   readonly claims?: Pick<DeviceOperationClaims, "isClaimed">;
   readonly driverRejections?: readonly DriverRejection[];
   readonly logger?: Logger;
-  readonly optionalModules?: () =>
-    | readonly OptionalModuleFinding[]
-    | Promise<readonly OptionalModuleFinding[]>;
+  /** why: absent, `ios.modes` is what the worker serves. */
+  readonly iosModes?: IosModes;
+  /** why: reported even when the platform's driver was refused, since these come from outside it. */
+  readonly platformAdvisories?:
+    | (() => readonly {
+        readonly platform: Platform;
+        readonly code: string;
+        readonly message: string;
+      }[])
+    | undefined;
+  readonly optionalModules?:
+    | (() => readonly OptionalModuleFinding[] | Promise<readonly OptionalModuleFinding[]>)
+    | undefined;
   /** why: ADR 0102 §5: every backend with a virtual part the registry defines, with its platform, and the tag lists the operator wrote (`key` is the config key), so a tag equal to a backend this worker does not run is a finding. A phone's backend id is no tag. */
-  readonly backendTags?: {
-    readonly backends: readonly { readonly id: string; readonly platform: Platform }[];
-    readonly lists: readonly { readonly key: string; readonly tags: readonly string[] }[];
-  };
+  readonly backendTags?:
+    | {
+        readonly backends: readonly { readonly id: string; readonly platform: Platform }[];
+        readonly lists: readonly { readonly key: string; readonly tags: readonly string[] }[];
+      }
+    | undefined;
   readonly warmPool?: {
     readonly figures: WarmPoolReader["figures"];
     readonly runningCapacity: () => CapacityReader["runningCapacity"];
   };
   readonly prerequisiteChecks?: readonly PrerequisiteCheck[];
-  readonly serviceCheck?: ServiceCheck;
+  readonly serviceCheck?: ServiceCheck | undefined;
   /** why: the config keys that make a driver show its devices in a window; core reads no driver's own keys, so the daemon names them. */
   readonly windowSettings?: readonly string[] | undefined;
   readonly runningPlatforms?: () => readonly Platform[];

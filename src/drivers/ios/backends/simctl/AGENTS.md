@@ -14,10 +14,8 @@ Resolve and boot:
 - `RuntimeMissingError` is only for what a download can fix; an OS outside the type's range, an unpaired runtime and iOS below 16 are refused.
 - A boot is `simctl rename` (prepare only: label, else stored name), `boot`, `bootstatus -b`, then `listapps`, on one deadline: bootstatus can end before the installer does.
 - The boot line (ADR 0117): each simulator boot takes a turn, in arrival order, `ios.simulator.maxConcurrentBoots` at a time. `makeReady` holds its turn to its last readiness step; a seed's throwaway and a settle's boot, for the boot only. A boot's limit starts at its turn.
-- Slim (ADR 0060), on `prepare` of a slim spec only: the labels are merged into `disabled.plist` before the boot (others kept; a failed write logs), then `launchctl print-disabled system` is read back. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped`, only logged. All as written and written: `slim`, and `onSlimmed` is `device.slimmed`. No label written off, no kept category: `full`, no readback.
-- Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so one dropped from both goes back on; an older baseline keeps a dropped name off: `include` it.
-- Slim `except` (ADR 0066), needs (ADR 0105): the labels of an excepted category or of a need this worker turns off are written `false` last, beating `exclude`; one not read back enabled: `KeptCategoriesError`. A met need is not kept. Unknown `except` name: `BAD_REQUEST`.
-- A recovery boot writes and reads back no slim overrides. DeviceHub clipboard isolation is set and read back before prepare and recovery boots; a failure warns.
+- Slim (ADR 0133), on `prepare` of a slim spec only: [simslim](../../../../simslim/AGENTS.md) writes before the boot takes its turn and checks after it. `refused` throws `KeptCategoriesError`; an unproven outcome is only logged.
+- A recovery boot runs no simslim. DeviceHub clipboard isolation is set and read back before prepare and recovery boots; a failure warns.
 - Volume (`ios.simulator.audio: false`): apps play at volume 0; a baseline is not silenced.
 - Window (`ios.simulator.headless: false`): DeviceHub opens in the background and leaves started devices running when it quits. Only a non-zero exit of that open means it is missing, and Simulator.app is opened, detached. It overrides clipboard isolation.
 
@@ -45,5 +43,4 @@ Tunnels (`device-tcp.ts`):
 - **A restart between `simctl create` and the durable mark under `default` (#968)** leaves an unlisted `simlock-<id>` simulator: `simctl delete` it.
 - **Runtime downloads outlive deletion (#79):** reclaim in Xcode Settings.
 - **Slim costs (#87, #172).** Below iOS 18.5 a slim request gets `full`; slim loses push, StoreKit, universal links and more.
-- **The overrides file is undocumented:** if Apple ignores it, the readback gives `full`.
 - **A recovered slim device runs full but is recorded `slim` (#174)** until `makeReady`.
