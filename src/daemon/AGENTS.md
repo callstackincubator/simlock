@@ -10,7 +10,7 @@ Dispatch:
 - One `Dispatcher` instance serves the socket, the uplink and HTTP; HTTP calls `DaemonServer.dispatch` in process.
 - Handlers never see raw input and never check roles: `runDispatch` (`src/dispatch/dispatch.ts`) does both first.
 - The `authorize` hook lets an unknown lease id pass, so the handler answers `UNKNOWN_LEASE`, not `FORBIDDEN`.
-- `worker.drain` and `worker.undrain` answer only the gateway's uplink (ADR 0122); the worker stores nothing.
+- `worker.drain`, `worker.undrain` (ADR 0122) and `update.hold` (ADR 0125) answer only the gateway's uplink; the worker stores nothing.
 - On a joined worker with `gateway.localLeases: "deny"` (ADR 0097), `lease.request` from any session but the gateway's uplink is refused with `LOCAL_LEASES_DENIED` in the handler, from the session and never the role, unless the worker already stores that request under its idempotency key.
 - Lists filter in the handler, not in `authorize`: an `agent`'s `lease.list`, and `status.get`'s `leases` and `waiting`, hold only what its principal owns.
 
@@ -48,8 +48,8 @@ Settings (ADR 0099):
 Update:
 
 - A gateway's update never waits.
-- `query` starts nothing. A call during an update follows it; `force` on `waiting` installs now.
-- `daemon.restart` (ADR 0099 §6) is no update: no `update`, event or lease hold; a `daemon.update` that would start one meanwhile answers `DAEMON_STOPPING`.
+- `query` starts nothing. A call during an update follows it; `force` on `waiting` installs.
+- `daemon.restart` (ADR 0099 §6) is no update: no `update`, event or lease hold; a `daemon.update` meanwhile answers `DAEMON_STOPPING`.
 - `readResultFile()` runs before health is `running`; `announceResultFile()` emits `daemon.update-failed` once the daemon serves, so a parked `events.subscribe` receives it. The file is read again once an earlier daemon's updater ends.
 
 Relays (worker side):

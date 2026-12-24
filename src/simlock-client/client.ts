@@ -131,7 +131,12 @@ export {
   type AnySimlockError,
   type SimlockErrorCode,
 } from "../contract/errors/index.js";
-export type { RelayClientMethods, SimlockAdminClient, SimlockClient } from "./client-api.js";
+export type {
+  RelayClientMethods,
+  UplinkClientMethods,
+  SimlockAdminClient,
+  SimlockClient,
+} from "./client-api.js";
 
 export interface ConnectOptions {
   /** why: Pre-connected transport (a scripted `IpcConnection` in tests, or the real result of an

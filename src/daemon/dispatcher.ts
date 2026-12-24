@@ -119,6 +119,7 @@ export class Dispatcher {
       "daemon.restart": this.#admin.daemonRestart,
       "daemon.update": this.#admin.daemonUpdate,
       "worker.list": this.#fleet.workerList,
+      "update.hold": this.#fleet.updateHold,
       "worker.drain": this.#fleet.workerDrain,
       "worker.undrain": this.#fleet.workerUndrain,
       "worker.remove": unsupportedOnWorker("worker.remove"),

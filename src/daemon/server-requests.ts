@@ -52,6 +52,7 @@ const PASSTHROUGH_OPERATIONS: ReadonlySet<OperationName> = new Set<OperationName
   "token.list",
   "token.revoke",
   "worker.list",
+  "update.hold",
   "worker.drain",
   "worker.undrain",
   "worker.remove",

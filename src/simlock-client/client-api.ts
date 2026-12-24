@@ -273,3 +273,9 @@ export interface RelayClientMethods {
   openChannel(options: { readonly signal: AbortSignal }): Promise<LinkChannel>;
   relayCancel(input: OperationInput<"relay.cancel">): Promise<OperationOutput<"relay.cancel">>;
 }
+
+/** why: every call only a gateway makes, over a worker's uplink; `simlock/admin` exports none of them. */
+export interface UplinkClientMethods extends RelayClientMethods {
+  /** why: ADR 0125 §10: asks the worker of the gateway's install to take no new lease while one updater replaces them both. */
+  updateHold(input: OperationInput<"update.hold">): Promise<OperationOutput<"update.hold">>;
+}

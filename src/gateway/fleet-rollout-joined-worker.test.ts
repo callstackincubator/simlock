@@ -67,7 +67,7 @@ async function scenario(
     clients.set(id, addWorker(fleet, id, version));
     if (drained === true) await fleet.workers.setDrained(id, true);
   }
-  addWorker(fleet, "wrk_joined", worker.version, worker.leases ?? 0);
+  const joined = addWorker(fleet, "wrk_joined", worker.version, worker.leases ?? 0);
   fleet.workers.refresh("wrk_joined", { host: hostOf(INSTALL) });
   const controls = {
     step,
@@ -110,7 +110,7 @@ async function scenario(
       },
     },
   });
-  return { clients, controls, fleet, launches, rollout };
+  return { clients, controls, fleet, joined, launches, rollout };
 }
 
 // why: a hold released can leave the view's flag unset or false; both mean not held.
@@ -145,6 +145,44 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     expect(meanwhile.launches).toEqual([]);
   });
 
+  it("launches only once the worker itself takes no new lease, so an agent on its machine that asked first keeps the update waiting", async () => {
+    const local = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    local.joined.holdsWhenAsked = false;
+    await local.rollout.tick();
+    await local.rollout.tick();
+    expect(local.launches, "the worker says it is not idle").toEqual([]);
+    expect(heldOf(local.fleet), "still waited for").toBe(true);
+
+    local.joined.holdsWhenAsked = true;
+    await local.rollout.tick();
+    expect(local.launches).toEqual([{ to: "0.12.0", withWorker: true }]);
+    expect(local.joined.holds.at(-1), "kept while the updater runs").toBe(true);
+
+    local.controls.running = false;
+    await local.rollout.tick();
+    expect(local.joined.holds.includes(false), "given back once the update failed").toBe(true);
+
+    const never = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    never.joined.holdsWhenAsked = false;
+    await never.rollout.tick();
+    never.fleet.clock.advance(30 * 60_000);
+    await never.rollout.tick();
+    await never.rollout.tick();
+    expect(never.rollout.status().lastSkip, "busy for 30 minutes").toMatchObject({
+      reason: "busy",
+    });
+    expect(heldOf(never.fleet)).toBe(false);
+
+    const silent = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    silent.joined.hangingCalls.add("update.hold");
+    const ticked = silent.rollout.tick();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    silent.fleet.clock.advance(10_000);
+    await ticked;
+    expect(silent.launches, "a worker that does not answer").toEqual([]);
+    expect(silent.joined.holds, "the late hold is given back").toEqual([true, false]);
+  });
+
   it("cancels a start whose window closed during its install check, and releases the hold; S1's now keeps it open", async () => {
     const closed = await scenario(
       "0.11.0",
@@ -160,6 +198,7 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     await closed.rollout.tick();
     expect(closed.launches, "window closed before the launch").toEqual([]);
     expect(heldOf(closed.fleet), "the hold is released").toBe(false);
+    expect(closed.joined.holds.at(-1), "on the worker too").toBe(false);
 
     const asked = await scenario(
       "0.11.0",

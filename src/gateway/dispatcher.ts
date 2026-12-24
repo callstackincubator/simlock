@@ -351,6 +351,9 @@ export class GatewayDispatcher {
       "device.rotate": this.#deviceRotate,
       "relay.request": relayRefused,
       "relay.cancel": relayRefused,
+      "update.hold": () => {
+        throw new DispatchError("FORBIDDEN", "A gateway holds no lease admission of its own");
+      },
       // why: "daemon.stop" is absent for the same reason it is absent from the worker's table: the
       // transport intercepts it ahead of any dispatch (ADR 0003 §6's frozen exception).
     };

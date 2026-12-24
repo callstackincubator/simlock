@@ -96,6 +96,7 @@ import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
 import { ExecRuns } from "./exec-runs.js";
+import { GatewayUpdateHold } from "./gateway-update-hold.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { iosSlimming, startIosSlimming } from "./ios-slimming.js";
@@ -772,6 +773,10 @@ export async function composeWorker(
     hostFacts: () => fitHostFacts(hostFacts.current()),
     ...(hostLoad === undefined ? {} : { hostLoad, load: () => fitHostLoad(hostLoad.current()) }),
     ...(gatewayUplink === undefined ? {} : { gatewayState: () => gatewayUplink.state.current() }),
+    gatewayUpdateHold: new GatewayUpdateHold({
+      leasing,
+      updating: () => (update?.state().update ?? null) !== null,
+    }),
     ...(memoryPressure === undefined
       ? {}
       : {

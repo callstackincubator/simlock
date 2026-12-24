@@ -23,7 +23,10 @@ The worker that reports the gateway's `host.install` (ADR 0125 §10) is no count
 worker: the rollout never makes it the canary or sends it `daemon.update`, and the daily check
 leaves it out of the oldest worker. A connected view with no status read yet (no `health`) has no known install: the rollout and the daily check (`statusRead` in `src/gateway/fleet-rollout.ts`) neither count, hold nor send it an update, and the gateway's own update waits for the read; a worker one release older sends no install and counts from its first read. One sent an update before its `host.install` arrived leaves the
 rollout's watch (`forgetJoined` in `src/gateway/fleet-rollout.ts`) at the next tick, as the updater stops it. When the gateway's turn comes the rollout holds it until
-idle (released with a `busy` skip after 30 minutes) and starts one updater with
+idle (released with a `busy` skip after 30 minutes). That hold keeps only the gateway's routing away, so the worker is
+then asked over its uplink (`update.hold`, `src/daemon/gateway-update-hold.ts`) to refuse its own agents too: under its lease
+lock it answers whether it is idle, and from then on a new lease request gets `DAEMON_UPDATING` until the updater stops it,
+the gateway gives the hold back (a cancelled or failed update) or the uplink closes. Then the rollout starts one updater with
 `withWorker`, which installs once, stops the worker then the gateway, starts the worker then the
 gateway, and rolls both back, with a result file in each folder, if either does not start. One
 `updater.json` names it for both roles (`withWorker`), so `daemon stop` and `daemon uninstall` of the worker know of it.

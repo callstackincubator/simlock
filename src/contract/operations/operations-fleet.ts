@@ -54,6 +54,20 @@ export const workerUndrain = defineOperation({
 });
 
 /**
+ * why: ADR 0125 §10: the gateway asks the worker of its own install to take no new lease while one
+ * updater replaces them both. `held: true` answers whether the worker was idle and now refuses new
+ * leases; `held: false` ends that. On a worker only the gateway's uplink session may call it, and the
+ * hold ends with that connection.
+ */
+export const updateHold = defineOperation({
+  name: "update.hold",
+  role: "admin",
+  effect: "write",
+  input: z.object({ held: z.boolean() }).strict(),
+  output: z.object({ held: z.boolean() }),
+});
+
+/**
  * why: ADR 0005 §8: forgets a *disconnected* worker's view. A connected one is refused with
  * `WORKER_CONNECTED` -- removing it would only make the gateway forget a machine that is about
  * to announce itself again on its very next refresh, which is a confusing no-op rather than an

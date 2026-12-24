@@ -305,6 +305,10 @@ class SimlockClientImpl {
     return this.#call("relay.cancel", input);
   }
 
+  updateHold(input: OperationInput<"update.hold">): Promise<OperationOutput<"update.hold">> {
+    return this.#call("update.hold", input);
+  }
+
   releaseAllLeases(): Promise<LeaseReleaseAllOutput> {
     return this.#call("lease.release-all", {});
   }
