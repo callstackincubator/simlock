@@ -481,7 +481,7 @@ export type InstallCheck =
   | { readonly ok: false; readonly foundPath: string };
 
 export async function checkInstall(options: {
-  readonly npm: NpmCli;
+  readonly npm: Pick<NpmCli, "globalRoot">;
   readonly filesystem: Filesystem;
   readonly packageRoot: string;
 }): Promise<InstallCheck> {
