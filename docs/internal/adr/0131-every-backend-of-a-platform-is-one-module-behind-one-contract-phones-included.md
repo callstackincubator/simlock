@@ -1,6 +1,6 @@
 # 0131. Every backend of a platform is one module behind one contract, phones included
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Issue:** [#2700](https://github.com/callstackincubator/simlock/issues/2700). The contract's shapes, the stored columns and the messages are in the feature's design tables.
 - **Narrows:** [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md)
