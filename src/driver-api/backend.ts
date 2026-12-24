@@ -85,6 +85,7 @@ export interface VirtualPart {
   readonly listCatalog: Driver["listCatalog"];
   readonly estimate: Driver["estimate"];
   readonly cpuRoot?: Driver["cpuRoot"];
+  readonly oldestRuntime?: NonNullable<Driver["oldestRuntime"]>;
   readonly nameForLease?: Driver["nameForLease"];
   readonly slimTurnsOff?: Driver["slimTurnsOff"];
   readonly agentDeviceEnvironment?: Driver["agentDeviceEnvironment"];

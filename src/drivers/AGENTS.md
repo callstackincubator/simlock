@@ -1,6 +1,6 @@
 # Drivers
 
-Does: the platform half of every device verb — one driver per platform, serving its virtual and physical devices.
+Does: the platform half of every device verb: one [platform driver](platform/AGENTS.md) per platform over its backends.
 Flows: [device selection](../../docs/internal/flows/device-selection.md), [Android](android/AGENTS.md), [iOS](ios/AGENTS.md).
 
 ## Rules
@@ -12,9 +12,9 @@ What core may assume of a driver (`driver-api/driver.ts` `Driver`):
 - A source (ADR 0061) is never leased; a seed is copied into every virtual device.
 - Only core's `ComponentInstaller` installs or removes a component.
 
-What both drivers keep:
+What both platforms keep:
 
-- **Owned root** (ADR 0001). `create` calls `ensureOwnedRoot` (`drivers/device-root/`, a child with an index of its own): when nothing is there it creates the root with `.simlock-owned.json`; otherwise the marker must name this instance and platform; anything else refuses. The key is `drivers.<platform>.deviceRoot` (absolute). A refusal (`OwnedRootError`) skips that platform only and emits `driver.root-rejected`.
+- **Owned root** (ADR 0001). `create` calls `ensureOwnedRoot` (`drivers/device-root/`): it creates a missing root with `.simlock-owned.json`; the marker of one that is there must name this instance and platform. The key is `drivers.<platform>.deviceRoot` (absolute). A refusal (`OwnedRootError`) skips that platform only and emits `driver.root-rejected`.
 - **Scope every command to the root.** Ownership is membership in the root, never a name prefix. iOS only: under `drivers.ios.deviceSet: "default"` (ADR 0048) simulators stay in Xcode's set with no owned root, and a device is this instance's only when its durable mark names the instance id.
 - **Opaque to core.** `address`, `driverData`, `deviceRoot`, `drivers.<platform>.*` and the keys a driver's definition file declares under `ios.*` or `android.*` are carried unread.
 - A driver's `DeviceDataTable` is built without a driver instance, so a device loads where its driver is refused; `productionDeviceDataTables` (`daemon/driver-discovery.ts`) passes both tables on every host.

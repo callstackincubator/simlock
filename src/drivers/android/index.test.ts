@@ -181,6 +181,21 @@ describe("the Android platform's creation", () => {
     expect(await passthroughOf(driver, args, undefined, VIRTUAL_DEVICE)).toEqual(expected);
   });
 
+  it("refuses adb on an iOS lease in the platform's words, though the device's backend is none of Android's", async () => {
+    const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
+
+    await expect(
+      driver.passthrough("adb", { ...VIRTUAL_DEVICE, backend: "simctl" }, ["shell", "getprop"], {
+        hasTerminal: false,
+        platform: "ios",
+      }),
+    ).rejects.toMatchObject({
+      message:
+        "Refusing `adb`: it only serves an Android device, and this lease is on the ios platform.",
+      name: "PassthroughRefusedError",
+    });
+  });
+
   it("claims only the adb passthrough tool", async () => {
     const filesystem = await androidFilesystem();
     const driver = await createDriver(filesystem, new EmulatorExitingRunner([]));

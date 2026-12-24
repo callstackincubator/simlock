@@ -37,7 +37,7 @@ export interface PublishedImagesOptions {
   readonly reader: PublishedListReader | undefined;
 }
 
-/** why: the part of AndroidDriver (ADR 0063) that reads what Google publishes about its system images (ADR 0148). */
+/** why: the part of the emulator backend (ADR 0063) that reads what Google publishes about its system images (ADR 0148). */
 export class PublishedImages {
   readonly #list: PublishedList<readonly PublishedImage[]> | undefined;
 

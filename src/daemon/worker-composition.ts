@@ -294,7 +294,7 @@ export async function composeWorker(
           publishedLists: new FetchPublishedListReader(),
           registry,
           simlockHome: dataDirectory,
-          iosConfig: driverConfig(config, iosDriverConfig),
+          iosConfig: { ...driverConfig(config, iosDriverConfig) },
           slimByDefault: deviceModeWiring(config).slimByDefault,
           androidConfig: { ...driverConfig(config, androidDriverConfig) },
           tcpProbe,

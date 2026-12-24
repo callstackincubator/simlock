@@ -470,11 +470,10 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       // why: not a second creator: each backend's own `provision` hands the call to its seeds part,
       // and the Android test helpers (never loaded in production) drive the driver to build fixtures.
       [join("drivers", "android", "backends", "avd", "backend.ts")]: 1,
-      // why: the avd module hands the platform driver's call to its backend; it creates nothing itself.
+      [join("drivers", "ios", "backends", "simctl", "backend.ts")]: 1,
+      // why: each module hands the platform driver's call to its backend; it creates nothing itself.
       [join("drivers", "android", "backends", "avd", "module.ts")]: 1,
-      [join("drivers", "ios", "index.ts")]: 1,
-      // why: the simctl module hands the call to the iOS driver's seeds part; it creates nothing itself.
-      [join("drivers", "ios", "modules.ts")]: 1,
+      [join("drivers", "ios", "backends", "simctl", "module.ts")]: 1,
       // why: the platform driver hands the call to the backend its spec names; it creates nothing itself.
       [join("drivers", "platform", "platform-driver.ts")]: 1,
       // why: a test backend's `provision` hands the call to the fake behind it (never loaded in production).

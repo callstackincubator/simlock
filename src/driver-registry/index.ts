@@ -13,11 +13,12 @@ import {
   redroidBackendDefinition,
   redroidDriverConfig,
 } from "../drivers/android/backends/redroid/definition.js";
+import { devicectlBackendDefinition } from "../drivers/ios/backends/devicectl/definition.js";
 import {
-  devicectlBackendDefinition,
-  iosDriverConfig,
   simctlBackendDefinition,
-} from "../drivers/ios/definition.js";
+  simctlDriverConfig,
+} from "../drivers/ios/backends/simctl/definition.js";
+import { iosDriverConfig } from "../drivers/ios/definition.js";
 
 // why: ADR 0102 §1 and ADR 0131 §5: every backend of both platforms, in the order a new one is added; a new backend is its folder plus one line here. Only those with a virtual part may be listed in `<platform>.virtualDevices` or are reserved as tags.
 export const backendDefinitions: readonly BackendDefinition[] = [
@@ -86,6 +87,7 @@ export const driverConfigEntries: readonly DriverConfigEntry[] = [
   adbDriverConfig,
   redroidDriverConfig,
   iosDriverConfig,
+  simctlDriverConfig,
 ];
 
 // why: what `config.get` answers under `drivers`: each driver's own value for a key config.json leaves unset, then the set keys as written.

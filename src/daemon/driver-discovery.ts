@@ -33,15 +33,14 @@ import {
 } from "../drivers/android/index.js";
 import {
   IOS_PASSTHROUGH_TOOLS,
-  type IosDriverConfig,
+  type IosDriverOptions,
+  type IosSection,
   type IosServices,
-  type IosServicesOptions,
   type SlimmedFact,
   defaultIosDeviceRoot,
   iosBackendModules,
   iosDeviceDataTable,
   iosDeviceDataTableOf,
-  iosDriverConfig,
   iosPrerequisites,
   createIosCleanupDriver,
   createIosServices,
@@ -118,7 +117,7 @@ export interface DriverDiscoveryContext {
   readonly registry: RegistryDevices;
   readonly simlockHome: string;
   readonly tcpProbe: TcpProbe;
-  readonly iosConfig?: IosDriverConfig;
+  readonly iosConfig?: IosSection;
   readonly slimByDefault?: boolean;
   readonly androidConfig?: AndroidSection;
   /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
@@ -359,7 +358,6 @@ async function iosCleanupDriver(
             ...options.driversConfig,
             ios: cleanupDriverSection(options.driversConfig["ios"], deviceSet),
           },
-          iosConfig: cleanupConfig(options.iosConfig, deviceSet),
         },
         logger,
       ),
@@ -401,18 +399,7 @@ function cleanupDriverSection(
   return copy;
 }
 
-function cleanupConfig(
-  config: IosDriverConfig | undefined,
-  deviceSet: "default" | "simlock",
-): IosDriverConfig {
-  const base = config ?? iosDriverConfig.defaults;
-  const simulator = { ...base.simulator, headless: true };
-  return deviceSet === "default"
-    ? { ...base, sandbox: { ...base.sandbox, enabled: false }, simulator }
-    : { ...base, simulator };
-}
-
-function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosServicesOptions {
+function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosDriverOptions {
   return {
     clock: options.clock,
     coreSimulatorRoot: `${homedir()}/Library/Developer/CoreSimulator`,
