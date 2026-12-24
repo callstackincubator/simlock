@@ -1,5 +1,6 @@
 import { constants, createWriteStream } from "node:fs";
 import {
+  access,
   chmod,
   copyFile,
   cp,
@@ -142,6 +143,8 @@ export interface Filesystem {
   chmod(path: string, mode: number): Promise<void>;
   /** why: whether the system lets this user open the file a path names for writing (a link is followed): a read-only mode, a lock or a deny rule all say no. Never rejects; a path with nothing there is not writable. */
   isWritable(path: string): Promise<boolean>;
+  /** why: whether this user may add an entry to the folder at `path`, or, while it is not there, make it in its nearest existing parent. Never rejects. On Windows a deny rule is not seen. */
+  isFolderWritable(path: string): Promise<boolean>;
   realpath(path: string): Promise<string>;
   readdir(path: string): Promise<string[]>;
   exists(path: string): Promise<boolean>;
@@ -470,6 +473,17 @@ export class NodeFilesystem implements Filesystem {
     }
     await handle.close().catch(() => undefined);
     return true;
+  }
+
+  async isFolderWritable(path: string): Promise<boolean> {
+    try {
+      const [first] = await missingDirectories(path);
+      const folder = first === undefined ? path : dirname(first);
+      await access(folder, constants.W_OK | constants.X_OK);
+      return (await stat(folder)).isDirectory();
+    } catch {
+      return false;
+    }
   }
 
   async realpath(path: string): Promise<string> {
@@ -911,6 +925,12 @@ export class MemoryFilesystem implements Filesystem {
     } catch {
       return false;
     }
+  }
+
+  async isFolderWritable(path: string): Promise<boolean> {
+    let folder = memoryPath(path);
+    while (!(await this.exists(folder)) && dirname(folder) !== folder) folder = dirname(folder);
+    return this.isWritable(folder);
   }
 
   /** why: Test-only: `isWritable` answers false for the file, through a link too, whatever its mode bits say, as for a deny rule or a lock. A write is not refused by it: a test that needs one to fail uses `defineFailure`. */

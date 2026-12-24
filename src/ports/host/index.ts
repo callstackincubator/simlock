@@ -5,6 +5,7 @@ export {
   NodeTerminal,
   type ScriptedAnswer,
   type Terminal,
+  type TerminalBackground,
   type TerminalColors,
   type TerminalInput,
   type TerminalSession,

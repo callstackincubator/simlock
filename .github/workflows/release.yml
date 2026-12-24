@@ -93,6 +93,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      # why: automatic updates (#2430) merge before the check of who built a release (#2854); until
+      # update.verify is on the settings page this stops a release before anything can fail later
+      # (#2881). A dry run releases nothing. #2854's last task removes this step.
+      - name: No release without the update check
+        if: ${{ !inputs.dry_run }}
+        run: node scripts/release.mjs hold
       - name: CI passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}

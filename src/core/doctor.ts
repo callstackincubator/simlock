@@ -506,16 +506,28 @@ export class Doctor {
       });
       return [];
     }
-    if (found.missing.length === 0) return [];
-    return [
-      {
+    const findings: DoctorFinding[] = [];
+    if (found.missing.length > 0) {
+      findings.push({
         kind: "service-broken",
         manager: serviceCheck.manager,
         name: found.name,
         missing: found.missing,
         remedy: "Run `simlock daemon install` again.",
-      },
-    ];
+      });
+    }
+    if (found.atBoot === true) {
+      for (const setting of this.options.windowSettings ?? []) {
+        findings.push({
+          kind: "boot-service-needs-screen",
+          name: found.name,
+          setting,
+          message: `${setting} is false, but the service ${found.name} starts before anyone logs in, when there is no screen to show devices on.`,
+          remedy: `Run \`simlock config set ${setting} true\` and \`simlock daemon restart\`, or run \`simlock daemon install --at-login\` to start the worker at login instead.`,
+        });
+      }
+    }
+    return findings;
   }
 
   async #optionalModuleFindings(): Promise<readonly OptionalModuleFinding[]> {
@@ -768,7 +780,8 @@ export class Doctor {
       case "prerequisite-missing":
         break;
       case "service-broken":
-        // why: installing again is the operator's call: `--fix` never rewrites the service.
+      case "boot-service-needs-screen":
+        // why: the service and the settings are the operator's call: `--fix` rewrites neither.
         break;
     }
   }

@@ -6,8 +6,9 @@ import { errorExitCode, UsageError, withHelpHint, writeError } from "./errors.js
 import type { DaemonFlag } from "../ports/service/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
+import { startedByNpx, takeContinued, withoutNpm } from "./npx.js";
 import type { TokenSource } from "./token-source.js";
-import type { CliEnvironment, Output, RemoteFarm } from "./types.js";
+import type { CliEnvironment, CopyAccess, Output, RemoteFarm } from "./types.js";
 
 export type { CliEnvironment, CliEnvironmentPorts } from "./types.js";
 /** why: re-exported, not re-implemented, so another edge enters the CLI through its index;
@@ -69,8 +70,13 @@ Commands:
   mcp                         Start the stdio MCP server
   instructions [--json]       Print the rules an agent must follow, for its prompt
   setup                       Set up Simlock on this machine, asking as it goes
-  setup --as worker [--start-at-login | --start-at-boot] [--user | --project] [--json]
-                              The same with no questions, for a script
+  setup --as <gateway|gateway+worker> [--public-url <https-url>]
+        [--new-operator-token <label>] [--new-join-token <label>] [--start-at-login]
+                              Set up a gateway, alone or with this machine as its worker
+  setup --as worker [--join <url> --join-token-file <path> [--label <name>]]
+        [--start-at-login | --start-at-boot] [--user | --project] [--json]
+                              The same with no questions, for a script. With npx, add
+                              --install-cli to install Simlock first
   setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
                               Install the Simlock skill into Claude Code and Codex
 Run 'simlock <command> --help' for command usage.
@@ -184,6 +190,42 @@ function extractGlobalFlags(argv: readonly string[]): {
   return { allowInsecureHttp, daemonFlag, rest, tokenFlag: tokenFlagOf(values), url: values.url };
 }
 
+/** why: each part loads when `setup` asks for it, so no other command pays for it. */
+function copyAccess(packageRoot: string, homeDirectory: string): CopyAccess {
+  // why: taken before the environment is copied, so nothing this command starts has it.
+  const continued = takeContinued(process.env);
+  const env = withoutNpm(process.env);
+  const viaNpx = startedByNpx(process.env, packageRoot);
+  return {
+    packageRoot,
+    version: async () => (await import("../ports/host/index.js")).readPackageVersion(),
+    npm: async () => {
+      const [{ NodeNpmCli }, { NodeFilesystem }, { NodeProcessRunner }] = await Promise.all([
+        import("../ports/service/index.js"),
+        import("../ports/filesystem/index.js"),
+        import("../ports/process/index.js"),
+      ]);
+      const runner = new NodeProcessRunner();
+      // why: the data directory may not be there yet, and looking must not make it.
+      return new NodeNpmCli({
+        runner,
+        filesystem: new NodeFilesystem({ processRunner: runner }),
+        dataDirectory: homeDirectory,
+        env,
+      });
+    },
+    viaNpx,
+    workerEnv: viaNpx ? env : undefined,
+    continued,
+    path: env.PATH ?? env.Path ?? "",
+    pathExtensions: env.PATHEXT,
+    run: async (root, args, options) => {
+      const { runCopy } = await import("./passthrough.js");
+      return runCopy(root, args, { ...options, env });
+    },
+  };
+}
+
 /** why: the ports families are loaded here, not statically, so `simlock --help` answers without
  * touching it; only a real command builds an environment. A `SIMLOCK_HOME` whose socket path
  * exceeds the platform limit throws `SocketPathTooLongError`, and this runs inside `runCli`'s
@@ -226,7 +268,8 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     uid: process.getuid?.() ?? 0,
     clock: new SystemClock(),
   });
-  return buildCliEnvironment(
+  const copy = copyAccess(join(here, "../.."), homedir());
+  const environment = buildCliEnvironment(
     {
       filesystem,
       clock: new SystemClock(),
@@ -239,8 +282,10 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
         mainPath,
         serviceManager,
         notify: (line) => process.stderr.write(`${line}\n`),
+        ...(copy.workerEnv === undefined ? {} : { env: copy.workerEnv }),
       }),
       daemonHome,
+      copy,
       homeDirectory: homedir(),
       workingDirectory: process.cwd(),
       codexHome: process.env.CODEX_HOME,
@@ -265,6 +310,10 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     },
     process.env,
   );
+  return {
+    ...environment,
+    daemonOf: (role) => buildDefaultEnvironment(role === "gateway" ? "gateway" : "local"),
+  };
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -387,14 +436,31 @@ function stopped(write: (value: string) => unknown, { cause }: InterruptedError)
   return INTERRUPTED_EXIT_CODE;
 }
 
-export async function runCli(
+/** why: `npx simlock` is how a machine without Simlock starts, so in a terminal it opens setup. An installed `simlock` keeps its usage text, also when an npm script or a program that npx started calls it. */
+async function opensSetup(
   argv: readonly string[],
+  environment: CliEnvironment | undefined,
+): Promise<CliEnvironment | undefined> {
+  if (argv.length > 0) return undefined;
+  const viaNpx =
+    environment === undefined
+      ? startedByNpx(process.env, import.meta.url)
+      : environment.copy?.viaNpx === true;
+  if (!viaNpx) return undefined;
+  const resolved = environment ?? (await buildDefaultEnvironment(undefined));
+  return resolved.terminal?.isInteractive() === true ? resolved : undefined;
+}
+
+export async function runCli(
+  given: readonly string[],
   environment?: CliEnvironment,
 ): Promise<number> {
   let resolved = environment;
   let flag: DaemonFlag;
   let remote: RemoteFarm | undefined;
   try {
+    const forSetup = await opensSetup(given, environment);
+    const argv = forSetup === undefined ? given : ["setup"];
     const {
       allowInsecureHttp,
       tokenFlag,
@@ -407,7 +473,7 @@ export async function runCli(
     const command = await resolveCommand(COMMANDS, rest);
     if (command === undefined)
       throw new UsageError(withHelpHint(`Unknown command: ${String(rest[0])}`));
-    resolved = environment ?? (await buildDefaultEnvironment(daemonFlag));
+    resolved = environment ?? forSetup ?? (await buildDefaultEnvironment(daemonFlag));
     if (daemonFlag === "gateway") await refuseWhenNoGateway(resolved, command.path, command.rest);
     const url = urlFlag ?? nonEmpty(resolved.tunnelUrl);
     const isRemote = url !== undefined && daemonFlag === undefined;
@@ -420,6 +486,7 @@ export async function runCli(
     // why: remote mode is the URL without an explicit `--local` or `--gateway`, which beats a `SIMLOCK_URL` left over in the shell.
     if (isRemote) remote = { ...insecure, token: token ?? resolved.tunnelToken, url };
     return await command.module.run(command.rest, {
+      argv,
       path: command.path,
       environment: remote === undefined ? resolved : { ...resolved, remote },
       token,

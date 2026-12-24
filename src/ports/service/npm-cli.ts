@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 
 import type { Filesystem } from "../filesystem/index.js";
-import type { ProcessRunner } from "../process/index.js";
+import type { ProcessResult, ProcessRunner } from "../process/index.js";
 
 export type NpmOutcome =
   | { readonly ok: true; readonly output: string }
@@ -9,7 +9,8 @@ export type NpmOutcome =
 
 export interface NpmCli {
   view(spec: string, signal?: AbortSignal): Promise<NpmOutcome>;
-  install(spec: string): Promise<NpmOutcome>;
+  /** why: `stop` asks npm to end, and the answer comes when it has: npm then takes back what it had put there, unless it was done. */
+  install(spec: string, stop?: AbortSignal): Promise<NpmOutcome>;
   globalRoot(): Promise<NpmOutcome>;
 }
 
@@ -58,6 +59,8 @@ export interface NodeNpmCliOptions {
   readonly filesystem: Filesystem;
   readonly dataDirectory: string;
   readonly execPath?: string;
+  /** why: absent, npm gets this process's own. */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 const SHORT_LIMIT_MS = 30_000;
@@ -68,11 +71,11 @@ export class NodeNpmCli implements NpmCli {
   constructor(private readonly options: NodeNpmCliOptions) {}
 
   async view(spec: string, signal?: AbortSignal): Promise<NpmOutcome> {
-    return this.#run(["view", spec, "version"], SHORT_LIMIT_MS, "30 seconds", signal);
+    return this.#run(["view", spec, "version"], SHORT_LIMIT_MS, "30 seconds", { signal });
   }
 
-  async install(spec: string): Promise<NpmOutcome> {
-    return this.#run(["i", "-g", spec], INSTALL_LIMIT_MS, "10 minutes");
+  async install(spec: string, stop?: AbortSignal): Promise<NpmOutcome> {
+    return this.#run(["i", "-g", spec], INSTALL_LIMIT_MS, "10 minutes", { stop });
   }
 
   async globalRoot(): Promise<NpmOutcome> {
@@ -90,21 +93,27 @@ export class NodeNpmCli implements NpmCli {
     args: readonly string[],
     timeoutMs: number,
     limit: string,
-    signal?: AbortSignal,
+    {
+      signal,
+      stop,
+    }: { readonly signal?: AbortSignal | undefined; readonly stop?: AbortSignal | undefined } = {},
   ): Promise<NpmOutcome> {
     const node = this.options.execPath ?? process.execPath;
     const script = await this.#script(node);
     const result = await this.options.runner.run(node, [script, ...args], {
       cwd: this.options.dataDirectory,
       timeoutMs,
+      ...(this.options.env === undefined ? {} : { env: this.options.env }),
       ...(signal === undefined ? {} : { signal }),
+      ...(stop === undefined ? {} : { stop }),
     });
-    if (result.code === null) {
-      return { ok: false, message: `npm did not finish within ${limit}` };
-    }
-    if (result.code !== 0) {
-      return { ok: false, message: result.stderr.trim().slice(-MESSAGE_CHARACTERS) };
-    }
-    return { ok: true, output: result.stdout.trim() };
+    if (stop?.aborted === true && result.code !== 0) return { ok: false, message: "npm was ended" };
+    return outcomeOf(result, limit);
   }
+}
+
+function outcomeOf({ code, stderr, stdout }: ProcessResult, limit: string): NpmOutcome {
+  if (code === null) return { ok: false, message: `npm did not finish within ${limit}` };
+  if (code !== 0) return { ok: false, message: stderr.trim().slice(-MESSAGE_CHARACTERS) };
+  return { ok: true, output: stdout.trim() };
 }
