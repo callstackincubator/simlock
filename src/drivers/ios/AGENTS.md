@@ -23,8 +23,6 @@ Resolve and boot:
 - Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so one dropped from both goes back on; an older baseline keeps a dropped name off: `include` it.
 - Slim `except` (ADR 0066), needs (ADR 0105): the labels of an excepted category or of a need this worker turns off are written `false` last, beating `exclude`; one not read back enabled: `KeptCategoriesError`. A met need is not kept. Unknown `except` name: `BAD_REQUEST`.
 - A recovery boot writes and reads back no slim overrides. DeviceHub clipboard isolation is set and read back before prepare and recovery boots; a failure warns.
-- `launchdOverridesRoot` and the log folder are outside the set: `destroy` and a seed deletion remove both after `simctl delete`.
-- After every boot, before the readback, `runAfterBoot` (`boot-courtesies.ts`) runs the volume step, then the window step.
 - Volume (`ios.simulator.audio: false`): apps play at volume 0; a baseline is not silenced.
 - Window (`ios.simulator.headless: false`): DeviceHub opens in the background and leaves started devices running when it quits. Only a non-zero exit of that open means it is missing, and Simulator.app is opened, detached. It overrides clipboard isolation.
 

@@ -15,7 +15,7 @@ import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Logger } from "../../ports/logging/index.js";
-import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessHandle, ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessTable } from "../../ports/supervision/index.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
 import {
@@ -36,6 +36,7 @@ import type { ConsolePorts } from "./console-ports.js";
 import type { AndroidDriverData, DeviceState, SystemImage } from "./data.js";
 import type { DeviceProfile } from "./device-profile-source.js";
 import type { DeviceTable } from "./device-table.js";
+import { endedByPowerOff } from "./emulator-failures.js";
 import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
 import { HostGpuRefused, type AdapterTrial, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
@@ -43,7 +44,12 @@ import { waitForGuestWrites } from "./guest-writes.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { activeJobs, savedKindOf } from "./seed-readings.js";
 import { SeedTurns } from "./seed-turns.js";
-import { AndroidSourceTable, type SourceRow } from "./source-data.js";
+import {
+  AndroidSourceTable,
+  BASELINE_ID_PREFIX,
+  SEED_ID_PREFIX,
+  type SourceRow,
+} from "./source-data.js";
 import { systemImagePackage, type SystemImages } from "./system-images.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 
@@ -73,11 +79,6 @@ const JOBS_READ_TIMEOUT_MS = 10_000;
 const SAVE_EXIT_POLL_INTERVAL_MS = 1_000;
 // why: adb shell sync and reboot -p have no limit of their own; a wedged adbd would hold the kind's lock.
 const SEED_SHELL_TIMEOUT_MS = 60_000;
-
-/** why: on API 26 adbd dies before it reports `reboot -p`'s exit status, so adb exits 255 with nothing printed though the emulator powers off (#2697); the exit wait that follows decides whether it did. */
-function endedByPowerOff({ code, stderr, stdout }: ProcessResult): boolean {
-  return code === 255 && stderr === "" && stdout === "";
-}
 
 interface SeedRecord {
   readonly configHash: string;
@@ -348,7 +349,7 @@ export class Seeds {
     return this.#deviceTable.withLock(this.#adbTools.avdFolder(data), async () => {
       const state = this.#deviceTable.get(data);
       const kind = await this.#kindOfDevice(data, state, device.deviceId);
-      const sourceId = `baseline_${this.#idGenerator.generate()}`;
+      const sourceId = `${BASELINE_ID_PREFIX}${this.#idGenerator.generate()}`;
       const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, sourceId);
       const emulatorVersion = await this.#emulator.version();
       this.#sources.insertMaking({
@@ -438,7 +439,7 @@ export class Seeds {
   /**
    * why: a clean power-off keeps what the operator prepared, where a kill loses it (spike, 2026-11-02), once Android has written what was changed just before the save (`waitForGuestWrites`, #2749).
    * Ownership is proved first, since a device found after a restart may name another emulator's port
-   * (#52); an emulator that stays up past the limit is sent `emu kill`, and the save goes on once it is
+   * (#52), and again after the last wait, which the emulator may not outlive; an emulator that stays up past the limit is sent `emu kill`, and the save goes on once it is
    * gone. One with no process handle that is still running after that is refused (#2358).
    */
   async #powerOffForSave(
@@ -451,7 +452,6 @@ export class Seeds {
     await waitForGuestWrites(this.#adbTools, this.#adb, data.serial, this.#logger, () =>
       this.#ownership.refuseSaveOfAnother(data, deviceId),
     );
-    // why: the last wait may outlive the emulator too, and a power-off by serial would end the one that took its port.
     await this.#ownership.refuseSaveOfAnother(data, deviceId);
     await this.#adbTools.runOrThrow(this.#adb, ["-s", data.serial, "shell", "sync"], {
       timeoutMs: SEED_SHELL_TIMEOUT_MS,
@@ -536,7 +536,7 @@ export class Seeds {
     sourceId: string,
     options: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
   ): Promise<DriverSettleResult> {
-    const settleId = `seed_${this.#idGenerator.generate()}`;
+    const settleId = `${SEED_ID_PREFIX}${this.#idGenerator.generate()}`;
     const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, settleId);
     const quick = await this.#deviceTable.withLock(
       `seed:${this.#quickSeed(sourceId).specKey}`,
@@ -1059,7 +1059,7 @@ export class Seeds {
     if (profile.kind === "library") {
       assertLibraryProfileWritable(profile);
     }
-    const sourceId = `seed_${this.#idGenerator.generate()}`;
+    const sourceId = `${SEED_ID_PREFIX}${this.#idGenerator.generate()}`;
     const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, sourceId);
     const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
     const imageIdentity = `${image.path}@${image.version}`;

@@ -15,11 +15,10 @@ import {
   DriverCrashError,
   type ComponentInstallProgress,
 } from "../../../driver-api/index.js";
-import { FakeDriver } from "../../../driver-api/testing.js";
 import { ProcessSpawnError } from "../../../ports/process/index.js";
 import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
-import { BackendSupervisor, createAndroidPlatformDriver } from "../index.js";
+import { androidPlatformOver } from "../testing.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
@@ -27,7 +26,7 @@ import {
 import { FakeTcpProbe } from "../../../ports/tcp/index.js";
 import { promiseState, type PromiseState } from "../../../test-support/promise-state.js";
 import { recorded } from "../../test-recordings.js";
-import { createRedroidBackend } from "./index.js";
+import { createRedroidBackend, redroidModuleOver } from "./index.js";
 
 const IMAGE = "redroid/redroid:14.0.0_64only-240527";
 const TAGS = [
@@ -196,15 +195,19 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
     async function settle(): Promise<void> {
       for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
     }
-    function installerOver(runner: ScriptedProcessRunner) {
+    async function installerOver(runner: ScriptedProcessRunner) {
       const clock = new FakeClock(1_000);
       const bus = new EventBus(clock);
       const installed: unknown[] = [];
       bus.subscribe("component.installed", (envelope) => installed.push(envelope.payload));
       const recorded: unknown[] = [];
-      const driver = createAndroidPlatformDriver({
-        backends: [{ backend: backendOver(runner), id: "redroid" }],
-        phones: new FakeDriver({ availableOsVersions: [], clock, platform: "android" }),
+      const { driver } = await androidPlatformOver({
+        clock,
+        listed: ["redroid"],
+        // why: the platform driver's 30 s engine check would ask docker again when the test moves the clock; this test is about the installer, not the check.
+        modules: [
+          redroidModuleOver(async () => ({ ...backendOver(runner), check: async () => undefined })),
+        ],
       });
       const installer = new ComponentInstaller({
         clock,
@@ -320,31 +323,19 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
           ? new ScriptedProcessRunner([...script])
           : new DockerGoneAt(script, goneAt);
       const backend = backendOver(runner);
-      const starter = (drained: boolean) => ({
-        drained,
-        id: "redroid",
-        imageTags: false,
-        start: async () => {
-          if (engine === "down" || engine === "drained-down") {
-            throw new BackendRejectedError("engine-unreachable", "down");
-          }
-          return backend;
-        },
-      });
-      const supervised = ["unreadable", "down", "drained-running", "drained-down"].includes(engine);
-      const supervisor = supervised
-        ? new BackendSupervisor({
-            clock,
-            onRejected: () => undefined,
-            starters: [starter(engine.startsWith("drained"))],
-          })
-        : undefined;
-      await supervisor?.start();
-      const driver = createAndroidPlatformDriver({
-        backends: engine === "running" ? [{ backend, id: "redroid" }] : [],
-        ...(engine === "never-answered" ? { notRunning: ["redroid"] } : {}),
-        phones: new FakeDriver({ availableOsVersions: ["33"], clock, platform: "android" }),
-        ...(supervisor === undefined ? {} : { supervisor }),
+      const { driver } = await androidPlatformOver({
+        clock,
+        images: ["33"],
+        listed: engine.startsWith("drained") || engine === "not-listed" ? [] : ["redroid"],
+        modules: [
+          redroidModuleOver(async () => {
+            if (engine === "down" || engine === "drained-down" || engine === "never-answered") {
+              throw new BackendRejectedError("engine-unreachable", "down");
+            }
+            return backend;
+          }),
+        ],
+        recorded: engine.startsWith("drained") ? ["redroid"] : [],
       });
       const deleted: string[] = [];
       const bus = new EventBus(clock);
@@ -381,17 +372,17 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         },
         timeoutMs,
       });
-      return { deleted, installer, removedEvents, runner, supervisor };
+      return { deleted, driver, installer, removedEvents, runner };
     }
     const removal = (version = "redroid-34") =>
       ({ platform: "android", requesterId: "tok_admin", version }) as const;
 
     it("lists every SDK image and leaves out only the Redroid images while the engine cannot be read", async () => {
-      const { installer, supervisor } = await installerWith("unreadable", [
+      const { driver, installer } = await installerWith("unreadable", [
         { match: inspectAll({})[0]!.match, result: DOCKER_DOWN },
       ]);
       expect((await installer.list("android")).map(({ version }) => version)).toEqual(["33"]);
-      supervisor?.stop();
+      await driver.dispose?.();
     });
 
     /** why: unreadable is not gone: "not installed" is said only where the engine answered and the image is gone; where the worker does not run Redroid the id is unknown, and where the engine cannot be read the removal rejects naming it, at every call and as an error the operator gets a code for. */
@@ -598,12 +589,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         script,
         version,
       }) => {
-        const { deleted, installer, supervisor } = await installerWith(
-          engine,
-          script,
-          record,
-          goneAt,
-        );
+        const { deleted, driver, installer } = await installerWith(engine, script, record, goneAt);
         if (removed === true) {
           await expect(installer.remove(removal(version))).resolves.toMatchObject({
             outcome: "removed",
@@ -616,13 +602,17 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
             message: expect.stringContaining(message ?? "") as unknown,
           });
           if (also !== undefined) expect((error as Error).message).toContain(also);
-          if (down !== undefined) expect(supervisor?.notRunning().includes("redroid")).toBe(down);
+          if (down !== undefined) {
+            if (driver.backends === undefined)
+              throw new Error("the platform driver lists no backends");
+            expect(driver.backends()).toEqual(down ? [] : ["redroid"]);
+          }
           if (again === true) {
             await expect(installer.remove(removal(version))).rejects.toBeInstanceOf(failure);
           }
           expect(deleted).toEqual([]);
         }
-        supervisor?.stop();
+        await driver.dispose?.();
       },
     );
 
@@ -695,7 +685,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         pull({ stdoutLines: ["Status: Downloaded"] }),
         inspect(TAGS[2]!, true),
       ]);
-      const first = installerOver(joined);
+      const first = await installerOver(joined);
       const both = await Promise.all([
         first.installer.install(request),
         first.installer.install(request),
@@ -720,7 +710,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         }),
       ]);
 
-      const slow = installerOver(
+      const slow = await installerOver(
         new ScriptedProcessRunner([
           inspect(TAGS[2]!, false),
           inspect(TAGS[2]!, false),

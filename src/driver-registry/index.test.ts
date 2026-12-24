@@ -38,4 +38,17 @@ describe("the backend registry the config loader reads", () => {
       'Invalid config value for "android.virtualDevices": expected a backend this worker knows (avd, redroid), not "docker"',
     );
   });
+
+  it("declares exactly one default backend for each platform it registers", () => {
+    const platforms = [...new Set(backendDefinitions.map((definition) => definition.platform))];
+
+    expect(
+      platforms.map((platform) => [
+        platform,
+        backendDefinitions
+          .filter((definition) => definition.platform === platform && definition.default === true)
+          .map((definition) => definition.id),
+      ]),
+    ).toEqual([["android", ["avd"]]]);
+  });
 });

@@ -5,7 +5,12 @@ import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../device-root/index.js"
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
 import { FakeTcpProbe } from "../../ports/tcp/index.js";
-import { AdbServerUnavailableError, AndroidDriver } from "./index.js";
+import {
+  AdbServerUnavailableError,
+  AndroidDriver,
+  androidBackendModules,
+  createAndroidServices,
+} from "./index.js";
 import {
   androidFilesystem,
   avdDirectory,
@@ -241,7 +246,7 @@ describe("AndroidDriver.create", () => {
       );
       await recordRunningAdbServer(filesystem);
       const runner = new EmulatorExitingRunner([processResult(binaries.adb, ["devices"], devices)]);
-      const driver = await AndroidDriver.create({
+      const { services, shared } = await createAndroidServices({
         clock: new FakeClock(),
         database: await memoryAndroidSourceDatabase(),
         driverConfig: {},
@@ -255,9 +260,11 @@ describe("AndroidDriver.create", () => {
         simlockHome,
         tcpProbe: new FakeTcpProbe(listening ?? [adbServerPort]),
       });
+      // why: ADR 0131 I11: each module's `open` says what must outlive the server, so the stop asks the modules the daemon built.
+      for (const module of androidBackendModules) module.open(services);
       processSupervisor.markDead(adbServerPid);
 
-      await driver.dispose();
+      await shared.dispose!();
 
       // why: By pid, because `ADB_REJECT_KILL_SERVER=1` means `adb kill-server` refuses Simlock too.
       expect(processSupervisor.signals).toEqual(signals);

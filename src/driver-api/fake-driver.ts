@@ -166,6 +166,8 @@ export interface FakeDriverOptions {
   readonly backends?: readonly FakeDriverBackend[];
   /** why: the ids of backends taken off the operator's list that records still name, as a platform driver loads them. */
   readonly drainedBackends?: readonly string[];
+  /** why: I5: the backend the platform declares as its default, as a platform driver of several backends does. */
+  readonly defaultBackend?: string;
   /** why: false for a backend that takes no image tag; see `FakeDriverBackend.imageTags`. */
   readonly imageTags?: boolean;
   readonly legacyDevices?: Readonly<Record<string, LegacyDevice>>;
@@ -201,6 +203,7 @@ export class FakeDriverUnknownDeviceError extends Error {
 }
 
 export class FakeDriver implements Driver {
+  readonly defaultBackend: string | undefined;
   readonly platform: Platform;
   readonly #defaultModels: FakeDriverOptions["defaultModels"];
   readonly deviceRoot: string;
@@ -320,6 +323,7 @@ export class FakeDriver implements Driver {
     this.appFiles = options.appFiles;
     this.#passthrough = options.passthrough;
     this.platform = options.platform;
+    this.defaultBackend = options.defaultBackend;
     this.deviceRoot = options.deviceRoot ?? `/fake/${options.platform}`;
     this.#scriptedPhysicalDevices = options.physicalDevices;
     this.#install = options;
@@ -327,11 +331,13 @@ export class FakeDriver implements Driver {
   }
 
   /** why: like the Android driver, whose ready emulator can be one adb no longer lists. */
+  // fallow-ignore-next-line unused-class-member -- leasing reads it through the `Driver` interface (`acquisition-workflow.ts`).
   get confirmReadyBeforeGrant(): boolean {
     return this.platform === "android";
   }
 
   /** why: like the iOS driver, which renames a simulator after its lease's label; the Android fake has none. */
+  // fallow-ignore-next-line unused-class-member -- leasing reads it through the `Driver` interface (`acquisition-workflow.ts`).
   get nameForLease(): Driver["nameForLease"] {
     if (this.platform !== "ios") return undefined;
     return async (device, label) => {
@@ -343,6 +349,7 @@ export class FakeDriver implements Driver {
     return this.#slimTurnsOff;
   }
 
+  // fallow-ignore-next-line unused-class-member -- core reads it through the `Driver` interface (`baselines.ts`).
   saveRefusal(device: VirtualDriverDevice): string | undefined {
     return this.#saveRefusal?.(device);
   }
@@ -953,6 +960,7 @@ export class FakeDriver implements Driver {
     return this.#leaseEnvironment;
   }
 
+  // fallow-ignore-next-line unused-class-member -- the daemon reads it through the `Driver` interface (`worker-composition.ts`).
   agentDeviceEnvironment(): Readonly<Record<string, string>> {
     return this.#agentDeviceEnvironment;
   }

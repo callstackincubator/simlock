@@ -65,6 +65,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `LICENSE_NOT_ACCEPTED` | 12 | 422 | Android SDK licenses are not accepted. | Run `sdkmanager --licenses` or set `downloads.acceptAndroidLicenses`. |
 | `COMPONENT_NOT_OWNED` | 12 | 409 | Simlock did not install this component. | Remove it with the platform's own tool. |
 | `COMPONENT_IN_USE` | 12 | 409 | A device still uses this component. | Delete those devices first. |
+| `CAPABILITY_MISSING` | 12 | 422 | Installing or removing a component failed because the backend holding it is not running or its engine failed. | Start or fix the engine; `simlock doctor` says why. |
 | `COMPONENT_BUSY` | 11 | 409 | Another install or removal is running on this platform. | Retry once it finishes. |
 | `BASELINE_SAVE_FAILED` | 1 | 500 | Lease ended, but saving the baseline copy failed. | Lease a fresh device and save again. |
 | `SEED_SETTLE_FAILED` | 1 | 500 | `simlock seed` failed or timed out. | Check `simlock status` and retry. |

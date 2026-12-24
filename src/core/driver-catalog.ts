@@ -262,6 +262,11 @@ export class DriverCatalog {
     return this.#drivers.get(platform)?.backends?.() ?? [];
   }
 
+  /** why: ADR 0131 §4: the backend the platform declares as its default, which answers where nothing names one; none for a platform whose driver has no backends. */
+  defaultBackend(platform: Platform): string | undefined {
+    return this.#drivers.get(platform)?.defaultBackend;
+  }
+
   /** why: whether the platform's driver chooses among backends at all; one that does and runs none cannot make a virtual device (`NO_DRIVER`). */
   hasBackends(platform: Platform): boolean {
     return this.#drivers.get(platform)?.backends !== undefined;

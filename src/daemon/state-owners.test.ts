@@ -4,8 +4,14 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { androidSourceDataOwner } from "../drivers/android/index.js";
+import {
+  androidBackendModules,
+  androidDeviceDataTable,
+  androidSourceDataOwner,
+} from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
+import { testBackendModule } from "../drivers/platform/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { NodeFilesystem } from "../ports/filesystem/index.js";
 import {
   NodeSqliteOpener,
@@ -206,4 +212,42 @@ describe("the seed tables' one-ready-seed-per-kind index (#1367)", () => {
       ).toEqual(owners.map((owner) => ({ migrations: owner.version, name: owner.name })));
     },
   );
+
+  it("a backend module's own table is one more schema owner, and its device data is written and read back through the platform's device data table", async () => {
+    const module = testBackendModule({ clock: new FakeClock(1), id: "extra", platform: "android" });
+    const modules = [...androidBackendModules, module];
+    const tables = productionDeviceDataTables(modules);
+    const owners = stateOwners("worker", tables, modules);
+    const state = await open(await newDirectory(), owners);
+    try {
+      const table = tables.get("android")!;
+      table.write(state.database, "dev_extra", { serial: "fake-android-9", testBackend: "extra" });
+
+      expect(owners.map((owner) => owner.name)).toContain(module.tables![0]!.name);
+      expect(table.read(state.database, "dev_extra")).toEqual({
+        serial: "fake-android-9",
+        testBackend: "extra",
+      });
+      expect(state.database.prepare("SELECT serial FROM extra_test_device_data").all()).toEqual([
+        { serial: "fake-android-9" },
+      ]);
+      expect(stateOwners("gateway", tables, modules)).toEqual(
+        stateOwners("gateway", productionDeviceDataTables()),
+      );
+    } finally {
+      state.close();
+    }
+  });
+
+  it("the production owners and tables are the registered module list's", () => {
+    const names = (owners: readonly SqliteSchemaOwner[]) => owners.map((owner) => owner.name);
+    expect(names(stateOwners("worker", productionDeviceDataTables()))).toEqual(
+      names(
+        stateOwners("worker", productionDeviceDataTables(androidBackendModules), [
+          ...androidBackendModules,
+        ]),
+      ),
+    );
+    expect(productionDeviceDataTables().get("android")).toBe(androidDeviceDataTable);
+  });
 });

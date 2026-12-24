@@ -75,12 +75,7 @@ import {
 import { ADB_DEVICES_TIMEOUT_MS, AVDMANAGER_TIMEOUT_MS, AdbTools } from "./adb-tools.js";
 import { ANDROID_DEFAULT_MODELS, Catalog } from "./catalog.js";
 import { AdbServerSupervisor, AdbServerUnavailableError } from "./adb-server.js";
-import {
-  ConsolePorts,
-  consolePortsInUse,
-  portAllocatorFor,
-  portsFromAdbDevices,
-} from "./console-ports.js";
+import { ConsolePorts, portAllocatorFor } from "./console-ports.js";
 import { AvdConfig } from "./avd-config.js";
 import { DeviceTable } from "./device-table.js";
 import { Ownership } from "./ownership.js";
@@ -94,12 +89,11 @@ import { SystemImages, systemImagePackage } from "./system-images.js";
 import { PublishedImages } from "./published-images.js";
 import { createAndroidDeviceInput } from "./input/index.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
-import {
-  connectedRedroidSerials,
-  type RedroidBackendOptions,
-  type RedroidTunnels,
-} from "./redroid/index.js";
-import type { RedroidSettings } from "./redroid/definition.js";
+import { type RedroidBackendOptions, type RedroidTunnels } from "./redroid/index.js";
+import { redroidSettingsOf, type RedroidSettings } from "./redroid/definition.js";
+import { androidShared } from "./modules.js";
+import type { AndroidNamedServices, AndroidServices } from "./services.js";
+import type { PlatformDriverShared } from "../platform/index.js";
 import { createAndroidScreenCapture, type ScreenTarget } from "./screen/index.js";
 import { emulatorScreenTarget } from "./screen-target.js";
 import { type AndroidSdkPaths, locateSdk } from "./sdk-paths.js";
@@ -222,7 +216,6 @@ export class AndroidDriver implements Driver {
   readonly #onDiagnostic: ((diagnostic: AndroidDriverDiagnostic) => void) | undefined;
   readonly #consolePorts: ConsolePorts;
   readonly #processRunner: ProcessRunner;
-  readonly #tcpProbe: TcpProbe;
   readonly #physical: AndroidPhysicalHandler;
   readonly #emulator: Emulator;
   readonly #rootOptions: EnsureOwnedRootOptions;
@@ -287,7 +280,6 @@ export class AndroidDriver implements Driver {
     this.#filesystem = options.filesystem;
     this.#onDiagnostic = options.onDiagnostic;
     this.#processRunner = options.processRunner;
-    this.#tcpProbe = options.tcpProbe;
     this.#physical = this.#physicalFor(options, sdk);
     this.#passthroughRules = new PassthroughRules({
       adb: sdk.adb,
@@ -670,7 +662,7 @@ export class AndroidDriver implements Driver {
    * shutdown that skipped this would leave both a server and a daemon that cannot exit.
    */
   async dispose(): Promise<void> {
-    if (await this.#emulatorAttached()) {
+    if (await this.#serverWanted()) {
       this.#adbServer.leave();
       return;
     }
@@ -678,27 +670,50 @@ export class AndroidDriver implements Driver {
   }
 
   /**
-   * why: an emulator that outlives the daemon starts its own adb `fork-server` on this port
-   * once the server is gone, and the next daemon refuses that one as `occupied`; so the server
-   * stays while an emulator is attached and the next daemon adopts it. An unreadable list
-   * counts as none: the server is reaped as it always was. An emulator adb still lists as offline
-   * after its process is gone has no console port open, so it is not one that outlives the daemon.
+   * why: ADR 0131 I11: a backend that outlives the daemon (an emulator, a Redroid container) asks, through `keepWhile`, that the server stay. An emulator that outlives the daemon starts its own adb `fork-server` on this port once the server is gone, and the next daemon refuses that one as `occupied`; so the server stays while one asks and the next daemon adopts it. `adb devices` is read once and every ask is handed its text; an unreadable list, or an ask that fails, counts as no: the server is reaped as it always was.
    */
-  async #emulatorAttached(): Promise<boolean> {
+  async #serverWanted(): Promise<boolean> {
+    if (this.#keepWhile.length === 0) return false;
     try {
       const result = await this.#processRunner.run(this.#sdk.adb, ["devices"], {
         env: this.#adbTools.env(),
         timeoutMs: ADB_DEVICES_TIMEOUT_MS,
       });
       if (result.code !== 0) return false;
-      if (connectedRedroidSerials(result.stdout).length > 0) return true;
-      for (const port of portsFromAdbDevices(result.stdout)) {
-        if (await consolePortsInUse(this.#tcpProbe, port)) return true;
+      for (const ask of this.#keepWhile) {
+        if (await ask(result.stdout).catch(() => false)) return true;
       }
       return false;
     } catch {
       return false;
     }
+  }
+
+  readonly #keepWhile: ((attached: string) => Promise<boolean>)[] = [];
+
+  /** why: ADR 0131 I11: what the platform lends its backends by name, next to the driver the emulator and phone backends are built over. */
+  namedServices(): AndroidNamedServices {
+    const options = this.#options;
+    return {
+      adbServer: {
+        adb: this.#adbPath,
+        env: () => this.#adbTools.env(),
+        keepWhile: (ask) => {
+          this.#keepWhile.push(ask);
+        },
+        port: this.#adbServerPort,
+      },
+      clock: options.clock,
+      config: options.config ?? {},
+      database: options.database,
+      filesystem: options.filesystem,
+      idGenerator: idGeneratorFor(options),
+      ownedRoot: this.#deviceRoot,
+      processRunner: options.processRunner,
+      redroidBackendOptions: () => this.redroidBackendOptions(),
+      sdk: this.#sdk,
+      tcpProbe: options.tcpProbe,
+    };
   }
 
   async resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
@@ -1088,15 +1103,36 @@ export function hostAbiFor(architecture: string): string {
 }
 
 export { PublishedImages } from "./published-images.js";
-export { androidDeviceDataTable } from "./device-data.js";
+export { androidDeviceDataTableOf } from "./device-data.js";
 export { androidSourceDataOwner } from "./source-data.js";
 export { androidPrerequisites } from "./prerequisites.js";
 
 function virtualReclaimStrategy(clean: "standard" | "full"): "snapshot" | "wipe" {
   return clean === "full" ? "wipe" : "snapshot";
 }
-export { androidBackendFactories, type AndroidBackendFactory } from "./backends.js";
-export { createAndroidPlatformDriver } from "./platform-driver.js";
-export { BackendSupervisor, type BackendStarter } from "./backend-supervisor.js";
-export { redroidDriverConfig, type RedroidSettings } from "./redroid/definition.js";
-export type { RedroidPrerequisitesOptions } from "./redroid/index.js";
+export {
+  adbModule,
+  androidBackendModules,
+  androidDeviceDataTable,
+  androidShared,
+  avdModule,
+} from "./modules.js";
+export type { AndroidServices } from "./services.js";
+
+/**
+ * why: ADR 0131: the daemon composes the Android platform from this index alone: the one driver the modules lend by name and what the platform driver keeps of it, built from the `android` config section whole (a backend's own keys, such as Redroid's, ride in it).
+ */
+export async function createAndroidServices(
+  options: AndroidDriverOptions,
+): Promise<{ readonly services: AndroidServices; readonly shared: PlatformDriverShared }> {
+  const driver = await AndroidDriver.create({
+    ...options,
+    redroid: redroidSettingsOf(options.config),
+  });
+  return { services: androidServicesOf(driver), shared: androidShared(driver) };
+}
+
+/** why: the services a driver lends its backend modules; a test that builds a driver by hand opens the modules over the same. */
+export function androidServicesOf(driver: AndroidDriver): AndroidServices {
+  return { driver, ...driver.namedServices() };
+}

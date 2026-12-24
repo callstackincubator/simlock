@@ -16,10 +16,10 @@ Containment:
 
 Simlock's adb server:
 
-- It runs with the emulator scanner, USB and mDNS off (`ADB_EMU=0`, `ADB_USB=0`, `ADB_MDNS=0`). At start the driver announces every console port of its range, so surviving emulators reattach.
+- It runs with the emulator scanner, USB and mDNS off (`ADB_EMU=0`, `ADB_USB=0`, `ADB_MDNS=0`). At start every console port of the range is announced, so surviving emulators reattach.
 - `drivers.android.adbServerPort` is never 5037.
 - The server is stopped by pid only, and only when that pid's command line shows `adb`, `-P <port>` and `nodaemon`; an unreadable one kills nothing. `ADB_REJECT_KILL_SERVER=1` refuses its `kill-server`.
-- `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open, for the next daemon to adopt: without it the emulator starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
+- `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open, for the next daemon to adopt: else the emulator starts an adb `fork-server` there, which the next start refuses as `occupied`.
 - A server that cannot start is `AdbServerUnavailableError`: Android is skipped (`driver.adb-server-rejected`). No `adb` is `SdkMissingError`: Android is absent.
 
 Seeds and copies (ADR 0061):
@@ -29,7 +29,6 @@ Seeds and copies (ADR 0061):
 - A seed is judged stale on every provision (system image, emulator version, launch settings), then destroyed and made again. `listSources` reports the reason until things match.
 - A source's `config.ini` records `headless` and `gpu` (ADR 0120); an older one has those its hash was made under.
 - A settle (ADR 0090) swaps an idle copy of the quick seed in as the kind's seed. A seed's copies, a settle's copy of it and its deletion take turns (`SeedTurns`).
-- One make per kind at a time: `Seeds` takes that lock (`seed:<spec key>`) and the device states from `DeviceTable`, never a lock of its own.
 - A `making` row of an earlier process, or older than any make takes, is swept at the next listing or make of its kind, its emulator stopped by its path first.
 - The driver counts the user's own AVDs that name an image (`foreignDevices`), and core refuses the removal while there are any.
 
@@ -52,17 +51,17 @@ Profiles and components:
 
 - Profile sources are read in order: the library, the SDK (`avdmanager list device`), the user's devices.xml. The first case-insensitive name match wins and classes the model; a devices.xml name the library shadows is advisory `device-profile-hidden`.
 - The sdkmanager catalog is never read. Catalog `legacy` is the SDK device definition's `deprecated` flag, read from the cmdline-tools jar; else none.
-- Existing devices are not re-checked for fit. A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`; download permission never implies consent.
+- A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`; download permission never implies consent.
 
 Tunnels (`device-tcp.ts`):
 
 - `reverse` listens on a free loopback port of the worker's tunnel range (`TUNNEL_PORT_FIRST` to `TUNNEL_PORT_LAST`) and runs `adb reverse --no-rebind` on the device's own server: Simlock's for an emulator, the 5037 one behind the gate for a phone.
 - `connect` opens the device port through `openDeviceSocket` on the screen's target, with no `adb forward`: a dead worker leaves nothing listening.
 - `close` removes the rule, then the listener. A failed removal keeps the listener, closing every connection at once, until the driver's `destroy` of an emulator or `reclaim` of a phone frees the port (`release`). Safety rule 1 on a phone: only that `reverse --remove` touches its rules; reclaim runs no `reverse --remove-all` or `forward --remove`, reads `reverse --list` and frees only ports no rule points to (a failed read frees none).
-- `sweep`, which the daemon calls before any request is served, removes from every present, idle, owned emulator the rules whose host side is in the tunnel range. On a leased emulator and on any phone it removes nothing and holds the ports those rules point to. A failed removal warns; reclaim and start go on. A leased emulator or a phone whose `reverse --list` failed in the sweep is listed again before each `reverse` picks a port (once that listing works it holds its ports); if it fails again the port is still handed out, with a warning (a Redroid device lists again the same way, but its `warn` says nothing).
+- `sweep`, run before any request is served, removes from every present, idle, owned emulator the rules whose host side is in the tunnel range; on a leased emulator and any phone it removes nothing and holds those rules' ports. A failed removal warns; reclaim and start go on. A leased emulator or phone whose `reverse --list` failed is re-listed before each `reverse`; failing again hands the port out with a warning.
 
 ## Known gaps
 
 - **A server with no record is `occupied`.** Find it with `lsof` (Windows: `Get-NetTCPConnection -LocalPort <port>`; the message names `lsof` only), or move `drivers.android.adbServerPort`.
 - **A physical command can restart a 5037 server of another protocol (ADR 0022 §5).** adb's client restarts one started between the gate and the command. Run every adb on the host from one platform-tools.
-- **Port checks are partial.** A port handed out but not yet booted reads free to another instance.
+- **Port checks are partial.** A port not yet booted reads as free to another instance.

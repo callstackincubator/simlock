@@ -689,6 +689,7 @@ export class OutOfProcessFakeDriver implements Driver {
   }
 
   /** Not through `#beforeCall`, so a test's call log holds only what the test caused. */
+  // fallow-ignore-next-line unused-class-member -- core reads it through the `Driver` interface (`host-facts.ts`).
   async toolVersions(): Promise<readonly DriverToolVersion[]> {
     return (await this.#readScript()).toolVersions ?? [];
   }

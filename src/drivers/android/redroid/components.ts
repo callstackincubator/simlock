@@ -2,6 +2,7 @@ import {
   BadDeviceRequestError,
   DriverCrashError,
   DriverTimeoutError,
+  type Driver,
   type DriverComponent,
   type InstalledComponent,
   removeListedComponent,
@@ -10,24 +11,18 @@ import {
 import type { Clock } from "../../../ports/clock/index.js";
 import type { ProcessRunner } from "../../../ports/process/index.js";
 import { runInstallerProcess } from "../../installer-process.js";
-import type { BackendComponents } from "../backend.js";
+import { isRedroidComponent, redroidComponentId, redroidLevelOf } from "./definition.js";
 import { NO_SUCH_IMAGE, type Docker } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./images.js";
 
-const COMPONENT_PREFIX = "redroid-";
+/** why: I12: the component verbs of a backend whose images are not Android SDK system images. */
+export type RedroidComponents = Pick<
+  Driver,
+  "findComponent" | "installComponent" | "listComponents" | "removeComponent"
+>;
 
 /** why: Docker answers a refusal of a delete for an image in use as a conflict, on both image stores (moby v28.0.0: "conflict: unable to remove repository reference ... (must force) - container ..." on the older store, "conflict: unable to delete <tag> (must be forced) - container ..." on the containerd store, "conflict: unable to delete <id> (cannot be forced) - image is being used by running container ..." on both), so the conflict itself is the answer, not one wording of it. */
 const IMAGE_IN_USE = /^Error response from daemon: conflict: /m;
-
-/** why: I12: a Redroid image is the component `redroid-<API level>`, so the platform driver sends every such id, and no other, to this backend. */
-export function isRedroidComponent(component: string): boolean {
-  return component.startsWith(COMPONENT_PREFIX);
-}
-
-/** why: the API level a `redroid-<API level>` component is the image of. */
-export function redroidLevelOf(component: string): string {
-  return component.slice(COMPONENT_PREFIX.length);
-}
 
 /** why: B21: an API level simlock has an image of is a missing component a download can supply; any other level, or none, is a runtime no download supplies. */
 export function missingRedroidImage(level: string | undefined): RuntimeMissingError {
@@ -35,7 +30,7 @@ export function missingRedroidImage(level: string | undefined): RuntimeMissingEr
   return new RuntimeMissingError(
     "android",
     level ?? "",
-    known ? { component: COMPONENT_PREFIX + level } : undefined,
+    known ? { component: redroidComponentId(level) } : undefined,
   ).withInstallHint();
 }
 
@@ -48,7 +43,7 @@ export function noRedroidImage(model: string, newest: string | undefined): Runti
   error.message = `No Redroid image is installed for ${model}`;
   return error.withRemedy(
     ": ",
-    `install one with simlock component install android ${COMPONENT_PREFIX + newest}`,
+    `install one with simlock component install android ${redroidComponentId(newest)}`,
   );
 }
 
@@ -65,7 +60,7 @@ export function redroidImageOutOfRange(
 
 /** why: B22: the refusal for an id no worker serves, naming the ids simlock has an image of, whether or not this worker runs the engine. */
 export function unknownRedroidComponent(component: string): BadDeviceRequestError {
-  const known = Object.keys(REDROID_IMAGE_TAGS).map((level) => COMPONENT_PREFIX + level);
+  const known = Object.keys(REDROID_IMAGE_TAGS).map((level) => redroidComponentId(level));
   return new BadDeviceRequestError(`Unknown component ${component}; known: ${known.join(", ")}`);
 }
 
@@ -74,7 +69,7 @@ function imageOf(level: string): string {
 }
 
 function levelOf(component: string): string {
-  const level = component.slice(COMPONENT_PREFIX.length);
+  const level = redroidLevelOf(component);
   if (!isRedroidComponent(component) || redroidImageTag(level) === undefined) {
     throw unknownRedroidComponent(component);
   }
@@ -85,7 +80,7 @@ function componentOf(level: string, image: { readonly id: string }): InstalledCo
   return {
     receipt: { imageId: image.id },
     serves: { backend: "redroid", osVersion: level },
-    version: COMPONENT_PREFIX + level,
+    version: redroidComponentId(level),
   };
 }
 
@@ -108,7 +103,7 @@ export function createRedroidComponents(options: {
   readonly clock: Clock;
   readonly docker: Docker;
   readonly processRunner: ProcessRunner;
-}): BackendComponents {
+}): RedroidComponents {
   const { docker } = options;
 
   async function listComponents(signal?: AbortSignal): Promise<readonly DriverComponent[]> {

@@ -28,13 +28,13 @@ import {
 } from "../core/index.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
 import {
-  backendDefinitions,
+  backendDefinitionsOf,
   driversWithDefaults,
   driverConfigEntries,
 } from "../driver-registry/index.js";
 import { createConfigSettings, logMigrations, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
-import { androidSourceDataOwner } from "../drivers/android/index.js";
+import { androidBackendModules, androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
@@ -200,6 +200,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
 export function stateOwners(
   role: DaemonMode,
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
+  backendModules: readonly {
+    readonly tables?: readonly SqliteSchemaOwner[];
+  }[] = androidBackendModules,
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
     ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner, relayCursorsOwner]
@@ -212,6 +215,7 @@ export function stateOwners(
         iosSourceDataOwner,
         androidSourceDataOwner,
         ...new Set(deviceDataTables.values()),
+        ...backendModules.flatMap((module) => module.tables ?? []),
       ];
 }
 
@@ -249,9 +253,9 @@ async function composeDaemon(
       ...moduleConfig,
       ...(enabledByDefault === undefined ? {} : { enabledByDefault }),
     })),
-    backends: backendDefinitions,
+    backends: backendDefinitionsOf(options.backendModules),
     driverSections: driverConfigEntries,
-    hostPlatform: process.platform,
+    hostPlatform: options.hostPlatform ?? process.platform,
     ...(options.configOverrides === undefined ? {} : { overrides: options.configOverrides }),
     role,
     systemStats,
@@ -326,7 +330,7 @@ async function composeDaemon(
     filesystem: new NodeFilesystem(),
     logger: logger.child("state"),
     oldFiles: role === "gateway" ? ["tokens.json", "workers.json"] : ["state.json", "tokens.json"],
-    owners: stateOwners(role, deviceDataTables),
+    owners: stateOwners(role, deviceDataTables, options.backendModules ?? androidBackendModules),
     sqlite: new NodeSqliteOpener(),
     upgradeStep: role === "gateway" ? GATEWAY_UPGRADE_STEP : WORKER_UPGRADE_STEP,
   });

@@ -14,8 +14,8 @@ import {
   FakeTcpProbe,
   FakeTcpStreamConnector,
 } from "../../../ports/tcp/index.js";
-import { createRedroidBackend, type RedroidBackendOptions } from "./index.js";
-import type { AndroidBackend } from "../backend.js";
+import { createRedroidBackend, redroidModule, type RedroidBackendOptions } from "./index.js";
+import type { RedroidBackend } from "./index.js";
 import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
 
 const spec: VirtualSpec = {
@@ -1008,23 +1008,7 @@ describe("a worker with Redroid lists the phone and tablet library profiles and 
 
 describe("a Redroid device cannot be saved as a baseline", () => {
   it("is refused with the words that name the emulator to lease instead", () => {
-    const device: VirtualDriverDevice = {
-      address: SERIAL,
-      deviceId: "dev1",
-      driverData: {
-        container: CONTAINER,
-        image: IMAGE,
-        imageId: "sha256:aa",
-        port: 5700,
-        serial: SERIAL,
-      },
-      physical: false,
-    };
-
-    const { saveRefusal } = backendOver(new ScriptedProcessRunner([]));
-    if (saveRefusal === undefined) throw new Error("the Redroid backend refuses no save");
-
-    expect(saveRefusal(device)).toBe(
+    expect(redroidModule.saveRefusal).toBe(
       "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one",
     );
   });
@@ -1092,12 +1076,12 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
     };
     const cases = [
       {
-        open: async (backend: AndroidBackend) =>
+        open: async (backend: RedroidBackend) =>
           await backend.screenCapture?.open(leased, settings, signal),
         script: [pushed(), removed()],
       },
       {
-        open: async (backend: AndroidBackend) => await backend.input?.open(leased, signal),
+        open: async (backend: RedroidBackend) => await backend.input?.open(leased, signal),
         script: [size, pushed(), removed()],
       },
     ];
@@ -1209,5 +1193,43 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
     const reversed = await backend.deviceTcp?.reverse(other, 5173, signal);
 
     expect(reversed?.hostPort).toBe(47_001);
+  });
+});
+
+describe("the Redroid module's prerequisite check reads its settings from the android section whole", () => {
+  it("aims the engine call at the context under `redroid` in the section, and at the default engine when the section names it elsewhere", async () => {
+    const INFO = ["info", "--format", "{{.OSType}} {{.Architecture}}"];
+    const down = { code: 1, stderr: "Cannot connect to the Docker daemon", stdout: "" };
+    const asked = async (section: Readonly<Record<string, unknown>>, args: readonly string[]) => {
+      const runner = new ScriptedProcessRunner([
+        { match: { args, command: "docker" }, result: down },
+      ]);
+      await redroidModule.prerequisites!.check({
+        env: {},
+        filesystem: new MemoryFilesystem(),
+        homeDirectory: "/home/simlock",
+        hostPlatform: "linux",
+        processRunner: runner,
+        section,
+      });
+      return runner.calls.map((call) => [call.command, ...call.args]);
+    };
+
+    expect(
+      (await asked({ redroid: { context: "colima" } }, ["--context", "colima", ...INFO]))[0],
+    ).toEqual([
+      "docker",
+      "--context",
+      "colima",
+      "info",
+      "--format",
+      "{{.OSType}} {{.Architecture}}",
+    ]);
+    expect((await asked({ context: "colima" }, INFO))[0]).toEqual([
+      "docker",
+      "info",
+      "--format",
+      "{{.OSType}} {{.Architecture}}",
+    ]);
   });
 });

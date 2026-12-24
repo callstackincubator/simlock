@@ -9,7 +9,8 @@ import {
   positiveInteger,
   positiveNumber,
 } from "../../shared/validation/index.js";
-import { type BackendDefinition, type DriverConfigEntry } from "../../core/config/index.js";
+import { type DriverConfigEntry } from "../../core/config/index.js";
+import type { BackendDefinition } from "../../driver-api/index.js";
 
 /**
  * why: How this machine's emulators are launched (`android.emulator` in config). Operator-only: it
@@ -43,9 +44,19 @@ export interface AndroidDriverConfig {
 
 // why: the emulator backend's light half (ADR 0102 §1): the one backend that takes an image tag.
 export const avdBackendDefinition: BackendDefinition = {
+  default: true,
   id: "avd",
-  imageTags: true,
   platform: "android",
+  virtual: {
+    // why: ADR 0131 §4: the default backend's component ids are the versions no other backend owns, so its SDK system images are named by their version alone.
+    components: {
+      idFor: (version) => version,
+      owns: () => true,
+      ownsReceipt: () => true,
+      versionOf: (component) => component,
+    },
+    imageTags: true,
+  },
 };
 
 export const DEFAULT_ADB_SERVER_PORT = 5038;

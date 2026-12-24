@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { Driver } from "../driver-api/index.js";
 import { RuntimeMissingError } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
-import { createAndroidPlatformDriver } from "../drivers/android/index.js";
-import { createRedroidBackend } from "../drivers/android/redroid/index.js";
+import { androidPlatformOver } from "../drivers/android/testing.js";
+import { createRedroidBackend, redroidModuleOver } from "../drivers/android/redroid/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import type { ProcessResult, ProcessRunner } from "../ports/process/index.js";
 import { FakeTcpProbe } from "../ports/tcp/index.js";
@@ -74,24 +74,29 @@ describe("Dispatcher: android backends", () => {
     return driver;
   }
 
-  function redroidDriver(processRunner: ProcessRunner): Driver {
+  async function redroidDriver(processRunner: ProcessRunner): Promise<Driver> {
     const clock = new FakeClock(0);
-    const redroid = createRedroidBackend({
-      adb: "/sdk/adb",
-      adbServerPort: 5038,
-      baseEnv: {},
-      bootTimeoutMs: 60_000,
+    const redroid = () =>
+      Promise.resolve(
+        createRedroidBackend({
+          adb: "/sdk/adb",
+          adbServerPort: 5038,
+          baseEnv: {},
+          bootTimeoutMs: 60_000,
+          clock,
+          docker: {},
+          idGenerator: { generate: () => "dev1" },
+          instanceId: "0123456789abcdef",
+          processRunner,
+          tcpProbe: new FakeTcpProbe(),
+        }),
+      );
+    const { driver } = await androidPlatformOver({
       clock,
-      docker: {},
-      idGenerator: { generate: () => "dev1" },
-      instanceId: "0123456789abcdef",
-      processRunner,
-      tcpProbe: new FakeTcpProbe(),
+      listed: ["redroid"],
+      modules: [redroidModuleOver(redroid)],
     });
-    return createAndroidPlatformDriver({
-      backends: [{ backend: redroid, id: "redroid" }],
-      phones: new FakeDriver({ availableOsVersions: [], clock, platform: "android" }),
-    });
+    return driver;
   }
 
   function dockerRunner(imageAnswer: (call: number) => ProcessResult): ProcessRunner {
@@ -607,7 +612,7 @@ describe("Dispatcher: android backends", () => {
     for (const row of rows) {
       const { dispatcher } = await buildDispatcher({
         engine: { modelPreferences: { android: { phone: ["Pixel 6"] } } },
-        extraDrivers: [redroidDriver(noImage)],
+        extraDrivers: [await redroidDriver(noImage)],
       });
       const refusal = await dispatcher
         .dispatch(
@@ -698,7 +703,7 @@ describe("Dispatcher: android backends", () => {
     const refuse = async (runner: ProcessRunner): Promise<Error> => {
       const { dispatcher } = await buildDispatcher({
         engine: { modelPreferences: { android: { phone: ["Pixel 8"] } } },
-        extraDrivers: [redroidDriver(runner)],
+        extraDrivers: [await redroidDriver(runner)],
       });
       return (await dispatcher
         .dispatch("lease.request", request, session())

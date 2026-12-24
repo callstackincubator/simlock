@@ -1,7 +1,13 @@
-import type { MissingPrerequisite, PrerequisiteCheck } from "../../driver-api/index.js";
+import type {
+  BackendHost,
+  BackendModule,
+  BackendPrerequisites,
+  MissingPrerequisite,
+  PrerequisiteCheck,
+} from "../../driver-api/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./redroid/index.js";
+import type { AndroidServices } from "./services.js";
 import {
   adbPath,
   emulatorHelpLists,
@@ -24,42 +30,64 @@ const REQUIRED_EMULATOR_FLAGS = [
 const COMMAND_LINE_TOOLS_PAGE = "https://developer.android.com/studio#command-line-tools-only";
 
 interface AndroidPrerequisitesOptions {
-  /** why: emulators need the whole SDK; a worker that lists no `avd` (Redroid, phones) needs only adb, as driver discovery's `adbOnly` start does (#2399). Defaults to `true`. */
-  readonly emulators?: boolean;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly filesystem: Filesystem;
   readonly homeDirectory: string;
-  /** why: the SDK's file names depend on the host (`adb.exe` on Windows); injected so either can be tested anywhere. */
-  readonly platform?: NodeJS.Platform;
+  /** why: the SDK's file names depend on the host (`adb.exe` on Windows), and a backend words its remedy for it; the daemon's `hostPlatform`, which a test sets apart from the machine it runs on. */
+  readonly hostPlatform: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
-  /** why: I13: given only when the worker lists `redroid`; its findings join the platform's one check, so a platform that is not running says "restart" once. */
-  readonly redroid?: RedroidPrerequisitesOptions;
+  /** why: I2: the ids the worker lists; only these backends' checks run, so a platform that is not running says "restart" once. */
+  readonly listed: readonly string[];
+  /** why: I15: the module list the worker runs over, so a module a build adds is checked, never the registry's list read from here. */
+  readonly modules: readonly BackendModule<AndroidServices>[];
+  /** why: I2: the `android` config section whole, which a backend reads its own key of. */
+  readonly section: Readonly<Record<string, unknown>>;
 }
 
+/** why: I2 and X6: the platform's own check (adb) joined with each listed backend's, from the module list, so a new backend adds its check in its own folder; a listed backend that `coversPlatform` replaces the platform's. */
 export function androidPrerequisites(options: AndroidPrerequisitesOptions): PrerequisiteCheck {
+  const host: BackendHost = {
+    env: options.env,
+    filesystem: options.filesystem,
+    homeDirectory: options.homeDirectory,
+    hostPlatform: options.hostPlatform,
+    processRunner: options.processRunner,
+    section: options.section,
+  };
+  const listed = options.modules.filter((module) => options.listed.includes(module.definition.id));
+  const covered = listed.some((module) => module.prerequisites?.coversPlatform === true);
   return {
-    check: async () => [
-      ...(await missingAndroidPrerequisites(options)),
-      ...(options.redroid === undefined ? [] : await missingRedroidPrerequisites(options.redroid)),
-    ],
+    check: async () => {
+      const found: MissingPrerequisite[] = covered ? [] : [...(await missingAdb(host))];
+      for (const module of listed) found.push(...((await module.prerequisites?.check(host)) ?? []));
+      return found;
+    },
     platform: "android",
   };
 }
 
-async function missingAndroidPrerequisites(
-  options: AndroidPrerequisitesOptions,
-): Promise<readonly MissingPrerequisite[]> {
-  const platform = options.platform ?? process.platform;
-  const location = await locateSdk(
-    options.env,
-    options.homeDirectory,
-    options.filesystem,
-    platform,
+/** why: the emulator backend's check: the whole SDK, with the emulator and a JDK for `sdkmanager`; it covers the platform's, which asks for adb alone. */
+export const avdPrerequisites: BackendPrerequisites = {
+  check: async (host) => missingAndroidSdk(host),
+  coversPlatform: true,
+};
+
+async function missingAdb(host: BackendHost): Promise<readonly MissingPrerequisite[]> {
+  return missingAdbOnly(
+    await locateSdk(host.env, host.homeDirectory, host.filesystem, host.hostPlatform),
   );
-  if (options.emulators === false) return missingAdbOnly(location);
+}
+
+async function missingAndroidSdk(host: BackendHost): Promise<readonly MissingPrerequisite[]> {
+  const location = await locateSdk(
+    host.env,
+    host.homeDirectory,
+    host.filesystem,
+    host.hostPlatform,
+  );
   if (location.kind === "absent") return [noSdkFinding(location.searched)];
   const root = location.kind === "complete" ? location.paths.root : location.root;
-  return missingInSdk(options, root, platform);
+  return missingInSdk(host, root);
 }
 
 function missingAdbOnly(location: SdkLocation): readonly MissingPrerequisite[] {
@@ -86,10 +114,10 @@ function noSdkFinding(searched: readonly string[]): MissingPrerequisite {
 }
 
 async function missingInSdk(
-  options: AndroidPrerequisitesOptions,
+  options: BackendHost,
   root: string,
-  platform: NodeJS.Platform,
 ): Promise<readonly MissingPrerequisite[]> {
+  const platform = options.hostPlatform;
   const missing: MissingPrerequisite[] = [];
   const tools = await sdkToolBin(root, options.filesystem, platform);
   if (tools === undefined) missing.push(missingCmdlineTools(root));

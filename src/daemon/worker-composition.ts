@@ -8,7 +8,8 @@ import { fitHostFacts, fitHostLoad } from "../contract/index.js";
 import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
-import { type BackendDefinition, type Config, driverConfig } from "../core/config/index.js";
+import { type Config, driverConfig } from "../core/config/index.js";
+import type { BackendDefinition, BackendModule } from "../driver-api/index.js";
 import {
   type ModelPreferences,
   type ServiceCheck,
@@ -40,7 +41,7 @@ import {
 import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
-import { androidDriverConfig, redroidDriverConfig } from "../drivers/android/index.js";
+import { androidDriverConfig, type AndroidServices } from "../drivers/android/index.js";
 import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
@@ -92,7 +93,7 @@ import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
 import {
-  backendDefinitions,
+  backendDefinitionsOf,
   driversWithDefaults,
   windowSettings,
 } from "../driver-registry/index.js";
@@ -101,6 +102,10 @@ import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
 
 export interface WorkerOptions {
+  /** why: I15: every backend module the build knows; a test adds one of its own, with its own table, to the list. */
+  readonly backendModules?: readonly BackendModule<AndroidServices>[];
+  /** why: test-only, which platform's tooling the host has, `process.platform` in production. */
+  readonly hostPlatform?: NodeJS.Platform;
   readonly defaultRequesterId?: string;
   readonly drivers?: readonly Driver[];
   readonly hostLoadProbe?: HostLoadProbe | null;
@@ -234,6 +239,8 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
+  // why: I15: the definitions are the modules' own, so a module a build adds is a backend the config accepts.
+  const definitions = backendDefinitionsOf(options.backendModules);
   const recordedBackends = [
     ...new Set([
       ...recordedAndroidBackends(registry.snapshot.virtualDevices),
@@ -247,6 +254,9 @@ export async function composeWorker(
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
           androidVirtualDevices: config.android.virtualDevices,
           backendStartSink,
+          ...(options.backendModules === undefined
+            ? {}
+            : { androidBackendModules: options.backendModules }),
           recordedBackends: new Map([["android", recordedBackends]]),
           clock,
           database: state.database,
@@ -257,7 +267,7 @@ export async function composeWorker(
           eventBus,
           filesystem,
           hostArch: hostSystem.arch,
-          hostPlatform: process.platform,
+          hostPlatform: options.hostPlatform ?? process.platform,
           idGenerator,
           instanceId,
           logger,
@@ -270,7 +280,6 @@ export async function composeWorker(
           iosConfig: driverConfig(config, iosDriverConfig),
           slimByDefault: deviceModeWiring(config).slimByDefault,
           androidConfig: driverConfig(config, androidDriverConfig),
-          redroidSettings: driverConfig(config, redroidDriverConfig).redroid,
           tcpProbe,
         })
       : {
@@ -329,14 +338,14 @@ export async function composeWorker(
   const core = createCore({
     processTable: deviceCpuTable(process.platform, processRunner),
     backendTags: {
-      backendIds: backendDefinitions.map((definition) => definition.id),
+      backendIds: definitions.map((definition) => definition.id),
       lists: [
         { key: "tags", tags: config.tags },
         { key: "android.virtualTags", tags: config.android.virtualTags },
       ],
     },
     backendBytesPerDevice: backendRamFigures(
-      backendDefinitions.filter((definition) => sizedBackends.has(definition.id)),
+      definitions.filter((definition) => sizedBackends.has(definition.id)),
       config.android,
     ),
     ...(memoryPressure === undefined
@@ -645,13 +654,13 @@ export async function composeWorker(
       ...moduleHost.capabilitySources,
       ...workerTagSources(
         config.tags,
-        backendDefinitions.map((definition) => definition.id),
+        definitions.map((definition) => definition.id),
       ),
     ],
     capacity: core.capacityReader,
     warmPool: core.warmPoolReader,
     catalog: core.catalog,
-    backendIds: backendDefinitions.map((definition) => definition.id),
+    backendIds: definitions.map((definition) => definition.id),
     deviceModes: leasing,
     clock,
     components,
@@ -1013,9 +1022,9 @@ export function backendRamFigures(
 ): Readonly<Record<string, number>> {
   return Object.fromEntries(
     definitions.flatMap((definition) =>
-      definition.bytesPerDevice === undefined
+      definition.virtual?.bytesPerDevice === undefined
         ? []
-        : [[definition.id, definition.bytesPerDevice(settings)]],
+        : [[definition.id, definition.virtual.bytesPerDevice(settings)]],
     ),
   );
 }
