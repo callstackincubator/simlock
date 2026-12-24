@@ -2,7 +2,10 @@ import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { IpcError, MemoryIpcTransport, type IpcConnector } from "../ports/link/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { resolveDaemonSocketPath } from "../ports/service/index.js";
+import { FakeDaemonLauncher, resolveDaemonSocketPath } from "../ports/service/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { SimlockError } from "../contract/errors/index.js";
+import { connectDaemonClient } from "./connect.js";
 import { runCli } from "./index.js";
 import { buildCliEnvironment } from "./environment.js";
 import { readPipedStdin } from "./stdio.js";
@@ -54,6 +57,106 @@ describe("CLI: the daemon endpoint check", () => {
     );
 
     expect(await environment.daemonEndpointPresent()).toBe(true);
+  });
+});
+
+describe("CLI: a connection its command stops", () => {
+  const ENDPOINT = resolveDaemonSocketPath("/simlock", "linux");
+  const noCredential = async () => undefined;
+
+  function rig(connect: IpcConnector["connect"]) {
+    let connects = 0;
+    const clock = new FakeClock(0);
+    const launcher = new FakeDaemonLauncher();
+    const ipc: IpcConnector = {
+      connect: (endpoint) => {
+        connects += 1;
+        return connect(endpoint);
+      },
+    };
+    const environment = buildCliEnvironment(
+      { ...realCliEnvironmentPorts(), clock, ipc, launcher },
+      {},
+    );
+    return { clock, environment, launcher, connects: () => connects, stop: new AbortController() };
+  }
+  const absent = () => new IpcError("endpoint-not-found", "No daemon", undefined);
+  const lost = { code: "DAEMON_CONNECTION_LOST" };
+
+  it("closes one whose daemon never answers hello, also when the stop comes before the socket or the credential is there, and launches nothing", async () => {
+    for (const at of ["socket", "credential", "hello"]) {
+      const memory = new MemoryIpcTransport();
+      const { connects, environment, launcher, stop } = rig(async (endpoint) => {
+        const connection = await memory.connect(endpoint);
+        if (at === "socket") stop.abort();
+        return connection;
+      });
+      const closed = vi.fn();
+      await memory.listen(ENDPOINT, (connection) => {
+        connection.onClose(closed);
+        connection.onData(() => stop.abort());
+      });
+      const resolveCredential = async () => {
+        if (at === "credential") stop.abort();
+        return undefined;
+      };
+      await expect(
+        environment.connectAdmin(resolveCredential, { signal: stop.signal }),
+        at,
+      ).rejects.toMatchObject(lost);
+      expect(closed, at).toHaveBeenCalledOnce();
+      expect([connects(), launcher.launches], at).toEqual([1, 0]);
+    }
+  });
+
+  it("connects to nothing once stopped, and launches nothing when the daemon goes away as it stops", async () => {
+    const early = rig(async () => Promise.reject(absent()));
+    early.stop.abort();
+    const { signal } = early.stop;
+    for (const connect of [
+      early.environment.connectAdmin,
+      early.environment.connectExistingAdmin,
+    ]) {
+      await expect(connect(noCredential, { signal })).rejects.toMatchObject(lost);
+    }
+    expect([early.connects(), early.launcher.launches]).toEqual([0, 0]);
+
+    const gone = rig(async () => {
+      gone.stop.abort();
+      throw absent();
+    });
+    await expect(
+      gone.environment.connectAdmin(noCredential, { signal: gone.stop.signal }),
+    ).rejects.toMatchObject(lost);
+    expect([gone.connects(), gone.launcher.launches]).toEqual([1, 0]);
+  });
+
+  it("does not wait on for a daemon it launched", async () => {
+    const { clock, connects, environment, launcher, stop } = rig(async () => {
+      throw absent();
+    });
+    const connecting = environment.connectAdmin(noCredential, { signal: stop.signal });
+    const ended = expect(connecting).rejects.toMatchObject(lost);
+    await vi.waitFor(() => expect(clock.pendingTimerCount).toBe(1));
+    const before = connects();
+    stop.abort();
+    clock.advance(50);
+    await ended;
+    expect([connects(), launcher.launches]).toEqual([before, 1]);
+  });
+
+  it("does not try again as an agent when the stop meets a refused credential", async () => {
+    const stop = new AbortController();
+    const connectAdmin = vi.fn(async (resolveCredential: () => Promise<string | undefined>) => {
+      await resolveCredential();
+      stop.abort();
+      throw new SimlockError("ADMIN_AUTHENTICATION_FAILED", "protocol", "Refused", {});
+    });
+    const environment = { ...buildCliEnvironment(realCliEnvironmentPorts(), {}), connectAdmin };
+    await expect(
+      connectDaemonClient(environment, "secret", { signal: stop.signal }),
+    ).rejects.toMatchObject({ code: "ADMIN_AUTHENTICATION_FAILED" });
+    expect(connectAdmin).toHaveBeenCalledOnce();
   });
 });
 

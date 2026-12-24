@@ -144,7 +144,8 @@ export interface CliEnvironment {
   /** why: `untilStarted` makes a launch return only once the daemon has left `starting`, so a start that fails after its first answer is reported as the daemon's own error. */
   readonly connectAdmin: (
     resolveCredential: () => Promise<string | undefined>,
-    options?: { readonly untilStarted?: boolean },
+    // why: aborting closes the connection, and then no daemon is launched or waited for.
+    options?: { readonly untilStarted?: boolean; readonly signal?: AbortSignal },
   ) => Promise<SimlockAdminClient>;
   readonly connectExistingAdmin: (
     resolveCredential: () => Promise<string | undefined>,
