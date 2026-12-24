@@ -6,6 +6,8 @@ const DEFAULT_COLUMNS = 80;
 const QUIET_MS = 300;
 const DISCARD_LIMIT_MS = 5_000;
 const BACKGROUND_MS = 120;
+/** why: the pieces of one sequence follow each other closely, and a person who pressed Escape sees no delay. */
+const ESCAPE_MS = 100;
 const ASK_BACKGROUND = "\u001b]11;?\u001b\\";
 const ESCAPE = "\u001b";
 const HIDE_CURSOR = "\u001b[?25l";
@@ -38,9 +40,9 @@ const UNFINISHED_KEY = /\u001b(?:\[[0-9;?]*[ -/]*|O|\](?:1(?:1(?:;[\w:/]*\u001b?
 /** why: a terminal a person answers at: keys arrive one by one and nothing typed is echoed, until `close`. */
 export interface TerminalSession {
   write(text: string): void;
-  /** why: true while what was written waits for a slow terminal, so a picture that moves can leave frames out. */
+  /** why: true while too much of what was written waits, so a picture that moves can leave frames out. Where Node writes to a terminal at once, as on macOS and Linux, a slow one holds up the write itself and this stays false. */
   isBehind(): boolean;
-  /** why: asks the terminal, which may not answer: then a hint of the environment decides, else dark. The answer never comes on as keys, however late. */
+  /** why: asks the terminal, which may not answer: then a hint of the environment decides, else dark. An answer that comes later, whole or in pieces, is not handed on as keys while the session has the terminal. */
   background(): Promise<TerminalBackground>;
   /**
    * why: gives the terminal to another program, such as `sudo`: nothing is read while `work` runs,
@@ -106,6 +108,7 @@ export interface NodeTerminalOptions {
   readonly process?: Pick<NodeJS.Process, "kill" | "off" | "on" | "pid">;
   readonly quietMs?: number;
   readonly backgroundMs?: number;
+  readonly escapeMs?: number;
 }
 
 export class NodeTerminal implements Terminal {
@@ -141,6 +144,7 @@ export class NodeTerminal implements Terminal {
       process: this.options.process ?? process,
       quietMs: this.options.quietMs ?? QUIET_MS,
       backgroundMs: this.options.backgroundMs ?? BACKGROUND_MS,
+      escapeMs: this.options.escapeMs ?? ESCAPE_MS,
       hint: hintedBackground(this.options.env ?? process.env),
     });
   }
@@ -153,6 +157,7 @@ class NodeTerminalSession implements TerminalSession {
   #closed = false;
   #suspended = false;
   #interrupted = false;
+  #escape: NodeJS.Timeout | undefined;
   #answered: ((background: TerminalBackground) => void) | undefined;
 
   constructor(
@@ -163,6 +168,7 @@ class NodeTerminalSession implements TerminalSession {
       readonly process: Pick<NodeJS.Process, "kill" | "off" | "on" | "pid">;
       readonly quietMs: number;
       readonly backgroundMs: number;
+      readonly escapeMs: number;
       readonly hint: TerminalBackground;
     },
   ) {
@@ -185,8 +191,11 @@ class NodeTerminalSession implements TerminalSession {
     const answer = BACKGROUND.exec(whole);
     if (answer !== null) this.#answered?.(backgroundOf(answer.slice(1)));
     for (const key of keysOf(whole)) this.onKey(key);
-    // why: an Escape by itself may be the start of another key, but someone pressed something.
-    if (text === ESCAPE) this.onKey(OTHER);
+    // why: it may be the first byte of the terminal's answer or of another key, so it counts as pressed only when nothing follows.
+    clearTimeout(this.#escape);
+    if (this.#unfinished === ESCAPE) {
+      this.#escape = setTimeout(() => this.onKey(OTHER), this.host.escapeMs);
+    }
   };
   /** why: a terminal that went away answers nothing more, which is a person who left. */
   readonly #onEnd = (): void => this.onKey("ctrl-c");
@@ -237,6 +246,7 @@ class NodeTerminalSession implements TerminalSession {
     const { input } = this.host;
     this.#receive = undefined;
     this.#unfinished = "";
+    clearTimeout(this.#escape);
     input.pause();
     input.setRawMode(false);
     this.write(SHOW_CURSOR);

@@ -39,6 +39,15 @@ import {
   shownAddress,
   type PresentJoin,
 } from "./setup-join.js";
+import { contextOf, gatewayAccess } from "./setup-gateway.js";
+import {
+  askGatewayStart,
+  askOwnJoin,
+  readOwn,
+  setUpGateway,
+  sumUpStart,
+  type OwnGateway,
+} from "./setup-wizard-gateway.js";
 import { askJoin, joinFlags, TOKEN_FILE } from "./setup-wizard-join.js";
 import {
   changeStart,
@@ -62,7 +71,15 @@ const STARTS: Readonly<Record<Start, string>> = {
 const COMMAND_WIDTH = 70;
 
 /** why: what the machine is for. */
-type Use = "agents" | "gateway";
+type Use = "agents" | "gateway" | "own-gateway" | "own-gateway-and-worker";
+
+/** why: what each use is called in the closing command. */
+const AS: Readonly<Record<Use, string>> = {
+  agents: "worker",
+  gateway: "worker",
+  "own-gateway": "gateway",
+  "own-gateway-and-worker": "gateway+worker",
+};
 
 /** why: what the visit adds up to: the closing lines, the same setup as flags, and whether a step failed. */
 interface Visit {
@@ -79,6 +96,8 @@ interface Visit {
   left: readonly FolderChange[];
   /** why: what a step wrote to stderr since the last look, such as a rejected admin token, each line once. */
   readonly notices: () => string[];
+  /** why: absent on a terminal without colours, where a join shows the plain spinner. */
+  joinPicture: JoinPicture | undefined;
 }
 
 /** why: a notice or a warning of a step would break the drawing, so it is kept and shown beside the rail, each line once. */
@@ -465,14 +484,19 @@ async function setUpAgents(
   }
 }
 
-async function askUse({ prompts }: Visit, { url }: PresentJoin): Promise<Use> {
+async function askUse({ prompts }: Visit, present: Use): Promise<Use> {
   return prompts.select<Use>(
     "How will you use Simlock here?",
     [
       { value: "agents", label: "Lease devices to agents on this machine" },
       { value: "gateway", label: "Lease devices to a gateway on another machine" },
+      { value: "own-gateway", label: "Run a gateway" },
+      {
+        value: "own-gateway-and-worker",
+        label: "Run a gateway, and lease this machine's devices through it",
+      },
     ],
-    url === undefined ? "agents" : "gateway",
+    present,
   );
 }
 
@@ -483,10 +507,10 @@ async function leaveJoin({ context, prompts, summary }: Visit, url: string): Pro
   prompts.gap();
 }
 
-async function joinStep(visit: Visit, picture: JoinPicture | undefined): Promise<void> {
+async function joinStep(visit: Visit): Promise<void> {
   const { context, flags, prompts, summary } = visit;
   try {
-    const { connected, settings } = await askJoin(context, prompts, picture);
+    const { connected, settings } = await askJoin(context, prompts, visit.joinPicture);
     if (!connected) visit.failed = true;
     if (settings === undefined) {
       summary.push(["Gateway", "not joined. Run simlock setup again"]);
@@ -507,7 +531,8 @@ async function joinStep(visit: Visit, picture: JoinPicture | undefined): Promise
 
 async function wantsAgents({ context, prompts }: Visit, use: Use): Promise<boolean> {
   if (use === "agents") return true;
-  const { localLeases } = await readJoin(context);
+  // why: a worker beside a gateway that is set up alone is no part of this setup.
+  const localLeases = use === "own-gateway" ? undefined : (await readJoin(context)).localLeases;
   return prompts.confirm(
     "Will agents on this machine lease devices too?",
     false,
@@ -559,18 +584,23 @@ function tokenNote({ flags, prompts }: Visit): void {
 
 function nextCommands(
   { context: { environment } }: Visit,
+  use: Use,
   local: string,
   leases: boolean,
 ): readonly string[] {
+  if (use === "own-gateway") return ["simlock --gateway status", "simlock --gateway worker list"];
   const platform = environment.hostPlatform === "darwin" ? "ios" : "android";
-  return [...(leases ? [`${local} lease --platform ${platform}`] : []), `${local} status`];
+  return [
+    ...(leases ? [`${local} lease --platform ${platform}`] : []),
+    use === "own-gateway-and-worker" ? "simlock --gateway worker list" : `${local} status`,
+  ];
 }
 
 /** why: the command names the start, and a start named in this shell writes its folders too. With no start it installs no service and takes none away. */
-function commandNote({ flags, left, prompts }: Visit, program: string): void {
+function commandNote({ flags, left, prompts }: Visit, programs: readonly string[]): void {
   if (!flags.some((flag) => flag.startsWith("--start-at-"))) {
     prompts.note(
-      `It leaves a service that is already there. To take one away: ${program} daemon uninstall`,
+      `It leaves a service that is already there. To take one away: ${programs.map((program) => `${program} daemon uninstall`).join(" and ")}`,
     );
     return;
   }
@@ -583,9 +613,15 @@ function hasFailed({ failed, lost }: Visit): boolean {
   return failed || lost !== undefined;
 }
 
-function finish(visit: Visit, leases: boolean): void {
+function finish(visit: Visit, use: Use, leases: boolean): void {
   const { context, flags, prompts, summary } = visit;
-  const local = context.daemonFlag === "local" ? "simlock --local" : "simlock";
+  const local =
+    use === "own-gateway"
+      ? "simlock --gateway"
+      : context.daemonFlag === "local"
+        ? "simlock --local"
+        : "simlock";
+  const setup = AS[use] === "worker" ? `${local} setup` : "simlock setup";
   prompts.say(
     hasFailed(visit)
       ? `${prompts.dim("○")} ${prompts.bold("Simlock is set up, but not every step worked.")}`
@@ -594,23 +630,96 @@ function finish(visit: Visit, leases: boolean): void {
     ...summary.map(([name, value]) => `  ${prompts.dim(name.padEnd(10))}${value}`),
     "",
     "  Next",
-    ...nextCommands(visit, local, leases).map((command) => `    ${prompts.accent(command)}`),
+    ...nextCommands(visit, use, local, leases).map((command) => `    ${prompts.accent(command)}`),
     "",
     `  ${prompts.dim("The same setup in a script")}`,
-    ...commandRows([`${local} setup --as worker`, ...flags]).map((row) =>
-      prompts.dim(`    ${row}`),
-    ),
+    ...commandRows([`${setup} --as ${AS[use]}`, ...flags]).map((row) => prompts.dim(`    ${row}`)),
   );
-  commandNote(visit, local);
+  commandNote(visit, [local, ...(use === "own-gateway-and-worker" ? ["simlock --gateway"] : [])]);
   tokenNote(visit);
   prompts.say("");
+}
+
+async function workerSteps(visit: Visit, use: Use, present: PresentJoin): Promise<void> {
+  const plan = await readPlan(visit.context);
+  await machineStep(visit, plan);
+  if (use === "gateway") await joinStep(visit);
+  else if (present.url !== undefined) await leaveJoin(visit, present.url);
+  await startStep(visit, plan.used);
+}
+
+/** why: a joined worker is one of its own machine's gateway when it joined over loopback. */
+async function presentUse(context: CommandContext, { url }: PresentJoin): Promise<Use> {
+  const { daemonHome } = context.environment;
+  if (url !== undefined) {
+    return daemonHome.gatewayPresent && isLoopback(url) ? "own-gateway-and-worker" : "gateway";
+  }
+  return daemonHome.gatewayPresent && !(await isUsed(context)) ? "own-gateway" : "agents";
+}
+
+/** why: this only chooses the answer that is marked, and a gateway alone does not need the worker, so one that setup cannot talk to is reported by the use that needs it. */
+async function isUsed(context: CommandContext): Promise<boolean> {
+  try {
+    return (await readPlan(context)).used;
+  } catch (error: unknown) {
+    if (error instanceof OtherReleaseError) return true;
+    throw error;
+  }
+}
+
+function isLoopback(url: string): boolean {
+  const { hostname } = new URL(url);
+  return hostname === "localhost" || hostname === "[::1]" || hostname.startsWith("127.");
+}
+
+async function gatewaySteps(visit: Visit, use: Use): Promise<void> {
+  const { context: worker } = visit;
+  const gateway = await contextOf(worker, "gateway");
+  await gatewayAccess(gateway).checkConfig();
+  const withWorker = use === "own-gateway-and-worker";
+  const own = withWorker ? await readOwn(worker, gateway) : undefined;
+  const running = await setUpGateway(visit, gateway, { withWorker });
+  showNotices(visit);
+  if (own !== undefined) {
+    await machineStep(visit, await readPlan(worker));
+    await ownJoinStep(visit, own, running);
+  }
+  let { start } = running;
+  // why: the service of the worker could not be changed as the gateway's was, so the one answer is asked for again.
+  while (withWorker && !(await tookWorkerStart(visit, start))) {
+    ({ start } = await askGatewayStart(visit, gateway, { running, used: true, withWorker }));
+  }
+  sumUpStart(visit, start);
+  showNotices(visit);
+}
+
+async function ownJoinStep(
+  visit: Visit,
+  own: Awaited<ReturnType<typeof readOwn>>,
+  running: OwnGateway,
+): Promise<void> {
+  await askOwnJoin(visit, own, running);
+  showNotices(visit);
+  visit.prompts.gap();
+}
+
+/** why: the one answer about the start is for the gateway and this worker. A worker in use, or one that starts before login, keeps what it has. */
+async function tookWorkerStart(visit: Visit, start: "login" | "never"): Promise<boolean> {
+  const { context, declined, lost, prompts } = visit;
+  const plan = await readPlan(context, { lost: lost?.saved, keepFolders: declined });
+  if (plan.start === "boot" || (plan.busy !== undefined && start !== plan.start)) {
+    const why = plan.start === "boot" ? "it starts before login" : plan.busy;
+    prompts.info([esc(`This worker keeps the start it has: ${String(why)}.`)]);
+    return true;
+  }
+  return tookStart(visit, plan, start);
 }
 
 /** why: an interrupt and a worker that setup cannot talk to end the visit in words; anything else is the command's error. */
 function endedBy(visit: Visit, error: unknown): number {
   const { prompts } = visit;
   if (error instanceof OtherReleaseError) {
-    prompts.failure("Setup cannot go on with this worker", esc(withStop(errorMessage(error))));
+    prompts.failure("Setup cannot go on", esc(withStop(errorMessage(error))));
     prompts.say("");
     return 1;
   }
@@ -641,21 +750,19 @@ export async function runWizard(
     declined: false,
     left: [],
     notices: lines,
+    joinPicture: undefined,
   };
   try {
-    const joinPicture = await openSetup(prompts, terminal, options);
+    visit.joinPicture = await openSetup(prompts, terminal, options);
     const present = await readJoin(context);
-    const use = await askUse(visit, present);
-    const plan = await readPlan(context);
-    await machineStep(visit, plan);
-    if (use === "gateway") await joinStep(visit, joinPicture);
-    else if (present.url !== undefined) await leaveJoin(visit, present.url);
-    await startStep(visit, plan.used);
+    const use = await askUse(visit, await presentUse(context, present));
+    if (use === "agents" || use === "gateway") await workerSteps(visit, use, present);
+    else await gatewaySteps(visit, use);
     const agents = await wantsAgents(visit, use);
     if (agents) await agentStep(visit);
     prompts.stopIfInterrupted();
     showNotices(visit);
-    finish(visit, agents);
+    finish(visit, use, agents);
     return hasFailed(visit) ? 1 : 0;
   } catch (error: unknown) {
     return endedBy(visit, error);

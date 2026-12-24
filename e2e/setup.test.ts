@@ -8,9 +8,12 @@ import { renderSkill } from "../src/instructions/index.js";
 import {
   mintJoinToken,
   REPO_ROOT,
+  setGatewayPort,
+  startOnFreePort,
   waitFor,
   withDaemon,
   withHttpDaemon,
+  type CliResult,
   type TestEnv,
 } from "./helpers/index.js";
 
@@ -91,6 +94,33 @@ async function gatewayOnAPort(): Promise<{ gateway: TestEnv; url: string }> {
 async function gatewayState(worker: TestEnv): Promise<string | undefined> {
   const { json } = await worker.cli(["status", "--json"]);
   return (json as { gateway?: { state: string } }).gateway?.state;
+}
+
+function outcomes({ json }: CliResult): Record<string, string> {
+  const { steps } = json as { steps: { step: string; outcome: string }[] };
+  return Object.fromEntries(steps.map(({ outcome, step }) => [step, outcome]));
+}
+
+function gatewayLog(env: TestEnv): Promise<string> {
+  return readFile(join(env.home, "gateway", "daemon.log"), "utf8").catch(() => "");
+}
+
+/** why: another process can take a free port before the gateway binds it, and the setup then runs again on a new one. */
+async function setUpOnFreePort(
+  env: TestEnv,
+  flags: readonly string[],
+): Promise<{ port: number; result: CliResult }> {
+  const { port, started: result } = await startOnFreePort(async (free) => {
+    const before = (await gatewayLog(env)).length;
+    const set = await setGatewayPort(env, free);
+    expect(set.code, set.stderr).toBe(0);
+    const done = await env.cli(["setup", ...flags, "--json"]);
+    if ((await gatewayLog(env)).slice(before).includes("EADDRINUSE")) {
+      throw Object.assign(new Error("the gateway lost its port"), { code: "EADDRINUSE" });
+    }
+    return done;
+  });
+  return { port, result };
 }
 
 describe("simlock setup", () => {
@@ -175,7 +205,7 @@ describe("simlock setup", () => {
       tools: [{ skill: { status: "unchanged" } }],
     });
 
-    const wrong = await env.cli(["setup", "--as", "gateway"], options);
+    const wrong = await env.cli(["setup", "--as", "gateways"], options);
     expect(wrong.code).toBe(2);
     expect(wrong.stderr).toContain("--as takes worker");
   });
@@ -257,5 +287,61 @@ describe("simlock setup", () => {
     const seen = [refused, joined].map(({ stderr, stdout }) => stdout + stderr);
     seen.push(await readFile(worker.logPath, "utf8"));
     for (const token of [tokenA, tokenB, bad]) expect(seen.join("\n")).not.toContain(token);
+  });
+
+  it("sets up a gateway and joins this machine's worker to it over loopback, with no token in any output or log, and a second run makes no token", async () => {
+    const env = await withDaemon({ mode: "auto" });
+    try {
+      const { port, result: first } = await setUpOnFreePort(env, ["--as", "gateway+worker"]);
+      expect(first.code, first.stdout + first.stderr).toBe(0);
+      expect(outcomes(first)).toMatchObject({ gateway: "done", machine: "done", join: "done" });
+      const { gateway } = JSON.parse(await readFile(env.configPath, "utf8")) as {
+        gateway: { url: string; token: string };
+      };
+      expect(gateway.url).toBe(`ws://127.0.0.1:${String(port)}`);
+      const list = await env.cli(["--gateway", "worker", "list"]);
+      expect(list.stdout).toContain(": connected");
+
+      const again = await env.cli(["setup", "--as", "gateway+worker", "--json"]);
+      expect(again.code, again.stdout + again.stderr).toBe(0);
+      expect(outcomes(again)).toMatchObject({ gateway: "unchanged", join: "unchanged" });
+      const tokens = await env.cli(["--gateway", "token", "list"]);
+      expect((tokens.json as { tokens: object[] }).tokens).toMatchObject([
+        { role: "worker", label: "this machine" },
+      ]);
+      const seen = [first, again].map(({ stderr, stdout }) => stdout + stderr);
+      seen.push(await readFile(env.logPath, "utf8"), await gatewayLog(env));
+      expect(seen.join("\n")).not.toContain(gateway.token);
+    } finally {
+      await env.cli(["--gateway", "daemon", "stop"]);
+    }
+  });
+
+  it("leaves a gateway running whose public address does not answer, exits 1, and answers the new secrets once", async () => {
+    const env = await withDaemon({ mode: "auto" });
+    try {
+      const { port, result } = await setUpOnFreePort(env, [
+        "--as",
+        "gateway",
+        "--public-url",
+        "https://gateway.invalid",
+        "--new-operator-token",
+        "alex-laptop",
+        "--new-join-token",
+        "mac-mini-2",
+      ]);
+      expect(result.code, result.stderr).toBe(1);
+      expect(outcomes(result)).toMatchObject({ gateway: "done", "public-url": "failed" });
+      expect(result.stderr).toContain(`reverse_proxy 127.0.0.1:${String(port)}`);
+      expect((await fetch(`http://127.0.0.1:${String(port)}/v1/healthz`)).status).toBe(200);
+      const report = result.json as Record<"operatorToken" | "joinToken", { secret: string }>;
+      for (const { secret } of [report.operatorToken, report.joinToken]) {
+        expect(secret).toMatch(/^slk_/);
+        expect((result.stdout + result.stderr).split(secret)).toHaveLength(2);
+        expect(await gatewayLog(env)).not.toContain(secret);
+      }
+    } finally {
+      await env.cli(["--gateway", "daemon", "stop"]);
+    }
   });
 });

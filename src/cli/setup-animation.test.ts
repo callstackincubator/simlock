@@ -12,6 +12,7 @@ import { advanceUntil } from "../test-support/advance-until.js";
 import { Prompts } from "./prompts.js";
 import { openSetup } from "./setup-animation.js";
 import { CONFIG, type TestGateway, TestMac, USE, type Visit } from "./test-setup.js";
+import { TestOwnGateway } from "./test-setup-gateway.js";
 
 const URL = "ws://127.0.0.1:4801";
 const TOKEN = "slk_token";
@@ -32,11 +33,16 @@ type Moment = (terminal: FakeTerminal, elapsedMs: number) => void;
 /** why: a visit that is looked at every 50 ms, as the person at the screen would. */
 async function visit(
   terminal: FakeTerminal,
-  { gateway, look = () => undefined }: { gateway?: TestGateway; look?: Moment } = {},
+  {
+    gateway,
+    look = () => undefined,
+    prepare,
+  }: { gateway?: TestGateway; look?: Moment; prepare?: (mac: TestMac) => void } = {},
 ): Promise<Visit & { readonly mac: TestMac }> {
   const mac = await TestMac.create();
   await mac.put(CONFIG, "{}");
   if (gateway !== undefined) mac.gateways.set(URL, gateway);
+  prepare?.(mac);
   const run = mac.run(["setup"], terminal);
   let ended = false;
   void run.finally(() => (ended = true));
@@ -212,34 +218,53 @@ describe("openSetup", () => {
     prompts.close();
   });
 
+  const nodeTerminal = () => {
+    const input = Object.assign(new EventEmitter(), {
+      raw: false,
+      setRawMode: (raw: boolean) => (input.raw = raw),
+      setEncoding: () => undefined,
+      resume: () => undefined,
+      pause: () => undefined,
+      ref: () => undefined,
+      unref: () => undefined,
+    });
+    const screen = {
+      columns: 80,
+      rows: 24,
+      text: "",
+      write: (text: string) => (screen.text += text),
+    };
+    const ends: { raw: boolean; text: string }[] = [];
+    const owner = Object.assign(new EventEmitter(), {
+      pid: 42,
+      kill: () => ends.push({ raw: input.raw, text: screen.text }) > 0,
+    });
+    const terminal = new NodeTerminal({
+      env: { COLORTERM: "truecolor" },
+      input: () => input as unknown as TerminalInput,
+      output: screen,
+      process: owner as never,
+    });
+    return { ends, input, owner, screen, terminal };
+  };
+
+  it("plays to its end when the terminal's answer about its background is split after its first byte", async () => {
+    const { input, terminal } = nodeTerminal();
+    const clock = new FakeClock();
+    const prompts = new Prompts(terminal, clock);
+    let ended = false;
+    const opening = openSetup(prompts, terminal, { opening: true }).then(() => (ended = true));
+    input.emit("data", "\u001b");
+    input.emit("data", "]11;rgb:0000/0000/0000\u0007");
+    await advanceUntil(clock, () => ended, { withinMs: 5_000, stepMs: 50 });
+    await opening;
+    expect(clock.now()).toBeGreaterThan(2_300);
+    prompts.close();
+  });
+
   it("clears the fleet and gives the terminal back before a signal ends the process", async () => {
     for (const signal of ["SIGTERM", "SIGHUP"]) {
-      const input = Object.assign(new EventEmitter(), {
-        raw: false,
-        setRawMode: (raw: boolean) => (input.raw = raw),
-        setEncoding: () => undefined,
-        resume: () => undefined,
-        pause: () => undefined,
-        ref: () => undefined,
-        unref: () => undefined,
-      });
-      const screen = {
-        columns: 80,
-        rows: 24,
-        text: "",
-        write: (text: string) => (screen.text += text),
-      };
-      const ends: { raw: boolean; text: string }[] = [];
-      const owner = Object.assign(new EventEmitter(), {
-        pid: 42,
-        kill: () => ends.push({ raw: input.raw, text: screen.text }) > 0,
-      });
-      const terminal = new NodeTerminal({
-        env: { COLORTERM: "truecolor" },
-        input: () => input as unknown as TerminalInput,
-        output: screen,
-        process: owner as never,
-      });
+      const { ends, input, owner, screen, terminal } = nodeTerminal();
       const clock = new FakeClock();
       const opening = openSetup(new Prompts(terminal, clock), terminal, { opening: true });
       input.emit("data", "\u001b]11;rgb:0000/0000/0000\u0007");
@@ -358,5 +383,49 @@ describe.skipIf(process.platform === "win32")("the picture beside a join", () =>
     );
     expect(seen.at(-1)?.screen.split("Joining the gateway").at(-1)).not.toMatch(PIXELS);
     expect(terminal.screen.split("Join token")[1]).not.toMatch(PIXELS);
+  });
+
+  it("is the same in use 4, where the groups close up only once this machine's gateway lists the worker, and never when it does not", async () => {
+    for (const listsAfterMs of [2_000, Infinity]) {
+      const joins = listsAfterMs < Infinity;
+      const terminal = new FakeTerminal(
+        [
+          [USE, "4", "enter"],
+          ["When should Simlock start?", "enter"],
+          ["Will other machines reach this gateway?", "n"],
+          ["Make an operator token", "n"],
+          ["Make a join token", "n"],
+          ["Will agents on this machine lease devices too?", "ctrl-c"],
+        ],
+        WINDOW,
+      );
+      const seen: { listed: boolean; screen: string }[] = [];
+      let now = 0;
+      let firstLook: number | undefined;
+      let listed = false;
+      const { mac } = await visit(terminal, {
+        prepare: (made) => {
+          const gateway = new TestOwnGateway(made);
+          gateway.lists = () => {
+            firstLook ??= now;
+            listed = now - firstLook >= listsAfterMs;
+            return listed;
+          };
+        },
+        look: (at, elapsedMs) => {
+          now = elapsedMs;
+          if (elapsedMs === 0) at.type("enter");
+          if (at.screen.includes(" Joining the gateway")) seen.push({ listed, screen: at.screen });
+        },
+      });
+      const before = seen.filter((moment) => !moment.listed);
+      expect(before.some(({ screen }) => APART.test(screen))).toBe(true);
+      expect(before.some(({ screen }) => CLOSED_UP.test(screen))).toBe(false);
+      expect(seen.some(({ screen }) => CLOSED_UP.test(screen))).toBe(joins);
+      expect(mac.gatewayNow() === "connected").toBe(joins);
+      expect(terminal.screen.includes("◇ Joining the gateway  connected\n")).toBe(joins);
+      expect(terminal.screen.split(" setup\n")[1]).not.toMatch(PIXELS);
+      expect(terminal).toMatchObject(givenBack);
+    }
   });
 });

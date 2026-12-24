@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NodeTerminal, type TerminalInput } from "./index.js";
 
@@ -45,6 +45,8 @@ class TypedInput extends EventEmitter {
   }
 }
 
+const ESCAPE_MS = 5;
+
 function openTerminal(env: NodeJS.ProcessEnv = {}, backgroundMs = 5) {
   const input = new TypedInput();
   const killed: string[] = [];
@@ -62,6 +64,7 @@ function openTerminal(env: NodeJS.ProcessEnv = {}, backgroundMs = 5) {
     process: owner as never,
     quietMs: 5,
     backgroundMs,
+    escapeMs: ESCAPE_MS,
   }).open(
     (key) => keys.push(key),
     () => (others.count += 1),
@@ -70,6 +73,8 @@ function openTerminal(env: NodeJS.ProcessEnv = {}, backgroundMs = 5) {
 }
 
 describe("NodeTerminal", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("names the keys a menu needs, hands on letters as they are, and drops every other sequence", () => {
     const { input, keys, screen } = openTerminal();
     expect(input.raw).toBe(true);
@@ -185,8 +190,10 @@ describe("NodeTerminal", () => {
   });
 
   it("tells of a key a menu has no use for, a single Escape included, and of no key it hands on", () => {
+    vi.useFakeTimers();
     for (const [chunk, count] of [
       ["\u001b", 1],
+      ["\u001b\u001b", 2],
       ["\u001b[15~", 1],
       ["\t", 1],
       ["2", 0],
@@ -194,6 +201,7 @@ describe("NodeTerminal", () => {
     ] as const) {
       const { input, others } = openTerminal();
       input.type(chunk);
+      vi.advanceTimersByTime(ESCAPE_MS);
       expect(others.count, JSON.stringify(chunk)).toBe(count);
     }
   });
@@ -239,6 +247,37 @@ describe("NodeTerminal", () => {
     input.type("\u001b]11;rgb:ff");
     input.type("\u0003");
     expect(keys).toEqual(["ctrl-c"]);
+  });
+
+  it("does not take the first byte of an answer or of an arrow for an Escape when the rest comes in a piece of its own, and tells of no Escape once it is closed", async () => {
+    vi.useFakeTimers();
+    for (const [rest, keys] of [
+      ["]11;rgb:ffff/ffff/ffff\u0007", []],
+      ["[A", ["up"]],
+    ] as const) {
+      const visit = openTerminal({}, 10_000);
+      const background = visit.session.background();
+      visit.input.type("\u001b");
+      visit.input.type(rest);
+      vi.advanceTimersByTime(ESCAPE_MS);
+      expect(visit.others.count, rest).toBe(0);
+      expect(visit.keys, rest).toEqual(keys);
+      if (keys.length === 0) expect(await background).toBe("light");
+    }
+    const late = openTerminal();
+    const unanswered = late.session.background();
+    vi.advanceTimersByTime(5);
+    expect(await unanswered).toBe("dark");
+    late.input.type("\u001b");
+    late.input.type("]11;rgb:ffff/ffff/ffff\u0007");
+    vi.advanceTimersByTime(ESCAPE_MS);
+    expect(late.others.count).toBe(0);
+
+    const closed = openTerminal();
+    closed.input.type("\u001b");
+    closed.session.close();
+    vi.advanceTimersByTime(ESCAPE_MS);
+    expect(closed.others.count).toBe(0);
   });
 
   it("draws without colour for NO_COLOR and a dumb terminal", () => {

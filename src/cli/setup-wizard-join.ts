@@ -1,7 +1,7 @@
 // why: the questions of a join. What a join changes, and what puts it back, is in `setup-join.ts`.
 import { withStop } from "../shared/error-message/index.js";
 import { escapeControl as esc } from "./escape.js";
-import type { Prompts } from "./prompts.js";
+import type { Prompts, WaitPicture } from "./prompts.js";
 import type { JoinPicture } from "./setup-animation.js";
 import {
   addressProblem,
@@ -36,14 +36,14 @@ interface Step {
 }
 
 /** why: cmd.exe takes single quotes as part of the word, and a double-quoted one still reads `$` in a shell, so only the plainest words stay bare. */
-function shellWord(text: string, windows: boolean): string {
+export function shellWord(text: string, windows: boolean): string {
   if (/^[\w@%+=:,./-]+$/.test(text)) return text;
   return windows ? `"${text.replaceAll('"', '\\"')}"` : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 export function joinFlags(
   { environment: { hostPlatform } }: CommandContext,
-  { label, url }: JoinAnswer,
+  { label, url }: Pick<JoinAnswer, "label" | "url">,
 ): readonly string[] {
   const word = (text: string): string => shellWord(esc(text), hostPlatform === "win32");
   return [
@@ -81,7 +81,7 @@ async function askAnswer(step: Step, present: PresentJoin): Promise<JoinAnswer> 
 }
 
 /** why: a lease on this worker is someone's running test, so it is named and no is the easy answer. */
-function mayRestart({ prompts }: Step, busy: string): Promise<boolean> {
+export function mayRestart({ prompts }: Pick<Step, "prompts">, busy: string): Promise<boolean> {
   return prompts.confirm(
     "Restart this worker anyway?",
     false,
@@ -113,6 +113,25 @@ function askNext({ prompts }: Step, { undoes }: JoinChange): Promise<Next> {
   );
 }
 
+/** why: a join looks the same whichever gateway it is for: the groups of phones close up only when the worker is connected. */
+export function drawnJoin<T>(
+  picture: JoinPicture | undefined,
+  isConnected: (outcome: T) => boolean,
+): {
+  readonly yields: true;
+  readonly result: (outcome: T) => string;
+  readonly picture: WaitPicture<T> | undefined;
+} {
+  return {
+    yields: true,
+    result: (outcome) => (isConnected(outcome) ? "connected" : ""),
+    picture: picture && {
+      during: picture.crossing,
+      after: (outcome) => (isConnected(outcome) ? picture.closing : undefined),
+    },
+  };
+}
+
 async function tryOnce(
   step: Step,
   change: JoinChange,
@@ -124,14 +143,7 @@ async function tryOnce(
   return prompts.work(
     "Joining the gateway",
     (stopped) => change.join(answer, { busy, readBusy: () => readBusy(context), stopped }),
-    {
-      yields: true,
-      result: ({ joined }) => (joined ? "connected" : ""),
-      picture: picture && {
-        during: picture.crossing,
-        after: ({ joined }) => (joined ? picture.closing : undefined),
-      },
-    },
+    drawnJoin<JoinOutcome>(picture, ({ joined }) => joined),
   );
 }
 

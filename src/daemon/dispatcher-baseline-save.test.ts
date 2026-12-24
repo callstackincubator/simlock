@@ -210,6 +210,8 @@ describe("Dispatcher: baseline.save and nuke", () => {
 
     const nuking = dispatcher.dispatch("nuke.run", { deleteDevices: true }, admin);
     const nukeState = outcome(nuking);
+    // why: a save asked for before maintenance begins is admitted, ends its lease and is saved before nuke removes it; the row needs it asked for during maintenance.
+    await new Promise<void>((resolve) => setImmediate(resolve));
     const blocked = dispatcher.dispatch(
       "baseline.save",
       { leaseId: queued, name: "second" },
@@ -230,6 +232,47 @@ describe("Dispatcher: baseline.save and nuke", () => {
     expect(refusal).toMatchObject({ leaseId: queued, name: "UnknownLeaseError" });
     expect(await dispatcher.dispatch("baseline.list", {}, admin)).toEqual({ baselines: [] });
     expect(registry.snapshot.leases).toEqual([]);
+  });
+});
+
+describe("Dispatcher: a save queued before nuke", () => {
+  it("makes nuke wait for a save asked for before maintenance that waits behind another save, and remove the baseline that save made", async () => {
+    const { clock, dispatcher, registry } = await buildDispatcher({
+      driverOptions: { latencyMs: { saveSource: 1_000 } },
+      includeNuke: true,
+    });
+    const admin = session({ role: "admin" });
+    const lease = async (who: string): Promise<string> =>
+      (
+        await dispatcher.dispatch(
+          "lease.request",
+          { model: "iPhone 17 Pro", osVersion: "26.5", platform: "ios" },
+          session({ principal: who }),
+        )
+      ).lease.id;
+    const [held, queued] = [await lease("tok_a"), await lease("tok_b")];
+    const saving = dispatcher.dispatch("baseline.save", { leaseId: held, name: "first" }, admin);
+    const savingQueued = dispatcher.dispatch(
+      "baseline.save",
+      { leaseId: queued, name: "second" },
+      admin,
+    );
+    await vi.waitFor(() => {
+      expect(registry.snapshot.leases).toEqual([]);
+    });
+
+    const nuking = dispatcher.dispatch("nuke.run", { deleteDevices: true }, admin);
+    await vi.waitFor(() => {
+      clock.advance(1_000);
+      expect(registry.snapshot.devices.every((device) => device.state === "deleted")).toBe(true);
+    });
+    const [savedFirst, savedSecond, nuked] = await Promise.all([saving, savingQueued, nuking]);
+
+    expect(savedFirst.baseline.name).toBe("first");
+    expect(savedSecond.baseline.name).toBe("second");
+    expect(nuked.removedBaselines.slice().sort()).toEqual(["first", "second"]);
+    expect(nuked.releasedLeaseIds).toEqual([]);
+    expect(await dispatcher.dispatch("baseline.list", {}, admin)).toEqual({ baselines: [] });
   });
 });
 
