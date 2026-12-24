@@ -103,6 +103,9 @@ describe("AdminSecretManager", () => {
       exists: () => {
         throw new Error("verify() must not touch the filesystem");
       },
+      diskAt: () => {
+        throw new Error("not used");
+      },
       diskFree: () => {
         throw new Error("verify() must not touch the filesystem");
       },
@@ -140,6 +143,9 @@ describe("AdminSecretManager", () => {
         throw new Error("verify() must not touch the filesystem");
       },
       isWritable: () => {
+        throw new Error("unexpected");
+      },
+      isFolderWritable: () => {
         throw new Error("unexpected");
       },
       realpath: () => {
@@ -214,6 +220,9 @@ describe("AdminSecretManager", () => {
       exists: () => {
         throw new Error("must not touch the filesystem");
       },
+      diskAt: () => {
+        throw new Error("not used");
+      },
       diskFree: () => {
         throw new Error("must not touch the filesystem");
       },
@@ -251,6 +260,9 @@ describe("AdminSecretManager", () => {
         throw new Error("must not touch the filesystem");
       },
       isWritable: () => {
+        throw new Error("unexpected");
+      },
+      isFolderWritable: () => {
         throw new Error("unexpected");
       },
       realpath: () => {

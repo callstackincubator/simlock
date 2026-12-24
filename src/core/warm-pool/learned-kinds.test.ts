@@ -273,7 +273,13 @@ describe("warm pool learned kinds", () => {
         platform: call.spec.platform,
       }));
     const ipad = { model: "iPad Pro" };
-    const pixel = { model: "Pixel 8", osVersion: "35", platform: "android" } as const;
+    // why: a saved baseline always names the backend it was saved on, a migrated one included (ADR 0131 S2).
+    const pixel = {
+      backend: "avd",
+      model: "Pixel 8",
+      osVersion: "35",
+      platform: "android",
+    } as const;
 
     expect(warmed(await run(stored, { ...ipad, version: 2 }))).toEqual([
       {
@@ -392,6 +398,18 @@ describe("warm pool learned kinds", () => {
     const { backend: _stored, ...unplaced } = plain;
     const tagged = { ...unplaced, imageTag: "google_apis" };
     expect(await run(tagged, ["redroid", "avd"], ["redroid"])).toEqual(["avd"]);
+  });
+
+  it("warms a plain learned iOS kind on the simulator backend now running, though it was stored with none", async () => {
+    const { backend: _none, ...unplaced } = device("d1", "ready", 0).spec;
+    const state = await openMemoryState([warmPoolOwner]);
+    new LearnedKinds(state).learn(unplaced, "l1", now - minute);
+    const rig = harness([], { backends: ["simctl"], catalog: async () => [iosListing], state });
+
+    await rig.pool.pass();
+    await rig.pool.settle();
+
+    expect(rig.provisionCalls.map((call) => call.spec.backend)).toEqual(["simctl"]);
   });
 
   it("closes at start() the lease rows the registry no longer holds, and the first pass boots the recorded kinds", async () => {

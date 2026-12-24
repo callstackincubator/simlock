@@ -4,7 +4,6 @@ import { EventBus } from "../bus/index.js";
 import { fixedEventHistory } from "../history/testing.js";
 import { ComponentInstaller, DriverCatalog, HostFactsReader } from "../core/index.js";
 import { SerializedDecision } from "../core/domain/index.js";
-import { DiskSpaceGuard } from "../driver-api/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { type DispatcherOptions, Dispatcher } from "./dispatcher.js";
@@ -58,6 +57,24 @@ describe("Dispatcher: status.get history", () => {
   );
 });
 
+describe("Dispatcher: status.get gateway", () => {
+  it("answers whatever text the reason is, cut to 500 characters and without control characters", async () => {
+    for (const [reason, sent] of [
+      ["a host said \u001b[31m\nno", "a host said  [31m no"],
+      ["x".repeat(2_000), "x".repeat(500)],
+      ["", "unknown"],
+    ] as const) {
+      const { dispatcher } = await buildDispatcher({
+        gatewayState: () => ({ reason, since: 1_000, state: "unreachable" }),
+      });
+
+      const status = await dispatcher.dispatch("status.get", {}, session({ role: "admin" }));
+
+      expect(status.gateway).toEqual({ reason: sent, since: 1_000, state: "unreachable" });
+    }
+  });
+});
+
 describe("Dispatcher: status.get installs in progress", () => {
   const installTimeoutMs = 60_000;
 
@@ -68,7 +85,7 @@ describe("Dispatcher: status.get installs in progress", () => {
     const installer = new ComponentInstaller({
       clock,
       decisions: new SerializedDecision(),
-      diskSpace: new DiskSpaceGuard(),
+      keepFreeBytes: () => 0,
       drivers: new DriverCatalog([driver]),
       eventBus: new EventBus(clock),
       filesystem: new MemoryFilesystem(),

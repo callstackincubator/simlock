@@ -13,6 +13,7 @@ import {
 } from "../ports/service/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { IpcConnector, IpcListenerFactory } from "../ports/link/index.js";
+import type { ProcessSupervisor } from "../ports/supervision/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { socketHeld } from "../updater/index.js";
 import { type UpdateCoordinatorOptions } from "./update-coordinator.js";
@@ -29,6 +30,7 @@ export interface UpdateOptionsParts {
   readonly logger: Logger;
   readonly npm: NpmCli;
   readonly role: DaemonRole;
+  readonly processSupervisor: ProcessSupervisor;
   readonly settings: Settings;
   readonly version: string;
   readonly versionCheck: VersionCheck;
@@ -61,6 +63,7 @@ export function updateOptionsFor(
     role,
     settings: parts.settings,
     simlockHome: resolveSimlockHome(),
+    supervisor: parts.processSupervisor,
     version: parts.version,
   };
 }

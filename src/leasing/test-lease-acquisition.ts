@@ -19,7 +19,6 @@ import {
 import { type Config } from "../core/config/index.js";
 import { specMode, SerializedDecision } from "../core/domain/index.js";
 import {
-  DiskSpaceGuard,
   type Driver,
   type DeviceMode,
   type VirtualSpec,
@@ -204,7 +203,7 @@ export async function createHarness(
     new ComponentInstaller({
       clock,
       decisions,
-      diskSpace: new DiskSpaceGuard(),
+      keepFreeBytes: () => 0,
       drivers: catalog,
       eventBus: bus,
       filesystem: new MemoryFilesystem(options.freeDiskBytes),
@@ -228,6 +227,7 @@ export async function createHarness(
               options.catalogReader!.listCatalog(platform, listing),
             backends: (platform) => catalog.backends(platform),
             hasBackends: (platform) => catalog.hasBackends(platform),
+            defaultBackend: (platform) => catalog.defaultBackend(platform),
             backendTakesImageTags: (platform, backend) =>
               catalog.backendTakesImageTags(platform, backend),
             virtualDevices: (platform) => catalog.virtualDevices(platform),

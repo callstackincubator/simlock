@@ -55,6 +55,8 @@ export interface CatalogReader {
   backends(platform: Platform): readonly string[];
   /** why: whether the platform's driver chooses among backends at all; one that does and runs none makes no virtual device. */
   hasBackends(platform: Platform): boolean;
+  /** why: ADR 0131 §4: the backend a platform declares as its default, which answers where nothing names one; none for a platform whose driver has no backends. */
+  defaultBackend(platform: Platform): string | undefined;
   backendTakesImageTags(platform: Platform, backend: string): boolean;
   listCatalog(
     platform?: Platform,

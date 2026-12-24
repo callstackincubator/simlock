@@ -28,7 +28,6 @@ export {
   type ConfigLayerOptions,
   type ConfigOverrides,
   type DaemonMode,
-  type BackendDefinition,
   type DriverConfigEntry,
   type DownloadPolicy,
   type GatewayDownloads,

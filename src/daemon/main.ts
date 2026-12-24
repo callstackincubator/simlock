@@ -28,14 +28,16 @@ import {
 } from "../core/index.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
 import {
-  backendDefinitions,
+  backendDefinitionsOf,
+  componentForOf,
   driversWithDefaults,
   driverConfigEntries,
+  requiredBackendOf,
 } from "../driver-registry/index.js";
 import { createConfigSettings, logMigrations, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
-import { androidSourceDataOwner } from "../drivers/android/index.js";
-import { iosSourceDataOwner } from "../drivers/ios/index.js";
+import { androidBackendModules } from "../drivers/android/index.js";
+import { iosBackendModules } from "../drivers/ios/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
@@ -72,6 +74,7 @@ import {
 } from "../ports/storage/index.js";
 import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";
 import {
+  onLauncherGone,
   productionServiceManager,
   serviceDefinition,
   NodeNpmCli,
@@ -125,6 +128,7 @@ import { composeWorker, type WorkerOptions, processRunnerFor } from "./worker-co
 import { resolveDeviceDataTables } from "./driver-discovery.js";
 import {
   parseDaemonArgv,
+  entryStop,
   logAlreadyRunning,
   logFatalStart,
   serviceCheckFor,
@@ -146,6 +150,8 @@ export interface StartDaemonOptions extends WorkerOptions {
   readonly gatewayUplinks?: (uplinks: WebSocketUplinkListenerFactory) => void;
   /** why: the entry removes the credential when SIGTERM lands after it was written but before the daemon is up; called only once this daemon owns the file. */
   readonly onAdminSecretWritten?: (remove: () => Promise<void>) => void;
+  /** why: the entry ends simslim's start-up calls when SIGTERM lands before the daemon is up: they are process groups of their own, which outlive an exit. */
+  readonly onSimslimStarted?: (end: () => void) => void;
   /** why: test-only, replaces the registry of optional modules. */
   readonly optionalModules?: readonly OptionalModuleDefinition<unknown>[];
   readonly role?: DaemonMode;
@@ -171,6 +177,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
   let opened: StateDatabase | undefined;
   let check: VersionCheck | undefined;
   let workerLock: WorkerLockHandle | undefined;
+  let endSimslimStart: (() => void) | undefined;
   try {
     return await composeDaemon(
       options,
@@ -183,8 +190,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
       (lock) => {
         workerLock = lock;
       },
+      (end) => {
+        endSimslimStart = end;
+        options.onSimslimStarted?.(end);
+      },
     );
   } catch (error: unknown) {
+    // why: first, and here, since a start that lost the claim or threw before it had a server never reaches the worker's `dispose`.
+    endSimslimStart?.();
     // why: the check's 24 h timer would keep a failed start's process alive and re-ask npm; a running daemon disposes it in `dispose`.
     check?.dispose();
     // why: a start that fails after `state.db` opened must not hold the file; a running daemon closes it in `dispose`.
@@ -199,6 +212,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
 export function stateOwners(
   role: DaemonMode,
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
+  backendModules: readonly {
+    readonly tables?: readonly SqliteSchemaOwner[];
+  }[] = [...androidBackendModules, ...iosBackendModules],
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
     ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner, relayCursorsOwner]
@@ -208,9 +224,8 @@ export function stateOwners(
         baselinesOwner,
         tokensOwner,
         handoversOwner,
-        iosSourceDataOwner,
-        androidSourceDataOwner,
         ...new Set(deviceDataTables.values()),
+        ...backendModules.flatMap((module) => module.tables ?? []),
       ];
 }
 
@@ -220,6 +235,7 @@ async function composeDaemon(
   onStateOpened: (state: StateDatabase) => void,
   onVersionCheck: (check: VersionCheck) => void,
   onWorkerLock: (lock: WorkerLockHandle) => void,
+  onSimslimStarted: (end: () => void) => void,
 ): Promise<DaemonServer> {
   const version = options.version ?? readPackageVersion();
   const role = options.role ?? "worker";
@@ -248,9 +264,9 @@ async function composeDaemon(
       ...moduleConfig,
       ...(enabledByDefault === undefined ? {} : { enabledByDefault }),
     })),
-    backends: backendDefinitions,
+    backends: backendDefinitionsOf(options.backendModules),
     driverSections: driverConfigEntries,
-    hostPlatform: process.platform,
+    hostPlatform: options.hostPlatform ?? process.platform,
     ...(options.configOverrides === undefined ? {} : { overrides: options.configOverrides }),
     role,
     systemStats,
@@ -325,7 +341,11 @@ async function composeDaemon(
     filesystem: new NodeFilesystem(),
     logger: logger.child("state"),
     oldFiles: role === "gateway" ? ["tokens.json", "workers.json"] : ["state.json", "tokens.json"],
-    owners: stateOwners(role, deviceDataTables),
+    owners: stateOwners(
+      role,
+      deviceDataTables,
+      options.backendModules ?? [...androidBackendModules, ...iosBackendModules],
+    ),
     sqlite: new NodeSqliteOpener(),
     upgradeStep: role === "gateway" ? GATEWAY_UPGRADE_STEP : WORKER_UPGRADE_STEP,
   });
@@ -369,6 +389,7 @@ async function composeDaemon(
   if (role === "gateway") {
     daemon = await startGatewayDaemon({
       auth,
+      ...(options.backendModules === undefined ? {} : { backendModules: options.backendModules }),
       clock,
       config,
       dataDirectory,
@@ -387,6 +408,7 @@ async function composeDaemon(
       npm,
       optionalModules: moduleDefinitions,
       processRunner,
+      processSupervisor,
       settings,
       socketPath,
       state,
@@ -429,6 +451,7 @@ async function composeDaemon(
       },
       options,
       onWorkerLock,
+      onSimslimStarted,
     );
   }
   // why: ADR 0132 §4: the file is rewritten once the daemon runs, so the call waits for the history and does not hold the start up.
@@ -452,6 +475,8 @@ async function migrateOnceRunning(
 
 interface GatewayDaemonOptions {
   readonly auth: Auth;
+  /** why: I13/I15: a build that registers its own backends (a test) has their definitions give the gateway's component ids. */
+  readonly backendModules?: StartDaemonOptions["backendModules"];
   readonly clock: Clock;
   readonly config: Config;
   readonly dataDirectory: string;
@@ -473,6 +498,7 @@ interface GatewayDaemonOptions {
   readonly optionalModules: readonly OptionalModuleDefinition<unknown>[];
   /** why: runs the gateway's admission command (ADR 0074 §1). */
   readonly processRunner: ProcessRunner;
+  readonly processSupervisor: ProcessSupervisor;
   readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
@@ -545,6 +571,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           },
         }),
     clock,
+    componentFor: componentForOf(options.backendModules),
+    requiredBackendFor: requiredBackendOf(options.backendModules),
     directory: gatewayService,
     downloads: config.gateway.downloads,
     endedLeaseIds: new StateEndedLeaseIds({
@@ -633,6 +661,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       ipc: options.ipc,
       logger: logger.child("update"),
       npm: options.npm,
+      processSupervisor: options.processSupervisor,
       role: "gateway",
       settings: options.settings,
       version: options.version,
@@ -908,6 +937,7 @@ function currentServiceCheckHost(): ServiceCheckHost {
       runner: new NodeProcessRunner(),
       filesystem: new NodeFilesystem(),
       uid: process.getuid?.() ?? 0,
+      clock: new SystemClock(),
     }),
     root: resolveSimlockHome(),
     home: homedir(),
@@ -942,19 +972,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   if (role === undefined) {
     logFatalStart(undefined, "Unknown daemon arguments", { argv });
   } else {
-    // why: one SIGTERM handler for both phases: before the daemon is up there is nothing to stop, so it exits 0 at once; after, it stops with reason `signal` and exits 0.
-    let running: Awaited<ReturnType<typeof startDaemon>> | undefined;
-    let removeAdminSecret: (() => Promise<void>) | undefined;
+    const entry = entryStop(() => process.exit(0));
+    process.on("SIGTERM", entry.stop);
+    // why: before the start, which runs programs that must not get the launcher's variable.
+    onLauncherGone(process.env, entry.stop);
     void startDaemon({
       role,
       ...productionServiceCheck(role),
-      onAdminSecretWritten: (remove) => {
-        removeAdminSecret = remove;
-      },
+      ...entry.hooks,
     })
-      .then((daemon) => {
-        running = daemon;
-      })
+      .then(entry.started)
       .catch((error: unknown) => {
         if (error instanceof DaemonAlreadyRunningError) {
           logAlreadyRunning(role, error);
@@ -966,14 +993,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
         // why: a start that lost the claim leaves its drivers to the live daemon, so a child one of them spawned (Simlock's adb server) can still hold this process open with nothing to serve; the line above is written synchronously.
         process.exit();
       });
-    process.once("SIGTERM", () => {
-      if (running === undefined) {
-        // why: the credential is written before startup finishes; a daemon exiting now must not leave it behind.
-        void (removeAdminSecret?.() ?? Promise.resolve()).finally(() => process.exit(0));
-        return;
-      }
-      void running.stop("signal").finally(() => process.exit(0));
-    });
   }
 }
 

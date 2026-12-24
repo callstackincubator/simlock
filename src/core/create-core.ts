@@ -60,6 +60,7 @@ import { createSeedSettler, type SeedSettler } from "./seed-settle/index.js";
 import type { ProcessTable } from "../ports/supervision/index.js";
 import { WarmPool } from "./warm-pool/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
+import type { IosModes } from "./ios-modes.js";
 
 export type CoreConfig = DoctorConfig &
   Pick<Config, "capacity" | "devices" | "diskPressure" | "health" | "idle">;
@@ -98,12 +99,17 @@ interface CoreOptions {
    * registry state.
    */
   readonly logger?: Logger | undefined;
+  /** why: the iOS modes in effect; absent, those of `ios.modes`. */
+  readonly iosModes?: IosModes | undefined;
+  /** why: what the worker found about a platform outside its driver, which doctor reports as it reports a driver's advisories. */
+  readonly platformAdvisories?: DoctorOptions["platformAdvisories"];
   readonly modelPreferences?: ModelPreferences | undefined;
   readonly optionalModules?:
     | (() => readonly OptionalModuleFinding[] | Promise<readonly OptionalModuleFinding[]>)
     | undefined;
   readonly prerequisiteChecks?: readonly PrerequisiteCheck[] | undefined;
   readonly serviceCheck?: ServiceCheck | undefined;
+  readonly windowSettings?: DoctorOptions["windowSettings"];
   readonly registry: Registry;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
@@ -277,7 +283,7 @@ export function createCore(options: CoreOptions): Core {
     preferences: options.modelPreferences,
     virtualDevices: {
       android: options.config.android.virtualDevices !== false,
-      ios: options.config.ios.virtualDevices,
+      ios: options.config.ios.virtualDevices !== false,
     },
   });
   const deviceLifecycle = new ManagedDeviceLifecycle(
@@ -377,6 +383,10 @@ export function createCore(options: CoreOptions): Core {
     notifyAvailability,
     registry,
   });
+  const iosModes = options.iosModes ?? {
+    served: options.config.ios.modes,
+    slimUnavailable: undefined,
+  };
   const warmPool = new WarmPool({
     baselines,
     acquisition: {
@@ -396,7 +406,7 @@ export function createCore(options: CoreOptions): Core {
     decisions,
     eventBus: options.eventBus,
     hasDriver: (platform) => drivers.select(platform).length > 0,
-    servedModes: options.config.ios.modes,
+    servedModes: () => iosModes.served,
     idle: options.config.idle,
     lifecycle: deviceLifecycle,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
@@ -449,7 +459,7 @@ export function createCore(options: CoreOptions): Core {
   });
   const doctor = new Doctor({
     baselines,
-    ...(options.backendTags === undefined ? {} : { backendTags: options.backendTags }),
+    backendTags: options.backendTags,
     // why: Without this, a backgrounded reclaim -- which holds its device in `reclaiming` for a full
     // erase, and is now how every release purges -- reads as a stalled transition.
     claims,
@@ -460,10 +470,13 @@ export function createCore(options: CoreOptions): Core {
     driverRejections: options.driverRejections ?? [],
     eventBus: options.eventBus,
     leaseExpirer: { expire: async (leaseId) => port("leaseExpirer").expire(leaseId) },
+    iosModes,
+    platformAdvisories: options.platformAdvisories,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
-    ...(options.optionalModules === undefined ? {} : { optionalModules: options.optionalModules }),
+    optionalModules: options.optionalModules,
     prerequisiteChecks: options.prerequisiteChecks ?? [],
-    ...(options.serviceCheck === undefined ? {} : { serviceCheck: options.serviceCheck }),
+    serviceCheck: options.serviceCheck,
+    windowSettings: options.windowSettings,
     quarantine,
     registry,
     warmPool: {
@@ -475,7 +488,10 @@ export function createCore(options: CoreOptions): Core {
     claims,
     decisions,
     idleDeletion: {
-      backends: drivers.drainedBackends("android"),
+      // why: ADR 0102 §4 and X12: the idle devices of a backend the platform loads drained are deleted at start, whichever platform it is.
+      backends: (["ios", "android"] as const).flatMap((platform) =>
+        drivers.drainedBackends(platform).map((id) => ({ id, platform })),
+      ),
       // why: a failed shutdown or delete must not stop the daemon from starting: the device stays in the state it reached and the next start tries again (ADR 0084 §2).
       deleteIdle: async (device) => {
         try {

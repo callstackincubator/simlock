@@ -6,6 +6,7 @@ import {
   type CleanupReaper,
   type Doctor,
   type HostFacts,
+  type IosModes,
   type Nuke,
   type BaselineService,
   type WarmKindForgetter,
@@ -55,15 +56,21 @@ export interface DaemonServerEngineOptions {
   readonly capacity: CapacityReader;
   readonly warmPool: WarmPoolReader;
   readonly deviceModes: DeviceModeReader;
+  /** why: the iOS modes in effect, which the catalog names; absent, those of `ios.modes`. */
+  readonly iosModes?: IosModes | undefined;
   readonly catalog: CatalogReader;
   readonly backendIds?: DispatcherOptions["backendIds"];
-  readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
+  readonly components: Pick<
+    ComponentInstaller,
+    "available" | "install" | "inProgress" | "list" | "remove"
+  >;
   readonly doctor?: Doctor;
   readonly eventHistory: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
   readonly historyPath?: string;
   readonly leases: LeaseCommands;
   readonly hostFacts: () => HostFacts;
   readonly load?: () => StatusLoad | undefined;
+  readonly gatewayState?: DispatcherOptions["gatewayState"];
   readonly instanceId: string;
   readonly queue: QueueControl;
   readonly presence?: DispatcherOptions["presence"];
@@ -227,6 +234,7 @@ export function buildDispatcher(
     catalog: options.catalog,
     ...(options.backendIds === undefined ? {} : { backendIds: options.backendIds }),
     deviceModes: options.deviceModes,
+    iosModes: options.iosModes,
     clock: options.clock,
     components: options.components,
     config: options.config,
@@ -238,6 +246,7 @@ export function buildDispatcher(
     health: hooks.health,
     hostFacts: options.hostFacts,
     ...(options.load === undefined ? {} : { load: options.load }),
+    ...(options.gatewayState === undefined ? {} : { gatewayState: options.gatewayState }),
     ...(options.memoryPressure === undefined
       ? {}
       : { memoryPressure: () => options.memoryPressure?.current() }),

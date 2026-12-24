@@ -7,6 +7,12 @@ import type { Filesystem } from "../ports/filesystem/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
 
+import { errorMessage } from "../shared/error-message/index.js";
+import { releaseUpdaterLock, takeUpdaterLock, type LiveUpdater } from "./lock.js";
+import { recordRestart } from "./restart-record.js";
+
+export { liveUpdater, type LiveUpdater } from "./lock.js";
+export { readRestart, type RestartRecord } from "./restart-record.js";
 export { createDaemonProbe, socketHeld } from "./probe.js";
 
 interface DaemonState {
@@ -31,7 +37,12 @@ interface RunCommon {
   readonly clock: Clock;
   readonly packageRoot: string;
   readonly dataDirectory: string;
-  readonly stdout: { write(chunk: string): void };
+  readonly simlockHome: string;
+  readonly ownPid: number;
+  readonly stdout: {
+    write(chunk: string): unknown;
+    on(event: "error", listener: () => void): unknown;
+  };
   readonly stderr: { write(chunk: string): void };
 }
 
@@ -52,6 +63,7 @@ const POLL_MS = 500;
 const STOP_LIMIT_MS = 10 * 60_000;
 const KILL_LIMIT_MS = 30_000;
 const STOP_AGAIN_MS = 30_000;
+const STOPPED_LIMIT_MS = 30_000;
 const START_LIMIT_MS = 2 * 60_000;
 const CALL_LIMIT_MS = 30_000;
 const RESULT_FILE = "update-result.json";
@@ -148,12 +160,15 @@ async function killOldDaemon(options: RunCommon, old: OldDaemon): Promise<void> 
   else if (before !== undefined) supervisor.signal(pid, "SIGKILL");
 }
 
-async function stopOldDaemon(
+function watchOldDaemon({ pid, supervisor }: RunCommon): OldDaemon {
+  return { line: supervisor.commandLine(pid), gone: false };
+}
+
+async function awaitOldDaemon(
   options: RunCommon,
+  old: OldDaemon,
   judge: Judge,
 ): Promise<"free" | "keep" | { readonly held: string }> {
-  const old: OldDaemon = { line: options.supervisor.commandLine(options.pid), gone: false };
-  await options.probe.stop();
   let settled = await settle(options, old, judge, STOP_LIMIT_MS);
   if (settled === "held" && !old.gone) {
     await killOldDaemon(options, old);
@@ -190,27 +205,90 @@ function boundProbe(clock: Clock, probe: DaemonProbe): DaemonProbe {
   };
 }
 
-function writeLine(options: RunUpdaterOptions, line: unknown): void {
-  options.stdout.write(`${JSON.stringify(line)}\n`);
+// why: the pipe breaks when the daemon that reads it stops, and the update goes on without it.
+function writeLine(options: UpdateRun, line: unknown): void {
+  try {
+    options.stdout.write(`${JSON.stringify(line)}\n`);
+  } catch {
+    return;
+  }
+}
+
+async function writeResult(
+  options: UpdateRun,
+  stage: "installing" | "restarting",
+  message: string,
+): Promise<void> {
+  const { clock, dataDirectory, filesystem, from, to } = options;
+  await filesystem.writeFileAtomic(
+    join(dataDirectory, RESULT_FILE),
+    JSON.stringify({
+      from,
+      to,
+      stage,
+      message,
+      at: clock.now(),
+      rolledBack: stage === "restarting",
+    }),
+    { mode: 0o600 },
+  );
 }
 
 async function runRestart(given: RestartRun): Promise<number> {
   const options = { ...given, probe: boundProbe(given.clock, given.probe) };
-  // why: any other daemon already runs the installed version and the config on disk; a failed one is going away.
-  const settled = await stopOldDaemon(options, ({ health }) =>
-    health === "failed" ? "wait" : "keep",
-  );
-  if (settled === "keep") return 0;
-  const reason = settled === "free" ? await startDaemon(options, undefined) : settled.held;
-  if (reason === undefined) return 0;
+  const record = (outcome: Parameters<typeof recordRestart>[2]): Promise<void> =>
+    recordRestart(options, options.ownPid, outcome);
+  // why: before the stop, so whoever sees the old daemon gone finds the record of what brings the next one.
+  await record("running");
+  let reason: string | undefined;
+  try {
+    reason = await stopAndStart(options);
+  } catch (error: unknown) {
+    await record({ failed: errorMessage(error) });
+    throw error;
+  }
+  if (reason === undefined) {
+    await record("done");
+    return 0;
+  }
   options.stderr.write(`restart failed: ${reason}\n`);
+  await record({ failed: reason });
   return 1;
+}
+
+async function stopAndStart(options: RestartRun): Promise<string | undefined> {
+  // why: any other daemon already runs the installed version and the config on disk; a failed one is going away.
+  const judge: Judge = ({ health }) => (health === "failed" ? "wait" : "keep");
+  const old = watchOldDaemon(options);
+  try {
+    await options.probe.stop();
+  } catch (error: unknown) {
+    return stoppedByAnother(options, old, judge, error);
+  }
+  const settled = await awaitOldDaemon(options, old, judge);
+  if (settled === "keep") return undefined;
+  return settled === "free" ? startDaemon(options, undefined) : settled.held;
+}
+
+/** why: a stopping daemon removes its admin.token before it frees the socket, so a stop that could not be asked for may be one the user asked for first; starting a daemon would undo it. One that goes on listening was not stopped, and the error stands. */
+async function stoppedByAnother(
+  options: RestartRun,
+  old: OldDaemon,
+  judge: Judge,
+  error: unknown,
+): Promise<string | undefined> {
+  const settled = await settle(options, old, judge, STOPPED_LIMIT_MS);
+  if (settled === "keep") return undefined;
+  if (settled === "held" && (await options.probe.listening())) throw error;
+  return "the daemon was stopped meanwhile";
 }
 
 async function replaceDaemon(
   options: UpdateRun,
 ): Promise<{ readonly copied: boolean; readonly reason: string | undefined }> {
-  const settled = await stopOldDaemon(options, keepRunning(options.to));
+  const old = watchOldDaemon(options);
+  await options.probe.stop();
+  const settled = await awaitOldDaemon(options, old, keepRunning(options.to));
   if (settled === "keep") return { copied: false, reason: undefined };
   if (settled !== "free") return { copied: false, reason: settled.held };
   await backupDatabases(options);
@@ -219,14 +297,60 @@ async function replaceDaemon(
 
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   if (given.restart === true) return runRestart(given);
-  const options = { ...given, probe: boundProbe(given.clock, given.probe) };
-  const { clock, npm, probe, to } = options;
+  const probe = boundProbe(given.clock, given.probe);
+  const options: UpdateRun = {
+    ...given,
+    // why: a daemon the user stopped has no admin.token to stop it with; the wait that follows sees whether one still runs.
+    probe: { ...probe, stop: () => probe.stop().catch(() => undefined) },
+  };
+  options.stdout.on("error", () => undefined);
   writeLine(options, { stage: "installing" });
-  const installed = await npm.install(`simlock@${to}`);
-  if (!installed.ok) {
-    writeLine(options, { failed: { stage: "installing", message: installed.message } });
-    return 1;
+  const { ownPid: pid, role, to } = options;
+  let other: LiveUpdater | undefined;
+  try {
+    other = await takeUpdaterLock(options, { pid, role, to });
+  } catch (error: unknown) {
+    return failInstall(options, `the update lock could not be taken: ${errorMessage(error)}`);
   }
+  if (other !== undefined) {
+    return yieldTo(options, other);
+  }
+  try {
+    return await installAndReplace(options);
+  } finally {
+    // why: a lock left behind is stale once this process has ended, so it changes nothing about the update.
+    await releaseUpdaterLock(options, pid).catch(() => undefined);
+  }
+}
+
+async function yieldTo(options: UpdateRun, other: LiveUpdater): Promise<number> {
+  const message = `the update to ${other.to} is still running`;
+  if (options.supervisor.isAlive(options.pid) || other.to === options.to) {
+    return refuseInstall(options, message);
+  }
+  // why: with its daemon gone nobody reads the pipe, so the next daemon says it; a failure the other updater left there is not replaced.
+  const written = await options.filesystem.exists(join(options.dataDirectory, RESULT_FILE));
+  return written
+    ? refuseInstall(options, message)
+    : failInstall(options, `the update to ${other.to} was running`);
+}
+
+function refuseInstall(options: UpdateRun, message: string): number {
+  options.stderr.write(`update to ${options.to} failed: ${message}\n`);
+  writeLine(options, { failed: { stage: "installing", message } });
+  return 1;
+}
+
+// why: written even while the pipe works, because a daemon that is stopping may never read it; the daemon that does removes the file. A full disk must not keep the line from it.
+async function failInstall(options: UpdateRun, message: string): Promise<number> {
+  await writeResult(options, "installing", message).catch(() => undefined);
+  return refuseInstall(options, message);
+}
+
+async function installAndReplace(options: UpdateRun): Promise<number> {
+  const { npm, probe, to } = options;
+  const installed = await npm.install(`simlock@${to}`);
+  if (!installed.ok) return failInstall(options, installed.message);
   writeLine(options, { stage: "restarting" });
   const { copied, reason } = await replaceDaemon(options);
   if (reason === undefined) {
@@ -237,18 +361,11 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
     await probe.stop();
     await waitUntilStopped(options);
   }
-  await options.filesystem.writeFileAtomic(
-    join(options.dataDirectory, RESULT_FILE),
-    JSON.stringify({
-      from: options.from,
-      to,
-      stage: "restarting",
-      message: `${to} did not start: ${reason}`,
-      at: clock.now(),
-      rolledBack: true,
-    }),
-    { mode: 0o600 },
-  );
+  if (!(await options.filesystem.exists(options.packageRoot))) {
+    options.stderr.write(`update to ${to} ended: simlock was uninstalled\n`);
+    return 1;
+  }
+  await writeResult(options, "restarting", `${to} did not start: ${reason}`);
   const reinstalled = await npm.install(`simlock@${options.from}`);
   let rollbackFailure: string | undefined;
   if (reinstalled.ok) {
@@ -324,8 +441,23 @@ async function startDaemon(
     ),
   );
   if (started === undefined) return "daemon start: did not exit within 2 minutes";
-  if (started.code !== 0) return `daemon start: ${started.stderr.trim()}`;
+  if (started.code !== 0) return `daemon start: ${startError(started.stderr)}`;
   return awaitRunning(options, version);
+}
+
+/** why: the CLI ends a failure with one JSON line; its message alone is what a person reads, and a start that timed out adds log lines to it. What Node prints when the CLI cannot even load names the reason on a later line, so that text is kept whole. Either way it is one line, as `daemon.log` and an update's failure expect. */
+function startError(stderr: string): string {
+  const text = stderr.trim();
+  try {
+    const line = JSON.parse(text.split("\n").at(-1) ?? "") as {
+      readonly error?: { readonly message?: unknown };
+    } | null;
+    const message = line?.error?.message;
+    if (typeof message === "string") return message.split("\n", 1)[0] ?? "";
+  } catch {
+    // why: not the CLI's own error line.
+  }
+  return text.replace(/\s*\n\s*/g, " ");
 }
 
 async function awaitRunning(
@@ -349,7 +481,7 @@ export type InstallCheck =
   | { readonly ok: false; readonly foundPath: string };
 
 export async function checkInstall(options: {
-  readonly npm: NpmCli;
+  readonly npm: Pick<NpmCli, "globalRoot">;
   readonly filesystem: Filesystem;
   readonly packageRoot: string;
 }): Promise<InstallCheck> {

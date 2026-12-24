@@ -157,7 +157,7 @@ describe("the unit test groups CI may leave out (src/test-support/unit-skip.json
     expect(ios?.files).toEqual([]);
     expect(ios?.folders).toEqual(["src/drivers/ios/"]);
     expect(ios?.keep).toEqual([
-      "src/drivers/ios/definition.test.ts",
+      "src/drivers/ios/backends/simctl/definition.test.ts",
       "src/drivers/ios/device-data.test.ts",
     ]);
   });

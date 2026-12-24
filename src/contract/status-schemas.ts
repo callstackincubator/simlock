@@ -14,8 +14,8 @@ import { leaseRecordSchema, waitingRequestSchema } from "./lease-schemas.js";
 import {
   capabilityNameSchema,
   CATALOG_NAME_MAX,
-  CONTROL_CHARACTERS,
   deviceModeSchema,
+  reasonSchema,
 } from "./schema-parts.js";
 
 const runningCapacityEntrySchema = z.object({
@@ -163,7 +163,7 @@ const CATALOG_CUSTOM_MODELS_MAX = CATALOG_ALIASED_MODELS_MAX;
 const CATALOG_SLIM_CATEGORIES_MAX = 32;
 const CATALOG_VIRTUAL_TAGS_MAX = 12;
 
-export { capabilityNameSchema } from "./schema-parts.js";
+export { boundedReason, capabilityNameSchema, type StatusGateway } from "./schema-parts.js";
 
 /**
  * why: the list bounds above, for a producer that merges lists the schema checked one by one: a
@@ -468,18 +468,11 @@ export const statusInstallsSchema = boundedInstalls(
  */
 export const INSTALL_LIST_LIMIT = MAX_LISTED_INSTALLS;
 
-const CAPABILITY_REASON_MAX = 500;
-
 export const capabilitySchema = z
   .object({
     name: capabilityNameSchema,
     state: z.enum(["available", "unavailable", "off"]),
-    reason: z
-      .string()
-      .min(1)
-      .max(CAPABILITY_REASON_MAX)
-      .refine((text) => !/[\p{Cc}\u2028\u2029]/u.test(text))
-      .optional(),
+    reason: reasonSchema.optional(),
   })
   .refine((entry) => (entry.state === "unavailable") === (entry.reason !== undefined));
 
@@ -489,13 +482,6 @@ export const capabilityListSchema = z
   .array(capabilitySchema)
   .max(MAX_CAPABILITIES)
   .refine((list) => new Set(list.map((entry) => entry.name)).size === list.length);
-
-export function capabilityReason(text: string): string {
-  let cut = text.replace(CONTROL_CHARACTERS, " ").trim().slice(0, CAPABILITY_REASON_MAX);
-  const last = cut.charCodeAt(cut.length - 1);
-  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
-  return cut === "" ? "unknown" : cut;
-}
 
 /**
  * why: the optional fields are absent rather than zeroed on purpose -- "no capacity reported" and

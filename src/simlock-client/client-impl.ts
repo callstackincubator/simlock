@@ -31,6 +31,8 @@ import type {
   CleanupRunOutput,
   ComponentInstallInput,
   ComponentInstallOutput,
+  ComponentAvailableInput,
+  ComponentAvailableOutput,
   ComponentListInput,
   ComponentListOutput,
   ComponentRemoveInput,
@@ -442,6 +444,10 @@ class SimlockClientImpl {
 
   removeWorker(input: WorkerDrainInput): Promise<WorkerRemoveOutput> {
     return this.#call("worker.remove", input);
+  }
+
+  listAvailableComponents(input: ComponentAvailableInput = {}): Promise<ComponentAvailableOutput> {
+    return this.#call("component.available", input);
   }
 
   removeComponent(input: ComponentRemoveInput): Promise<ComponentRemoveOutput> {

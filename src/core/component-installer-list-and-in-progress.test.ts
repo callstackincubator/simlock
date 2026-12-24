@@ -331,13 +331,13 @@ describe("ComponentInstaller.list", () => {
     ]);
   });
 
-  it("starts no install, takes no reservation and emits no event", async () => {
+  it("starts no install, reads no size and emits no event", async () => {
     const harness = await createHarness();
 
     await harness.installer.list();
 
     expect(installs(harness.ios)).toEqual([]);
-    expect(harness.reservations).toEqual([]);
+    expect(harness.ios.calls.map((call) => call.operation)).not.toContain("componentFootprint");
     expect(harness.events).toEqual([]);
   });
 });

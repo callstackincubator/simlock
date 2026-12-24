@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
-import { REDROID_IMAGE_TAGS } from "../src/drivers/android/redroid/index.js";
+import { REDROID_IMAGE_TAGS } from "../src/drivers/android/backends/redroid/index.js";
 import {
   DEVICE_READY_MS,
   deviceStreamUrl,

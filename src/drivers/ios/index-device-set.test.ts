@@ -1,3 +1,6 @@
+import type { Driver } from "../../driver-api/index.js";
+import { createIosCleanupDriver } from "./index.js";
+import { iosDriverOver } from "./test-driver.js";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../device-root/index.js";
@@ -6,7 +9,7 @@ import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
-import { IosSimctlDriver } from "./index.js";
+
 import { memorySourceDatabase } from "./testing.js";
 import {
   driverData,
@@ -33,7 +36,7 @@ import {
   throwawayUdid,
 } from "./test-index.js";
 
-describe("IosSimctlDriver device set", () => {
+describe("iOS simulators device set", () => {
   const coreSimulatorRoot = "/CoreSim";
   const runtimeImage = {
     build: "23E244",
@@ -143,7 +146,7 @@ describe("IosSimctlDriver device set", () => {
       await plantLanguageSettings(filesystem, { root: devicesDir });
       await filesystem.mkdirp(join(devicesDir, driverData.udid, "data"));
       if (scoped) await plantManagedDevice(filesystem);
-      const driver = await IosSimctlDriver.create({
+      const driver = await iosDriverOver({
         database: await memorySourceDatabase(),
         clock: new FakeClock(),
         coreSimulatorRoot,
@@ -192,7 +195,7 @@ describe("IosSimctlDriver device set", () => {
     "refuses iOS with invalid-device-set when deviceSet is %s",
     async (_case, config, root, detail) => {
       const create = async (driverConfig: Record<string, string | number | boolean>) =>
-        IosSimctlDriver.create({
+        iosDriverOver({
           database: await memorySourceDatabase(),
           clock: new FakeClock(),
           coreSimulatorRoot,
@@ -204,7 +207,7 @@ describe("IosSimctlDriver device set", () => {
           simlockHome: "/home/.simlock",
         });
 
-      await expect(create({ deviceSet: "default" })).resolves.toBeInstanceOf(IosSimctlDriver);
+      await expect(create({ deviceSet: "default" })).resolves.toMatchObject({ platform: "ios" });
       const failure = await create(config)
         .then(() => undefined)
         .catch((error: unknown) => error);
@@ -334,7 +337,7 @@ describe("IosSimctlDriver device set", () => {
       const filesystem = new MemoryFilesystem();
       await plant(filesystem);
       const runner = new ScriptedProcessRunner([]);
-      const failure = await IosSimctlDriver.create({
+      const failure = await iosDriverOver({
         database: await memorySourceDatabase(),
         clock: new FakeClock(),
         coreSimulatorRoot,
@@ -383,7 +386,7 @@ describe("IosSimctlDriver device set", () => {
     for (const [name, plant, path] of rows) {
       const filesystem = new MemoryFilesystem();
       await plant(filesystem);
-      const failure = await IosSimctlDriver.create({
+      const failure = await iosDriverOver({
         database: await memorySourceDatabase(),
         clock: new FakeClock(),
         coreSimulatorRoot,
@@ -444,7 +447,7 @@ describe("IosSimctlDriver device set", () => {
         if (scoped) await plantManagedDevice(filesystem);
         else await filesystem.mkdirp(join(devicesDir, driverData.udid, "data"));
         await plantSeedClone(filesystem, scoped ? sourcesSetPath : unownedSourcesSet);
-        const driver = await IosSimctlDriver.create({
+        const driver = await iosDriverOver({
           database: await seededDatabase(),
           clock: new FakeClock(),
           coreSimulatorRoot,
@@ -539,7 +542,7 @@ describe("IosSimctlDriver device set", () => {
         },
       },
     ]);
-    const driver = await IosSimctlDriver.create({
+    const driver = await iosDriverOver({
       database: await memorySourceDatabase(),
       clock: new FakeClock(),
       coreSimulatorRoot,
@@ -588,7 +591,7 @@ describe("IosSimctlDriver device set", () => {
           );
         }
       }
-      return IosSimctlDriver.create({
+      return iosDriverOver({
         database: await memorySourceDatabase(),
         clock: new FakeClock(),
         coreSimulatorRoot,
@@ -628,7 +631,7 @@ describe("IosSimctlDriver device set", () => {
     expect(removal.residue).toContain("2 never-used simulators");
   });
 
-  it("under deviceSet default revalidateRoot of a device reads its durable mark again and refuses one the mark no longer names this instance for", async () => {
+  it("under deviceSet default a cleanup driver's revalidateRoot of a device reads its durable mark again and refuses one the mark no longer names this instance for", async () => {
     const udid = "0000000A-0000-0000-0000-000000000000";
     const markPath = join(coreSimulatorRoot, "Devices", udid, "simlock-mark.json");
     const filesystem = new MemoryFilesystem();
@@ -636,7 +639,7 @@ describe("IosSimctlDriver device set", () => {
     const writeMark = (owner: string) =>
       filesystem.writeFileAtomic(markPath, JSON.stringify({ instanceId: owner, token: "t" }));
     await writeMark(instanceId);
-    const driver = await IosSimctlDriver.create({
+    const driver: Driver = await createIosCleanupDriver({
       database: await memorySourceDatabase(),
       clock: new FakeClock(),
       coreSimulatorRoot,
@@ -654,13 +657,17 @@ describe("IosSimctlDriver device set", () => {
       physical: false,
     } as const;
 
-    await expect(driver.revalidateRoot(device)).resolves.toBeUndefined();
+    await expect(driver.revalidateRoot!(device)).resolves.toBeUndefined();
 
     await writeMark("someone-else");
-    await expect(driver.revalidateRoot(device)).rejects.toThrow(/mark does not name this instance/);
+    await expect(driver.revalidateRoot!(device)).rejects.toThrow(
+      /mark does not name this instance/,
+    );
     await filesystem.rm(markPath);
-    await expect(driver.revalidateRoot(device)).rejects.toThrow(/mark does not name this instance/);
-    await expect(driver.revalidateRoot()).resolves.toBeUndefined();
+    await expect(driver.revalidateRoot!(device)).rejects.toThrow(
+      /mark does not name this instance/,
+    );
+    await expect(driver.revalidateRoot!()).resolves.toBeUndefined();
   });
 
   it.each([
@@ -673,7 +680,7 @@ describe("IosSimctlDriver device set", () => {
       await filesystem.mkdirp("/dist/bin");
       await filesystem.writeFileAtomic("/dist/bin/simlock-screen-capture", "");
       const launcher = new FakeBytePipeLauncher();
-      const driver = await IosSimctlDriver.create({
+      const driver = await iosDriverOver({
         database: await memorySourceDatabase(),
         clock: new FakeClock(),
         coreSimulatorRoot,
@@ -717,7 +724,7 @@ describe("IosSimctlDriver device set", () => {
   );
 
   it("simlock simctl under deviceSet default runs plain xcrun simctl and keeps its refusals", async () => {
-    const driver = await IosSimctlDriver.create({
+    const driver = await iosDriverOver({
       database: await memorySourceDatabase(),
       clock: new FakeClock(),
       coreSimulatorRoot,

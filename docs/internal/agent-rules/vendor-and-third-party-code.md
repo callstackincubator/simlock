@@ -62,7 +62,7 @@ this file is the rule that keeps the inventory true.
    command, and the row is wrong the moment the command says it is. Where a
    file is ours in shape and upstream's in idea, that is what the row says.
 
-7. **A vendored binary is byte-identical to what upstream published, with its
+7. **A vendored binary is byte-identical to what upstream published (or, for the one exception below, rebuilt from upstream's tag), with its
    checksum beside it.** `SHA256SUMS.txt`, in upstream's own
    `<sha256>  <filename>` form, so `shasum -a 256 -c SHA256SUMS.txt` verifies
    the directory from inside it; the CI check runs that verification, so the
@@ -71,6 +71,18 @@ this file is the rule that keeps the inventory true.
    the release is an artifact nobody can re-verify. When upstream publishes a
    checksum file for the release, check ours against it and say in `NOTICE.md`
    that we did.
+
+   One exception: a program upstream does not publish in the form we ship, for
+   want of a build for that processor or because we carry a patch, which we
+   build from upstream's tag and anyone can rebuild to the same bytes (the
+   Intel program of `vendor/simslim/`, which has no patch). There is no
+   upstream checksum to match, so `NOTICE.md` gives the commands that rebuild
+   it from the tag and the toolchain version they need, names the patch, kept
+   beside the program, where there is one, and says the commands were run from
+   a clean folder and gave the digest in `SHA256SUMS.txt`. A program that
+   cannot be rebuilt that way is not covered, and nothing else about the rule
+   changes: never patch, re-pack, re-sign or strip the built file. When
+   upstream publishes the program we build, its file replaces ours.
 
 8. **A vendored binary names what is inside it.** A packaged artifact carries
    other people's code we did not choose file by file — a runtime library,

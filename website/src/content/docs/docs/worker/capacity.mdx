@@ -173,7 +173,7 @@ Other slim settings:
 | You want to | Key |
 | --- | --- |
 | Serve only slim or only full simulators | `ios.modes`: `["slim"]` or `["full"]`. A lease, warm target or learned kind of the other mode is refused with `MODE_UNAVAILABLE`. |
-| Turn off only some groups of services | `ios.slim.categories`: a list of `widgets`, `siri`, `search`, `icloud`, `store`, `pim`, `web`, `family`, `health`, `photos`, `apps`, `messaging`, `connectivity`, `telemetry`, `mdm`, `other`. |
+| Leave some groups of services on | `ios.slim.except`: a list of `widgets`, `siri`, `search`, `icloud`, `store`, `pim`, `web`, `family`, `health`, `photos`, `apps`, `messaging`, `connectivity`, `telemetry`, `mdm`, `other`. Every group it does not name is off, one added by a later version included. |
 | Give a slim first boot more or less time | `ios.slim.bootTimeoutMs` (10 minutes by default). |
 
 ## Settle a seed before the first lease
@@ -211,7 +211,7 @@ A seed is the simulator or emulator Simlock copies to make each device a lease g
 | Limits stay low after you raised one | The other limits kept the machine's defaults. | Set `maxDevices`, the platform's `maxRunning` and the global `maxRunning` together. |
 | `(at RAM budget)` while devices sit idle | The RAM sizes are larger than the devices use. | Lower the `ramBudget` sizes, or `iosSlimBytesPerDevice` for slim. |
 | `(over limit)` | You lowered a limit below what runs now. | Nothing. New boots wait until devices end. |
-| `MODE_UNAVAILABLE` on a lease | `ios.modes` leaves out the mode the lease needs. | Add the mode to `ios.modes`, or ask agents for the mode you serve. |
+| `MODE_UNAVAILABLE` on a lease | `ios.modes` leaves out the mode the lease needs, or the message names simslim, which the Mac cannot run. | Add the mode to `ios.modes`, or ask agents for the mode you serve. For simslim, see [`simslim-unavailable`](/simlock/docs/troubleshooting/worker#simslim-unavailable). |
 | `simlock doctor` warns about warm pool targets | Your targets add up to more devices than the running limit allows. | Raise the running limits or lower the targets' `count`. |
 
 Keys: [Configuration reference](/simlock/docs/reference/configuration#capacity).

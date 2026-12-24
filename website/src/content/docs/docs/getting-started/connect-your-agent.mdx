@@ -22,18 +22,19 @@ What a requester is and why it matters: [Leases and requesters](/simlock/docs/co
 simlock setup
 ```
 
-It installs a small `simlock` skill into Claude Code and Codex, for all your projects. Add `--project` for the current project only. The skill tells the agent to check its setup with `simlock whoami` and to read the rules with `simlock instructions`. The rules stay in Simlock, so the skill stays correct after you update.
+In a terminal, keep **Lease devices to agents on this machine**. It checks this machine, asks when Simlock should start, then installs a small `simlock` skill into Claude Code and Codex, for all your projects or only this folder. It ends with the same setup as one command. Run it again at any time: it starts from what is there. The skill tells the agent to check its setup with `simlock whoami` and to read the rules with `simlock instructions`. The rules stay in Simlock, so the skill stays correct after you update.
 
-In a terminal, `setup` asks for the scope and, for each tool, whether to connect the MCP server too. In a script, answer up front: `--user` or `--project`, `--tool claude-code` or `--tool codex`, and `--mcp` or `--no-mcp`. Files it writes and the report: [`simlock setup`](/simlock/docs/reference/cli#simlock-setup).
+**Check:** it ends with `Simlock is ready.` and an `Agents` line that names your tool.
 
-**Check:** the report has a `skill` line that says `wrote` or `replaced` for your tool, and a `machine` line for this machine's platforms:
+In a script, name what you want:
 
-```text
-claude-code  skill  wrote      /Users/dana/.claude/skills/simlock
-machine      ios ok, android missing: android-sdk
+```sh
+simlock setup --as worker --start-at-login --user --tool claude-code --no-mcp
 ```
 
-A missing platform on the `machine` line does not fail `setup`.
+Leave out `--start-at-login` to install no service. To install only the skill, leave out `--as worker` too. Every flag and the report: [`simlock setup`](/simlock/docs/reference/cli#simlock-setup).
+
+A missing platform does not fail `setup`.
 
 ### If your tool has no skills
 

@@ -49,7 +49,7 @@ Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. 
 | --- | --- | --- | --- |
 | `device.provisioned` | A simulator or emulator was created. | `deviceId`, `spec`, `driver`, `duration` | Relayed |
 | `device.ready` | A device finished booting. | `deviceId`, `bootDuration`, `platform` | Relayed |
-| `device.slimmed` | A slim iOS simulator booted with selected services disabled. | `deviceId`, `address`, `platform`, `categories`, `labelCount`, `durationMs`, `signature`, `unknownLabels` | Relayed |
+| `device.slimmed` | A slim iOS simulator booted with selected services disabled. An event stored before Simlock named the simslim version has `labelCount`, `signature` and `unknownLabels` instead of `simslimVersion`. | `deviceId`, `address`, `platform`, `categories`, `durationMs`, `simslimVersion` | Relayed |
 | `device.cpu-measured` | First-minute CPU use measured after a device became ready. | `deviceId`, `platform`, `model`, `osVersion`, `mode`, `cpuSeconds`, `windowMs` | Relayed |
 | `device.reclaimed` | A physical device was cleaned after a lease. | `deviceId`, `strategy`, `duration`, `missingApps` | Relayed |
 | `device.purge-failed` | Post-lease cleanup failed (`device.quarantined` follows). | `deviceId`, `leaseId`, `attemptedStrategy`, `duration`, `error` | Relayed |
@@ -132,7 +132,7 @@ No event contains a token's secret. A worker's own tokens show `workerId` on the
 | `driver.root-rejected` | A platform failed to start due to its device folder or device set config. | `platform`, `root`, `reason` | Relayed |
 | `driver.sandbox-rejected` | iOS did not start because `ios.sandbox.enabled` requirements were not met. | `platform`, `reason`, `detail` | Relayed |
 | `driver.adb-server-rejected` | The managed ADB server could not start. | `port`, `reason` | Relayed |
-| `driver.backend-rejected` | An Android backend failed to start or lost its engine. | `platform`, `backend`, `reason`, `message` | Relayed |
-| `driver.backend-started` | A previously down Android backend came up. | `platform`, `backend` | Relayed |
+| `driver.backend-rejected` | A backend failed to start or lost its engine. | `platform`, `backend`, `reason`, `message` | Relayed |
+| `driver.backend-started` | A previously down backend came up. | `platform`, `backend` | Relayed |
 
 For webhook alerts on these events, see [Send alerts](/simlock/docs/gateway/alerts).
