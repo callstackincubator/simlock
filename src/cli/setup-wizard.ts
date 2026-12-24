@@ -19,7 +19,7 @@ import { errorMessage, withStop } from "../shared/error-message/index.js";
 import { writeDoctorFindings } from "./commands/doctor.js";
 import { userForHint } from "./daemon-service.js";
 import { escapeControl as esc } from "./escape.js";
-import { mcpCommand } from "./installed-command.js";
+import { mcpCommand, sharedMcpNotice } from "./installed-command.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
 import { asOtherRelease, OtherReleaseError } from "./other-release.js";
 import { Prompts, type Choice } from "./prompts.js";
@@ -437,7 +437,7 @@ async function installAgents(
       ? "skill and MCP server"
       : "skill";
   const command = await mcpCommand(environment);
-  await prompts.work(
+  const report = await prompts.work(
     `Setting up ${named(found.map(({ tool }) => tool))}`,
     () =>
       setupAgentTools({
@@ -451,6 +451,8 @@ async function installAgents(
       }),
     { result: describe },
   );
+  const notice = await sharedMcpNotice(environment, report);
+  if (notice !== undefined) prompts.info([esc(notice)]);
   return mcp;
 }
 

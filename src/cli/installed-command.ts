@@ -2,6 +2,7 @@
 // that npm installed, or none.
 import { posix, win32 } from "node:path";
 
+import type { SetupReport } from "../instructions/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { CliEnvironment, CopyAccess } from "./types.js";
 
@@ -85,14 +86,44 @@ export async function reachedByName(machine: Machine, folders: Folders): Promise
     : { by: "other", file: command.file };
 }
 
-/** why: an MCP entry must start the copy that wrote it, so it has the path where the name does not. A copy with no command of npm's, such as a source checkout, has the name alone. */
-export async function mcpCommand(machine: Machine): Promise<string> {
+interface OwnCommand {
+  readonly file: string;
+  readonly folders: Folders;
+}
+
+/** why: a copy with no command of npm's, such as a source checkout, has none. */
+async function ownCommand(machine: Machine): Promise<OwnCommand | undefined> {
   const { copy, filesystem, hostPlatform } = machine;
-  if (copy === undefined) return "simlock";
+  if (copy === undefined) return undefined;
   const { dirname, join } = hostPlatform === "win32" ? win32 : posix;
   const folders = foldersOf(dirname(copy.packageRoot), hostPlatform);
   const file = join(folders.bin, hostPlatform === "win32" ? "simlock.cmd" : "simlock");
   const real = await realFile(filesystem, file);
-  if (real === undefined || !(await isOf(machine, { file, real }, folders))) return "simlock";
-  return (await reachedByName(machine, folders)).by === "installed" ? "simlock" : file;
+  if (real === undefined || !(await isOf(machine, { file, real }, folders))) return undefined;
+  return { file, folders };
+}
+
+/** why: a person's own MCP entry must start the copy that wrote it, so it has the path where the name does not reach it. */
+export async function mcpCommand(machine: Machine): Promise<string> {
+  const own = await ownCommand(machine);
+  if (own === undefined) return "simlock";
+  return (await reachedByName(machine, own.folders)).by === "installed" ? "simlock" : own.file;
+}
+
+/** why: an entry that a team shares has the name alone, so the person is told what it starts here. */
+export async function sharedMcpNotice(
+  machine: Machine,
+  { scope, tools }: SetupReport,
+): Promise<string | undefined> {
+  const isWritten = scope === "project" && tools.some(({ mcp }) => mcp?.status === "connected");
+  const own = isWritten ? await ownCommand(machine) : undefined;
+  if (own === undefined) return undefined;
+  const reached = await reachedByName(machine, own.folders);
+  if (reached.by === "installed") return undefined;
+  const starts =
+    reached.by === "other"
+      ? `agents here start the other copy, ${reached.file},`
+      : "agents here do not find it";
+  const until = reached.by === "other" ? "is first on" : "is on";
+  return `The MCP server in .mcp.json is simlock by its name, because a project shares that file: ${starts} until ${own.folders.bin} ${until} your PATH.`;
 }

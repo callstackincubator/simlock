@@ -264,6 +264,40 @@ describe.skipIf(process.platform === "win32")("npx simlock", () => {
     }
   });
 
+  it("keeps the name alone in a project's shared .mcp.json, and tells what agents here start until PATH is put right", async () => {
+    const shared = "claude mcp add -s project simlock -- simlock mcp";
+    const flags = [...BY_FLAGS, "--project", "--tool", "claude-code", "--mcp"];
+    const other = await NpxMac.create();
+    const file = await other.putOther();
+    const starts = `agents here start the other copy, ${file}, until /opt/node/bin is first on your PATH`;
+    expect((await other.run(flags)).code).toBe(0);
+    expect(other.installed?.stderr).toContain(starts);
+
+    const none = await NpxMac.create();
+    none.mac.shell = { PATH: "/usr/bin" };
+    if (none.mac.copy !== undefined) none.mac.copy = { ...none.mac.copy, path: "/usr/bin" };
+    expect((await none.run(flags)).code).toBe(0);
+    expect(none.installed?.stderr).toContain(
+      "agents here do not find it until /opt/node/bin is on your PATH",
+    );
+
+    const right = await NpxMac.create();
+    expect((await right.run(flags)).code).toBe(0);
+    expect(right.installed?.stderr).not.toContain(".mcp.json");
+
+    const wizard = await NpxMac.create({ installed: "1.2.3" });
+    await wizard.putOther();
+    const terminal = new FakeTerminal([
+      ...REST.slice(0, 2),
+      ["Where should your agents find Simlock?", "2", "enter"],
+      ["Also connect Simlock's MCP server to Claude Code?", "y"],
+    ]);
+    await wizard.mac.filesystem.mkdirp("/work/project/.claude");
+    expect((await wizard.run([], terminal)).code, terminal.screen).toBe(0);
+    expect(wordsOf(terminal.screen)).toContain(starts);
+    for (const { mac } of [other, none, right, wizard]) expect(mac.toolRuns).toEqual([shared]);
+  });
+
   it("says that npm left a part when it failed and did not take it back, such as at its time limit", async () => {
     const npx = await NpxMac.create();
     npx.installFails = "npm did not finish within 10 minutes";

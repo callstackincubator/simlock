@@ -10,7 +10,7 @@ import { ServiceFailedError } from "../../ports/service/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { atBootAccount, noticeTo, userForHint } from "../daemon-service.js";
 import { escapeControl } from "../escape.js";
-import { mcpCommand } from "../installed-command.js";
+import { mcpCommand, sharedMcpNotice } from "../installed-command.js";
 import { InterruptedError } from "../interrupted.js";
 import { asOtherRelease } from "../other-release.js";
 import {
@@ -496,6 +496,8 @@ async function agentStep(
       interactive: false,
       keepCurrent: true,
     });
+    const notice = await sharedMcpNotice(context.environment, report);
+    if (notice !== undefined) noticeTo(context.environment)(notice);
     return { result: agentsResult(report), report };
   } catch (error: unknown) {
     return error instanceof SetupMcpFailedError

@@ -128,7 +128,7 @@ export interface SetupAgentToolsOptions extends AgentToolPlaces {
   readonly confirm: (question: string) => Promise<boolean>;
   readonly interactive: boolean;
   readonly runTool: RunTool;
-  /** why: what an MCP entry starts: a path where the name `simlock` reaches another copy. */
+  /** why: what a person's own MCP entry starts: a path where the name `simlock` reaches another copy. A project's entry is shared, and a path of one machine breaks it on every other. */
   readonly mcpCommand?: string;
   readonly mcp?: boolean | undefined;
   readonly tool?: AgentTool | undefined;
@@ -289,7 +289,16 @@ async function connectMcp(
   const { bin } = AGENT_TOOLS[tool];
   const args =
     tool === "claude-code"
-      ? ["mcp", "add", "-s", scope, "simlock", "--", mcpCommand, "mcp"]
+      ? [
+          "mcp",
+          "add",
+          "-s",
+          scope,
+          "simlock",
+          "--",
+          scope === "user" ? mcpCommand : "simlock",
+          "mcp",
+        ]
       : ["mcp", "add", "simlock", "--", mcpCommand, "mcp"];
   return mcpResult(tool, bin, await runTool(bin, args, { cwd }));
 }
