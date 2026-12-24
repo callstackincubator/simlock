@@ -19,7 +19,7 @@ So on a slim simulator, push notifications, Spotlight results, App Store and Sto
 
 - **A lease that names no mode gets the worker's default**, which is `full` unless the operator set `ios.defaultMode`.
 - **A `full` request always gets a full simulator.**
-- **A `slim` request may get a full one.** iOS older than 18.5 cannot be slimmed, and neither can Android emulators. If Simlock finds after the boot that the services are not off as asked, the lease gets a full device too, and the daemon log says why. When the worker cannot slim any simulator, a slim request is [refused](#when-a-worker-cannot-slim).
+- **A `slim` request may get a full one.** iOS older than 18.5 cannot be slimmed, and neither can Android emulators. If Simlock finds after the boot that the services are not off as asked, or could neither turn them off nor check them, the lease gets a full device too, and the daemon log says why. When the worker cannot slim any simulator, a slim request is [refused](#when-a-worker-cannot-slim).
 - **The grant always reports the mode the device really has**, in `device.mode`.
 - **Idle devices are never mixed up.** A request reuses only an idle device of the mode it asked for, so it can wait for a new device while devices of the other mode sit idle.
 - **The first boot of a slim simulator can be slow**: up to 10 minutes (`ios.slim.bootTimeoutMs`).

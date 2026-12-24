@@ -55,10 +55,12 @@ flowchart LR
    the daemon hands the module over.
 2. **Simlock boots, simslim does not.** simslim writes to the shut-down
    simulator, Simlock boots it once, simslim checks it. A simulator that
-   does not come up as asked is judged by ADR 0060's table: `full` when
-   the check disagrees, `slim` when it cannot answer, a failed boot when
-   the lease asked for a service that is off or cannot be checked. A
-   recovery boot runs neither.
+   does not come up as asked is judged by ADR 0060's table, with one row
+   changed: `full` when the check disagrees, `slim` when only the check
+   gives no answer, `full` when the write failed too, since then nothing
+   says a service is off. The boot fails when the lease asked for a
+   service that is off or cannot be checked. A recovery boot runs
+   neither.
 3. **One tested version ships in the package.** Its licence and those of
    the libraries inside it are beside it. Nothing is downloaded, and no
    setting names another copy. Until simslim releases `on --no-boot`, that

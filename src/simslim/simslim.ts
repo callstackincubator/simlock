@@ -45,7 +45,7 @@ export interface SlimRequest {
   readonly needs: readonly string[];
 }
 
-/** why: the outcome table of #2703, one kind per outcome: `slimmed` is a proven slim, which is announced; `slim` one that could not be proven; `refused` a boot that fails, because a service the lease asked for is off or was not checked. */
+/** why: the outcome table of #2703, one kind per outcome: `slimmed` is a proven slim, which is announced; `slim` one that was written or checked, but not both; `refused` a boot that fails, because a service the lease asked for is off or was not checked. */
 export type SlimVerdict =
   | { readonly kind: "slimmed"; readonly durationMs: number }
   | { readonly kind: "slim"; readonly detail: string }
@@ -281,7 +281,7 @@ interface JudgedPlan extends SlimPlan {
   readonly failed: string | undefined;
 }
 
-/** why: the outcome table of #2703, a row per answer of `verify`, since an `on` that exited 0 proves nothing; a failed `on` only takes the proof away. */
+/** why: the outcome table of #2703, a row per answer of `verify`, since an `on` that exited 0 proves nothing; a failed `on` takes the proof away, and with no answer either, nothing says a service is off. */
 function judge(
   answer: VerifyAnswer | { readonly kind: "none"; readonly why: string },
   plan: JudgedPlan,
@@ -293,7 +293,11 @@ function judge(
     case "differs":
       return different(plan, answer);
     case "none":
-      return unproven(plan, joined(plan.failed, `simslim could not check it: ${answer.why}`));
+      return unproven(
+        plan,
+        joined(plan.failed, `simslim could not check it: ${answer.why}`),
+        plan.failed === undefined ? "slim" : "full",
+      );
   }
 }
 
@@ -303,11 +307,11 @@ function proven(plan: JudgedPlan, duration: () => number): SlimVerdict {
   return detail === undefined ? { kind: "full" } : { detail, kind: "full" };
 }
 
-function unproven(plan: JudgedPlan, detail: string): SlimVerdict {
+function unproven(plan: JudgedPlan, detail: string, kind: "slim" | "full" = "slim"): SlimVerdict {
   if (plan.strict) return { detail, kind: "refused" };
   return plan.turnsNothingOff
     ? { detail: joined(plan.nothingOffDetail, detail), kind: "full" }
-    : { detail, kind: "slim" };
+    : { detail, kind };
 }
 
 /** why: a lease is refused only for a service it asked to keep; any other difference leaves it a simulator that is not slim. */

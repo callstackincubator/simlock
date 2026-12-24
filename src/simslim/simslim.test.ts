@@ -214,9 +214,9 @@ describe("simslim", () => {
     const { program, simslim } = await startFakeSimslim();
     const verdict = async (needs: readonly string[]) =>
       (await simslim.write({ ...lease, needs })).check();
-    for (const [needs, matching] of [
-      [[], { detail: written, kind: "slim" }],
-      [["push"], { detail: written, kind: "refused" }],
+    for (const [needs, matching, unchecked] of [
+      [[], { detail: written, kind: "slim" }, "full"],
+      [["push"], { detail: written, kind: "refused" }, "refused"],
     ] as const) {
       delete program.faults.on;
       await verdict(needs);
@@ -226,7 +226,7 @@ describe("simslim", () => {
       program.faults.verify = "not-executable";
       expect(await verdict(needs)).toEqual({
         detail: `${written}; ${checked}`,
-        kind: matching.kind,
+        kind: unchecked,
       });
       delete program.faults.verify;
     }
@@ -322,7 +322,7 @@ describe("simslim", () => {
     expect(verdict).toEqual({
       detail:
         "simslim could not write its settings: it did not answer `on` within 60 s; simslim could not check it: it did not answer `verify` within 120 s",
-      kind: "slim",
+      kind: "full",
     });
   });
 

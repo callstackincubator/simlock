@@ -205,15 +205,16 @@ describe("a slim boot over simslim", () => {
   );
 
   it.each([
-    { ...plain, on: undefined, detail: checkFailure },
-    { ...plain, on: failed, detail: `${writeFailure}; ${checkFailure}` },
-    { ...met, on: undefined, detail: checkFailure },
+    { ...plain, on: undefined, mode: "slim", detail: checkFailure },
+    { ...met, on: undefined, mode: "slim", detail: checkFailure },
+    { ...plain, on: failed, mode: "full", detail: `${writeFailure}; ${checkFailure}` },
+    { ...met, on: failed, mode: "full", detail: `${writeFailure}; ${checkFailure}` },
   ])(
-    "is granted slim, unannounced, when simslim could not look: $lease, $detail",
-    async ({ asks, detail, on }) => {
+    "is granted $mode, unannounced, when simslim could not look: $lease, $detail",
+    async ({ asks, detail, mode, on }) => {
       const run = await boot({ ...asks, verify: noAnswer, ...(on === undefined ? {} : { on }) });
 
-      expect(run.outcome).toBe("slim");
+      expect(run.outcome).toBe(mode);
       expect(run.events).toEqual([]);
       expect(run.logged.map((fact) => fact.detail)).toEqual([detail]);
     },
