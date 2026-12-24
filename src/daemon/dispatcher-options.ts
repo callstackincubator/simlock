@@ -11,6 +11,7 @@ import type {
   ComponentInstaller,
   Doctor,
   HostFacts,
+  IosModes,
   Nuke,
   PassthroughResolver,
   PhysicalEnrollment,
@@ -24,12 +25,13 @@ import type { DeviceCpuFigures } from "../core/device-cpu/index.js";
 import type { LatestPresence } from "../core/presence/index.js";
 import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { DeviceModeReader, LeaseCommands, QueueControl } from "../leasing/index.js";
+import type { GatewayUpdateHold } from "./gateway-update-hold.js";
 import type { LeaseFiles } from "../lease-files/index.js";
 import type { ModuleInputs } from "../modules/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
-import type { StatusLoad, StatusMemoryPressure } from "../contract/index.js";
+import type { StatusGateway, StatusLoad, StatusMemoryPressure } from "../contract/index.js";
 import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import type { ExecRuns } from "./exec-runs.js";
@@ -52,11 +54,15 @@ export interface DispatcherOptions {
   /** why: the ids of every backend the registry defines, running or not, so a configured tag equal to one names that backend (ADR 0102 §5). */
   readonly backendIds?: readonly string[];
   readonly clock: Clock;
-  readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
+  readonly components: Pick<
+    ComponentInstaller,
+    "available" | "install" | "inProgress" | "list" | "remove"
+  >;
   readonly config: Config;
   readonly doctor?: Doctor;
   readonly eventHistory: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
   readonly deviceModes: DeviceModeReader;
+  readonly iosModes?: IosModes | undefined;
   readonly leases: LeaseCommands;
   readonly logger?: Logger;
   /** why: Classifies a thrown error for the `operation` log line (`classifyError` in production).
@@ -118,6 +124,9 @@ export interface DispatcherOptions {
   readonly health: () => "starting" | "running" | "failed";
   readonly hostFacts: () => HostFacts;
   readonly load?: () => StatusLoad | undefined;
+  /** why: absent on a worker with no gateway, which then says nothing about one. */
+  readonly gatewayState?: () => StatusGateway;
+  readonly gatewayUpdateHold?: Pick<GatewayUpdateHold, "set">;
   readonly memoryPressure?: () => StatusMemoryPressure | undefined;
   readonly awaitReady: () => Promise<void>;
   readonly instanceId: string;

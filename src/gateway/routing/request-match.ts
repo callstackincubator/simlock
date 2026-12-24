@@ -21,7 +21,6 @@ import {
   pairedRuntimes,
   untaggedRuntimes,
 } from "../../contract/catalog/index.js";
-import { ANDROID_BACKENDS, AVD_BACKEND } from "../../shared/android-backends/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
 
@@ -58,15 +57,21 @@ export function baselineMismatchOf(worker: WorkerView, request: RoutableRequest)
 }
 
 /**
- * why: ADR 0082 §4: whether the worker serves the iOS mode the request names or a baseline gives it
- * (`withBaseline`). A request with no mode, a physical one, another platform, or a catalog without
- * `modes` (a worker that serves both, or one from before the field) is served.
+ * why: ADR 0082 §4: whether the worker serves the iOS mode it would give the request (`modeOn`), so
+ * a request with no mode is not left to wait for a worker that cannot serve its own default. A
+ * physical request, another platform, or a catalog without `modes` (a worker that serves both, or
+ * one from before the field) is served.
  */
 export function servesMode(worker: WorkerView, request: RoutableRequest): boolean {
   if (request.physical === true) return true;
-  const { mode } = withBaseline(worker, request);
+  const mode = modeOn(worker, request);
   const modes = catalogOf(worker, request)?.modes;
   return mode === undefined || modes === undefined || modes.includes(mode);
+}
+
+/** why: the mode a worker would give: the one asked for, a baseline's, or the worker's default, which it still names while it cannot serve it (ADR 0133 §4). */
+export function modeOn(worker: WorkerView, request: RoutableRequest): "slim" | "full" | undefined {
+  return withBaseline(worker, request).mode ?? catalogOf(worker, request)?.defaultMode;
 }
 
 /**
@@ -125,7 +130,6 @@ export function deviceFit(
   const model = servingModel(defaulted.catalog, effective);
   if (model === undefined) return undefined;
   const entry = baselineEntry(worker, request);
-  const backend = requiredBackend(effective);
   const requirement: DeviceRequirement = {
     imageTag: effective.imageTag,
     osVersion: osRequirement(
@@ -138,16 +142,11 @@ export function deviceFit(
       effective.model === undefined
         ? { class: wantedClass(effective), kind: "class" }
         : { kind: "model", model },
-    ...(backend === undefined ? {} : { backend }),
+    // why: ADR 0102 §5: a worker grants only a device of the backend `requires` names, and refuses a request that names two.
+    ...(effective.backend === undefined ? {} : { backend: effective.backend.id }),
     ...(entry === undefined ? {} : { baseline: { name: entry.name, version: entry.version } }),
   };
   return (spec) => fits(requirement, spec, (listed) => modelClass(catalog, listed));
-}
-
-/** why: ADR 0102 §5: a worker grants only a device of the backend `requires` names, and refuses a request that names two. */
-function requiredBackend(request: RoutableRequest): string | undefined {
-  if (request.platform !== "android") return undefined;
-  return request.requires?.find((name) => ANDROID_BACKENDS.includes(name));
 }
 
 /**
@@ -176,15 +175,14 @@ function withDefaultImageTag(
     : { request: tagged, catalog: hostCatalog };
 }
 
-/** why: ADR 0102 §5: the default tag is the emulator's; no other backend takes an image tag. */
+/** why: ADR 0102 §5: the default tag is the default backend's; a named backend gets it only when its devices take an image tag. */
 function appliedDefaultTag(catalog: PlatformEntry, request: RoutableRequest): string | undefined {
   if (request.platform !== "android" || request.imageTag !== undefined) return undefined;
   if (request.baseline !== undefined) return undefined;
-  const backend = requiredBackend(request) ?? AVD_BACKEND;
-  return backend === AVD_BACKEND ? catalog.defaultImageTag : undefined;
+  return request.backend?.imageTags === false ? undefined : catalog.defaultImageTag;
 }
 
-/** why: the worker's `hostAbiFor` (src/drivers/android/index.ts:898), which the gateway cannot import: arm64 runs `arm64-v8a` images, any other CPU `x86_64`. */
+/** why: the worker's `hostAbiFor` (src/drivers/android/index.ts), which the gateway cannot import: arm64 runs `arm64-v8a` images, any other CPU `x86_64`. */
 function hostAbiOf(arch: string): string {
   return arch === "arm64" ? "arm64-v8a" : "x86_64";
 }

@@ -1,7 +1,7 @@
 import { SimlockError } from "../contract/errors/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import type { SimlockWire } from "./wire.js";
-import type { RelayClientMethods, SimlockAdminClient, SimlockClient } from "./client-api.js";
+import type { UplinkClientMethods, SimlockAdminClient, SimlockClient } from "./client-api.js";
 import { toSimlockError } from "./client-errors.js";
 import type { DaemonStopOutput, DaemonUpdateInput, DaemonUpdateOutput } from "./types.js";
 
@@ -20,7 +20,7 @@ export function buildDegradedClient(
   admin: boolean,
 ): SimlockClient | SimlockAdminClient {
   const rejected = <T>(): Promise<T> => Promise.reject(error);
-  const client: SimlockAdminClient & RelayClientMethods = {
+  const client: SimlockAdminClient & UplinkClientMethods = {
     principal,
     protocolVersion: undefined,
     role: admin ? "admin" : "agent",
@@ -82,6 +82,7 @@ export function buildDegradedClient(
     installComponent: () => rejected(),
     installComponentOnWorkers: () => rejected(),
     makeSeed: () => rejected(),
+    listAvailableComponents: () => rejected(),
     removeComponent: () => rejected(),
     saveBaseline: () => rejected(),
     listBaselines: () => rejected(),
@@ -93,6 +94,7 @@ export function buildDegradedClient(
     relayRequest: () => rejected(),
     openChannel: () => rejected(),
     relayCancel: () => rejected(),
+    updateHold: () => rejected(),
   };
   return client;
 }

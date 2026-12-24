@@ -400,6 +400,17 @@ export class ScriptedWorkerClient {
     return this.updateAnswer;
   }
 
+  readonly holds: boolean[] = [];
+  /** why: whether the worker is idle, as it answers `update.hold`. */
+  holdsWhenAsked = true;
+
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
+  async updateHold({ held }: { readonly held: boolean }): Promise<{ readonly held: boolean }> {
+    this.holds.push(held);
+    if (this.hangingCalls.has("update.hold")) return new Promise<never>(() => {});
+    return { held: held && this.holdsWhenAsked };
+  }
+
   /** why: how each `worker.drain` and `worker.undrain` call is answered, one outcome per call in the order sent; a call with none is answered at once. */
   readonly drainOutcomes: (
     | { readonly kind: "hang" }

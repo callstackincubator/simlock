@@ -151,6 +151,18 @@ export class FleetHandlers {
     return { drained: false, workerId: input.workerId };
   };
 
+  /** why: ADR 0125 §10: any other session could keep a worker from its agents for as long as it stays connected. */
+  readonly updateHold: Handler<"update.hold"> = async ({ held }, session) => {
+    if (session.isGatewayUplink !== true) {
+      throw new DispatchError("FORBIDDEN", "Only the gateway's own uplink session may hold it");
+    }
+    const { gatewayUpdateHold } = this.options;
+    if (gatewayUpdateHold === undefined) {
+      throw new DispatchError("INTERNAL", "This worker has no update hold");
+    }
+    return { held: await gatewayUpdateHold.set(held, session.connectionClosed) };
+  };
+
   #relays(session: DispatchSession): SessionRelays {
     if (session.isGatewayUplink !== true) {
       throw new DispatchError("FORBIDDEN", "Only the gateway's own uplink session may relay");

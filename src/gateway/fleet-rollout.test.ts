@@ -954,6 +954,23 @@ describe("the fleet rollout's gateway failures", () => {
 });
 
 describe("the fleet rollout's own update failing", () => {
+  it("does not halt for a pending update whose updater still runs beside a gateway started again, and halts once that one failed", async () => {
+    const fleet = buildFleet();
+    const pending = { from: GATEWAY_VERSION, to: "0.13.0" };
+    const file = memoryFile({ pending });
+    let ready = false;
+    const rollout = rolloutOver(fleet, 1, file, undefined, {
+      update: { ready: () => ready, requireInstall: async () => {}, start: async () => true },
+    });
+    await rollout.tick();
+    expect(file.record).toEqual({ pending });
+
+    ready = true;
+    file.record = { failed: { from: GATEWAY_VERSION, to: "0.13.0", stage: "installing" } };
+    await rollout.tick();
+    expect(file.record.halted).toMatchObject({ reason: "gateway-failed", to: "0.13.0" });
+  });
+
   it("halts gateway-failed in the tick that started the update, when the launch failed before it returned", async () => {
     const fleet = buildFleet();
     addWorker(fleet, "wrk_a", GATEWAY_VERSION);

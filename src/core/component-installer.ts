@@ -12,14 +12,18 @@ import {
   type ComponentReceipt,
   type ComponentRemoval,
   type ComponentServes,
-  type DiskSpaceGuard,
   type Driver,
   type DriverComponent,
+  type DriverRejection,
+  type NoComponents,
+  type PrerequisiteCheck,
   RuntimeMissingError,
   sameReceipt,
 } from "../driver-api/index.js";
 import { ComponentBusyError, ComponentInstallTimeoutError } from "./errors/index.js";
+import { AvailableComponents, type AvailableOnPlatform } from "./available-components.js";
 import type { DriverCatalog } from "./driver-catalog.js";
+import { InstallSpace, type ReleaseInstallSpace } from "./install-space.js";
 import type { Registry } from "./registry.js";
 import type { SerializedDecision } from "./domain/index.js";
 import { stableError } from "../shared/stable-error/index.js";
@@ -58,10 +62,14 @@ export interface ComponentInstallerOptions {
    * inside it, so the installer's record never interleaves with a device or lease commit.
    */
   readonly decisions: Pick<SerializedDecision, "run">;
-  readonly diskSpace: Pick<DiskSpaceGuard, "reserve">;
   readonly drivers: Pick<DriverCatalog, "get" | "select">;
+  /** why: with `prerequisiteChecks`, how `available` says why a platform has no driver. */
+  readonly driverRejections?: readonly DriverRejection[] | undefined;
+  readonly prerequisiteChecks?: readonly PrerequisiteCheck[] | undefined;
   readonly eventBus: Pick<EventBus, "emit">;
-  readonly filesystem: Pick<Filesystem, "diskFree">;
+  readonly filesystem: Pick<Filesystem, "diskAt">;
+  /** why: ADR 0148 §5: the space an install must leave free, `diskPressure.freeBytesThreshold`, read at each install because the setting is live. */
+  readonly keepFreeBytes: () => number;
   readonly logger?: Logger;
   readonly registry: Pick<Registry, "deleteComponent" | "recordComponent" | "snapshot">;
   readonly timeoutMs: number;
@@ -118,7 +126,7 @@ const MAX_LISTED_INSTALLS = 16;
 
 /**
  * why: Where one install is. `waiting`: behind another install on its platform. `front`: at the head
- * of the queue, checking whether it is still needed, already there, and fits on disk. `running`:
+ * of the queue, checking whether it is still needed, already there, how much it needs, and whether that fits on disk. `running`:
  * the driver's installer is running. `recording`: it returned an install, and its record is being
  * written. `ended`: settled or abandoned, so nothing joins it any more
  * -- an install whose calls all timed out stays `ended` at the head until its driver returns.
@@ -148,8 +156,8 @@ interface InstallCall {
 /**
  * why: The only caller of `Driver.installComponent` (ADR 0010 §3). One queue per platform, first come
  * first served; a call for a component that is already waiting or running joins that install.
- * Platforms install independently; the shared `DiskSpaceGuard` is what stops two of them from
- * jointly overfilling a disk.
+ * Platforms install independently; `InstallSpace` is what stops two of them from jointly
+ * overfilling a disk.
  *
  * Every call ends in exactly one way: `installed`, `already-installed` or `not-needed`, the
  * install's error, `ComponentInstallTimeoutError` when its budget runs out, or
@@ -172,11 +180,23 @@ export class ComponentInstaller {
    */
   readonly #removals = new Map<Platform, Removal>();
   readonly #provisioning = new Map<string, number>();
+  readonly #space: InstallSpace;
+  readonly #available: AvailableComponents;
+  /** why: ends every size a driver is reading, so a stop never waits for a vendor's server. */
+  readonly #closing = new AbortController();
 
   readonly #logger: Logger;
 
   constructor(private readonly options: ComponentInstallerOptions) {
     this.#logger = options.logger ?? new NoopLogger();
+    this.#space = new InstallSpace(options);
+    this.#available = new AvailableComponents({
+      driverRejections: options.driverRejections,
+      drivers: options.drivers,
+      logger: this.#logger,
+      prerequisiteChecks: options.prerequisiteChecks,
+      space: this.#space,
+    });
   }
 
   install(request: ComponentInstallRequest): Promise<ComponentInstallOutcome> {
@@ -266,6 +286,14 @@ export class ComponentInstaller {
       }
     }
     return listed.sort((a, b) => a.since - b.since).slice(0, MAX_LISTED_INSTALLS);
+  }
+
+  /** why: a `refusal` stands in for every platform's versions, and then no driver is asked. */
+  available(request: {
+    readonly platform?: Platform | undefined;
+    readonly refusal?: NoComponents | undefined;
+  }): Promise<readonly AvailableOnPlatform[]> {
+    return this.#available.list({ ...request, signal: this.#closing.signal });
   }
 
   async list(platform?: Platform): Promise<readonly InstalledComponentListing[]> {
@@ -500,6 +528,7 @@ export class ComponentInstaller {
     this.#closed = true;
     for (const removal of this.#removals.values()) removal.abort.abort();
     const error = new ComponentInstallerClosedError();
+    this.#closing.abort(error);
     for (const queue of this.#queues.values()) {
       for (const install of queue) {
         install.abort?.abort(error);
@@ -552,7 +581,9 @@ export class ComponentInstaller {
       await this.#checkStillNeeded(install);
       if (install.calls.length === 0) return;
       const driver = this.options.drivers.get(install.platform);
-      const found = await driver.findComponent(install.component);
+      const found = await driver.findComponent(install.component, {
+        signal: this.#closing.signal,
+      });
       if (found !== undefined) {
         this.#settleAll(install, {
           outcome: { outcome: "already-installed", version: found.version },
@@ -560,21 +591,19 @@ export class ComponentInstaller {
         return;
       }
       if (install.calls.length === 0) return;
-      const footprint = driver.componentFootprint(install.component);
+      const footprint = await driver.componentFootprint(install.component, {
+        signal: this.#closing.signal,
+      });
       const release =
         footprint === undefined
           ? undefined
-          : await this.options.diskSpace.reserve(
-              this.options.filesystem,
-              install.platform,
-              footprint.bytes,
-              footprint.path,
-            );
+          : await this.#space.reserve(install.platform, install.component, footprint);
       try {
+        // why: reading the size can take seconds, and every call may have run out or been closed meanwhile.
         if (install.calls.length === 0) return;
-        await this.#runDriver(install, driver);
+        await this.#runDriver(install, driver, release);
       } finally {
-        release?.();
+        release?.("nothing");
       }
     } catch (error: unknown) {
       this.#settleAll(install, { error });
@@ -602,7 +631,11 @@ export class ComponentInstaller {
     }
   }
 
-  async #runDriver(install: Install, driver: Driver): Promise<void> {
+  async #runDriver(
+    install: Install,
+    driver: Driver,
+    release: ReleaseInstallSpace | undefined,
+  ): Promise<void> {
     const abort = new AbortController();
     install.abort = abort;
     install.state = "running";
@@ -624,6 +657,8 @@ export class ComponentInstaller {
         signal: abort.signal,
       });
       if (result.outcome === "installed") {
+        // why: before the record is written: a record that fails leaves the component on the disk.
+        release?.(result.keptBytes ?? "unknown");
         // why: Committed before `component.installed` is emitted (events rule 3).
         const record = {
           installedAt: this.options.clock.now(),

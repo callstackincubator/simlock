@@ -5,11 +5,8 @@ import { join } from "node:path";
 
 import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type {
-  BackendDefinition,
-  DriverConfigEntry,
-  ModuleConfigEntry,
-} from "../core/config/index.js";
+import type { DriverConfigEntry, ModuleConfigEntry } from "../core/config/index.js";
+import type { BackendDefinition } from "../driver-api/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type {
   DaemonExit,
@@ -24,8 +21,9 @@ import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
+import { isInNpxCache, withoutNpm } from "./npx.js";
 import { readPipedStdin } from "./stdio.js";
-import type { CliEnvironment, CliEnvironmentPorts, Output } from "./types.js";
+import type { CliEnvironment, CliEnvironmentPorts, CliServiceAccess, Output } from "./types.js";
 import { ConfigError } from "../shared/validation/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
@@ -87,6 +85,7 @@ function bytesSinkOf(
 
 class AutoLaunchAdminConnector {
   private startupDeadline: number | undefined;
+  private launched: LaunchedDaemon | undefined;
 
   constructor(
     private readonly connectClient: (
@@ -103,12 +102,13 @@ class AutoLaunchAdminConnector {
     options: { readonly untilStarted?: boolean } | undefined = undefined,
   ): Promise<SimlockAdminClient> {
     try {
-      return await this.finishConnection(this.connectClient(resolveCredential));
+      return await this.finishConnection(this.connectClient(resolveCredential), options);
     } catch (error: unknown) {
       if (!(await isUnavailable(error))) throw error;
     }
     await this.checkConfig();
     const launched = await this.launcher.launch();
+    this.launched = launched;
     let exit: DaemonExit | undefined;
     void launched.exited.then((value) => {
       exit = value;
@@ -120,7 +120,7 @@ class AutoLaunchAdminConnector {
     let lastError: unknown;
     while (this.clock.now() < deadline) {
       try {
-        const client = await this.finishConnection(this.connectClient(resolveCredential));
+        const client = await this.finishConnection(this.connectClient(resolveCredential), options);
         return options?.untilStarted === true ? await this.untilStarted(client, launched) : client;
       } catch (error: unknown) {
         await this.failStoppingStart(error, options, launched);
@@ -187,23 +187,22 @@ class AutoLaunchAdminConnector {
       throw await this.failedStart(launched);
   }
 
-  /** why: a daemon launched through a service manager has no child to exit, so the wait for its exit is short and the log is read either way. */
-  private async failedStart(launched: LaunchedDaemon): Promise<Error> {
+  /** why: a daemon launched through a service manager has no child to exit, so the wait for its exit is short and the log is read either way; with neither, `unexplained` says what was seen. */
+  private async failedStart(launched: LaunchedDaemon, unexplained?: string): Promise<Error> {
     const { SimlockError } = await import("../contract/errors/index.js");
     const exit = await Promise.race([
       launched.exited,
-      new Promise<DaemonExit>((resolve) =>
-        this.clock.setTimer(EXIT_GRACE_MS, () => resolve({ code: null, signal: null })),
+      new Promise<undefined>((resolve) =>
+        this.clock.setTimer(EXIT_GRACE_MS, () => resolve(undefined)),
       ),
     ]);
     const output = await launched.readOutput().catch(() => "");
-    const { startErrorFrom } = await import("../ports/service/index.js");
-    return new SimlockError(
-      "DAEMON_STARTUP_FAILED",
-      "transport",
-      startErrorFrom(exit, output, this.role),
-      {},
-    );
+    const { loggedStartError, startErrorFrom } = await import("../ports/service/index.js");
+    const message =
+      exit === undefined && unexplained !== undefined
+        ? (loggedStartError(output) ?? unexplained)
+        : startErrorFrom(exit ?? { code: null, signal: null }, output, this.role);
+    return new SimlockError("DAEMON_STARTUP_FAILED", "transport", message, {});
   }
 
   private async connectAfterExit(
@@ -227,8 +226,22 @@ class AutoLaunchAdminConnector {
     );
   }
 
+  /** why: a daemon whose start failed may close the connection before it answers anything, and its log holds the reason. */
+  private async lostWhileStarting(
+    options: { readonly untilStarted?: boolean } | undefined,
+  ): Promise<Error> {
+    const message =
+      "The daemon closed its connection while starting, before answering the startup status probe";
+    if (options?.untilStarted === true && this.launched !== undefined) {
+      return this.failedStart(this.launched, message);
+    }
+    const { SimlockError } = await import("../contract/errors/index.js");
+    return new SimlockError("DAEMON_STARTUP_FAILED", "transport", message, {});
+  }
+
   private async finishConnection(
     connecting: Promise<SimlockAdminClient>,
+    options?: { readonly untilStarted?: boolean },
   ): Promise<SimlockAdminClient> {
     const { isSimlockError, SimlockError } = await import("../contract/errors/index.js");
     let client: SimlockAdminClient | undefined;
@@ -264,12 +277,7 @@ class AutoLaunchAdminConnector {
         isSimlockError(error) &&
         error.code === "DAEMON_CONNECTION_LOST"
       ) {
-        throw new SimlockError(
-          "DAEMON_STARTUP_FAILED",
-          "transport",
-          "The daemon closed its connection while starting, before answering the startup status probe",
-          {},
-        );
+        throw await this.lostWhileStarting(options);
       }
       throw error;
     } finally {
@@ -403,6 +411,35 @@ function hostToolPorts(
   };
 }
 
+function updaterLookups(
+  { daemonHome, filesystem, processRunner }: CliEnvironmentPorts,
+  simlockHome: string,
+): Pick<CliServiceAccess, "restart" | "updater"> {
+  if (processRunner === undefined) return {};
+  const load = async () => {
+    const [updater, { NodeProcessSupervisor }] = await Promise.all([
+      import("../updater/index.js"),
+      import("../ports/supervision/index.js"),
+    ]);
+    const supervisor = new NodeProcessSupervisor({ platform: process.platform, processRunner });
+    return { updater, supervisor };
+  };
+  return {
+    restart: async () => {
+      const { updater, supervisor } = await load();
+      const { dataDirectory } = daemonHome;
+      return updater.readRestart({ dataDirectory, filesystem, supervisor });
+    },
+    updater: async () => {
+      const { updater, supervisor } = await load();
+      const live = await updater.liveUpdater({ filesystem, supervisor, simlockHome });
+      // why: ADR 0125 §10: a gateway's updater may also stop and start the worker, which makes it the worker's updater too.
+      const taken = daemonHome.role === "worker" && live?.withWorker === true;
+      return live?.role === daemonHome.role || taken ? live : undefined;
+    },
+  };
+}
+
 export function buildCliEnvironment(
   ports: CliEnvironmentPorts,
   env: NodeJS.ProcessEnv = process.env,
@@ -484,8 +521,12 @@ export function buildCliEnvironment(
             checkConfig,
             home: service.home,
             nodeVersion: service.nodeVersion,
+            fromNpx: isInNpxCache(service.mainPath),
             windowSettings: async () => {
-              const { loadConfig } = await import("../core/config/index.js");
+              const [{ loadConfig }, { windowSettings }] = await Promise.all([
+                import("../core/config/index.js"),
+                import("../driver-registry/index.js"),
+              ]);
               const config = await loadConfig({
                 configPath,
                 filesystem,
@@ -493,17 +534,9 @@ export function buildCliEnvironment(
                 role: daemonHome.role,
                 systemStats,
               });
-              const showsWindows = (platform: object, section: string): boolean => {
-                const settings = (platform as Readonly<Record<string, unknown>>)[section];
-                return (
-                  (settings as { readonly headless?: unknown } | undefined)?.headless === false
-                );
-              };
-              return [
-                ...(showsWindows(config.ios, "simulator") ? ["ios.simulator.headless"] : []),
-                ...(showsWindows(config.android, "emulator") ? ["android.emulator.headless"] : []),
-              ];
+              return windowSettings(config);
             },
+            ...updaterLookups(ports, service.root),
             definition: async () => {
               const { serviceDefinition } = await import("../ports/service/index.js");
               return serviceDefinition({
@@ -514,11 +547,12 @@ export function buildCliEnvironment(
                 home: service.home,
                 nodePath: service.nodePath,
                 mainPath: service.mainPath,
-                env,
+                env: withoutNpm(env),
               });
             },
           },
         }),
+    copy: ports.copy,
     requesterId,
     mcpRequesterId: resolveRequesterId(env, `mcp:${process.pid}`),
     requesterIsProcess: resolveRequesterId(env, "") === "",
@@ -637,6 +671,7 @@ export function buildCliEnvironment(
     stdoutBytes: bytesSinkOf(process.stdout, ports.stdout),
     stderrBytes: bytesSinkOf(process.stderr, ports.stderr),
     confirm: ports.confirm ?? confirmTerminal,
+    terminal: ports.terminal,
   };
 }
 

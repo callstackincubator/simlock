@@ -11,13 +11,23 @@ import { config, loadRegistry } from "./test-doctor.js";
 describe("Doctor: tags that name a backend", () => {
   async function findings(options: {
     readonly running: readonly string[];
+    /** why: the simulator backends an iOS driver runs; absent means the worker has no iOS driver. */
+    readonly iosRunning?: readonly string[];
     readonly lists: readonly { readonly key: string; readonly tags: readonly string[] }[];
   }) {
     const clock = new FakeClock(10_000);
     const eventBus = new EventBus(clock);
     const base = config();
     const doctor = new Doctor({
-      backendTags: { backendIds: ["avd", "redroid"], lists: options.lists },
+      backendTags: {
+        // why: only a backend with a virtual part is reserved as a tag: a phone's `adb` is an ordinary tag.
+        backends: [
+          { id: "avd", platform: "android" },
+          { id: "redroid", platform: "android" },
+          { id: "simctl", platform: "ios" },
+        ],
+        lists: options.lists,
+      },
       clock,
       config: {
         ...base,
@@ -31,6 +41,15 @@ describe("Doctor: tags that name a backend", () => {
           clock,
           platform: "android",
         }),
+        ...(options.iosRunning === undefined
+          ? []
+          : [
+              new FakeDriver({
+                backends: options.iosRunning.map((id) => ({ id })),
+                clock,
+                platform: "ios",
+              }),
+            ]),
       ],
       eventBus,
       registry: await loadRegistry(clock, eventBus),
@@ -85,6 +104,33 @@ describe("Doctor: tags that name a backend", () => {
     ).toMatchObject([
       { key: "tags", tag: "avd" },
       { key: "android.virtualTags", tag: "redroid" },
+    ]);
+  });
+
+  it("warns for simctl in tags or ios.virtualTags on a worker with no simulators, with the iOS remedy, and for no backend a phone has", async () => {
+    const lists = [
+      { key: "tags", tags: ["simctl", "adb", "devicectl"] },
+      { key: "ios.virtualTags", tags: ["simctl"] },
+    ];
+    expect(await findings({ lists, running: ["avd"], iosRunning: ["simctl"] }), "running").toEqual(
+      [],
+    );
+    expect(await findings({ lists, running: ["avd"] }), "no simulators").toEqual([
+      {
+        key: "tags",
+        kind: "tag-names-absent-backend",
+        message: 'Tag "simctl" in tags names the simctl backend, which this worker does not run',
+        remedy: "turn on ios.virtualDevices, or remove the tag",
+        tag: "simctl",
+      },
+      {
+        key: "ios.virtualTags",
+        kind: "tag-names-absent-backend",
+        message:
+          'Tag "simctl" in ios.virtualTags names the simctl backend, which this worker does not run',
+        remedy: "turn on ios.virtualDevices, or remove the tag",
+        tag: "simctl",
+      },
     ]);
   });
 });

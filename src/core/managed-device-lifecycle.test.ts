@@ -520,10 +520,10 @@ describe("ManagedDeviceLifecycle", () => {
     });
 
     it("requests makeReady with purpose 'recover', never the default (finding #1, issue #87 review)", async () => {
-      // Safety rule 2's crash-recovery exception may only reboot an already-provisioned,
+      // why: Safety rule 2's crash-recovery exception may only reboot an already-provisioned,
       // still-leased device -- never apply any configuration change a normal "prepare" boot
       // might (the iOS driver's slim pass). `recoverLeased` must always ask for that narrower
-      // contract explicitly; see `IosSimctlDriver.makeReady`'s dedicated coverage for what a
+      // contract explicitly; see `SimctlBackend.makeReady`'s dedicated coverage for what a
       // real driver does with it.
       const harness = await createHarness();
       const ready = await readyDevice(harness);

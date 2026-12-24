@@ -8,7 +8,8 @@ import { fitHostFacts, fitHostLoad } from "../contract/index.js";
 import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
-import { type BackendDefinition, type Config, driverConfig } from "../core/config/index.js";
+import { type Config, driverConfig } from "../core/config/index.js";
+import type { BackendDefinition, BackendModule } from "../driver-api/index.js";
 import {
   type ModelPreferences,
   type ServiceCheck,
@@ -29,20 +30,25 @@ import {
   type DeviceClass,
   type DeviceMode,
   type Platform,
-  AVD_BACKEND,
   DEVICE_CLASSES,
   type DeviceDataTable,
   type Driver,
   type PrerequisiteCheck,
   type VirtualDevice,
-  DiskSpaceGuard,
   toDriverDevice,
 } from "../driver-api/index.js";
 import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
-import { androidDriverConfig, redroidDriverConfig } from "../drivers/android/index.js";
-import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
+import { androidDriverConfig, type AndroidServices } from "../drivers/android/index.js";
+import type { Simslim } from "../simslim/index.js";
+import {
+  IOS_DOWNLOAD_FLOOR_VERSION,
+  iosDriverConfig,
+  type IosServices,
+  iosSlimDeviceSet,
+  iosSlimSettings,
+} from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createTokenConnections } from "../http/token-connections.js";
@@ -66,6 +72,7 @@ import {
   NodeWorkerLock,
   type WorkerLockHandle,
 } from "../ports/host/index.js";
+import { FetchPublishedListReader } from "../ports/http/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { IpcConnector, IpcListenerFactory, UplinkConnector } from "../ports/link/index.js";
 import type { Logger, LogLevel } from "../ports/logging/index.js";
@@ -90,10 +97,16 @@ import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
 import { ExecRuns } from "./exec-runs.js";
+import { GatewayUpdateHold } from "./gateway-update-hold.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
-import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
-import { backendDefinitions, driversWithDefaults } from "../driver-registry/index.js";
+import { iosSlimming, startIosSlimming } from "./ios-slimming.js";
+import { discoverDrivers, listedBackends, type WorkerBackendModule } from "./driver-discovery.js";
+import {
+  backendDefinitionsOf,
+  driversWithDefaults,
+  windowSettings,
+} from "../driver-registry/index.js";
 import {
   type InstallParts,
   updateOptionsFor,
@@ -104,6 +117,10 @@ import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
 
 export interface WorkerOptions {
+  /** why: I15: every backend module the build knows; a test adds one of its own, with its own table, to the list. */
+  readonly backendModules?: readonly WorkerBackendModule[];
+  /** why: test-only, which platform's tooling the host has, `process.platform` in production. */
+  readonly hostPlatform?: NodeJS.Platform;
   readonly defaultRequesterId?: string;
   readonly drivers?: readonly Driver[];
   readonly hostLoadProbe?: HostLoadProbe | null;
@@ -121,6 +138,8 @@ export interface WorkerOptions {
     readonly otherRoleRunning: () => Promise<boolean>;
     readonly packageRoot: string;
   };
+  /** why: test-only, simslim over a fake program, beside `drivers` or a scripted `processRunner`; the worker then starts none of its own. */
+  readonly simslim?: Simslim;
   /** why: test-only, moves the worker lock (never decides whether it is taken). */
   readonly workerLockPath?: string;
 }
@@ -169,6 +188,7 @@ export async function composeWorker(
   parts: SharedParts,
   options: WorkerOptions,
   onWorkerLock: (lock: WorkerLockHandle) => void,
+  onSimslimStarted: (end: () => void) => void,
 ): Promise<DaemonServer> {
   const {
     auth,
@@ -224,7 +244,9 @@ export async function composeWorker(
   });
   // why: only a worker whose drivers are discovered touches the machine's adb server, console ports and runtimes; substituted drivers touch none (ADR 0059 §1).
   let workerLock: WorkerLockHandle | undefined;
-  if (options.drivers === undefined && process.env.SIMLOCK_DRIVERS_MODULE === undefined) {
+  const ownDrivers =
+    options.drivers === undefined && process.env.SIMLOCK_DRIVERS_MODULE === undefined;
+  if (ownDrivers) {
     workerLock = await new NodeWorkerLock({
       filesystem,
       path:
@@ -239,20 +261,63 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
-  const recordedBackends = [
-    ...new Set([
-      ...recordedAndroidBackends(registry.snapshot.virtualDevices),
-      ...recordedSourceBackends(state.database),
+  // why: I15: the definitions are the modules' own, so a module a build adds is a backend the config accepts.
+  const definitions = backendDefinitionsOf(options.backendModules);
+  // why: ADR 0102 §4: the backends the registry's devices and the saved baselines name, of each platform, which discovery loads as drained when the list no longer holds them.
+  const recordedBackends = new Map(
+    PLATFORMS.map((platform) => [
+      platform,
+      [
+        ...new Set([
+          ...recordedDeviceBackends(registry.snapshot.virtualDevices, platform),
+          ...recordedSourceBackends(
+            state.database,
+            platform,
+            defaultBackendOf(definitions, platform),
+          ),
+        ]),
+      ],
     ]),
-  ];
+  );
   const backendStartSink = createBackendStartSink();
+  // why: started before the drivers and not waited for here: a hung simslim is given up after 20 s, and `convergeStartup` waits for that before the first request is served (ADR 0133 §4). Substituted drivers slim nothing.
+  const slim = iosSlimming(
+    config.ios.modes,
+    options.simslim ??
+      (ownDrivers
+        ? startIosSlimming(
+            config.ios,
+            { arch: hostSystem.arch, platform: options.hostPlatform ?? process.platform },
+            {
+              clock,
+              deviceSet: iosSlimDeviceSet(config.drivers.ios ?? {}, dataDirectory),
+              environment: process.env,
+              filesystem,
+              logger: logger.child("simslim"),
+              processRunner,
+              settings: iosSlimSettings(driverConfig(config, iosDriverConfig)),
+            },
+          )
+        : undefined),
+  );
+  onSimslimStarted(slim.endStart);
   const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
           androidVirtualDevices: config.android.virtualDevices,
           backendStartSink,
-          recordedBackends: new Map([["android", recordedBackends]]),
+          ...(options.backendModules === undefined
+            ? {}
+            : {
+                androidBackendModules: modulesOfPlatform<AndroidServices>(
+                  options.backendModules,
+                  "android",
+                ),
+                iosBackendModules: modulesOfPlatform<IosServices>(options.backendModules, "ios"),
+              }),
+          iosVirtualDevices: config.ios.virtualDevices,
+          recordedBackends,
           clock,
           database: state.database,
           ...(config.android.defaultImageTag === undefined
@@ -262,19 +327,20 @@ export async function composeWorker(
           eventBus,
           filesystem,
           hostArch: hostSystem.arch,
-          hostPlatform: process.platform,
+          hostPlatform: options.hostPlatform ?? process.platform,
           idGenerator,
           instanceId,
           logger,
           processRunner,
           processSupervisor,
           processTable: new NodeProcessTable({ platform: process.platform, processRunner }),
+          publishedLists: new FetchPublishedListReader(),
           registry,
           simlockHome: dataDirectory,
-          iosConfig: driverConfig(config, iosDriverConfig),
+          iosConfig: { ...driverConfig(config, iosDriverConfig) },
           slimByDefault: deviceModeWiring(config).slimByDefault,
-          androidConfig: driverConfig(config, androidDriverConfig),
-          redroidSettings: driverConfig(config, redroidDriverConfig).redroid,
+          slimming: slim.slimming,
+          androidConfig: { ...driverConfig(config, androidDriverConfig) },
           tcpProbe,
         })
       : {
@@ -318,32 +384,49 @@ export async function composeWorker(
   const components = new ComponentInstaller({
     clock,
     decisions,
-    diskSpace: new DiskSpaceGuard(),
+    driverRejections: rejections,
     drivers: new DriverCatalog(drivers),
     eventBus,
     filesystem,
+    prerequisiteChecks,
+    keepFreeBytes: () => config.diskPressure.freeBytesThreshold,
     logger: logger.child("components"),
     registry,
     timeoutMs: config.downloads.timeoutMs,
   });
   const modelPreferences = modelPreferenceWiring(config, drivers);
   // why: a drained backend's devices still count their RAM until they are gone.
-  const sizedBackends = new Set([
-    ...listedAndroidBackends(config.android.virtualDevices),
-    ...recordedBackends,
-  ]);
+  const sizedBackends = new Set(
+    PLATFORMS.flatMap((platform) => [
+      ...listedBackends(
+        definitions,
+        platform,
+        platform === "ios" ? config.ios.virtualDevices : config.android.virtualDevices,
+      ),
+      ...(recordedBackends.get(platform) ?? []),
+    ]),
+  );
   const core = createCore({
     processTable: deviceCpuTable(process.platform, processRunner),
     backendTags: {
-      backendIds: backendDefinitions.map((definition) => definition.id),
+      backends: tagBackends(definitions),
       lists: [
         { key: "tags", tags: config.tags },
         { key: "android.virtualTags", tags: config.android.virtualTags },
+        { key: "ios.virtualTags", tags: config.ios.virtualTags },
       ],
     },
-    backendBytesPerDevice: backendRamFigures(
-      backendDefinitions.filter((definition) => sizedBackends.has(definition.id)),
-      config.android,
+    // why: each backend's `bytesPerDevice` reads its own platform's section of the config.
+    backendBytesPerDevice: Object.assign(
+      {},
+      ...PLATFORMS.map((platform) =>
+        backendRamFigures(
+          definitions.filter(
+            (definition) => definition.platform === platform && sizedBackends.has(definition.id),
+          ),
+          config[platform],
+        ),
+      ),
     ),
     ...(memoryPressure === undefined
       ? {}
@@ -364,10 +447,13 @@ export async function composeWorker(
     eventBus,
     filesystem,
     logger,
+    iosModes: slim.modes,
     modelPreferences,
+    platformAdvisories: slim.advisories,
     optionalModules: () => moduleHost.findings(),
     prerequisiteChecks,
     ...(options.serviceCheck === undefined ? {} : { serviceCheck: options.serviceCheck }),
+    windowSettings: windowSettings(config),
     registry,
     state,
     systemStats,
@@ -417,6 +503,7 @@ export async function composeWorker(
         reverse: (platform, device, devicePort, signal) =>
           catalog.reverseDevicePort(platform, device, devicePort, signal),
         supportsEmulatorPort: (platform, device) => catalog.supportsEmulatorPort(platform, device),
+        deviceNoun: (platform, device) => catalog.deviceNoun(platform, device),
         connectEmulatorPort: (platform, device, name, signal) =>
           catalog.connectEmulatorPort(platform, device, name, signal),
       },
@@ -498,7 +585,12 @@ export async function composeWorker(
     core,
     defaultImageTags: deviceModeWiring(config).defaultImageTags,
     defaultModes: deviceModeWiring(config).defaultModes,
-    servedModes: deviceModeWiring(config).servedModes,
+    servedModes: {
+      get ios() {
+        return slim.modes.served;
+      },
+    },
+    slimUnavailable: () => slim.modes.slimUnavailable,
     describeFailure: describeLeaseRequestFailure,
     eventBus,
     idGenerator,
@@ -542,7 +634,7 @@ export async function composeWorker(
     config.gateway.url === undefined || config.gateway.token === undefined
       ? undefined
       : new GatewayUplink({
-          accept: (connection) => daemon.acceptUplink(connection),
+          accept: (connection, report) => daemon.acceptUplink(connection, report),
           clock,
           connector: uplinkConnector(),
           logger: logger.child("uplink"),
@@ -588,6 +680,7 @@ export async function composeWorker(
   // on a daemon whose disposal has already run, and nothing would cancel them.
   let stopping = false;
   const convergeStartup = async (): Promise<void> => {
+    await slim.ready;
     await sweepWriteLeftovers({
       deviceRoots: deviceRoots(drivers),
       directories: [dataDirectory],
@@ -653,14 +746,15 @@ export async function composeWorker(
       ...moduleHost.capabilitySources,
       ...workerTagSources(
         config.tags,
-        backendDefinitions.map((definition) => definition.id),
+        tagBackends(definitions).map((backend) => backend.id),
       ),
     ],
     capacity: core.capacityReader,
     warmPool: core.warmPoolReader,
     catalog: core.catalog,
-    backendIds: backendDefinitions.map((definition) => definition.id),
+    backendIds: tagBackends(definitions).map((backend) => backend.id),
     deviceModes: leasing,
+    iosModes: slim.modes,
     clock,
     components,
     // why: the server only shows `drivers` (`config.get`, `daemon.started`), so it shows the values in use; the drivers above read config.json's own keys.
@@ -679,6 +773,11 @@ export async function composeWorker(
     autoEnrollment: core.autoEnrollment,
     hostFacts: () => fitHostFacts(hostFacts.current()),
     ...(hostLoad === undefined ? {} : { hostLoad, load: () => fitHostLoad(hostLoad.current()) }),
+    ...(gatewayUplink === undefined ? {} : { gatewayState: () => gatewayUplink.state.current() }),
+    gatewayUpdateHold: new GatewayUpdateHold({
+      leasing,
+      updating: () => (update?.state().update ?? null) !== null,
+    }),
     ...(memoryPressure === undefined
       ? {}
       : {
@@ -750,6 +849,7 @@ export async function composeWorker(
         ipc,
         logger: logger.child("update"),
         npm,
+        processSupervisor,
         role,
         settings,
         version,
@@ -769,7 +869,6 @@ export async function composeWorker(
     converge: convergeStartup,
     settle: async () => {
       stopping = true;
-      await update?.settleAutomatic();
       // why: ADR 0139 §3: before anything acts on the devices, and no command outlives the daemon.
       await execRuns.stop();
       await leasing.settle();
@@ -791,6 +890,8 @@ export async function composeWorker(
       await components.close();
       // why: a running settle boots a device through the driver, so it ends first, as a running install does.
       await core.seedSettler.stop();
+      // why: ends only the start-up calls of a daemon stopped before simslim answered. The calls of a boot are not ended: the leases settled below outlive the daemon, so their simulators must be what they are recorded as, and each call has its own limit.
+      slim.endStart();
       // why: a lease request still booting a device would otherwise fail against a disposed driver and leave its adb server and device behind (#1200).
       await leasing.settleAcquisitions();
       await moduleHost.beforeDriversDispose();
@@ -971,7 +1072,6 @@ export async function composeWorker(
 export function deviceModeWiring(config: Pick<Config, "android" | "ios">): {
   readonly defaultImageTags: Readonly<Partial<Record<"android", string>>>;
   readonly defaultModes: Readonly<Partial<Record<"ios" | "android", DeviceMode>>>;
-  readonly servedModes: Readonly<Partial<Record<"ios", readonly DeviceMode[]>>>;
   readonly slimByDefault: boolean;
 } {
   return {
@@ -980,7 +1080,6 @@ export function deviceModeWiring(config: Pick<Config, "android" | "ios">): {
         ? {}
         : { android: config.android.defaultImageTag },
     defaultModes: { ios: config.ios.defaultMode },
-    servedModes: { ios: config.ios.modes },
     slimByDefault: config.ios.defaultMode === "slim",
   };
 }
@@ -1040,46 +1139,75 @@ export function backendRamFigures(
 ): Readonly<Record<string, number>> {
   return Object.fromEntries(
     definitions.flatMap((definition) =>
-      definition.bytesPerDevice === undefined
+      definition.virtual?.bytesPerDevice === undefined
         ? []
-        : [[definition.id, definition.bytesPerDevice(settings)]],
+        : [[definition.id, definition.virtual.bytesPerDevice(settings)]],
     ),
   );
 }
 
-/** why: ADR 0102 §4 and §3: a seed or a saved baseline on disk counts as a record that names its backend (`avd` for a seed and for a baseline that names none), so `avd` loads as drained when the list leaves it out and the sources stay reachable (baseline list, remove and nuke). */
+/** why: the platforms a worker serves, in the order their backends are read. */
+const PLATFORMS = ["android", "ios"] as const;
+
+/** why: ADR 0131 §4: the backend a platform declares as its default, which a seed on disk or a baseline that names none belongs to. */
+function defaultBackendOf(
+  definitions: readonly BackendDefinition[],
+  platform: Platform,
+): string | undefined {
+  return definitions.find((definition) => definition.platform === platform && definition.default)
+    ?.id;
+}
+
+/** why: ADR 0131 §5 and X9: only an id with a virtual part is reserved as a tag; a phone's backend id (`adb`, `devicectl`) is shown and is no tag, so an operator's tag of that word stays an ordinary one. */
+export function tagBackends(
+  definitions: readonly BackendDefinition[],
+): readonly { readonly id: string; readonly platform: Platform }[] {
+  return definitions
+    .filter((definition) => definition.virtual !== undefined)
+    .map(({ id, platform }) => ({ id, platform }));
+}
+
+/** why: I15: a test hands one list for every platform; each platform's driver reads the modules that are its own. */
+function modulesOfPlatform<Services>(
+  modules: readonly WorkerBackendModule[],
+  platform: Platform,
+): readonly BackendModule<Services>[] {
+  return modules.filter(
+    (module) => module.definition.platform === platform,
+  ) as unknown as readonly BackendModule<Services>[];
+}
+
+/** why: ADR 0102 §4 and §3: a saved baseline counts as a record that names its backend (the platform's default where it names none), so that backend loads as drained when the list leaves it out and the baseline stays reachable (list, remove and nuke). The default itself is always loaded (ADR 0131 §4), so a seed on disk needs no record here. */
 export function recordedSourceBackends(
   database: Pick<SqliteDatabase, "prepare">,
+  platform: Platform,
+  defaultBackend: string | undefined,
 ): readonly string[] {
+  if (defaultBackend === undefined) return [];
   const exists = (table: string): boolean =>
     database
       .prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
       .get(table) !== undefined;
   const backends = new Set<string>();
-  if (
-    exists("android_source_data") &&
-    database.prepare("SELECT 1 AS found FROM android_source_data LIMIT 1").get() !== undefined
-  ) {
-    backends.add(AVD_BACKEND);
-  }
   if (exists("baselines")) {
     for (const row of database
-      .prepare(
-        "SELECT DISTINCT COALESCE(backend, ?) AS backend FROM baselines WHERE platform = 'android'",
-      )
-      .all(AVD_BACKEND)) {
+      .prepare("SELECT DISTINCT COALESCE(backend, ?) AS backend FROM baselines WHERE platform = ?")
+      .all(defaultBackend, platform)) {
       backends.add(String(row.backend));
     }
   }
   return [...backends];
 }
 
-/** why: ADR 0102 §4: the Android backends the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
-export function recordedAndroidBackends(devices: readonly VirtualDevice[]): readonly string[] {
+/** why: ADR 0102 §4: the backends of a platform the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
+export function recordedDeviceBackends(
+  devices: readonly VirtualDevice[],
+  platform: Platform,
+): readonly string[] {
   return [
     ...new Set(
       devices.flatMap((device) =>
-        device.spec.platform === "android" &&
+        device.spec.platform === platform &&
         device.spec.backend !== undefined &&
         device.state !== "deleted"
           ? [device.spec.backend]

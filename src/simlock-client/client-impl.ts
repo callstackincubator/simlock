@@ -31,6 +31,8 @@ import type {
   CleanupRunOutput,
   ComponentInstallInput,
   ComponentInstallOutput,
+  ComponentAvailableInput,
+  ComponentAvailableOutput,
   ComponentListInput,
   ComponentListOutput,
   ComponentRemoveInput,
@@ -304,6 +306,10 @@ class SimlockClientImpl {
     return this.#call("relay.cancel", input);
   }
 
+  updateHold(input: OperationInput<"update.hold">): Promise<OperationOutput<"update.hold">> {
+    return this.#call("update.hold", input);
+  }
+
   releaseAllLeases(): Promise<LeaseReleaseAllOutput> {
     return this.#call("lease.release-all", {});
   }
@@ -459,6 +465,10 @@ class SimlockClientImpl {
 
   removeWorker(input: WorkerDrainInput): Promise<WorkerRemoveOutput> {
     return this.#call("worker.remove", input);
+  }
+
+  listAvailableComponents(input: ComponentAvailableInput = {}): Promise<ComponentAvailableOutput> {
+    return this.#call("component.available", input);
   }
 
   removeComponent(input: ComponentRemoveInput): Promise<ComponentRemoveOutput> {

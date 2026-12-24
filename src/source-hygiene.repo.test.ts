@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -97,7 +97,7 @@ function sha256Sums(name: string): [string, string][] {
 
 /**
  * why: a committed binary is never searched as text -- built fixtures the e2e lane installs, and
- * the vendored third-party artifacts a `SHA256SUMS.txt` pins bytes for (a packed server APK), and
+ * the vendored third-party artifacts a `SHA256SUMS.txt` pins bytes for (a packed server APK, the two built simslim programs), and
  * the website's fonts and images, and the nine approved console design renders. All of them hold raw NUL bytes by nature, which is what makes them unsearchable: that
  * is a claim about their contents, so for `vendor/` the test that compares this list against the
  * files in `vendor/` that actually carry a NUL is what makes the skip mean something.
@@ -296,7 +296,7 @@ const licensesClaimedOf = (name: string): string[] => {
  */
 const clauseNamingLicense: Readonly<Record<string, RegExp>> = {
   "BSD-3-Clause": /Neither the name of[\s\S]+?may\s+be\s+used\s+to\s+endorse\s+or\s+promote/,
-  MIT: /Permission is hereby granted, free of charge[\s\S]{0,2000}?shall be included in all copies/,
+  MIT: /Permission is hereby granted, free of charge[\s\S]{0,2000}?shall\s+be\s+included\s+in\s+all\s+copies/,
 };
 
 /** why: what in `text` contradicts the license `name` claims to hold, one line per mismatch. */
@@ -359,7 +359,7 @@ describe("a first-level directory under vendor/", () => {
 
 /**
  * why: the digest in a `SHA256SUMS.txt` is the claim that a vendored binary is byte-identical to
- * what upstream published, and a claim nobody recomputes is a claim that rots. Computed here rather
+ * what upstream published (for simslim's Intel program, to our build of upstream's tag), and a claim nobody recomputes is a claim that rots. Computed here rather
  * than read back out of `NOTICE.md`, so both the notice and the text-scan exclusion this list feeds
  * rest on bytes on disk (vendor and third-party code rule 7).
  */
@@ -369,7 +369,13 @@ describe("a vendored artifact pinned by a SHA256SUMS.txt", () => {
   it("was enumerated, and holds the artifacts that are here", () => {
     // why: without this, a `SHA256SUMS.txt` that stopped being listed would empty the two checks
     // below and the suite would pass having verified no digest at all.
-    expect(pinned).toEqual(expect.arrayContaining(["vendor/scrcpy/scrcpy-server-v5.0.1"]));
+    expect(pinned).toEqual(
+      expect.arrayContaining([
+        "vendor/scrcpy/scrcpy-server-v5.0.1",
+        "vendor/simslim/simslim-darwin-amd64",
+        "vendor/simslim/simslim-darwin-arm64",
+      ]),
+    );
   });
 
   it("matches the digest its SHA256SUMS.txt gives", () => {
@@ -386,6 +392,28 @@ describe("a vendored artifact pinned by a SHA256SUMS.txt", () => {
     expect(wrong).toEqual([]);
   });
 
+  it("names, in its NOTICE.md, the help command a maintainer is told to run", () => {
+    // why: the notice's verification lines are the maintainer's proof that a program has the flag the slim boot needs, and a line
+    // naming a command that exits 1 (`on --help` does) sends them looking for a fault that is not there.
+    const notice = readFileSync(join(REPO_ROOT, "vendor/simslim/NOTICE.md"), "utf8");
+    const line = notice.split("\n").find((l) => l.includes("| grep -- --no-boot"));
+    expect(line).toBe(
+      '"$VENDOR/simslim-darwin-arm64" --help | grep -- --no-boot   # prints the --no-boot option of `on`',
+    );
+  });
+
+  // why: the Apple silicon program cannot run elsewhere, so other hosts report a skip, not a pass.
+  it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")(
+    "runs that help command on this host and finds --no-boot in it",
+    () => {
+      const help = spawnSync(join(REPO_ROOT, "vendor/simslim/simslim-darwin-arm64"), ["--help"], {
+        encoding: "utf8",
+      });
+      expect(help.status).toBe(0);
+      expect(`${help.stdout}${help.stderr}`).toContain("--no-boot");
+    },
+  );
+
   it("is exactly the vendored file that a raw NUL byte would make unsearchable", () => {
     // why: this proves the vendored clause of `isCommittedBinary` skips what it says it skips -- an
     // artifact pinned but not a binary is skipped for no reason, which costs every reader a
@@ -401,7 +429,11 @@ describe("a vendored artifact pinned by a SHA256SUMS.txt", () => {
       })
       .filter((name) => readFileSync(join(REPO_ROOT, name)).includes(NUL))
       .toSorted();
-    expect(withNul).toEqual(["vendor/scrcpy/scrcpy-server-v5.0.1"]);
+    expect(withNul).toEqual([
+      "vendor/scrcpy/scrcpy-server-v5.0.1",
+      "vendor/simslim/simslim-darwin-amd64",
+      "vendor/simslim/simslim-darwin-arm64",
+    ]);
     expect(pinned).toEqual(withNul);
   });
 });

@@ -336,6 +336,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     const slowCatalog: CatalogReader = {
       backends: () => [],
       hasBackends: () => false,
+      defaultBackend: () => undefined,
       backendTakesImageTags: () => true,
       async listCatalog(...arguments_) {
         // why: a later macrotask, so status's own answer has already been taken by then.
@@ -458,6 +459,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       catalog: {
         backends: () => [],
         hasBackends: () => false,
+        defaultBackend: () => undefined,
         backendTakesImageTags: () => true,
         listCatalog: async () => {
           calls += 1;
@@ -600,6 +602,44 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     expect((refusals[5] as { error?: Error } | undefined)?.error?.message).toBe(
       "alerts.test sends to a gateway's alert destinations, and this daemon is not a gateway; run it against the gateway",
     );
+  });
+
+  it("update.hold on a worker answers only its gateway's uplink session: an idle worker takes no new lease until it is released or that connection closes, and a leased one answers that it is not held", async () => {
+    const { dispatcher } = await buildDispatcher();
+    const connection = new AbortController();
+    const uplink = session({
+      connectionClosed: connection.signal,
+      isGatewayUplink: true,
+      principal: "tok_gateway",
+      role: "admin",
+    });
+    const hold = (held: boolean) => dispatcher.dispatch("update.hold", { held }, uplink);
+    const lease = (requesterId: string) =>
+      dispatcher.dispatch(
+        "lease.request",
+        { platform: "ios", model: "iPhone 16", osVersion: "26.5", requesterId },
+        admin,
+      );
+
+    await expect(dispatcher.dispatch("update.hold", { held: true }, admin)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+
+    // why: a release sent while the hold before it is still being taken must win, or the worker would refuse its agents for good.
+    const [taken, released] = await Promise.all([hold(true), hold(false)]);
+    expect([taken, released]).toEqual([{ held: true }, { held: false }]);
+    const first = await lease("agent-1");
+
+    await expect(hold(true)).resolves.toEqual({ held: false });
+    await dispatcher.dispatch("lease.release", { leaseId: first.lease.id }, admin);
+
+    await expect(hold(true)).resolves.toEqual({ held: true });
+    await expect(lease("agent-2")).rejects.toThrow("this daemon is updating");
+
+    connection.abort();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await expect(lease("agent-3")).resolves.toMatchObject({ lease: { requesterId: "agent-3" } });
+    await expect(hold(true)).resolves.toEqual({ held: false });
   });
 
   it("worker.drain and worker.undrain on a worker answer only its gateway's uplink session, tell the settler, and leave the worker's own list at drained: false", async () => {
@@ -1110,6 +1150,7 @@ describe("Dispatcher: #parseOutput", () => {
     const badCatalog: CatalogReader = {
       backends: () => [],
       hasBackends: () => false,
+      defaultBackend: () => undefined,
       backendTakesImageTags: () => true,
       listCatalog: async () => [{ notAValidCatalogEntry: true } as never],
     };

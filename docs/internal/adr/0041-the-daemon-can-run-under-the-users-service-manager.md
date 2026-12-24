@@ -119,6 +119,11 @@ flowchart LR
    with exit 1. Uninstall stops the role's daemon the same way, unloads
    the service and deletes the file. Both say on stdout what they
    stopped.
+
+   **Amendment, 2026-12-23 (maintainer-authorized, #2822).** A failed
+   change puts the previous service back; with none it removes the file it
+   wrote.
+
 8. **Start at login, not at boot.** Install changes no system setting. It
    prints one line on how to start after a reboot: automatic login on
    macOS, `loginctl enable-linger` on Linux. On Linux without linger, the

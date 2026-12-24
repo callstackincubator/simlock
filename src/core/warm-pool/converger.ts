@@ -12,7 +12,6 @@ import type { MemoryPressureReader } from "../core-ports.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "../device-operation-claims.js";
 import type { DeviceProvisioner } from "../device-provisioner.js";
 import {
-  AVD_BACKEND,
   type DeviceMode,
   type VirtualDevice,
   type VirtualSpec,
@@ -48,8 +47,8 @@ import { type LearnedKind, type LearnedKindMatch, LearnedKinds } from "./learned
 import { RetrySchedule } from "./retry.js";
 
 export interface WarmPoolOptions {
-  /** why: the iOS modes the worker serves (ADR 0082); absent means both. */
-  readonly servedModes?: readonly DeviceMode[] | undefined;
+  /** why: the iOS modes the worker serves now (ADR 0082, ADR 0133 §4), asked at each pass; absent means both. */
+  readonly servedModes?: (() => readonly DeviceMode[]) | undefined;
   /** why: a learned baseline kind is warmed from the baseline's newest version, and goes when the baseline is removed or stale. */
   readonly baselines: {
     isSuperseded(device: VirtualDevice): boolean;
@@ -272,7 +271,7 @@ export class WarmPool {
 
   /** why: ADR 0102 §5: a plain learned kind is stored with no backend, because it is learned only from a grant on the platform's first running backend, so it is warmed there: on whichever backend is first now. */
   #onFirstRunning(spec: VirtualSpec): VirtualSpec {
-    if (spec.platform !== "android" || spec.baseline !== undefined) return spec;
+    if (spec.baseline !== undefined) return spec;
     const running = this.options.catalog.backends(spec.platform);
     // why: a lease naming an image tag is made only on a backend that takes tags, so a tagged kind is warmed on the first of those.
     const first =
@@ -337,7 +336,7 @@ export class WarmPool {
       osVersion: current.osVersion,
       physical: false,
       platform: current.platform,
-      ...(current.platform === "android" ? { backend: current.backend ?? AVD_BACKEND } : {}),
+      ...(current.backend === undefined ? {} : { backend: current.backend }),
       ...(current.mode === "slim" ? { mode: "slim" as const } : {}),
       ...(current.imageTag === undefined ? {} : { imageTag: current.imageTag }),
       baseline: { name: named.name, version: current.version },

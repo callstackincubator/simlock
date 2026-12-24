@@ -7,7 +7,9 @@ import { dirname } from "node:path";
 import {
   BootTimeoutError,
   type ComponentInstallProgress,
+  type ComponentFootprint,
   type ComponentInstallResult,
+  type ComponentOffer,
   type ComponentReceipt,
   type ComponentRemoval,
   DriverCrashError,
@@ -142,14 +144,14 @@ function refusedAdbVerb(args: readonly string[]): string | undefined {
 }
 
 /**
- * The refusal rules, restated rather than imported: this one driver stands in for both
+ * why: The refusal rules, restated rather than imported: this one driver stands in for both
  * platforms, and the e2e lane is exactly where the published behaviour -- exit 2 with a
  * USAGE line naming what to run instead -- has to be exercised end to end.
  *
  * Because they are restated, these are a *mirror* of the real rules and never evidence
- * for them: deleting the refusal branch from `src/drivers/ios/index.ts` would leave every
+ * for them: deleting the refusal branch from `backends/simctl/passthrough-rules.ts` would leave every
  * e2e case here green. What the shipped drivers refuse is pinned in
- * `src/drivers/ios/index.test.ts` and `src/drivers/android/index.test.ts`; this pair only
+ * each driver's passthrough tests; this pair only
  * has to be refusable, not complete.
  */
 const PASSTHROUGH_REFUSALS: Readonly<
@@ -246,7 +248,6 @@ export class OutOfProcessFakeDriver implements Driver {
   readonly deviceRoot: string;
   readonly passthroughTools: readonly string[];
   readonly screenCapture: ScreenCapture;
-  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
   readonly #clock: FakeDriverClock;
   /** Versions `installComponent` put in place, with each one's receipt. */
   readonly #installed = new Map<string, Readonly<Record<string, string>>>();
@@ -268,8 +269,6 @@ export class OutOfProcessFakeDriver implements Driver {
     this.platform = options.platform;
     this.deviceRoot = `/fake/${options.platform}`;
     this.passthroughTools = PASSTHROUGH_TOOLS[options.platform];
-    // A real directory: the installer measures its free space before every install.
-    this.#componentFootprint = { bytes: 0, path: tmpdir() };
     this.#clock = options.clock;
     this.#logPath = options.logPath;
     this.#scriptPath = options.scriptPath;
@@ -393,8 +392,28 @@ export class OutOfProcessFakeDriver implements Driver {
     ];
   }
 
-  componentFootprint(): { readonly path: string; readonly bytes: number } {
-    return this.#componentFootprint;
+  // why: a script that names no size reserves nothing, so a test host with little free disk still runs the other install tests.
+  async componentFootprint(component: string): Promise<ComponentFootprint | undefined> {
+    const { componentBytes } = await this.#beforeCall("componentFootprint", [component]);
+    return componentBytes === undefined
+      ? undefined
+      : { bytes: componentBytes, estimated: false, path: tmpdir() };
+  }
+
+  async availableComponents(): Promise<ComponentOffer> {
+    const script = await this.#beforeCall("availableComponents", []);
+    const { offeredComponents = [], offerNotices = [] } = script;
+    if (offeredComponents.length === 0) {
+      return { unavailable: { code: "nothing-listed", reason: "The fake vendor lists nothing" } };
+    }
+    return {
+      components: offeredComponents.map((component) => ({
+        ...component,
+        installed: this.#find(component.version, script) !== undefined,
+      })),
+      notices: offerNotices,
+      path: tmpdir(),
+    };
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
@@ -680,6 +699,7 @@ export class OutOfProcessFakeDriver implements Driver {
       class: device.class ?? "phone",
       driverDeviceId: canonical ?? id,
       enrollable: true,
+      ...(device.backend === undefined ? {} : { backend: device.backend }),
       model: device.model ?? "Fake Phone",
       osVersion: device.osVersion ?? "1.0",
       ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),

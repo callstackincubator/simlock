@@ -15,7 +15,8 @@ function describe(error: unknown): string {
 
 async function update(args: UpdaterArguments): Promise<number> {
   const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
-  const dataDirectory = daemonDataDirectory(resolveSimlockHome(process.env), args.role);
+  const simlockHome = resolveSimlockHome(process.env);
+  const dataDirectory = daemonDataDirectory(simlockHome, args.role);
   const processes = new NodeProcessRunner();
   const { withWorker, ...given } = args;
   // why: ADR 0125 §10: the worker of the gateway's install is a daemon of the same user, in the worker role's folder of the same home.
@@ -38,6 +39,8 @@ async function update(args: UpdaterArguments): Promise<number> {
     clock: new SystemClock(),
     packageRoot: fileURLToPath(new URL("../../", import.meta.url)),
     dataDirectory,
+    simlockHome,
+    ownPid: process.pid,
     stdout: process.stdout,
     stderr: process.stderr,
   });

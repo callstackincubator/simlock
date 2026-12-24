@@ -19,6 +19,8 @@ import type {
   CleanupRunOutput,
   ComponentInstallInput,
   ComponentInstallOutput,
+  ComponentAvailableInput,
+  ComponentAvailableOutput,
   ComponentListInput,
   ComponentListOutput,
   ComponentRemoveInput,
@@ -232,6 +234,12 @@ export interface SimlockAdminClient extends SimlockClient {
     options?: InstallComponentOnWorkersOptions,
   ): Promise<WorkerInstallComponentOutput>;
 
+  /**
+   * why: ADR 0148: what an install could fetch on this worker now, with sizes and the room on its disk. It reads the
+   * vendors' lists, so it can take several seconds; a gateway refuses it.
+   */
+  listAvailableComponents(input?: ComponentAvailableInput): Promise<ComponentAvailableOutput>;
+
   removeComponent(input: ComponentRemoveInput): Promise<ComponentRemoveOutput>;
 
   /** why: ADR 0061 §4: ends the held lease and keeps its device as a named baseline; admin only. */
@@ -273,4 +281,10 @@ export interface RelayClientMethods {
   // why: rejects on a connection that holds no link, since a channel is a link's (ADR 0028).
   openChannel(options: { readonly signal: AbortSignal }): Promise<LinkChannel>;
   relayCancel(input: OperationInput<"relay.cancel">): Promise<OperationOutput<"relay.cancel">>;
+}
+
+/** why: every call only a gateway makes, over a worker's uplink; `simlock/admin` exports none of them. */
+export interface UplinkClientMethods extends RelayClientMethods {
+  /** why: ADR 0125 §10: asks the worker of the gateway's install to take no new lease while one updater replaces them both. */
+  updateHold(input: OperationInput<"update.hold">): Promise<OperationOutput<"update.hold">>;
 }

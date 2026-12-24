@@ -184,6 +184,26 @@ describe("update.status on a gateway, worker states and steps", () => {
   });
 });
 
+describe("update.status's step, read off the workers the rollout counts", () => {
+  it("stays canary while only the worker on the gateway's install, or a drained one, is on the gateway's release", async () => {
+    const { fleet } = rolloutHarness({ rollout: { install: OWN_INSTALL } });
+    addWorker(fleet, "wrk_a", "0.11.0", 1);
+    addWorker(fleet, "wrk_drained", GATEWAY_VERSION);
+    await fleet.workers.setDrained("wrk_drained", true);
+    addWorker(fleet, "wrk_joined", GATEWAY_VERSION);
+    fleet.workers.refresh("wrk_joined", {
+      host: { os: "macOS", osVersion: "15.0", arch: "arm64", tools: [], install: OWN_INSTALL },
+    });
+    const step = async () =>
+      (await fleet.dispatcher.dispatch("update.status", {}, session())).rollout?.step;
+
+    expect(await step()).toBe("canary");
+
+    addWorker(fleet, "wrk_b", GATEWAY_VERSION);
+    expect(await step()).toBe("workers");
+  });
+});
+
 describe("update.pause, update.resume and update.now on a gateway", () => {
   it("pause releases the holds and starts nothing more, resume clears a halt so the worker is sent its update, and now starts outside the window; each answers the status it left", async () => {
     const paused = rolloutHarness();

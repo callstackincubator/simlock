@@ -6,6 +6,8 @@ import type { DaemonFlag } from "../ports/service/index.js";
 import type { CliEnvironment } from "./types.js";
 
 export interface CommandContext {
+  /** why: the whole command line, for a command that goes on in another copy of Simlock. */
+  readonly argv: readonly string[];
   readonly path: readonly string[];
   readonly environment: CliEnvironment;
   /** why: already read, whichever of `--token`, `--token -` and `--token-file` named it. */

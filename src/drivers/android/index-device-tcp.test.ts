@@ -79,7 +79,7 @@ class FirstListFailsRunner extends EmulatorExitingRunner {
   }
 }
 
-describe("AndroidDriver deviceTcp", () => {
+describe("the Android driver deviceTcp", () => {
   const emulator = {
     address: "emulator-5586",
     deviceId: "simlock_one",
@@ -190,7 +190,7 @@ describe("AndroidDriver deviceTcp", () => {
     });
     const second = await stuck.driver.deviceTcp?.reverse(emulator, 5174, signal());
     expect(second?.hostPort).toBe(47_001);
-    await stuck.driver.deviceTcp?.release(emulator);
+    await stuck.driver.services.channels.deviceTcp?.release(emulator);
     expect(stuck.listeners.listeners.map((listener) => listener.closed)).toEqual([true, true]);
 
     const cannotRebind = await driverWith([
@@ -460,7 +460,7 @@ describe("AndroidDriver deviceTcp", () => {
     expect(leased.runner.calls.filter((call) => call.args.includes("--remove"))).toEqual([]);
     const next = await leased.driver.deviceTcp?.reverse(emulator, 5174, signal());
     expect(next?.hostPort).toBe(47_001);
-    await leased.driver.deviceTcp?.release(emulator);
+    await leased.driver.services.channels.deviceTcp?.release(emulator);
     const afterReclaim = await leased.driver.deviceTcp?.reverse(emulator, 5175, signal());
     expect(afterReclaim?.hostPort).toBe(47_000);
   });
@@ -571,7 +571,7 @@ describe("AndroidDriver deviceTcp", () => {
       const warnings = () => sink.records.filter(({ level }) => level === "warn").length;
 
       await driver.deviceTcp?.sweep([{ device, leased: true }]);
-      if (release) await driver.deviceTcp?.release(device);
+      if (release) await driver.services.channels.deviceTcp?.release(device);
       const warnedBefore = warnings();
       const first = await driver.deviceTcp?.reverse(other, 5173, signal());
       const second = await driver.deviceTcp?.reverse(other, 3000, signal());
@@ -610,7 +610,7 @@ describe("AndroidDriver deviceTcp", () => {
     await driver.deviceTcp?.sweep([{ device: emulator, leased: true }]);
     const reversing = driver.deviceTcp?.reverse(other, 5173, signal());
     await vi.waitFor(() => expect(runner.lists).toBe(2));
-    await driver.deviceTcp?.release(emulator);
+    await driver.services.channels.deviceTcp?.release(emulator);
     answerSecond({ code: 0, stderr: "", stdout: "host-19 tcp:5173 tcp:47000\n" });
     const next = await reversing;
     await driver.deviceTcp?.reverse(other, 3000, signal());
@@ -620,7 +620,7 @@ describe("AndroidDriver deviceTcp", () => {
   });
 });
 
-describe("AndroidDriver tunnels of a destroyed device", () => {
+describe("the Android driver tunnels of a destroyed device", () => {
   it("closes the loopback listeners held for a virtual device's tunnels when the device is destroyed", async () => {
     const listeners = new FakeTcpListenerFactory();
     const harness = await provisionedHarness({

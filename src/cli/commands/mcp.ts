@@ -26,6 +26,7 @@ async function run(
   await runMcpStdio({
     daemonFlag,
     requesterId: environment.mcpRequesterId,
+    workerEnv: environment.copy?.workerEnv,
     ...(remote === undefined ? {} : { remote }),
   });
   return 0;

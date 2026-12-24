@@ -59,6 +59,12 @@ export interface ProcessRunOptions {
    * caller's session, and `kill` ends the child alone: its process group is the caller's own. On Windows it changes only `kill`, which then acts as under `killChildren`.
    */
   readonly keepsTerminal?: boolean;
+  /**
+   * why: Ctrl-C and a closed terminal reach every process of the terminal's foreground group, so also a
+   * `keepsTerminal` child of a caller that holds those signals itself. With this the child starts
+   * with both ignored, in the same session and under the same pid. Nothing changes on Windows.
+   */
+  readonly ignoresTerminalSignals?: boolean;
 }
 
 export type LineEnd = "newline" | "carriage-return-too";
@@ -178,6 +184,8 @@ export class ProcessSpawnError extends Error {
  */
 export interface BoundedRunOptions extends ProcessRunOptions {
   readonly timeoutMs: number;
+  /** why: unlike `signal`, which kills at once: a program that is asked to end, as at the time limit, can take back what it began. */
+  readonly stop?: AbortSignal;
 }
 
 export interface ProcessRunner {

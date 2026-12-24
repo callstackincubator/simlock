@@ -10,6 +10,14 @@ as the weekly routine (`docs/internal/agent-rules/toolchain.md`,
 "Routines"), which runs the briefs on `main` so a feature meets a real
 device the week it merges, not on release day.
 
+## 0. Hold
+
+Run `node scripts/release.mjs hold` before anything else. It prints a line
+and exits 1 while a release is held for #2854 (automatic updates on
+`main`, the check of who built a release not yet). Started for a release:
+stop and report the line. As the weekly routine: report the line and go
+on, since it releases nothing. Nothing printed: go on.
+
 ## 1. Machine
 
 Run `scripts/slow-e2e.sh host` first. Refusal means unavailable, never an
@@ -67,7 +75,7 @@ For each, before its brief runs: start an agent as step 5 does, its last line `R
 
 ## 5. Run
 
-One brief at a time, in file order: one Mac, one worker. For each, start a standard worker using `.agents/skills/deliver/references/launch.md`, its prompt the block below with the values filled in, then `Run e2e/release/<file>. Report to $RUN/reports/<file>.`
+One brief at a time, in file order, but `17-nuke.md` after every other, as it removes the homes and the CLI: one Mac, one worker. For each, start a standard worker using `.agents/skills/deliver/references/launch.md`, its prompt the block below with the values filled in, then `Run e2e/release/<file>. Report to $RUN/reports/<file>.`
 Wait for its report. Next brief only when the report's Left running matches what the brief leaves.
 
 ```text

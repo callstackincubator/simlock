@@ -193,6 +193,23 @@ describe("connectSimlock: handshake", () => {
       call: (client: SimlockAdminClient) => client.identity(),
     },
     {
+      name: "component.available from an admin client",
+      admin: true,
+      operation: "component.available",
+      payload: { platform: "ios" },
+      answer: {
+        platforms: [
+          {
+            notices: [],
+            platform: "ios",
+            unavailable: { code: "tools-missing", reason: "Xcode is missing" },
+            versions: [],
+          },
+        ],
+      },
+      call: (client: SimlockAdminClient) => client.listAvailableComponents({ platform: "ios" }),
+    },
+    {
       name: "component.remove from an admin client",
       admin: true,
       operation: "component.remove",

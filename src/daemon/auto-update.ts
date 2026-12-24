@@ -311,8 +311,8 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   const windowOpen = (minute: number): boolean => inWindow(config.update.window, minute);
   // why: S1's `now` counts as an open window only until a tick finds nothing it may start (a skip or no pick), or 24 hours (ADR 0125 §7).
   const dropNow = async (): Promise<void> => {
-    const { now: asked, ...kept } = coordinator.autoState();
-    if (asked !== undefined) await coordinator.autoFile().write(kept);
+    if (coordinator.autoState().now === undefined) return;
+    await coordinator.autoFile().update(({ now: _now, ...kept }) => kept);
   };
   // why: a person's pause stops a tick; the window, or `now` asked within 24 hours, opens it.
   const startable = (open: boolean): boolean => {

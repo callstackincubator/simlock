@@ -29,8 +29,12 @@ export function memoryFile(initial: FleetRolloutRecord = {}) {
   const file = {
     record: initial,
     read: async (): Promise<FleetRolloutRecord> => structuredClone(file.record),
-    write: async (record: FleetRolloutRecord): Promise<void> => {
+    update: async (
+      edit: (record: FleetRolloutRecord) => FleetRolloutRecord,
+    ): Promise<FleetRolloutRecord> => {
+      const record = edit(structuredClone(file.record));
       file.record = structuredClone(record);
+      return record;
     },
   };
   return file;

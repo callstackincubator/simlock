@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeDeviceDataTable } from "../../driver-api/testing.js";
 import { openMemoryState } from "../../state/testing.js";
-import { iosDeviceDataTable } from "./device-data.js";
+import { iosDeviceDataTable } from "./index.js";
 
 const base = {
   deviceTypeId: "com.apple.CoreSimulator.SimDeviceType.iPhone-16",

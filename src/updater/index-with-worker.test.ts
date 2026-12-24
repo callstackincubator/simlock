@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { FakeNpmCli } from "../ports/service/index.js";
+import { FakeNpmCli, type NpmOutcome } from "../ports/service/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
@@ -17,6 +17,8 @@ const PID = 4242;
 const EPOCH = 1_700_000_000_000;
 const WORKER_DIRECTORY = "/home/.simlock";
 const GATEWAY_DIRECTORY = "/home/.simlock/gateway";
+const LOCK = `${WORKER_DIRECTORY}/updater.json`;
+const UPDATER_PID = 777;
 
 // why: one log shared by both probes, the installs and the starts, so the order the claim names is read off one list.
 // why: a copy into a path that matches `denied` fails as a read-only folder does (EACCES).
@@ -43,6 +45,7 @@ class RoleProbe implements DaemonProbe {
     private readonly onStopped: () => void = () => undefined,
     private readonly staysUp = false,
     private readonly down = false,
+    private readonly stopsAfter: Promise<void> | undefined = undefined,
   ) {
     if (down) this.listeningNow = false;
   }
@@ -50,6 +53,10 @@ class RoleProbe implements DaemonProbe {
   async stop(): Promise<void> {
     this.log.push(`stop:${this.role}`);
     if (this.down) throw new Error("ENOENT: no admin.token");
+    if (this.stopsAfter !== undefined) {
+      void this.stopsAfter.then(() => (this.listeningNow = false));
+      return;
+    }
     if (this.staysUp) return;
     this.listeningNow = false;
     this.running = undefined;
@@ -75,6 +82,8 @@ interface StartStep {
   /** why: the version the role answers once started, or none when its start fails or it never answers. */
   readonly running?: string;
   readonly code?: number;
+  /** why: the CLI process itself cannot be started. */
+  readonly spawnFails?: true;
 }
 
 async function run(
@@ -84,12 +93,19 @@ async function run(
     readonly workerDown?: true;
     readonly gatewayTakenOver?: true;
     readonly copyDenied?: string;
+    readonly installs?: readonly NpmOutcome[];
+    readonly workerStopsLate?: true;
   } = {},
 ) {
   const clock = new FakeClock(EPOCH);
   const filesystem = new DenyingFilesystem(options.copyDenied);
   const log: string[] = [];
-  const supervisor = new FakeProcessSupervisor([PID]);
+  const errors: string[] = [];
+  const locks: unknown[] = [];
+  let stopLate: () => void = () => undefined;
+  const late = new Promise<void>((resolve) => (stopLate = resolve));
+  const supervisor = new FakeProcessSupervisor([PID, UPDATER_PID]);
+  supervisor.answerCommandLine(UPDATER_PID, `node ${PACKAGE_ROOT}/dist/updater/main.js`);
   const probes = {
     worker: new RoleProbe(
       "worker",
@@ -97,6 +113,7 @@ async function run(
       () => undefined,
       options.workerStaysUp === true,
       options.workerDown === true,
+      options.workerStopsLate === true ? late : undefined,
     ),
     gateway: new RoleProbe("gateway", log, () => {
       supervisor.markDead(PID);
@@ -112,11 +129,18 @@ async function run(
     await filesystem.mkdirp(directory);
     await filesystem.writeFileAtomic(`${directory}/state.db`, "before");
   }
-  const npm = new FakeNpmCli({});
+  await filesystem.mkdirp(PACKAGE_ROOT);
+  const npm = new (class extends FakeNpmCli {
+    override async install(spec: string): Promise<NpmOutcome> {
+      locks.push(JSON.parse(await filesystem.readFile(LOCK)));
+      if (spec === "simlock@0.3.0") stopLate();
+      return super.install(spec);
+    }
+  })({ install: options.installs ?? [{ ok: true, output: "" }] });
   const statesAtStart: string[] = [];
   const lines: string[] = [];
   const processes = new ScriptedProcessRunner(
-    starts.map(({ role, running, code = 0 }) => ({
+    starts.map(({ role, running, code = 0, spawnFails }) => ({
       match: {
         command: process.execPath,
         args:
@@ -127,6 +151,8 @@ async function run(
       result: { code, stdout: "", stderr: code === 0 ? "" : "boom" },
       onSpawn: () => {
         log.push(`start:${role}`);
+        if (spawnFails === true) throw new Error("spawn node EAGAIN");
+        probes[role].listeningNow = running !== undefined;
         probes[role].running =
           running === undefined ? undefined : { health: "running", version: running };
         void (async () => {
@@ -154,8 +180,10 @@ async function run(
       clock,
       packageRoot: PACKAGE_ROOT,
       dataDirectory: GATEWAY_DIRECTORY,
-      stdout: { write: (chunk) => lines.push(chunk) },
-      stderr: { write: () => undefined },
+      stdout: { write: (chunk) => lines.push(chunk), on: () => undefined },
+      stderr: { write: (chunk) => errors.push(chunk) },
+      simlockHome: WORKER_DIRECTORY,
+      ownPid: UPDATER_PID,
     }),
     clock,
   );
@@ -171,8 +199,11 @@ async function run(
       ),
     );
   return {
+    errors: () => errors.join(""),
     exit,
     files,
+    locks,
+    lockLeft: await filesystem.exists(LOCK),
     statesAtStart,
     lines: () => lines.join("").trimEnd().split("\n"),
     log,
@@ -198,6 +229,10 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
 
     expect(both.exit, "both start").toBe(0);
     expect(both.installs).toEqual(["simlock@0.4.0"]);
+    expect(both.locks, "one lock names the update of both roles").toEqual([
+      { pid: UPDATER_PID, role: "gateway", to: "0.4.0", withWorker: true },
+    ]);
+    expect(both.lockLeft).toBe(false);
     expect(both.log).toEqual(["stop:worker", "stop:gateway", "start:worker", "start:gateway"]);
     expect(await both.backups()).toEqual({ worker: false, gateway: false });
 
@@ -296,7 +331,7 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
         { role: "worker", running: "0.3.0" },
         { role: "gateway", running: "0.3.0" },
       ],
-      { copyDenied: `${WORKER_DIRECTORY}/update-backup` },
+      { copyDenied: join(WORKER_DIRECTORY, "update-backup") },
     );
 
     expect(copyFails.exit).toBe(1);
@@ -314,10 +349,69 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
         { role: "worker", code: 1 },
         { role: "gateway", running: "0.3.0" },
       ],
-      { copyDenied: `${WORKER_DIRECTORY}/state.db` },
+      { copyDenied: join(WORKER_DIRECTORY, "state.db") },
     );
 
     expect(restoreFails.exit).toBe(1);
     expect(restoreFails.log.at(-1)).toBe("start:gateway");
+    expect(restoreFails.errors()).toContain("worker: EACCES: permission denied");
+  });
+
+  it("rolls both roles back when the worker's start cannot even be spawned", async () => {
+    const unspawned = await run([
+      { role: "worker", spawnFails: true },
+      { role: "worker", running: "0.3.0" },
+      { role: "gateway", running: "0.3.0" },
+    ]);
+
+    expect(unspawned.exit).toBe(1);
+    expect(unspawned.installs).toEqual(["simlock@0.4.0", "simlock@0.3.0"]);
+    expect(unspawned.log.slice(-2)).toEqual(["start:worker", "start:gateway"]);
+    expect(await unspawned.files("update-result.json")).toMatchObject({
+      worker: expect.stringContaining("spawn node EAGAIN"),
+      gateway: expect.stringContaining("spawn node EAGAIN"),
+    });
+  });
+
+  it("leaves a gateway of the new version another command started, and the install, alone when the worker does not start", async () => {
+    const kept = await run([{ role: "worker", code: 1 }], { gatewayTakenOver: true });
+
+    expect(kept.exit).toBe(1);
+    expect(kept.installs, "the gateway's own files stay on its version").toEqual(["simlock@0.4.0"]);
+    expect(kept.log).toEqual(["stop:worker", "stop:gateway", "start:worker"]);
+    const results = await kept.files("update-result.json");
+    for (const role of ["worker", "gateway"]) {
+      expect(JSON.parse(results[role] ?? "{}")).toMatchObject({
+        stage: "restarting",
+        rolledBack: false,
+        message: "the worker did not start on 0.4.0: daemon start: boom",
+      });
+    }
+  });
+
+  it("says that the old version could not be put back after a worker that does not stop", async () => {
+    const stuck = await run([], {
+      workerStaysUp: true,
+      installs: [
+        { ok: true, output: "" },
+        { ok: false, message: "npm error code E503" },
+      ],
+    });
+
+    const message =
+      "the worker did not stop within 10 minutes, and 0.3.0 was not installed again: npm error code E503";
+    expect(stuck.exit).toBe(1);
+    expect(stuck.log, "the gateway never stopped").toEqual(["stop:worker"]);
+    expect(stuck.lines().at(-1)).toBe(JSON.stringify({ failed: { stage: "restarting", message } }));
+    expect(stuck.errors()).toContain("rollback to 0.3.0 failed: npm error code E503");
+    expect((await stuck.files("update-result.json")).gateway).toContain(message);
+  });
+
+  it("starts a worker again that stopped only after its 10 minutes", async () => {
+    const late = await run([{ role: "worker", running: "0.3.0" }], { workerStopsLate: true });
+
+    expect(late.exit).toBe(1);
+    expect(late.installs).toEqual(["simlock@0.4.0", "simlock@0.3.0"]);
+    expect(late.log).toEqual(["stop:worker", "start:worker"]);
   });
 });

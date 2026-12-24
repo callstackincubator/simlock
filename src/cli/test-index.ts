@@ -324,6 +324,7 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
         platform: input.platform,
         sourceId: "seed-1",
       }),
+    listAvailableComponents: () => Promise.resolve({ platforms: [] }),
     removeComponent: (input) =>
       Promise.resolve({
         outcome: input.dryRun === true ? ("would-remove" as const) : ("removed" as const),

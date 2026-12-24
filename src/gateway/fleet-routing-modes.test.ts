@@ -16,6 +16,7 @@ type Modes = ("slim" | "full")[];
 interface WorkerSpec {
   /** why: absent is a worker that sends no `modes` field: it serves both. */
   readonly modes?: Modes;
+  readonly defaultMode?: "slim" | "full";
   readonly baseline?: "slim" | "full";
   readonly physical?: true;
 }
@@ -37,6 +38,7 @@ function fleet(specs: Readonly<Record<string, WorkerSpec>>) {
           platform: "ios",
           runtimes: ["26.0"],
           ...(spec.modes === undefined ? {} : { modes: spec.modes }),
+          ...(spec.defaultMode === undefined ? {} : { defaultMode: spec.defaultMode }),
         },
       ]).platforms,
       ...(spec.physical === true ? { devices: [physicalDeviceFixture("dev_p", "ready")] } : {}),
@@ -107,6 +109,15 @@ describe("FleetLeaseCoordinator routes an iOS lease by the modes each worker ser
         request: {},
         workers: { wrk_a: { modes: ["slim"] } },
         routedTo: "wrk_a",
+      },
+      {
+        label: "no mode, a worker that cannot serve its slim default plus one that can",
+        request: {},
+        workers: {
+          wrk_a: { defaultMode: "slim", modes: ["full"] },
+          wrk_b: { defaultMode: "slim", modes: ["slim", "full"] },
+        },
+        routedTo: "wrk_b",
       },
       {
         label: "a full baseline on a slim-only worker",

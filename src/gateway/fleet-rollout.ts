@@ -44,21 +44,10 @@ export interface FleetRolloutRecord {
 
 export interface FleetRolloutFile {
   read(): Promise<FleetRolloutRecord>;
-  write(record: FleetRolloutRecord): Promise<void>;
-  /** why: the daemon's copy of S1, read and replaced in one turn, so no write of its own lands between the read and the write and is lost. A file without it is read, changed and written. */
-  update?(edit: (record: FleetRolloutRecord) => FleetRolloutRecord): Promise<FleetRolloutRecord>;
+  /** why: the daemon's copy of S1, read and replaced in one turn, so no write of its own lands between the read and the write and is lost. */
+  update(edit: (record: FleetRolloutRecord) => FleetRolloutRecord): Promise<FleetRolloutRecord>;
   /** why: the daemon's copy of S1 as it is now, which a status asked for before the first tick reads in place of the rollout's own record. */
   peek?(): FleetRolloutRecord;
-}
-
-async function updateRecord(
-  file: FleetRolloutFile,
-  edit: (record: FleetRolloutRecord) => FleetRolloutRecord,
-): Promise<FleetRolloutRecord> {
-  if (file.update !== undefined) return file.update(edit);
-  const record = edit(await file.read());
-  await file.write(record);
-  return record;
 }
 
 /** why: the daily check's step (I12), kept with the pick; a tick never runs npm. */
@@ -139,10 +128,7 @@ export interface FleetRollout {
 
 /** why: a resume also drops `failed`, or the next tick would read it as a new failure and halt again (S1); it works with no rollout, so a halt is always clearable. */
 export async function clearHalt(file: FleetRolloutFile): Promise<FleetRolloutRecord> {
-  return updateRecord(
-    file,
-    ({ halted: _halted, paused: _paused, failed: _failed, ...kept }) => kept,
-  );
+  return file.update(({ halted: _halted, paused: _paused, failed: _failed, ...kept }) => kept);
 }
 
 function leaseCount(view: WorkerView): number {
@@ -156,6 +142,8 @@ const IDLE_WAIT_MS = 30 * 60_000;
 const HEALTH_MS = 30 * 60_000;
 // why: above the worker's own npm `view` and `root -g` (30 s each), as `worker.update`'s bound is; at it the call counts as sent and the next tick reads the view (ADR 0125, I6).
 const UPDATE_BOUND_MS = 90_000;
+// why: the worker answers from memory, so one that takes longer is not idle for the updater; past it the hold it may still take is given back.
+const HOLD_BOUND_MS = 10_000;
 const MESSAGE_MAX = 2000;
 const NOW_MS = 24 * 60 * 60_000;
 const SKIPPING_CODES: Readonly<Record<string, SkipReason>> = {
@@ -311,6 +299,30 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       "fleet-rollout",
     );
   };
+  // why: ADR 0125 §10: the gateway's hold keeps only its own routing away, and agents on that machine ask the worker itself; so the worker is asked, in one step under its lease lock, whether it is idle and takes no new lease from then on. It keeps that until the updater stops it, or until this gives it back.
+  let admissionHeldOn: string | undefined;
+  const releaseAdmission = (): void => {
+    if (admissionHeldOn === undefined) return;
+    const client = directory.target(admissionHeldOn)?.client();
+    admissionHeldOn = undefined;
+    // why: a call that fails is a connection that ended, and the worker's hold ends with it.
+    void client?.updateHold({ held: false }).catch(() => undefined);
+  };
+  const holdAdmission = async (id: string): Promise<boolean> => {
+    const client = directory.target(id)?.client();
+    if (client === undefined) return false;
+    // why: set before the answer, since a call that is given up may still have taken the hold.
+    admissionHeldOn = id;
+    let isHeld = false;
+    const asked = client.updateHold({ held: true }).then((answer) => {
+      isHeld = answer.held;
+    });
+    await within(HOLD_BOUND_MS, asked).catch(() => undefined);
+    // why: the answer is read once: one that comes after the limit is followed by the release.
+    const taken = isHeld;
+    if (!taken) releaseAdmission();
+    return taken;
+  };
   let launching: Promise<void> | undefined;
   let refusing = false;
   // why: the refusal lasts as long as the gateway's update does: the daemon stopping, or the update failing, which the tick that `daemon.update-failed` starts finds as the updater being ready again.
@@ -318,6 +330,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (!refusing || launching !== undefined || !options.update.ready()) return;
     refusing = false;
     options.coordinator.refuseQueuing(false);
+    releaseAdmission();
   };
   // why: the updater stops the joined worker, so its hold lasts as long as the queue refusal: from the launch until the updater is ready again, not only until `start` resolves.
   const updaterRunning = (): boolean => refusing;
@@ -325,7 +338,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   // why: S1's `now` counts as an open window only while a tick still finds something it may start; a worker skipped or refused this round is not something (ADR 0125 §7).
   const dropNow = async (): Promise<void> => {
     if (record?.now === undefined) return;
-    record = await updateRecord(file, ({ now: _now, ...kept }) => kept);
+    record = await file.update(({ now: _now, ...kept }) => kept);
   };
   const skipFor = (to: string, error: unknown): void => {
     const reason = SKIPPING_CODES[codeOf(error) ?? ""];
@@ -433,14 +446,16 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const view = workers.view(given.id);
     if (view?.connection !== "connected") return false;
     if (view.health !== "starting" && leaseCount(view) === 0) return true;
-    if (clock.now() - (held.get(view.id) ?? 0) >= IDLE_WAIT_MS) {
-      const message = `worker ${view.id} shares the gateway's install and was leased for 30 minutes`;
-      skipWorker(view.id, "busy", message, to);
-      held.delete(view.id);
-      workers.setHeld(view.id, false);
-      skip(to, "busy", message);
-    }
+    skipLongBusy(view.id, to);
     return false;
+  };
+  const skipLongBusy = (id: string, to: string): void => {
+    if (clock.now() - (held.get(id) ?? 0) < IDLE_WAIT_MS) return;
+    const message = `worker ${id} shares the gateway's install and was leased for 30 minutes`;
+    skipWorker(id, "busy", message, to);
+    held.delete(id);
+    workers.setHeld(id, false);
+    skip(to, "busy", message);
   };
   const installAllowed = async (to: string, joined: WorkerView | undefined): Promise<boolean> => {
     try {
@@ -468,6 +483,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   // why: an attempt that ends before its launch gives back the holds it took, but not a running updater's: it will stop the joined worker.
   const endAttempt = (result: OwnUpdate): OwnUpdate => {
     releaseUnsent();
+    releaseAdmission();
     return result;
   };
   // why: the install check awaited a worker-side call, so the window, the fleet, the updater, the joined worker and the step (a worker may have joined that the chosen release serves no more) are read again before the launch.
@@ -484,11 +500,19 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const again = reread(joined);
     if (typeof again === "string") return again;
     // why: the launch refuses while a request waits, so the joined worker is not held for it: a hold taken and given back by the same tick changes its view twice and starts the next tick at once, for as long as the request waits.
-    if (joined !== undefined && requestWaiting(again.to)) return "waiting";
-    if (joined !== undefined && !joinedIdle(joined, again.to)) {
+    if (joined === undefined) return launchOwn(again.to, undefined);
+    if (requestWaiting(again.to)) return "waiting";
+    if (!joinedIdle(joined, again.to) || !(await joinedHeld(joined.id, again.to))) {
       return skipped.get(joined.id) === "busy" ? "skipped" : "idle";
     }
-    return launchOwn(again.to, joined);
+    // why: the worker's answer was awaited too, so what the launch rests on is read once more.
+    const last = reread(joined);
+    return typeof last === "string" ? last : launchOwn(last.to, joined);
+  };
+  const joinedHeld = async (id: string, to: string): Promise<boolean> => {
+    if (await holdAdmission(id)) return true;
+    skipLongBusy(id, to);
+    return false;
   };
   const updateSelf = async (): Promise<OwnUpdate> => {
     const step = ownStep();
@@ -532,7 +556,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       message: message.slice(0, MESSAGE_MAX),
       at: clock.now(),
     };
-    record = await updateRecord(file, (current) =>
+    record = await file.update((current) =>
       current.halted !== undefined ? current : { ...current, halted },
     );
     if (record.halted !== halted) return;
@@ -616,13 +640,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const asked = record?.now !== undefined && clock.now() - record.now.at < NOW_MS;
     return options.inWindow(options.window(), options.localMinuteOfDay(clock.now())) || asked;
   };
-  // why: S1's `pending.from` is the running version only at a start that found the update lost; during a live attempt it is also the running version, so only the first tick reads it as a failure.
+  // why: S1's `pending.from` is the running version only at a start that found the update lost; during a live attempt it is also the running version, so only the first tick reads it as a failure. An updater of the gateway before this one may still run, which keeps `ready` false; how it ends is in `failed` then.
   const gatewayFailureOf = (
     current: FleetRolloutRecord,
     starting: boolean,
   ): { readonly to: string; readonly stage: string } | undefined => {
     if (current.failed?.from === version) return current.failed;
-    return starting && current.pending?.from === version
+    return starting && options.update.ready() && current.pending?.from === version
       ? { ...current.pending, stage: "installing" }
       : undefined;
   };
@@ -695,7 +719,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (behind.length > 0 || record?.lastUpdate?.to !== version || record.announced === version) {
       return;
     }
-    record = await updateRecord(file, (current) => ({ ...current, announced: version }));
+    record = await file.update((current) => ({ ...current, announced: version }));
     eventBus.emit(
       "fleet.update-finished",
       { to: version, workers: everSent.size },
@@ -801,7 +825,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (isHalted) return "halted";
     if (stored()?.paused === true) return "paused";
     if (listed.some((entry) => ["held", "sent", "next", "skipped"].includes(entry.state))) {
-      return workers.views().some(isBack) ? "workers" : "canary";
+      return workers.views().some((view) => isCounted(view) && isBack(view)) ? "workers" : "canary";
     }
     return ownPending ? "gateway" : "done";
   };
@@ -836,7 +860,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   return {
     now: () =>
       serially(async () => {
-        record = await updateRecord(file, (current) => ({ ...current, now: { at: clock.now() } }));
+        record = await file.update((current) => ({ ...current, now: { at: clock.now() } }));
       }),
     resume: () =>
       serially(async () => {
@@ -862,7 +886,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }),
     pause: () =>
       serially(async () => {
-        record = await updateRecord(file, ({ now: _now, ...kept }) => ({ ...kept, paused: true }));
+        record = await file.update(({ now: _now, ...kept }) => ({ ...kept, paused: true }));
         releaseAll();
       }),
     async tick() {

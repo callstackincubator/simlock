@@ -54,6 +54,20 @@ export const workerUndrain = defineOperation({
 });
 
 /**
+ * why: ADR 0125 §10: the gateway asks the worker of its own install to take no new lease while one
+ * updater replaces them both. `held: true` answers whether the worker was idle and now refuses new
+ * leases; `held: false` ends that. On a worker only the gateway's uplink session may call it, and the
+ * hold ends with that connection.
+ */
+export const updateHold = defineOperation({
+  name: "update.hold",
+  role: "admin",
+  effect: "write",
+  input: z.object({ held: z.boolean() }).strict(),
+  output: z.object({ held: z.boolean() }),
+});
+
+/**
  * why: ADR 0005 §8: forgets a *disconnected* worker's view. A connected one is refused with
  * `WORKER_CONNECTED` -- removing it would only make the gateway forget a machine that is about
  * to announce itself again on its very next refresh, which is a confusing no-op rather than an
@@ -136,6 +150,69 @@ export const componentList = defineOperation({
         foreignDevices: z.number().int().nonnegative(),
       }),
     ),
+  }),
+});
+
+/**
+ * why: The iOS versions and Android emulator images (by API level) an install could fetch on this machine now, newest
+ * first, as the vendors publish them (ADR 0148). Admin, as `component.install` is, because asking
+ * makes the worker read the vendors' lists. `version` is the text `component.install` takes.
+ * `installBytes` is what an install needs at its most, `estimated` when its real size is not known,
+ * and `fits` whether it would leave `disk.keepFreeBytes` free. `disk.freeBytes` is less what the
+ * running installs still need; two platforms with one `disk.id` share that space. `unavailable`
+ * stands in place of `versions`. An install by name can still work with its `code`s
+ * `list-unreadable` and `nothing-listed`, and with `failed` unless its reason says that the platform
+ * did not start; `unavailable.installBytes`, when there, is the estimate it is counted with on
+ * `disk`. `downloads-disabled` stops every install. `license-not-accepted` and `tools-missing` stop
+ * iOS runtimes and Android emulator images; a Redroid image, which is never listed here, may still
+ * install by its name. Every text can hold a vendor's or a tool's own words: a reader escapes it.
+ */
+export const componentAvailable = defineOperation({
+  name: "component.available",
+  role: "admin",
+  effect: "read",
+  input: z.object({ platform: platformSchema.optional() }),
+  output: z.object({
+    platforms: z
+      .array(
+        z.object({
+          platform: platformSchema,
+          versions: z
+            .array(
+              z.object({
+                version: z.string().max(64),
+                installBytes: z.number().int().nonnegative(),
+                estimated: z.boolean(),
+                installed: z.boolean(),
+                fits: z.boolean(),
+              }),
+            )
+            .max(100),
+          disk: z
+            .object({
+              id: z.string().max(64),
+              freeBytes: z.number().int().nonnegative(),
+              keepFreeBytes: z.number().int().nonnegative(),
+            })
+            .optional(),
+          notices: z.array(z.string().max(2_000)).max(8),
+          unavailable: z
+            .object({
+              code: z.enum([
+                "downloads-disabled",
+                "failed",
+                "license-not-accepted",
+                "list-unreadable",
+                "nothing-listed",
+                "tools-missing",
+              ]),
+              reason: z.string().max(2_000),
+              installBytes: z.number().int().nonnegative().optional(),
+            })
+            .optional(),
+        }),
+      )
+      .max(2),
   }),
 });
 

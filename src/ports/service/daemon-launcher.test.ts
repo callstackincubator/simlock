@@ -63,6 +63,24 @@ describe("NodeDaemonLauncher", () => {
     }
   });
 
+  it("gives the daemon the environment it is told, in place of this process's own", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "simlock-launcher-"));
+    const logPath = join(directory, "daemon.log");
+    const launcher = new NodeDaemonLauncher({
+      args: ["-e", "console.log(process.env.VITEST ?? 'no', process.env.OF_THE_PERSON)"],
+      command: process.execPath,
+      logPath,
+      simlockHome: directory,
+      env: { OF_THE_PERSON: "kept" },
+    });
+    try {
+      await launcher.launch();
+      await expect.poll(async () => (await readFile(logPath, "utf8")).trim()).toBe("no kept");
+    } finally {
+      await rm(directory, { force: true, recursive: true });
+    }
+  });
+
   // why: Windows has no owner-only file mode.
   it.skipIf(process.platform === "win32")(
     "creates the daemon log it hands the child, and the data directory it lives in, owner-only",

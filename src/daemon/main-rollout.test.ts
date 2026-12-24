@@ -284,8 +284,16 @@ describe("a gateway's rollout composed by startDaemon", () => {
       (gateway.npm as ReleaseNpm).down = false;
       gateway.clock.advance(DAY_MS);
 
+      // why: the worker answers the gateway's `update.hold` over a real socket, so once it is held the clock stands still: one that went on would end the call's 10 s bound first.
       await expect
-        .poll(() => (gateway.clock.advance(TICK_MS), gateway.launcher.launches))
+        .poll(async () => {
+          const held = (await workersOf(gateway.daemon))[0]?.held === true;
+          if (!held) gateway.clock.advance(TICK_MS);
+          return held;
+        }, POLL)
+        .toBe(true);
+      await expect
+        .poll(() => gateway.launcher.launches, POLL)
         .toMatchObject([{ to: "0.5.0", withWorker: true }]);
     },
   );

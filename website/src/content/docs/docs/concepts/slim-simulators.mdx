@@ -9,7 +9,7 @@ A **slim** iOS simulator boots with background services turned off that most age
 
 ## What slim turns off
 
-Services are grouped in categories. A slim simulator turns off all of them unless the worker narrows the list:
+Services are grouped in categories. A slim simulator turns off all of them unless the worker leaves some on:
 
 `widgets`, `siri`, `search`, `icloud`, `store`, `pim`, `web`, `family`, `health`, `photos`, `apps`, `messaging`, `connectivity`, `telemetry`, `mdm`, `other`
 
@@ -19,7 +19,7 @@ So on a slim simulator, push notifications, Spotlight results, App Store and Sto
 
 - **A lease that names no mode gets the worker's default**, which is `full` unless the operator set `ios.defaultMode`.
 - **A `full` request always gets a full simulator.**
-- **A `slim` request may get a full one.** iOS older than 18.5 cannot be slimmed, and neither can Android emulators. If Simlock finds after the boot that the services are not off as asked, the lease gets a full device too, and the daemon log says why.
+- **A `slim` request may get a full one.** iOS older than 18.5 cannot be slimmed, and neither can Android emulators. If Simlock finds after the boot that the services are not off as asked, or could not turn them all off and could not check them either, the lease gets a full device too, and the daemon log says why. When the worker cannot slim any simulator, a slim request is [refused](#when-a-worker-cannot-slim).
 - **The grant always reports the mode the device really has**, in `device.mode`.
 - **Idle devices are never mixed up.** A request reuses only an idle device of the mode it asked for, so it can wait for a new device while devices of the other mode sit idle.
 - **The first boot of a slim simulator can be slow**: up to 10 minutes (`ios.slim.bootTimeoutMs`).
@@ -68,14 +68,23 @@ An operator can limit a worker to one mode with `ios.modes`. The worker then ref
 
 ## What a worker can tune
 
-The operator chooses which categories slim turns off (`ios.slim.categories`), and can keep or turn off single services by name:
+The operator chooses which categories slim leaves on (`ios.slim.except`), and can keep or turn off single services by name:
 
-- `ios.slim.include` keeps a service running even when its category is off.
-- `ios.slim.exclude` turns a service off, even one no category holds, and even the three slim never touches (`assistantd`, `gamed`, `sharingd`). With no categories, `exclude` alone makes a simulator slim; a simulator with nothing turned off is `full`.
-- A category a lease keeps with `--except` wins over `exclude` for its own services.
+- `ios.slim.except` lists categories. Every category it does not name is turned off, and so is one that a later version of Simlock adds. A category it names keeps all its services, even one that another category also has. A name that is no category is ignored.
+- `ios.slim.keep` keeps a service running even when its category is off.
+- `ios.slim.exclude` turns off a service that no category holds. It does not turn off a service of a category left on, one that `keep` names, or one of the three slim never touches (`assistantd`, `gamed`, `sharingd`).
+- With every category in `except`, `exclude` alone makes a simulator slim. A simulator with nothing turned off is `full`.
 - These change every slim simulator the worker prepares from then on, including idle ones after a restart. A lease cannot change them. A lease keeps services running with `--except` (categories) or `--needs` (features).
-- Simlock does not check that a service name is real: a misspelt name changes nothing. A named service that does not read back as written gives a full device, as for any slim service.
-- Taking a name out of `exclude` turns the service back on at the next prepare. A baseline saved before Simlock had these settings has no record of the names: to turn a service back on in its copies, put the name in `include`.
+- `simlock doctor` names an `exclude` entry that has no effect and an `except` name it does not know. It does not check that a service in `exclude` is real: a misspelt name changes nothing.
+- Taking a name out of `exclude` turns the service back on at the next prepare, also in copies of a baseline saved while it was off.
+
+## When a worker cannot slim
+
+Simlock turns the services off with [simslim](/simlock/docs/prior-art#simslim), a program that comes with it. If the Mac does not let that program run, or its file is missing or damaged, the worker still starts and serves full simulators. It refuses a slim lease with `MODE_UNAVAILABLE` (exit 12) and never gives a full simulator in its place.
+
+Run `simlock doctor` on the worker to see the reason. See [`simslim-unavailable`](/simlock/docs/troubleshooting/worker#simslim-unavailable).
+
+## Fit more simulators
 
 A slim simulator can also count at a smaller size in the [RAM budget](/simlock/docs/concepts/queue-and-capacity#how-capacity-is-counted), so more fit.
 

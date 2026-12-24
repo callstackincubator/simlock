@@ -281,7 +281,6 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
         autoState: () => ({}),
         autoFile: () => ({
           read: async () => ({}),
-          write: async () => undefined,
           update: async () => ({}),
           peek: () => ({}),
         }),
@@ -348,7 +347,6 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
               : {},
           autoFile: () => ({
             read: async () => ({}),
-            write: async () => undefined,
             update: async () => ({}),
             peek: () => ({}),
           }),
@@ -408,7 +406,6 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
         autoState: () => ({}),
         autoFile: () => ({
           read: async () => ({}),
-          write: async () => undefined,
           update: async () => ({}),
           peek: () => ({}),
         }),
