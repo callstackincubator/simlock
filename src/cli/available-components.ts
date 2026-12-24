@@ -5,7 +5,7 @@ import type { CommandContext } from "./tree.js";
 
 type OnPlatform = ComponentAvailableOutput["platforms"][number];
 
-const PLATFORM_NAMES = { android: "Android", ios: "iOS" } as const;
+export const PLATFORM_NAMES = { android: "Android", ios: "iOS" } as const;
 
 /** why: versions, notices and reasons can hold a vendor's or a tool's own words, so each line is escaped before a terminal shows it. */
 export function availableComponentsText(
@@ -73,6 +73,6 @@ function platformLines({ disk, notices, platform, unavailable, versions }: OnPla
 }
 
 /** why: a need is rounded up and the room down, so the printed numbers never promise a fit the worker refuses. */
-function gibibytes(bytes: number, round: (value: number) => number): string {
+export function gibibytes(bytes: number, round: (value: number) => number): string {
   return `${(round((bytes / 1024 ** 3) * 10) / 10).toFixed(1)} GiB`;
 }

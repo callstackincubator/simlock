@@ -541,6 +541,44 @@ describe("a worker with update.auto on", () => {
     expect(again.skipped).toMatchObject([{ to: "0.12.0", reason: "failed-before" }]);
   });
 
+  it("does not call an update done before its updater accepts the new version: rolled back, the old version remembers the failure and launches the release no more", async () => {
+    const pending = { from: "0.11.0", to: "0.12.0", at: 5 };
+    const updater = liveUpdaterOf("worker");
+    const next = await rigFor({
+      autoUpdateFile: JSON.stringify({ pending }),
+      version: "0.12.0",
+      updater,
+    });
+    next.clock.advance(60_000);
+    await flush();
+    expect(await next.stored(), "the new version runs, its updater has not accepted it").toEqual({
+      pending,
+    });
+    expect(await next.autoUpdate()).toMatchObject({ lastUpdate: null });
+
+    const back = await rigFor({
+      autoUpdateFile: JSON.stringify(await next.stored()),
+      resultFile: JSON.stringify({
+        stage: "restarting",
+        from: "0.11.0",
+        to: "0.12.0",
+        message: "0.12.0 did not start: health failed",
+        at: 9,
+      }),
+    });
+    back.clock.advance(60 * 60_000);
+    await flush();
+    expect(back.launcher.launches, "the release that was rolled back").toEqual([]);
+    expect(back.skipped).toMatchObject([{ to: "0.12.0", reason: "failed-before" }]);
+    expect(await back.autoUpdate()).toMatchObject({ lastUpdate: null });
+
+    updater.supervisor.markDead(555);
+    next.clock.advance(2_000);
+    await flush();
+    const lastUpdate = { from: "0.11.0", to: "0.12.0", at: next.clock.now() };
+    expect(await next.stored(), "accepted, once its updater has ended").toEqual({ lastUpdate });
+  });
+
   it("waits, and remembers no failure, while the gateway's updater holds the install", async () => {
     const updater = liveUpdaterOf("gateway");
     const beside = await rigFor({ updater });
