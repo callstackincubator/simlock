@@ -47,7 +47,8 @@ export async function contextOf(
     ...context,
     daemonFlag: role === "gateway" ? "gateway" : "local",
     token: undefined,
-    environment: { ...own, stderr: environment.stderr },
+    // why: how this copy was started is told to the process once, so the environment made here does not know it.
+    environment: { ...own, copy: environment.copy, stderr: environment.stderr },
   };
 }
 

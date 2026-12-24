@@ -209,11 +209,11 @@ describe.skipIf(process.platform === "win32")("the opening of simlock setup", ()
 });
 
 describe("openSetup", () => {
-  it("leaves the opening out when it is told to, and still gives the picture for a join", async () => {
+  it("writes nothing when another copy has opened setup, and still gives the picture for a join", async () => {
     const terminal = new FakeTerminal([], WINDOW);
     const prompts = new Prompts(terminal, new FakeClock());
     const picture = await openSetup(prompts, terminal, { opening: false });
-    expect(terminal.screen).toBe("\nsimlock setup\n\n");
+    expect(terminal.screen).toBe("");
     expect(picture?.crossing(0)).toHaveLength(3);
     prompts.close();
   });

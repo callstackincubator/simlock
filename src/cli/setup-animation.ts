@@ -225,8 +225,8 @@ const stepOf = (elapsedMs: number): number =>
   Math.floor((elapsedMs / 1000) * STEPS_A_SECOND + 1e-6) / STEPS_A_SECOND;
 
 /**
- * why: the first lines of setup. `opening: false` leaves the animation out, for a setup that goes on
- * from one that has shown it. The picture for a join is not there without colours.
+ * why: the first lines of setup. `opening: false` writes none of them, for a setup that goes on from
+ * one in another copy, which has. The picture for a join is not there without colours.
  */
 export async function openSetup(
   prompts: Prompts,
@@ -236,7 +236,7 @@ export async function openSetup(
   const title = ["", `${prompts.accent("simlock")} ${prompts.bold("setup")}`, ""];
   const { colors } = terminal;
   if (colors === "none") {
-    prompts.say(...title);
+    if (opening) prompts.say(...title);
     return undefined;
   }
   const tones = TONES[colors][await prompts.background()];
@@ -259,7 +259,7 @@ export async function openSetup(
     await prompts.play(picture(OPENING_SECONDS, MIN_COLUMNS, OPENING_ROWS, fleet), () =>
       fits() ? header : title,
     );
-  } else prompts.say(...title);
+  }
   return {
     crossing: picture(Infinity, JOIN_COLUMNS, 3, apart),
     closing: picture(CLOSING_SECONDS, JOIN_COLUMNS, 3, closingUp),

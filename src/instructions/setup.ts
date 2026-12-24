@@ -128,6 +128,8 @@ export interface SetupAgentToolsOptions extends AgentToolPlaces {
   readonly confirm: (question: string) => Promise<boolean>;
   readonly interactive: boolean;
   readonly runTool: RunTool;
+  /** why: what a person's own MCP entry starts: a path where the name `simlock` reaches another copy. A project's entry is shared, and a path of one machine breaks it on every other. */
+  readonly mcpCommand?: string;
   readonly mcp?: boolean | undefined;
   readonly tool?: AgentTool | undefined;
   /** why: leaves a skill and a connection that are already right as they are, and says so, so a second run changes nothing. */
@@ -229,7 +231,7 @@ async function connectTool(
   if (options.keepCurrent === true && (await isConnected(options, tool, scope))) {
     return { status: "already" };
   }
-  return connectMcp(options.runTool, tool, scope, options.workingDirectory);
+  return connectMcp(options, tool, scope);
 }
 
 async function inspectTools(
@@ -277,10 +279,9 @@ async function wantsMcpFor(
 type McpResult = NonNullable<SetupToolReport["mcp"]>;
 
 async function connectMcp(
-  runTool: RunTool,
+  { mcpCommand = "simlock", runTool, workingDirectory: cwd }: SetupAgentToolsOptions,
   tool: AgentTool,
   scope: SetupScope,
-  cwd: string,
 ): Promise<McpResult> {
   if (tool === "codex" && scope === "project") {
     return { status: "skipped", reason: "codex mcp add has no project scope" };
@@ -288,8 +289,17 @@ async function connectMcp(
   const { bin } = AGENT_TOOLS[tool];
   const args =
     tool === "claude-code"
-      ? ["mcp", "add", "-s", scope, "simlock", "--", "simlock", "mcp"]
-      : ["mcp", "add", "simlock", "--", "simlock", "mcp"];
+      ? [
+          "mcp",
+          "add",
+          "-s",
+          scope,
+          "simlock",
+          "--",
+          scope === "user" ? mcpCommand : "simlock",
+          "mcp",
+        ]
+      : ["mcp", "add", "simlock", "--", mcpCommand, "mcp"];
   return mcpResult(tool, bin, await runTool(bin, args, { cwd }));
 }
 
