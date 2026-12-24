@@ -34,7 +34,7 @@ Anyone who controls the gateway, or holds an operator token for it, can lease an
    {"secret":"slk_7mQ2xVb9Lr4pK0sZt8YcN1dHf6WjE3uAoG5iRk2Pq-s","token":{"id":"tok_9c1d4e7a-2b6f-4f3a-8d0e-5a7b3c9e1f24","role":"worker","label":"mac-mini-2","createdAt":1792569600000}}
    ```
 
-   Copy the `secret`: it is printed once. Make one token per worker (see [One join token per worker](#one-join-token-per-worker)).
+   Copy the `secret`: it is printed once. Make one token per worker (see [One join token per worker](#one-join-token-per-worker)). To join the gateway's own machine, skip this page: run `simlock setup --as gateway+worker` there.
 
 2. On the worker, when no agent is using it, run setup and choose **Lease devices to a gateway on another machine**:
 

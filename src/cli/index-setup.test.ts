@@ -536,7 +536,7 @@ describe.skipIf(process.platform === "win32")("simlock setup without its questio
   it("exits 2, names the flag and leaves nothing behind for a missing or wrong value", async () => {
     const wrong: readonly (readonly [readonly string[], string])[] = [
       [["--as"], "--as"],
-      [["--as", "gateway"], "--as"],
+      [["--as", "gateways"], "--as"],
       [["--as", "worker", "--as", "worker"], "--as"],
       [["--start-at-login"], "--start-at-login"],
       [["--start-at-boot", "--user"], "--start-at-boot"],
@@ -553,6 +553,10 @@ describe.skipIf(process.platform === "win32")("simlock setup without its questio
       expect(messageOf(stderr), flags.join(" ")).toContain(flag);
       expect(await mac.files(), flags.join(" ")).toEqual(before);
     }
+    const login = await (await TestMac.create()).run(["setup", "--start-at-login"]);
+    expect(messageOf(login.stderr)).toBe(
+      "--start-at-login needs --as worker, gateway or gateway+worker",
+    );
     const linux = await TestMac.create({ manager: new FakeServiceManager({ manager: "systemd" }) });
     const boot = await linux.run([...AS_WORKER, "--start-at-boot"]);
     expect(boot.code).toBe(2);

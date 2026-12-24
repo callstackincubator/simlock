@@ -60,6 +60,17 @@ export interface MacOptions {
   readonly runtimes?: readonly string[];
 }
 
+/** why: the id this machine's worker has for a gateway. */
+export const WORKER_ID = "wrk_this-machine";
+
+/** why: the gateway beside the worker, in `test-setup-gateway.ts`. */
+export interface SecondDaemon {
+  readonly present: () => Promise<boolean>;
+  /** why: the environment of a command that reaches the gateway, and of one that reaches the worker beside it. */
+  readonly environment: (base: CliEnvironment) => CliEnvironment;
+  readonly worker: (base: CliEnvironment) => CliEnvironment;
+}
+
 export interface Visit {
   readonly code: number;
   readonly stdout: string;
@@ -92,6 +103,8 @@ export class TestMac {
   output: CliEnvironment["stderr"] | undefined;
   /** why: a worker that answers and is not ready within the limit. */
   startFails: Error | undefined;
+  /** why: false is a worker that answers and does not say which one it is. */
+  saysWho = true;
   /** why: runs when a command asks the worker to stop. */
   onStop: () => void = () => undefined;
   /** why: runs while the check of the machine waits for the worker's answer. */
@@ -117,6 +130,7 @@ export class TestMac {
   onSettings: () => void | Promise<void> = () => undefined;
   /** why: runs at each start of the worker, before it answers. */
   onStart: () => void = () => undefined;
+  second: SecondDaemon | undefined;
   stdin: FakeStdinLine = new FakeStdinLine("");
   #config: Config | undefined;
   #startedAt = 0;
@@ -319,6 +333,9 @@ export class TestMac {
           foreignDevices: 0,
         })),
       }),
+      listWorkers: answers(
+        async () => ({ workers: this.saysWho ? [{ id: WORKER_ID }] : [] }) as never,
+      ),
       updateDaemon: async () => ({ update: null }) as never,
       stopDaemon: async () => {
         this.onStop();
@@ -395,13 +412,33 @@ export class TestMac {
 
   async run(argv: readonly string[], terminal?: FakeTerminal): Promise<Visit> {
     const output = outputCapture();
-    const code = await runCli(argv, output.environmentWith(this.#environment(terminal)));
+    const base = output.environmentWith(this.#environment(terminal));
+    const code = await runCli(argv, await this.#withSecond(base));
     return {
       code,
       stdout: output.stdout,
       stderr: output.stderr,
       terminal: terminal ?? new FakeTerminal(),
     };
+  }
+
+  /** why: a plain `simlock` reaches the worker where one was set up, and else the gateway if there is one. */
+  async #withSecond(base: CliEnvironment): Promise<CliEnvironment> {
+    const { second } = this;
+    if (second === undefined) return base;
+    const gatewayPresent = await second.present();
+    const known = { ...base, daemonHome: { ...base.daemonHome, gatewayPresent } };
+    const worker = second.worker(known);
+    const gateway = second.environment(known);
+    const reachesGateway =
+      gatewayPresent && !(await this.filesystem.exists(join(ROOT, "instance.json")));
+    const daemonOf = async (role: "gateway" | "worker"): Promise<CliEnvironment> => ({
+      ...(role === "gateway" ? gateway : worker),
+      daemonOf,
+      // why: each daemon's own folder has the token that a command without another one uses.
+      readAdminTokenFile: async () => "admin-token",
+    });
+    return { ...(reachesGateway ? gateway : worker), daemonOf };
   }
 
   /** why: a person at a terminal who keeps the present use of the machine, and answers each later question as it comes. */
