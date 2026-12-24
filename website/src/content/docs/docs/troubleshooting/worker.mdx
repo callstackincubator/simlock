@@ -54,10 +54,10 @@ On macOS, `simlock doctor` also prints `Warning: service <name> runs Node <older
 | `foreign-provenance-change` | A device no longer carries the marks that show Simlock made it, for example after it was erased by hand. | Nothing. Check the device; delete it if it is not yours. |
 | `orphan-device` | A device sits in Simlock's device folder with no record. | Nothing. See [Orphaned devices](#orphaned-devices). |
 | `orphan-process` | A simulator or emulator runs that Simlock has no record of. | Nothing. |
-| `warm-pool-target-unreachable` | A warm pool target can never be filled: its runtime is not installed, its model is unknown, `<platform>.virtualDevices` is `false`, its mode is not in `ios.modes` (`mode-unavailable`), or it asks for more than capacity allows. | Nothing. Fix or remove the target. See [Make leases start faster](/simlock/docs/worker/warm-pool#when-it-fails). |
+| `warm-pool-target-unreachable` | A warm pool target can never be filled: its runtime is not installed, its model is unknown, `<platform>.virtualDevices` is `false`, its mode is not in `ios.modes` or [simslim cannot run](#simslim-unavailable) (`mode-unavailable`), or it asks for more than capacity allows. | Nothing. Fix or remove the target. See [Make leases start faster](/simlock/docs/worker/warm-pool#when-it-fails). |
 | `tag-names-absent-backend` | A tag in `tags`, `android.virtualTags` or `ios.virtualTags` is the id of a backend this worker does not run (`avd`, `redroid` or `simctl`), so it never matches a device and a lease that names it is refused. It names the key and the tag. | Nothing. List an Android backend in `android.virtualDevices`, turn on `ios.virtualDevices` for `simctl`, or remove the tag. |
 | `driver-unavailable` | A platform's driver was refused at start, so the platform is off. It carries a `reason` and a `detail` that says what to run, and prints as `Unavailable [<platform>] <reason>: <detail>` on stderr. | Nothing. See [iOS or Android stays off](#ios-or-android-stays-off). |
-| `driver-advisory` | A platform tool reported something worth knowing that is not a fault. The code is in the message: [`default-image-tag-not-installed`](#default-image-tag-not-installed), [`host-gpu-not-usable`](#host-gpu-not-usable), [`usb-capture-camera`](#an-iphone-over-usb-needs-the-camera-permission), or `adb-protocol-mismatch`, where the running adb is another version than the SDK's and every physical Android phone shows as not present (see [No Android phone is seen](/simlock/docs/worker/enrol-phones#no-android-phone-is-seen)). | Nothing. |
+| `driver-advisory` | A platform tool reported something worth knowing that is not a fault. The code is in the message: [`default-image-tag-not-installed`](#default-image-tag-not-installed), [`host-gpu-not-usable`](#host-gpu-not-usable), [`simslim-unavailable`](#simslim-unavailable), `slim-exclude-overruled` (an entry of `ios.slim.exclude` that has no effect, since slim keeps that service on), `slim-except-unknown` (a name in `ios.slim.except` that is no category, and is ignored), [`usb-capture-camera`](#an-iphone-over-usb-needs-the-camera-permission), or `adb-protocol-mismatch`, where the running adb is another version than the SDK's and every physical Android phone shows as not present (see [No Android phone is seen](/simlock/docs/worker/enrol-phones#no-android-phone-is-seen)). | Nothing. |
 | `module-unavailable` | An optional feature that is on cannot run on this machine. The remedy says why. | Nothing. |
 | `module-advisory` | An optional feature works and tells you something worth acting on. It prints as `Warning [<module>] <message> <remedy>`, for example [`fseventsd` using too much memory](#fseventsd-uses-too-much-memory). | Nothing. |
 
@@ -250,6 +250,16 @@ This does not cover physical phones: they use the machine's normal adb, not Siml
 **Fix.** Set `android.emulator.gpu` to `host` to use the GPU anyway, or to `auto` to stop the warning. See [Change a setting](/simlock/docs/worker/change-a-setting#watch-android-emulators-in-a-window).
 
 **Check:** `simlock doctor` no longer prints the warning.
+
+## simslim-unavailable
+
+**Symptom.** `simlock doctor` prints `Warning [ios] simslim-unavailable`, and slim iOS leases are refused with `MODE_UNAVAILABLE`. Full leases work.
+
+**Cause.** Simlock slims simulators with simslim, a program in its package, and tries it once when the daemon starts. The message says what went wrong: the file is missing, may not be executed, did not answer in time or is another version. A Mac's security software can block it. A comma in the path of Simlock's device folder also stops slimming.
+
+**Fix.** Allow the program, or install Simlock again. For a comma in the path, set `drivers.ios.deviceRoot` to a path without one. Then run `simlock daemon restart`. To serve only full simulators, set `ios.modes` to `["full"]`.
+
+**Check:** `simlock doctor` no longer prints the warning, and `simlock lease --platform ios --mode slim` is granted.
 
 ## fseventsd uses too much memory
 

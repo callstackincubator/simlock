@@ -18,7 +18,6 @@ import {
   plantManagedDevice,
   overridesFolder,
   overridesPath,
-  recordPath,
   overridesPlist,
   FaultyFilesystem,
   instanceId,
@@ -116,7 +115,7 @@ describe("iOS simulators", () => {
       }
     });
 
-    it("keeps a shut-down copy of the device in the sources set as a ready baseline source with its disabled.plist, and a failing clone keeps no row", async () => {
+    it("keeps a shut-down copy of the device in the sources set as a ready baseline source without the settings file of its services, and a failing clone keeps no row", async () => {
       const database = await memorySourceDatabase();
       const rowsAtShutdown: unknown[] = [];
       const filesystem = new MemoryFilesystem();
@@ -156,9 +155,7 @@ describe("iOS simulators", () => {
         { ...simctl("shutdown", driverData.udid), options: {} },
         { ...cloneInvocation, options: {} },
       ]);
-      expect(await filesystem.readFile(overridesPath(cloneUdid))).toBe(
-        overridesPlist({ "a.b": true }),
-      );
+      expect(await filesystem.exists(overridesFolder(cloneUdid))).toBe(false);
       await expect(driver.listSources()).resolves.toEqual([
         {
           id: "device-1",
@@ -251,69 +248,22 @@ describe("iOS simulators", () => {
     });
   });
 
-  it.each([
-    {
-      name: "copies the seed's disabled.plist and its record of named services to the new simulator",
-      seedHas: true,
-      failing: undefined,
-    },
-    { name: "copies nothing when the seed has none", seedHas: false, failing: undefined },
-    {
-      name: "logs a warning and goes on when the copy fails",
-      seedHas: true,
-      failing: "copyFile" as const,
-    },
-  ])("a provision $name", async ({ seedHas, failing }) => {
-    const filesystem = new FaultyFilesystem();
+  it("a provision gives the new simulator no settings file of the source's services, since a slim boot writes one", async () => {
+    const filesystem = new MemoryFilesystem();
     await plantManagedDevice(filesystem);
-    if (seedHas) {
-      await filesystem.mkdirp(overridesFolder(seedUdid));
-      await filesystem.writeFileAtomic(overridesPath(seedUdid), overridesPlist({ "a.b": true }));
-      await filesystem.writeFileAtomic(recordPath(seedUdid), '["a.b"]');
-    }
+    await filesystem.mkdirp(overridesFolder(seedUdid));
+    await filesystem.writeFileAtomic(overridesPath(seedUdid), overridesPlist({ "a.b": true }));
     await plantSeedClone(filesystem);
-    filesystem.failing = failing;
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-      {
-        match: copyCreate(),
-        result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
-      },
+      { match: copyCreate(), result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` } },
     ]);
-    const logger = new RecordingLogger();
-    const driver = await iosDriverOver({
-      database: await seededDatabase(),
-      clock: new FakeClock(),
-      driverConfig: { deviceRoot },
-      filesystem,
-      idGenerator: { generate: () => "device-1" },
-      instanceId,
-      launchdOverridesRoot: overridesRoot,
-      logger,
-      processRunner: runner,
-      simlockHome: "/home/.simlock",
-    });
-    scopedRunners.push(runner);
+    const driver = await createDriver(runner, new FakeClock(), filesystem, await seededDatabase());
     await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
 
     await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: driverData.udid });
 
-    const copied = failing === undefined && seedHas;
-    expect(await filesystem.exists(overridesPath(driverData.udid))).toBe(copied);
-    expect(await filesystem.exists(recordPath(driverData.udid))).toBe(copied);
-    if (copied) {
-      expect(await filesystem.readFile(recordPath(driverData.udid))).toBe('["a.b"]');
-      expect(await filesystem.readFile(overridesPath(driverData.udid))).toBe(
-        overridesPlist({ "a.b": true }),
-      );
-    }
-    expect(logger.warnings).toEqual(
-      failing === undefined
-        ? []
-        : [
-            `could not copy the launchd overrides of seed ${seedUdid} to ${driverData.udid}: disk full`,
-          ],
-    );
+    expect(await filesystem.exists(overridesFolder(driverData.udid))).toBe(false);
   });
 
   it("keeps no copy of a slim spec's mode in driver data", async () => {

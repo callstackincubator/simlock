@@ -59,7 +59,7 @@ export class VirtualDevicesOffError extends UnknownModelError {
   }
 }
 
-/** why: an iOS lease or target whose resolved mode `ios.modes` does not list (ADR 0082 §3); mapped to `MODE_UNAVAILABLE`, and the warm pool reads it as `mode-unavailable`. */
+/** why: an iOS lease or target whose resolved mode the worker does not serve: `ios.modes` leaves it out (ADR 0082 §3) or simslim cannot run (ADR 0133 §4); mapped to `MODE_UNAVAILABLE`, and the warm pool reads it as `mode-unavailable`. */
 export class ModeUnavailableError extends Error {
   constructor(
     readonly mode: DeviceMode,

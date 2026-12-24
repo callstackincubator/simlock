@@ -1,10 +1,11 @@
 # Vendored: simslim
 
-**Nothing runs these programs yet.** They are in the package so that the work
-that calls simslim (#2703: slim boots through simslim's own `on --no-boot`, and
-the checks of its feature and category names) has one program to call, and so
-that what ships is proved before anything depends on it. When a consumer
-exists, this paragraph names it.
+`src/simslim/` runs these programs, and nothing else does: a macOS worker that
+may serve slim iOS simulators asks the program for its version, categories and
+features when it starts, has it write a shutdown simulator's profile before the
+boot (`on --no-boot`) and check it after (`verify`). A new build moves
+`SIMSLIM_VERSION` in `src/simslim/answers.ts` and the recordings in
+`src/simslim/fixtures/` with it.
 
 ## Upstream
 

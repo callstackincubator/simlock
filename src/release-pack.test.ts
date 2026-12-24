@@ -339,7 +339,7 @@ describe.skipIf(process.platform === "win32")(
     function check(
       defect: Defect = {},
       broken: string = PROGRAMS[0] ?? "",
-      migrated: readonly string[] = CATEGORIES,
+      names: { readonly categories?: readonly string[]; readonly version?: string } = {},
     ): { status: number | null; errors: string } {
       root = mkdtempSync(join(tmpdir(), "simlock-check-simslim-"));
       const repo = join(root, "repo");
@@ -359,12 +359,12 @@ describe.skipIf(process.platform === "win32")(
         `export const SLIM_FEATURE_NAMES = ${JSON.stringify(FEATURES)};\n`,
       );
       built(
-        "drivers/ios/backends/simctl/slim-labels",
-        `export const SLIM_CATEGORIES = ${JSON.stringify(CATEGORIES.map((name) => ({ name })))};\n`,
+        "simslim/answers",
+        `export const SIMSLIM_VERSION = "${names.version ?? "0.18.0-simlock.1"}";\n`,
       );
       built(
         "drivers/ios/backends/simctl/definition",
-        `const section = { slim: { except: ${JSON.stringify(migrated)} } };
+        `const section = { slim: { except: ${JSON.stringify(names.categories ?? CATEGORIES)} } };
          export const simctlDriverConfig = { migrations: [{ migrate: () => ({ section }) }] };\n`,
       );
       const shipped = join(root, "stage/package/dist/vendor/simslim");
@@ -393,12 +393,18 @@ describe.skipIf(process.platform === "win32")(
       return { status: run.status, errors: run.stderr };
     }
 
-    it("fails when the migration writes a category name the programs do not have", () => {
-      expect(check({}, "", [...CATEGORIES, "gone"])).toEqual({
+    it("fails when Simlock's own side moves alone: a category its migration writes, or the version it works with", () => {
+      expect(check({}, "", { categories: [...CATEGORIES, "gone"] })).toEqual({
         status: 1,
         errors: PROGRAMS.map(
           (program) =>
-            `::error::${program} has no category [gone], which the ios.slim.categories migration writes\n`,
+            `::error::${program}: profiles --json lacks [gone] and adds [] against Simlock's names\n`,
+        ).join(""),
+      });
+      expect(check({}, "", { version: "0.19.0" })).toEqual({
+        status: 1,
+        errors: PROGRAMS.map(
+          (program) => `::error::${program} does not run, or does not print "simslim 0.19.0"\n`,
         ).join(""),
       });
     });
@@ -424,10 +430,7 @@ describe.skipIf(process.platform === "win32")(
         "a category differs": [
           { categories: ["widgets"] },
           (program) =>
-            [
-              `::error::${program}: profiles --json lacks [siri] and adds [] against Simlock's names`,
-              `::error::${program} has no category [siri], which the ios.slim.categories migration writes`,
-            ].join("\n"),
+            `::error::${program}: profiles --json lacks [siri] and adds [] against Simlock's names`,
         ],
       };
       const messages: Record<string, string> = {};

@@ -1,4 +1,5 @@
 // why: the entry a test outside the iOS driver imports: the planted sources and the scripted-`simctl` driver that the driver's own tests build.
+export { SimctlHost } from "./test-simctl-host.js";
 export { iosDriverOver } from "./test-driver.js";
 export * from "./test-sources.js";
 export {

@@ -39,6 +39,7 @@ import {
   reserveOnVirtualPlatforms,
   type WarmTargetFigures,
 } from "./warm-pool/index.js";
+import type { CapacityReader } from "./core-ports.js";
 import type { StartupRead } from "./startup-read.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
@@ -447,7 +448,11 @@ export class Doctor {
         }
       }),
     );
-    return perDriver.flat();
+    const ofPlatforms = (this.options.platformAdvisories?.() ?? []).map((advisory) => ({
+      ...advisory,
+      kind: "driver-advisory" as const,
+    }));
+    return [...ofPlatforms, ...perDriver.flat()];
   }
 
   /**
@@ -600,20 +605,37 @@ export class Doctor {
     if (warmPool === undefined || !enabled) return [];
     const limits = warmPool.runningCapacity();
     const figures = warmPool.figures().targets.filter((target) => target.origin === "configured");
+    return [
+      ...(await this.#unreachableTargets(figures)),
+      ...this.#targetsOverLimit(targets, limits),
+    ];
+  }
+
+  async #unreachableTargets(figures: readonly WarmTargetFigures[]): Promise<DoctorFinding[]> {
     const catalogs = await this.#catalogsOfMissingRuntimes(figures);
-    const { android, ios } = this.options.config;
     const { policy } = this.options.config.downloads;
     const findings: DoctorFinding[] = [];
     for (const target of figures) {
       const virtualDevices = this.options.config[target.platform].virtualDevices !== false;
       findings.push(
-        ...unreachableTarget(target, catalogs.get(target.platform), virtualDevices, ios.modes, {
+        ...unreachableTarget(target, catalogs.get(target.platform), virtualDevices, {
+          configuredModes: this.options.config.ios.modes,
+          slimUnavailable: this.options.iosModes?.slimUnavailable,
           component:
             virtualDevices && policy !== "never" ? await this.#componentFor(target) : undefined,
           policy,
         }),
       );
     }
+    return findings;
+  }
+
+  #targetsOverLimit(
+    targets: DoctorOptions["config"]["warmPool"]["targets"],
+    limits: CapacityReader["runningCapacity"],
+  ): DoctorFinding[] {
+    const { android, ios } = this.options.config;
+    const findings: DoctorFinding[] = [];
     const reserves = reservedRunning(
       {
         reserveRunning: reserveOnVirtualPlatforms(

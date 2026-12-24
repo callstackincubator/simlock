@@ -211,7 +211,7 @@ A seed is the simulator or emulator Simlock copies to make each device a lease g
 | Limits stay low after you raised one | The other limits kept the machine's defaults. | Set `maxDevices`, the platform's `maxRunning` and the global `maxRunning` together. |
 | `(at RAM budget)` while devices sit idle | The RAM sizes are larger than the devices use. | Lower the `ramBudget` sizes, or `iosSlimBytesPerDevice` for slim. |
 | `(over limit)` | You lowered a limit below what runs now. | Nothing. New boots wait until devices end. |
-| `MODE_UNAVAILABLE` on a lease | `ios.modes` leaves out the mode the lease needs. | Add the mode to `ios.modes`, or ask agents for the mode you serve. |
+| `MODE_UNAVAILABLE` on a lease | `ios.modes` leaves out the mode the lease needs, or the message names simslim, which the Mac cannot run. | Add the mode to `ios.modes`, or ask agents for the mode you serve. For simslim, see [`simslim-unavailable`](/simlock/docs/troubleshooting/worker#simslim-unavailable). |
 | `simlock doctor` warns about warm pool targets | Your targets add up to more devices than the running limit allows. | Raise the running limits or lower the targets' `count`. |
 
 Keys: [Configuration reference](/simlock/docs/reference/configuration#capacity).

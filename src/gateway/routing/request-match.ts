@@ -57,15 +57,21 @@ export function baselineMismatchOf(worker: WorkerView, request: RoutableRequest)
 }
 
 /**
- * why: ADR 0082 §4: whether the worker serves the iOS mode the request names or a baseline gives it
- * (`withBaseline`). A request with no mode, a physical one, another platform, or a catalog without
- * `modes` (a worker that serves both, or one from before the field) is served.
+ * why: ADR 0082 §4: whether the worker serves the iOS mode it would give the request (`modeOn`), so
+ * a request with no mode is not left to wait for a worker that cannot serve its own default. A
+ * physical request, another platform, or a catalog without `modes` (a worker that serves both, or
+ * one from before the field) is served.
  */
 export function servesMode(worker: WorkerView, request: RoutableRequest): boolean {
   if (request.physical === true) return true;
-  const { mode } = withBaseline(worker, request);
+  const mode = modeOn(worker, request);
   const modes = catalogOf(worker, request)?.modes;
   return mode === undefined || modes === undefined || modes.includes(mode);
+}
+
+/** why: the mode a worker would give: the one asked for, a baseline's, or the worker's default, which it still names while it cannot serve it (ADR 0133 §4). */
+export function modeOn(worker: WorkerView, request: RoutableRequest): "slim" | "full" | undefined {
+  return withBaseline(worker, request).mode ?? catalogOf(worker, request)?.defaultMode;
 }
 
 /**

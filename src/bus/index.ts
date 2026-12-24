@@ -273,10 +273,8 @@ export interface EventMap {
     readonly address: string;
     readonly platform: "ios";
     readonly categories: readonly string[];
-    readonly labelCount: number;
     readonly durationMs: number;
-    readonly signature: string;
-    readonly unknownLabels: readonly string[];
+    readonly simslimVersion: string;
   };
   "component.install-started": {
     readonly platform: string;

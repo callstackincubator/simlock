@@ -50,12 +50,15 @@ export class StatusHandlers {
   >(entry: Entry): Entry {
     const { ios, android } = this.options.config;
     if (entry.platform === "ios") {
+      // why: a worker that serves no mode now still sends the ones it is set to: absent would mean both, and its refusal sends a gateway to the next worker (ADR 0133 §4).
+      const inEffect = this.options.iosModes?.served ?? ios.modes;
+      const modes = inEffect.length === 0 ? ios.modes : inEffect;
       // why: sent only when one mode is served, because absent already means both for every older worker (ADR 0082 §4).
       return {
         ...entry,
         defaultMode: ios.defaultMode,
-        ...(ios.modes.length === 1 ? { modes: ios.modes } : {}),
-        ...(ios.modes.length === 1 ? withModelModes(entry, ios.modes) : {}),
+        ...(modes.length === 1 ? { modes } : {}),
+        ...(modes.length === 1 ? withModelModes(entry, modes) : {}),
       };
     }
     if (entry.platform === "android" && android.defaultImageTag !== undefined) {

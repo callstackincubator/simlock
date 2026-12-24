@@ -3,18 +3,7 @@ import { describe, expect, it } from "vitest";
 import { FakeClock } from "../../../../ports/clock/index.js";
 import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
 import { promiseState } from "../../../../test-support/promise-state.js";
-import {
-  exceptAllBut,
-  FaultyFilesystem,
-  createSlimDriver,
-  driverData,
-  flushMicrotasks221,
-  plantManagedDevice,
-  prepareSlim,
-  simctl,
-  slimBootCalls,
-  waitForCalls,
-} from "../../test-slim.js";
+import { driverData, flushMicrotasks221, simctl, waitForCalls } from "../../test-slim.js";
 import {
   createDriver,
   listDevicesInvocation,
@@ -67,28 +56,6 @@ async function seedBootstatus(fullBootTimeoutMs?: number): Promise<Hanging> {
     fullBootTimeoutMs,
   );
   return { clock, done: driver.provision(spec), runner };
-}
-
-async function readback(): Promise<Hanging> {
-  const filesystem = new FaultyFilesystem();
-  await plantManagedDevice(filesystem);
-  const runner = new ScriptedProcessRunner(
-    slimBootCalls(udid, "").map(({ match }, index) => ({ hangs: index === 4, match })),
-  );
-  const clock = new FakeClock();
-  const slim = { bootTimeoutMs: 300_000, except: exceptAllBut("widgets") };
-  const driver = await createSlimDriver(
-    runner,
-    filesystem,
-    slim,
-    undefined,
-    undefined,
-    false,
-    clock,
-  );
-  const runtimeId = "com.apple.CoreSimulator.SimRuntime.iOS-18-5";
-  const slimmed = { ...device, driverData: { ...driverData, runtimeId } };
-  return { clock, done: driver.makeReady(slimmed, prepareSlim), runner };
 }
 
 describe("iOS command limits", () => {
@@ -147,7 +114,6 @@ describe("iOS command limits", () => {
       start: () => seedBootstatus(400_000),
       title: "simctl bootstatus of a seed being made, with ios.full.bootTimeoutMs 400000,",
     },
-    { hang: 5, limitMs: 120_000, start: readback, title: "launchctl print-disabled" },
   ])(
     "a hung $title is ended by the clock at $limitMs ms and not 1 ms before, and is spawned with no limit of its own",
     async ({ hang, limitMs, start }) => {

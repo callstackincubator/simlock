@@ -36,6 +36,7 @@ import {
   type IosDriverOptions,
   type IosSection,
   type IosServices,
+  type SimulatorSlimming,
   type SlimmedFact,
   defaultIosDeviceRoot,
   iosBackendModules,
@@ -119,6 +120,8 @@ export interface DriverDiscoveryContext {
   readonly tcpProbe: TcpProbe;
   readonly iosConfig?: IosSection;
   readonly slimByDefault?: boolean;
+  /** why: simslim, which the worker starts before its drivers; absent, the iOS driver boots every simulator full (ADR 0133 §1). */
+  readonly slimming?: SimulatorSlimming | undefined;
   readonly androidConfig?: AndroidSection;
   /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
   readonly androidVirtualDevices?: boolean | readonly string[];
@@ -439,6 +442,7 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosDriverO
     tcpStreamConnector: new NodeTcpStreamConnector(),
     ...(options.iosConfig === undefined ? {} : { config: options.iosConfig }),
     ...(options.slimByDefault === undefined ? {} : { slimByDefault: options.slimByDefault }),
+    ...(options.slimming === undefined ? {} : { slimming: options.slimming }),
     // why: Ambient like `homedir()` above, and read here rather than in the driver so the
     // composition root stays the only place that touches process state.
     ...(process.getuid === undefined ? {} : { uid: process.getuid() }),
@@ -678,10 +682,8 @@ export function emitSlimDiagnostic(
         address: fact.address,
         platform: "ios",
         categories: fact.categories,
-        labelCount: fact.labelCount,
         durationMs: fact.durationMs,
-        signature: fact.signature,
-        unknownLabels: fact.unknownLabels,
+        simslimVersion: fact.simslimVersion,
       },
       "driver-diagnostics",
     );

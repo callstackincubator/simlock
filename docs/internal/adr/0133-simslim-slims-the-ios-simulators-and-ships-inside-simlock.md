@@ -6,10 +6,13 @@
   Commands, limits, messages and cases are in the feature.
 - **Supersedes:** [ADR 0060](0060-ios-slim-writes-launchd-overrides-while-the-simulator-is-shut-down.md).
   What stays of it is restated in §2 and §5.
-- **Narrows:** [ADR 0066](0066-a-slim-lease-may-keep-named-categories-running.md)
+- **Narrows:** [ADR 0007](0007-a-lease-request-chooses-the-device-mode.md) §8
+  (an uncertain pass reports `full` when a write failed too);
+  [ADR 0066](0066-a-slim-lease-may-keep-named-categories-running.md)
   §2 (who writes and checks the list) and §6 (there is no copied list);
   [ADR 0082](0082-a-worker-may-serve-only-some-ios-device-modes.md) §1 (a
-  worker also stops serving `slim` when simslim cannot run);
+  worker also stops serving `slim` when simslim cannot run) and §4 (a
+  request with no mode goes only to a worker that serves its own default);
   [ADR 0083](0083-a-worker-may-turn-single-slim-services-on-or-off-beside-its-categories.md)
   §1 (the names of the settings), §2 (`exclude` no longer wins over simslim),
   §3 (an `exclude` service is not checked) and §5 (no record is kept);
@@ -54,10 +57,14 @@ flowchart LR
    the daemon hands the module over.
 2. **Simlock boots, simslim does not.** simslim writes to the shut-down
    simulator, Simlock boots it once, simslim checks it. A simulator that
-   does not come up as asked is judged by ADR 0060's table: `full` when
-   the check disagrees, `slim` when it cannot answer, a failed boot when
-   the lease asked for a service that is off or cannot be checked. A
-   recovery boot runs neither.
+   does not come up as asked is judged by ADR 0060's table, with one row
+   changed: `full` when the check disagrees, `slim` when only the check
+   gives no answer, `full` when a write failed too, since then nothing
+   confirms the simulator is slim. Such a simulator may still be slim from
+   an earlier boot, which its lease is not told; it stays in the slim pool
+   and never serves a full lease. The boot fails when the lease asked for a
+   service that is off or cannot be checked. A recovery boot runs
+   neither.
 3. **One tested version ships in the package.** Its licence and those of
    the libraries inside it are beside it. Nothing is downloaded, and no
    setting names another copy. Until simslim releases `on --no-boot`, that
@@ -72,7 +79,9 @@ flowchart LR
 4. **A worker whose simslim cannot run does not serve `slim`.** It is
    checked once, when the daemon starts. The daemon starts all the same,
    `simlock doctor` says why, and a lease that would be slim is refused
-   `MODE_UNAVAILABLE`. It is never quietly given a full simulator.
+   `MODE_UNAVAILABLE`. It is never quietly given a full simulator. The
+   worker's default mode stays what the operator set, so a gateway sends a
+   request with no mode only to a worker that serves its own default.
 5. **Simlock touches the settings file in two cases only.** Before simslim
    runs, it sets the entries simslim does not manage to what
    `ios.slim.exclude` says. After it deletes a simulator, it removes the

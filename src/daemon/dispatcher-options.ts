@@ -11,6 +11,7 @@ import type {
   ComponentInstaller,
   Doctor,
   HostFacts,
+  IosModes,
   Nuke,
   PassthroughResolver,
   PhysicalEnrollment,
@@ -56,6 +57,7 @@ export interface DispatcherOptions {
   readonly doctor?: Doctor;
   readonly eventHistory: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
   readonly deviceModes: DeviceModeReader;
+  readonly iosModes?: IosModes | undefined;
   readonly leases: LeaseCommands;
   readonly logger?: Logger;
   /** why: Classifies a thrown error for the `operation` log line (`classifyError` in production).

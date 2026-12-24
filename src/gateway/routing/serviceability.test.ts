@@ -170,6 +170,59 @@ describe("assess", () => {
     }
   });
 
+  // why: what a worker whose simslim cannot run sends: its own default and no list of categories (ADR 0133 §4).
+  const CANNOT_SLIM: CatalogEntry = { ...IOS, defaultMode: "slim", modes: ["full"] };
+
+  const SLIM_ONLY_CANNOT: CatalogEntry = { ...CANNOT_SLIM, modes: ["slim"] };
+  const ASK_FOR_FULL =
+    'No worker serves slim iOS simulators; ask for a full one (--mode full, or mode: "full")';
+  const RUN_DOCTOR = "No worker can slim iOS simulators now; run `simlock doctor` on the workers";
+
+  it.each([
+    [{}, CANNOT_SLIM, ASK_FOR_FULL],
+    [{ except: ["store"] }, CANNOT_SLIM, ASK_FOR_FULL],
+    [{ except: ["store"], mode: "slim" as const }, CANNOT_SLIM, ASK_FOR_FULL],
+    [{ except: ["store"] }, SLIM_ONLY_CANNOT, RUN_DOCTOR],
+  ])(
+    "row 5: refuses %j with MODE_UNAVAILABLE at once, not with a wait or as a bad name, when the only worker cannot slim and sends %j, busy or not",
+    (named, entry, message) => {
+      const capacity = statusFixture().capacity;
+      const busy = view("wrk_a", entry, {
+        capacity: { ...capacity, ios: { ...capacity.ios, maxRunning: 0 } },
+      });
+
+      for (const only of [view("wrk_a", entry), busy]) {
+        expect(rejectionOf([only], { ...REQUEST, ...named })).toEqual({
+          code: "MODE_UNAVAILABLE",
+          details: { mode: "slim", platform: "ios", served: [] },
+          kind: "reject",
+          message,
+          reason: "unresolvable-spec",
+        });
+      }
+    },
+  );
+
+  it("keeps a request with no mode for the worker that serves its own default, beside one that cannot slim", () => {
+    const works = view("wrk_b", { ...IOS, defaultMode: "slim", slimCategories: ["store"] });
+    const views = [view("wrk_a", CANNOT_SLIM), works];
+
+    expect(assess(REQUEST, views).kind).toBe("route-or-wait");
+    expect(assess({ ...REQUEST, except: ["store"] }, views).kind).toBe("route-or-wait");
+    expect(assess({ ...REQUEST, mode: "full" }, [view("wrk_a", CANNOT_SLIM)]).kind).toBe(
+      "route-or-wait",
+    );
+  });
+
+  it("calls an excepted name a bad request where a worker slims and leaves every category on", () => {
+    const views = [view("wrk_a", { ...IOS, defaultMode: "slim", slimCategories: [] })];
+
+    expect(rejectionOf(views, { ...REQUEST, except: ["store"] })).toMatchObject({
+      code: "BAD_REQUEST",
+      message: "no worker slims every category in except: store",
+    });
+  });
+
   it("row 6: a worker that takes requests and can serve it makes the request route-or-wait, busy or not", () => {
     const capacity = statusFixture().capacity;
     const busy = view("wrk_a", IOS, {

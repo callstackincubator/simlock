@@ -107,7 +107,6 @@ describe("iOS simulators simulator window", () => {
     "-DetachOnAppQuit",
     "YES",
   );
-  const readback = xcrun("spawn", udid, "launchctl", "print-disabled", "system");
   const notInstalled = {
     code: 1,
     stderr: "LSCopyApplicationURLsForBundleIdentifier() failed",
@@ -127,10 +126,10 @@ describe("iOS simulators simulator window", () => {
       expected: [...bootCalls, deviceHub, select],
     },
     {
-      name: "slim, opened before the readback",
+      name: "slim",
       data: slimData,
       options: { mode: "slim", purpose: "prepare" } as const,
-      expected: [...bootCalls, deviceHub, select, readback],
+      expected: [...bootCalls, deviceHub, select],
     },
     { name: "the setting true", headless: true, expected: bootCalls },
   ])(

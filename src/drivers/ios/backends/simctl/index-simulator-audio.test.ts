@@ -19,7 +19,7 @@ import {
   waitForCalls,
   flushMicrotasks221,
 } from "../../test-slim.js";
-import { UNSCOPED_LEGACY_CALLS, scopedRunners, wantedReadback } from "../../test-index.js";
+import { UNSCOPED_LEGACY_CALLS, scopedRunners } from "../../test-index.js";
 
 /**
  * why: The one global invariant, asserted over everything every test in this file recorded
@@ -63,7 +63,6 @@ describe("iOS simulators simulator audio", () => {
     simctlArgs("bootstatus", udid, "-b"),
     simctlArgs("listapps", udid),
   ];
-  const readbackCall = simctlArgs("spawn", udid, "launchctl", "print-disabled", "system");
 
   it.each([
     {
@@ -77,10 +76,10 @@ describe("iOS simulators simulator audio", () => {
       expected: [...bootCalls, ...silence],
     },
     {
-      name: "a slim prepare, silenced before the readback",
+      name: "a slim prepare",
       data: slimData,
       options: { mode: "slim", purpose: "prepare" } as const,
-      expected: [renameCall, ...bootCalls, ...silence, readbackCall],
+      expected: [renameCall, ...bootCalls, ...silence],
     },
     {
       name: "the setting true",
@@ -122,14 +121,6 @@ describe("iOS simulators simulator audio", () => {
             : c.volume !== undefined
               ? [silenceCall(0, c.volume)]
               : [silenceCall(0), silenceCall(1)]),
-        ...(c.options.mode === "slim"
-          ? [
-              {
-                match: simctl("spawn", udid, "launchctl", "print-disabled", "system"),
-                result: { code: 0, stderr: "", stdout: wantedReadback() },
-              },
-            ]
-          : []),
       ]);
       scopedRunners.push(runner);
       const clock = new FakeClock();
