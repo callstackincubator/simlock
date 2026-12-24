@@ -65,6 +65,10 @@ vi.mock("../contract/index.js", async (importOriginal) => {
   loaded.add("contract");
   return await importOriginal();
 });
+vi.mock("./setup-animation.js", async (importOriginal) => {
+  loaded.add("setup-animation");
+  return await importOriginal();
+});
 vi.mock("ws", async (importOriginal) => {
   loaded.add("ws");
   return await importOriginal();
@@ -235,5 +239,25 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
     );
     expect(tunnelLoads).toContain("ws");
     expect(tunnelLoads).not.toContain("ports/ws-uplink");
+  });
+
+  it("loads the animation of simlock setup for the wizard alone, not for any command's module, setup by flags or the MCP entry", async () => {
+    const { COMMANDS } = await import("./tree.js");
+    const nodes = COMMANDS.flatMap((node) => [node, ...(node.children ?? [])]);
+    const others = await loadsDuring(async () => {
+      await Promise.all(nodes.map((node) => node.load()));
+      const { runCli } = await import("./index.js");
+      const absent = () => Promise.reject(new Error("no daemon"));
+      const alone = {
+        ...(await environment()),
+        connectAdmin: absent,
+        connectExistingAdmin: absent,
+      };
+      expect(await runCli(["setup", "--user", "--no-mcp"], alone)).toBe(0);
+      expect(await runCli(["setup", "--as", "worker"], alone)).not.toBe(0);
+      await import("../mcp/main.js");
+    });
+    expect(others).not.toContain("setup-animation");
+    expect(await loadsDuring(() => import("./setup-wizard.js"))).toContain("setup-animation");
   });
 });

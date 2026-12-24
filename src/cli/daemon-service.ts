@@ -19,7 +19,7 @@ const UPDATE_ANSWER_LIMIT_MS = 1_000;
 const RESTART_POLL_MS = 100;
 const QUIET_STOP_MS = 2_000;
 /** why: SIGHUP is a connection or a window that closed. */
-const HELD_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
+export const HELD_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
 /** why: a daemon mostly frees its socket in the moment after it has closed its connections, so only one held longer is worth asking who holds it. */
 const FREED_LIMIT_MS = 1_000;
 /** why: one stop, and one for each daemon that a restart or another command started beside it; more than a few means something keeps starting them. */
@@ -229,6 +229,10 @@ export interface ServiceChange {
   /** why: the last refusal, asked when the service is known and nothing is written yet. */
   readonly check?: () => Promise<void>;
   readonly onRestart?: (() => void) | undefined;
+  /** why: the running daemon was stopped for the change, which a change that fails afterwards does not say. */
+  readonly onStopped?: (() => void) | undefined;
+  /** why: what must work without the service before its removal counts, so a failure of it, or a signal, does not leave neither. */
+  readonly after?: (() => Promise<void>) | undefined;
 }
 
 interface Changed {
@@ -238,7 +242,7 @@ interface Changed {
 /** why: every change of a service runs here, so `daemon install`, `daemon uninstall` and `setup` undo a failed one alike: nothing is written before `check`, and the worker's start is part of the change. */
 async function changingService<T>(
   context: CommandContext,
-  { check, definition, manager, onRestart, options }: ServiceChange,
+  { check, definition, manager, onRestart, onStopped, options }: ServiceChange,
   change: (options: ServiceInstallOptions) => Promise<T>,
 ): Promise<T & Changed> {
   const { environment, token } = context;
@@ -253,6 +257,7 @@ async function changingService<T>(
       const steps = async () => {
         await manager.stage(definition, told);
         stopped = await stopRunningDaemon(environment, token, { onRestart, onWait });
+        if (stopped) onStopped?.();
         return { ...(await change(told)), stopped };
       };
       return await restoring(manager, definition, told, steps, check);
@@ -298,9 +303,10 @@ export function installService(
 }
 
 export function uninstallService(context: CommandContext, change: ServiceChange): Promise<Changed> {
-  const { definition, manager } = change;
+  const { after, definition, manager } = change;
   return changingService(context, change, async (options) => {
     await manager.uninstall(definition, options);
+    await after?.();
     return {};
   });
 }

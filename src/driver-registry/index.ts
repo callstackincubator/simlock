@@ -106,3 +106,15 @@ export function driversWithDefaults(
   }
   return result;
 }
+
+// why: ADR 0134 §6: the settings that show devices in a window, which a service that starts at boot has no screen for. `--at-boot`, setup and `doctor` all read them here.
+export function windowSettings(config: Pick<Config, "android" | "ios">): readonly string[] {
+  const shows = (platform: object, section: string): boolean => {
+    const settings = (platform as Readonly<Record<string, unknown>>)[section];
+    return (settings as { readonly headless?: unknown } | undefined)?.headless === false;
+  };
+  return [
+    ...(shows(config.ios, "simulator") ? ["ios.simulator.headless"] : []),
+    ...(shows(config.android, "emulator") ? ["android.emulator.headless"] : []),
+  ];
+}
