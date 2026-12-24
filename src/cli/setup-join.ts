@@ -5,6 +5,7 @@ import type { SimlockAdminClient, StatusGetOutput } from "../admin/index.js";
 import type { ConfigChange } from "../core/config/index.js";
 import { ServiceFailedError } from "../ports/service/index.js";
 import { errorMessage, withoutFinalStop, withStop } from "../shared/error-message/index.js";
+import { isLoopbackHost } from "../shared/loopback-host/index.js";
 import { changeConfig } from "./config-write.js";
 import { connectDaemonClient } from "./connect.js";
 import {
@@ -35,8 +36,6 @@ const JOIN_KEYS: ReadonlySet<string> = new Set([
   "gateway.localLeases",
   "http.enabled",
 ]);
-/** why: these belong to the old gateway: a header can hold a secret of the proxy in front of it. */
-const OLD_ADDRESS_ONLY = ["headers", "localLeases"] as const;
 
 type GatewayStatus = NonNullable<StatusGetOutput["gateway"]>;
 type Plain = Readonly<Record<string, unknown>>;
@@ -45,8 +44,8 @@ export interface JoinAnswer {
   readonly url: string;
   readonly token: string;
   readonly label?: string | undefined;
-  /** why: the gateway the worker is joined to already, at another address, so what is set for it stays. */
-  readonly sameGateway?: true;
+  /** why: whether the join in the settings file was of this gateway too, at another address. Absent for another gateway, and `unknown` when nothing tells. */
+  readonly oldGateway?: "same" | "unknown";
 }
 
 /** why: what `config.json` itself holds, since a daemon's answer masks the token and the headers. */
@@ -61,9 +60,22 @@ export interface PresentJoin {
   readonly http: unknown;
 }
 
-/** why: keeps what belongs to one gateway: it is the one the worker is joined to, at this address or another. */
-function keepsGateway(present: PresentJoin, answer: JoinAnswer): boolean {
-  return answer.sameGateway === true || keepsAddress(present, answer);
+export function isOnThisMachine(address: string | undefined): boolean {
+  return (
+    address !== undefined && URL.canParse(address) && isLoopbackHost(new URL(address).hostname)
+  );
+}
+
+/** why: `localLeases` is about this machine and its gateway. A header can hold a secret of the proxy in front of an address, so it goes with the address, and only from one loopback port to another is there no proxy to think of. */
+function outdatedKeys(
+  present: PresentJoin,
+  answer: JoinAnswer,
+): readonly ("headers" | "localLeases")[] {
+  if (keepsAddress(present, answer)) return [];
+  if (answer.oldGateway === undefined) return ["headers", "localLeases"];
+  // why: to open a machine that is kept for the fleet unasked is the worse mistake, so `localLeases` gets the doubt.
+  if (answer.oldGateway === "unknown") return ["headers"];
+  return isOnThisMachine(present.url) && isOnThisMachine(answer.url) ? [] : ["headers"];
 }
 
 export type JoinOutcome =
@@ -73,6 +85,8 @@ export type JoinOutcome =
       readonly reason: string;
       /** why: the gateway itself turned the token down, so another one may work. */
       readonly refused?: true;
+      /** why: what the worker met at the address, so another address may do better. Absent when the join failed for another reason. */
+      readonly met?: GatewayStatus["state"] | "another-gateway";
     };
 
 /** why: the old settings, or the worker that uses them, are not back, which matters more than why the join failed. */
@@ -160,7 +174,7 @@ export function isJoinedAs(present: PresentJoin, answer: JoinAnswer): boolean {
 
 function newSettings(present: PresentJoin, answer: JoinAnswer): ConfigChange {
   const kept = isPlain(present.gateway?.value) ? { ...present.gateway.value } : {};
-  if (!keepsGateway(present, answer)) for (const key of OLD_ADDRESS_ONLY) delete kept[key];
+  for (const key of outdatedKeys(present, answer)) delete kept[key];
   const { label, token, url } = answer;
   return {
     set: {
@@ -182,29 +196,57 @@ function oldSettings({ gateway, http }: PresentJoin): ConfigChange {
   };
 }
 
+const HEADERS_GO =
+  "gateway.headers is dropped, because it can hold a secret for the proxy at the old address.";
+
+function unknownNotes(
+  { url = "" }: PresentJoin,
+  answer: JoinAnswer,
+  dropsHeaders: boolean,
+  localLeases: unknown,
+): readonly string[] {
+  return [
+    `This worker was joined at ${shownAddress(url)}, and joins this machine's gateway at ${answer.url} now. Setup cannot tell whether that was this gateway or another one, because this gateway has no record of that join.`,
+    ...(dropsHeaders ? [HEADERS_GO] : []),
+    ...(localLeases === "deny"
+      ? [
+          'gateway.localLeases stays "deny", so agents on this machine still lease through the gateway. To change that, run simlock --local config set gateway.localLeases allow, then simlock --local daemon restart.',
+        ]
+      : []),
+  ];
+}
+
 /** why: what a join takes away without being asked to, said before it does. */
 export function joinNotes(present: PresentJoin, answer: JoinAnswer): readonly string[] {
   if (isJoinedAs(present, answer)) return [];
   const old = isPlain(present.gateway?.value) ? present.gateway.value : {};
-  const dropped = keepsGateway(present, answer)
-    ? []
-    : OLD_ADDRESS_ONLY.filter((key) => old[key] !== undefined);
-  const moved = answer.sameGateway === true && !keepsAddress(present, answer);
+  const dropped = outdatedKeys(present, answer).filter((key) => old[key] !== undefined);
+  const { oldGateway } = answer;
+  const moved = oldGateway === "same" && !keepsAddress(present, answer);
+  const unknown = oldGateway === "unknown" && !keepsAddress(present, answer);
   return [
+    ...(unknown ? unknownNotes(present, answer, dropped.length > 0, old.localLeases) : []),
     ...(moved
       ? [
-          `This machine's gateway is joined at ${answer.url} now, and no longer at ${shownAddress(present.url ?? "")}. Your other gateway settings stay.`,
+          `This machine's gateway is joined at ${answer.url} now, and no longer at ${shownAddress(present.url ?? "")}. ${dropped.length === 0 ? "" : `${HEADERS_GO} `}Your other gateway settings stay.`,
         ]
       : []),
     ...(present.url === undefined && present.http !== false
       ? ["A joined worker serves no HTTP and no console of its own: use the gateway's."]
       : []),
-    ...(dropped.length === 0
+    ...(oldGateway !== undefined || dropped.length === 0
       ? []
       : [
           `This is another gateway, so ${dropped.map((key) => `gateway.${key}`).join(" and ")} of the old one ${dropped.length === 1 ? "is" : "are"} dropped.`,
         ]),
   ];
+}
+
+/** why: the worker runs, and its settings file names another join than the one it runs on. */
+export function awaitsRestart({
+  rows,
+}: Awaited<ReturnType<SimlockAdminClient["getSettings"]>>): boolean {
+  return rows.some(({ key, pending }) => pending && JOIN_KEYS.has(key));
 }
 
 type Look = GatewayStatus | OtherReleaseError | "old-settings" | "says-nothing";
@@ -233,8 +275,7 @@ class WorkerWatch {
         signal: this.ended,
       }));
       if (!this.#known) {
-        const { rows } = await client.getSettings();
-        if (rows.some(({ key, pending }) => pending && JOIN_KEYS.has(key))) return "old-settings";
+        if (awaitsRestart(await client.getSettings())) return "old-settings";
         this.#known = true;
       }
       return (await client.getStatus()).gateway ?? "says-nothing";
@@ -339,8 +380,24 @@ const LOST = {
   closed: "The worker closed the connection when its gateway settings were written.",
 };
 
+const ANOTHER_GATEWAY: JoinOutcome = {
+  joined: false,
+  reason:
+    "The worker is connected, but to another gateway: this machine's gateway does not have it",
+  met: "another-gateway",
+};
+
 function goOn(stop: AbortSignal): void {
   if (stop.aborted) throw new InterruptedError();
+}
+
+interface JoinAttempt {
+  /** why: what the worker was doing when the person agreed to a restart; anything else is asked about again. */
+  readonly busy?: string | undefined;
+  readonly readBusy: () => Promise<string | undefined>;
+  readonly stopped?: AbortSignal;
+  /** why: whether the gateway meant is the one the worker is connected to, asked before the join counts. */
+  readonly isIn?: (stop: AbortSignal) => Promise<boolean>;
 }
 
 /** why: one join from its first write to its end. Until it is connected or the person keeps it, leaving `joining` puts the old settings back. */
@@ -356,22 +413,10 @@ export class JoinChange {
     private readonly signalled: AbortSignal,
   ) {}
 
-  /** why: `busy` is what the worker was doing when the person agreed to a restart; anything else is asked about again. */
-  async join(
-    answer: JoinAnswer,
-    {
-      busy,
-      readBusy,
-      stopped = this.signalled,
-    }: {
-      readonly busy?: string | undefined;
-      readonly readBusy: () => Promise<string | undefined>;
-      readonly stopped?: AbortSignal;
-    },
-  ): Promise<JoinOutcome> {
-    const stop = AbortSignal.any([this.signalled, stopped]);
+  async join(answer: JoinAnswer, attempt: JoinAttempt): Promise<JoinOutcome> {
+    const stop = AbortSignal.any([this.signalled, attempt.stopped ?? this.signalled]);
     try {
-      return await this.#try(answer, { busy, readBusy, stop });
+      return await this.#try(answer, attempt, stop);
     } catch (error: unknown) {
       if (stop.aborted) throw new InterruptedError();
       const known = (await asOtherRelease(this.context, error)) ?? error;
@@ -380,33 +425,47 @@ export class JoinChange {
     }
   }
 
-  async #try(
-    answer: JoinAnswer,
-    {
-      busy,
-      readBusy,
-      stop,
-    }: {
-      readonly busy: string | undefined;
-      readonly readBusy: () => Promise<string | undefined>;
-      readonly stop: AbortSignal;
-    },
-  ): Promise<JoinOutcome> {
+  async #try(answer: JoinAnswer, attempt: JoinAttempt, stop: AbortSignal): Promise<JoinOutcome> {
     const same = !this.changes(answer);
     if (!same) await this.#write(answer);
-    let seen = same ? await this.#wait(stop) : "old-settings";
+    const seen = await this.#lookOnNew(
+      same ? await this.#wait(stop) : "old-settings",
+      attempt,
+      stop,
+    );
+    if (!isConnected(seen)) return this.#missed(answer, seen);
+    const { isIn } = attempt;
+    const here = isIn === undefined || (await isIn(stop));
+    goOn(stop);
+    if (!here) return ANOTHER_GATEWAY;
+    this.#settled = true;
+    return { joined: true, changed: !same };
+  }
+
+  /** why: a worker on the old settings starts again, unless it is in use. */
+  async #lookOnNew(
+    first: Look | undefined,
+    { busy, readBusy }: JoinAttempt,
+    stop: AbortSignal,
+  ): Promise<Look | undefined> {
+    let seen = first;
     for (let round = 0; seen === "old-settings" && round < START_ROUNDS; round += 1) {
       const now = await readBusy();
       if (now !== undefined && now !== busy) throw new ServiceFailedError(busyJoin(now));
       await this.#restart(stop);
       seen = await this.#wait(stop);
     }
-    if (isConnected(seen)) {
-      this.#settled = true;
-      return { joined: true, changed: !same };
-    }
+    return seen;
+  }
+
+  async #missed(answer: JoinAnswer, seen: Look | undefined): Promise<JoinOutcome> {
     const reason = withoutToken(await whyNot(this.context, seen), answer);
-    return { joined: false, reason, ...(isRefused(seen) ? { refused: true } : {}) };
+    return {
+      joined: false,
+      reason,
+      ...(isRefused(seen) ? { refused: true } : {}),
+      ...(typeof seen === "object" && "state" in seen ? { met: seen.state } : {}),
+    };
   }
 
   async #wait(stop: AbortSignal): Promise<Look | undefined> {

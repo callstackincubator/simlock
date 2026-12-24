@@ -9,7 +9,7 @@ import { OtherReleaseError } from "./other-release.js";
 import type { Choice, Prompts } from "./prompts.js";
 import { shownOnce, workerCommand } from "./setup-as-gateway.js";
 import {
-  firstAnswer,
+  firstNotes,
   joinOwnGateway,
   planOwnJoin,
   readOwnJoin,
@@ -33,7 +33,7 @@ import {
   type GatewayStart,
   type RunningGateway,
 } from "./setup-gateway.js";
-import { isJoinedAs, joining, joinNotes, NotRestoredError, shownAddress } from "./setup-join.js";
+import { joining, NotRestoredError, shownAddress } from "./setup-join.js";
 import { readBusy } from "./setup-worker.js";
 import { mayRestart, shellWord } from "./setup-wizard-join.js";
 import type { CommandContext } from "./tree.js";
@@ -100,7 +100,7 @@ export async function setUpGateway(
     prompts.say(...workerCommand(gateway, { publicUrl, url }, label).map((line) => `  ${line}`));
     prompts.gap();
   }
-  return { ...running, fresh: first.fresh || running.fresh, start };
+  return { ...running, left: first.left ?? running.left, start };
 }
 
 async function askPublicUrl(
@@ -185,24 +185,25 @@ async function joinOwn(
 ): Promise<OwnOutcome | "not-now"> {
   const { present, worker } = own;
   const plan = await planOwnJoin(own, running);
-  const first = firstAnswer(own, plan, running.url);
-  const told = joinNotes(present, first);
+  const told = firstNotes(own, plan, running.url);
   if (told.length > 0) prompts.info(told.map(esc));
-  const busy = isJoinedAs(present, first) ? undefined : await readBusy(worker);
+  const busy = plan.restarts ? await readBusy(worker) : undefined;
   if (busy !== undefined && !(await mayRestart({ prompts }, busy))) return "not-now";
+  const said = new Set<string>();
+  const say = (notes: readonly string[]): void => notes.forEach((note) => said.add(note));
   const done = await joining(
     worker,
     present,
     (change) =>
       prompts.work(
         "Joining the gateway",
-        (stopped) => joinOwnGateway(own, change, running.url, plan, { busy, stopped }),
+        (stopped) => joinOwnGateway(own, change, running.url, plan, { busy, stopped, say }),
         { yields: true, result: ({ outcome }) => (outcome.joined ? "connected" : "") },
       ),
     (putBack) => prompts.work("Putting the old settings back", putBack, { undoes: true }),
   );
   if (done.outcome.joined) {
-    const more = joinNotes(present, done.answer).filter((note) => !told.includes(note));
+    const more = [...said].filter((note) => !told.includes(note));
     if (more.length > 0) prompts.info(more.map(esc));
   }
   return done;
@@ -234,15 +235,12 @@ function lingerHint(prompts: Prompts, gateway: CommandContext): void {
   prompts.info(["To start it without a login too, run:", linger], prompts.dim);
 }
 
-/** why: `undefined` brings the question back: the service is as it was, and another answer may work. */
-async function tookGatewayStart(
+/** why: says whether the gateway was restarted for it. `undefined` brings the question back: the service is as it was, and another answer may work. */
+async function changedStart(
   { prompts }: Part,
   gateway: CommandContext,
-  { plan, running, start }: StartChange,
-): Promise<RunningGateway | undefined> {
-  if (start === plan.start && plan.sound) return running;
-  const before = await lookAtGateway(gateway);
-  prompts.info(["This restarts the gateway. Workers join again by themselves."]);
+  { plan, start }: Pick<StartChange, "plan" | "start">,
+): Promise<{ readonly restarted: boolean } | undefined> {
   let restarted = false;
   try {
     await prompts.work(
@@ -253,6 +251,7 @@ async function tookGatewayStart(
         }),
       { result: () => (start === "never" ? "" : `starts ${STARTS[start]}`) },
     );
+    return { restarted };
   } catch (error: unknown) {
     if (!(error instanceof ServiceFailedError) || error instanceof OtherReleaseError) throw error;
     prompts.failure("The service was not changed", esc(withStop(errorMessage(error))));
@@ -260,9 +259,28 @@ async function tookGatewayStart(
     prompts.gap();
     return undefined;
   }
+}
+
+async function tookGatewayStart(
+  part: Part,
+  gateway: CommandContext,
+  { plan, running, start }: StartChange,
+): Promise<RunningGateway | undefined> {
+  const { prompts } = part;
+  const before = await lookAtGateway(gateway);
+  if (start === plan.start && plan.sound) {
+    // why: an answer before this one may have failed and left the gateway down.
+    if (before !== undefined) return running;
+    return prompts.work("Starting the gateway", () =>
+      runGateway(gateway, before, { settle: false }),
+    );
+  }
+  prompts.info(["This restarts the gateway. Workers join again by themselves."]);
+  const changed = await changedStart(part, gateway, { plan, start });
+  if (changed === undefined) return undefined;
   if (start === "login") lingerHint(prompts, gateway);
   const now = await prompts.work("Looking at the gateway", () =>
-    runGateway(gateway, before, { restarted, settle: false }),
+    runGateway(gateway, before, { ...changed, settle: false }),
   );
   prompts.info([esc(withStop(now.result.reason ?? ""))]);
   return now;

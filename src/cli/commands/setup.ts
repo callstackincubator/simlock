@@ -30,7 +30,6 @@ import {
   type GatewayFlags,
 } from "../setup-as-gateway.js";
 import {
-  firstAnswer,
   joinOwnGateway,
   mayStay,
   planOwnJoin,
@@ -389,41 +388,53 @@ async function joinStep(
 ): Promise<StepResult | undefined> {
   if (join === undefined) return leaveJoin(context);
   const { answer, present } = join;
-  return joinThrough(context, present, joinNotes(present, answer), {
+  return joinThrough(context, present, {
     connected: () => `Connected to ${answer.url}.`,
-    work: (change) => change.join(answer, { readBusy: () => readBusy(context) }),
+    work: (change, say) => {
+      say(joinNotes(present, answer));
+      return change.join(answer, { readBusy: () => readBusy(context) });
+    },
   });
 }
 
 async function joinThrough(
   context: CommandContext,
   present: PresentJoin,
-  notes: readonly string[],
   {
     connected,
-    notesAfter = () => [],
     work,
   }: {
     readonly connected: () => string;
-    /** why: what the join came to change beyond what was said before it. */
-    readonly notesAfter?: () => readonly string[];
-    readonly work: (change: JoinChange) => Promise<JoinOutcome>;
+    /** why: `say` tells what a join takes away, before it is tried and again in the report. */
+    readonly work: (
+      change: JoinChange,
+      say: (notes: readonly string[]) => void,
+    ) => Promise<JoinOutcome>;
   },
 ): Promise<StepResult> {
-  for (const note of notes) noticeTo(context.environment)(note);
+  const said: string[] = [];
+  const say = (notes: readonly string[]): void => {
+    for (const note of notes.filter((text) => !said.includes(text))) {
+      said.push(note);
+      noticeTo(context.environment)(note);
+    }
+  };
   try {
     let undone = false;
-    const outcome = await joining(context, present, work, async (putBack) => {
-      await putBack();
-      undone = true;
-    });
+    const outcome = await joining(
+      context,
+      present,
+      (change) => work(change, say),
+      async (putBack) => {
+        await putBack();
+        undone = true;
+      },
+    );
     if (!outcome.joined) {
       const back = undone ? " The old settings are back." : "";
       return { outcome: "failed", reason: `${withStop(outcome.reason)}${back}` };
     }
-    const more = notesAfter().filter((note) => !notes.includes(note));
-    for (const note of more) noticeTo(context.environment)(note);
-    const reason = [connected(), ...notes, ...more].join(" ");
+    const reason = [connected(), ...said].join(" ");
     return { outcome: outcome.changed ? "done" : "unchanged", reason };
   } catch (error: unknown) {
     return failed(context, error);
@@ -635,13 +646,16 @@ async function ownWorkerSteps(
 async function ownJoinStep(own: OwnJoin, running: RunningGateway): Promise<StepResult> {
   const { present, worker } = own;
   const plan = await planOwnJoin(own, running);
-  let used = firstAnswer(own, plan, running.url);
-  return joinThrough(worker, present, joinNotes(present, used), {
-    connected: () => `Connected to this machine's gateway at ${shownAddress(used.url)}.`,
-    notesAfter: () => joinNotes(present, used),
-    work: async (change) => {
-      const { answer, outcome } = await joinOwnGateway(own, change, running.url, plan);
-      used = answer;
+  let at = running.url;
+  return joinThrough(worker, present, {
+    connected: () => `Connected to this machine's gateway at ${shownAddress(at)}.`,
+    work: async (change, say) => {
+      const { answer, outcome } = await joinOwnGateway(own, change, running.url, plan, {
+        say,
+        onSlow: (url) =>
+          noticeTo(worker.environment)(`Waiting up to 60 s for the worker to connect to ${url}`),
+      });
+      at = answer.url;
       return outcome;
     },
   });

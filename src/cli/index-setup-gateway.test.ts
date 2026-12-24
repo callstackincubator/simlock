@@ -416,13 +416,11 @@ describe.skipIf(process.platform === "win32")("a gateway that starts again durin
       expect(gateway.starts).toBe(2);
       expect(outcomes(visit)).toMatchObject({ "gateway-service": "done", gateway: "done" });
       expect(reasonOf(visit, "gateway-service")).toBe("The gateway was restarted");
-      expect(reasonOf(visit, "gateway")).toContain(
-        `It answers at http://127.0.0.1:${String(port)}`,
+      expect(reasonOf(visit, "gateway")).toBe(
+        port === 4700
+          ? "It answers at http://127.0.0.1:4700. It was restarted"
+          : "It answers at http://127.0.0.1:4800. It was restarted to use its new address, and no longer answers at http://127.0.0.1:4700",
       );
-      expect(reasonOf(visit, "gateway")).toContain("It was restarted");
-      expect(
-        reasonOf(visit, "gateway")?.includes("no longer answers at http://127.0.0.1:4700"),
-      ).toBe(port !== 4700);
       expect(visit.stderr).toContain(`reverse_proxy 127.0.0.1:${String(port)}`);
 
       const again = await mac.run(argv);
@@ -449,6 +447,46 @@ describe.skipIf(process.platform === "win32")("a gateway that starts again durin
       expect(visit.stdout).toContain("still answers at http://127.0.0.1:4700");
       expect(visit.stdout).toContain("simlock --gateway config set http.port");
     }
+  });
+
+  it("is stopped only when its next address is free on the host it will listen on, port 80 included", async () => {
+    for (const [http, taken, refused] of [
+      [{ port: 80 }, "127.0.0.1:80", true],
+      [{ host: "0.0.0.0", port: 4800 }, "0.0.0.0:4800", true],
+      [{ host: "::1", port: 4800 }, "::1:4800", true],
+      [{ host: "::1", port: 4800 }, "127.0.0.1:4800", false],
+      [{ host: "::1", port: 4700 }, "::1:4700", true],
+      // why: these the gateway may hold itself, so they are not tried.
+      [{ host: "0.0.0.0", port: 4700 }, "0.0.0.0:4700", false],
+      [{ host: "::", port: 4700 }, ":::4700", false],
+      [{ host: "localhost", port: 4700 }, "localhost:4700", false],
+      [{ host: "::ffff:127.0.0.1", port: 4700 }, "::ffff:127.0.0.1:4700", false],
+    ] as const) {
+      const at = `${JSON.stringify(http)} with ${taken} taken`;
+      const { gateway, mac } = await machine();
+      expect((await mac.run(GATEWAY)).code).toBe(0);
+      await mac.put(GATEWAY_CONFIG, JSON.stringify({ http }));
+      gateway.ports.busyOn.add(taken);
+      const visit = await mac.run([...BOTH, "--json"]);
+      expect(gateway.calls.includes("stop"), at).toBe(!refused);
+      if (refused) {
+        expect(reasonOf(visit, "gateway"), at).toContain(`holds port ${String(http.port)}`);
+        expect(await gateway.running(), at).toBe(true);
+      }
+    }
+    const { gateway, mac } = await machine();
+    expect((await mac.run(GATEWAY)).code).toBe(0);
+    await moveTo(mac, 80);
+    gateway.ports.listen = () => Promise.reject(new Error("listen EACCES"));
+    const denied = await mac.run([...BOTH, "--json"]);
+    expect(reasonOf(denied, "gateway")).toContain("cannot open (listen EACCES) port 80");
+    expect(reasonOf(denied, "gateway")).toContain("config set http.port <port>");
+    const nowhere = Object.assign(new Error("listen EADDRNOTAVAIL"), { code: "EADDRNOTAVAIL" });
+    gateway.ports.listen = () => Promise.reject(nowhere);
+    const absent = reasonOf(await mac.run([...BOTH, "--json"]), "gateway");
+    expect(absent).toContain("simlock --gateway config set http.host <address>");
+    expect(absent).not.toContain("http.port");
+    expect(gateway.calls).not.toContain("stop");
   });
 
   it("is said to be stopped, with the command that starts it, when it does not come up again", async () => {
@@ -523,16 +561,283 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
     expect(gateway.made).toHaveLength(1);
   });
 
-  it("joins at the gateway's own address when the one it had leads nowhere any more, keeps its settings and says so", async () => {
-    const { config, gateway, mac } = await joinedAt("wss://own.example.com");
-    await gateway.stop();
-    mac.gateways.delete("wss://own.example.com");
+  const PROXIED = "wss://own.example.com";
+
+  /** why: a wait of setup is on the clock of the test. */
+  async function rerun(mac: TestMac): Promise<Visit> {
     const running = mac.run([...BOTH, "--json"]);
-    await advanceUntil(mac.clock, running, { withinMs: 61_000, stepMs: 100 });
-    const visit = await running;
+    await advanceUntil(mac.clock, running, { withinMs: 90_000, stepMs: 100 });
+    return running;
+  }
+
+  const stopWorker = async (mac: TestMac): Promise<void> => {
+    expect((await mac.run(["daemon", "stop"])).code).toBe(0);
+    expect(await mac.running()).toBe(false);
+  };
+
+  it("moves to the gateway's own address with its token when a proxy that was tried first is gone or refuses it, leaves the headers for that proxy behind, and says so", async () => {
+    for (const proxy of ["gone", "refuses"]) {
+      for (const stopped of ["worker", "gateway", "neither"]) {
+        const at = `${proxy}, ${stopped} stopped`;
+        const { config, gateway, mac } = await joinedAt(PROXIED);
+        if (stopped === "worker") await stopWorker(mac);
+        if (stopped === "gateway") await gateway.stop();
+        if (proxy === "gone") mac.gateways.delete(PROXIED);
+        else mac.gateways.set(PROXIED, () => ({ state: "refused", reason: "HTTP 403" }));
+        const visit = await rerun(mac);
+        expect(visit.code, `${at} ${visit.stdout}`).toBe(0);
+        const { headers: _gone, ...kept } = config.gateway as { headers?: object };
+        expect(await mac.config(), at).toEqual({ gateway: { ...kept, url: OWN } });
+        expect(gateway.made, at).toHaveLength(1);
+        expect(gateway.tokens, at).toHaveLength(1);
+        const said = reasonOf(visit, "join");
+        expect(said, at).toContain(`no longer at ${PROXIED}`);
+        expect(said, at).toContain("gateway.headers is dropped");
+        expect(said, at).toContain("Your other gateway settings stay");
+      }
+    }
+  });
+
+  it("keeps a join at an address that works, or works again within the wait, and is not moved when it was stopped", async () => {
+    for (const stopped of [true, false]) {
+      for (const downFor of [0, 20_000]) {
+        const at = `stopped ${String(stopped)}, down for ${String(downFor)}`;
+        const { config, gateway, mac } = await joinedAt(PROXIED);
+        if (stopped) await stopWorker(mac);
+        const own = mac.gateways.get(PROXIED);
+        const back = mac.clock.now() + downFor;
+        mac.gateways.set(PROXIED, (token, upMs) =>
+          mac.clock.now() < back ? { state: "unreachable" } : own?.(token, upMs),
+        );
+        const visit = await rerun(mac);
+        expect(visit.code, `${at} ${visit.stdout}`).toBe(0);
+        expect(outcomes(visit), at).toMatchObject({ join: "unchanged" });
+        expect(reasonOf(visit, "join"), at).toBe(
+          `Connected to this machine's gateway at ${PROXIED}.`,
+        );
+        expect(await mac.config(), at).toEqual(config);
+        expect(gateway.made, at).toHaveLength(1);
+      }
+    }
+  });
+
+  it("is moved off another gateway that its settings name now, which gets no token of this one and gives this one none, whether it runs or not", async () => {
+    for (const stopped of [true, false]) {
+      for (const takes of [true, false]) {
+        const at = `stopped ${String(stopped)}, takes ${String(takes)}`;
+        const { gateway, mac } = await joinedAt(OWN);
+        const other = { gateway: { url: ELSEWHERE, token: "slk_other", ...KEYS } };
+        if (stopped) await stopWorker(mac);
+        await mac.put(CONFIG, JSON.stringify(other));
+        gateway.takes = takes;
+        gateway.http.requests.length = 0;
+        const visit = await rerun(mac);
+        expect(gateway.http.requests.map(({ token }) => token)).not.toContain("slk_other");
+        const shown = mac.told.map((line) => line.split(" "));
+        const elsewhere = shown.filter(([url]) => url === ELSEWHERE).map(([, token]) => token);
+        expect(new Set(elsewhere), at).toEqual(new Set(["slk_other"]));
+        if (takes) {
+          expect(visit.code, `${at} ${visit.stdout}`).toBe(0);
+          expect(outcomes(visit), at).toMatchObject({ join: "done" });
+          const said = reasonOf(visit, "join");
+          expect(said, at).toContain(`Connected to this machine's gateway at ${OWN}.`);
+          expect(said, at).toContain(`leaves the gateway at ${ELSEWHERE}`);
+          expect(said, at).toContain("gateway.headers and gateway.localLeases of the old one are");
+          expect(await mac.config(), at).toEqual({
+            gateway: { url: OWN, token: gateway.made[1]?.secret },
+          });
+          expect(gateway.tokens.map(({ id }) => id)).toEqual(["tok_2"]);
+        } else {
+          expect(visit.code, at).toBe(1);
+          expect(await mac.config(), at).toEqual(other);
+          expect(gateway.tokens, at).toEqual([]);
+        }
+        expect(mac.gatewayNow(), at).toBe("connected");
+      }
+    }
+  });
+
+  it("is moved when another gateway answers at an address that looks like this one's", async () => {
+    for (const stopped of [true, false]) {
+      const { gateway, mac } = await joinedAt(OWN);
+      if (stopped) await stopWorker(mac);
+      const url = "ws://localhost:4700";
+      mac.gateways.set(url, (token) =>
+        token === "slk_other" ? { state: "connected" } : { state: "refused", reason: "no" },
+      );
+      await mac.put(CONFIG, JSON.stringify({ gateway: { url, token: "slk_other" } }));
+      const visit = await rerun(mac);
+      expect(visit.code, visit.stdout).toBe(0);
+      expect(reasonOf(visit, "join")).toContain(`leaves the gateway at ${url}`);
+      expect(await mac.config()).toEqual({
+        gateway: { url: OWN, token: gateway.made[1]?.secret },
+      });
+    }
+  });
+
+  it("keeps the token that its old settings hold when the gateway turns that token away, and names the command that replaces it", async () => {
+    const { config, gateway, mac } = await joinedAt(PROXIED);
+    mac.gateways.set(PROXIED, () => ({ state: "refused", reason: "HTTP 403" }));
+    gateway.takes = false;
+    const visit = await rerun(mac);
+    expect(visit.code).toBe(1);
+    expect(reasonOf(visit, "join")).toContain("simlock --gateway token revoke tok_1");
+    expect(await mac.config()).toEqual(config);
+    expect(gateway.tokens.map(({ id }) => id)).toEqual(["tok_1"]);
+  });
+
+  it("says that it cannot tell whose address the worker had when no token of the worker is left here, keeps local leases closed and names the command that opens them", async () => {
+    for (const [url, refuses] of [
+      [PROXIED, true],
+      ["ws://localhost:4700", true],
+      [PROXIED, false],
+    ] as const) {
+      for (const stopped of [true, false]) {
+        const { gateway, mac } = await joinedAt(url);
+        gateway.tokens.length = 0;
+        const unused = gateway.addToken({ role: "worker", label: "mini", secret: "slk_mini" });
+        if (!refuses) mac.gateways.delete(url);
+        if (stopped) await stopWorker(mac);
+        const visit = await rerun(mac);
+        expect(visit.code, visit.stdout).toBe(0);
+        expect(reasonOf(visit, "join")).toBe(
+          [
+            `Connected to this machine's gateway at ${OWN}.`,
+            `This worker was joined at ${url}, and joins this machine's gateway at ${OWN} now. Setup cannot tell whether that was this gateway or another one, because this gateway has no record of that join.`,
+            "gateway.headers is dropped, because it can hold a secret for the proxy at the old address.",
+            'gateway.localLeases stays "deny", so agents on this machine still lease through the gateway. To change that, run simlock --local config set gateway.localLeases allow, then simlock --local daemon restart.',
+            `No worker has used ${unused.id} of this gateway yet. If one was made for this worker, take it back with simlock --gateway token revoke <id>.`,
+          ].join(" "),
+        );
+        expect(await mac.config()).toEqual({
+          gateway: { url: OWN, token: gateway.made.at(-1)?.secret, localLeases: "deny" },
+        });
+        const notice = `Waiting up to 60 s for the worker to connect to ${url}`;
+        const waits = visit.stderr
+          .split("\n")
+          .filter((line) => line === JSON.stringify({ notice }));
+        expect(waits).toHaveLength(refuses ? 0 : 1);
+        expect(visit.stdout).not.toContain("Waiting up to 60 s for the worker");
+      }
+    }
+  });
+
+  it("keeps its settings at a changed port also when its token was revoked, since that address was this gateway's", async () => {
+    const { mac, gateway } = await joinedAt(OWN);
+    gateway.tokens.length = 0;
+    await mac.put(GATEWAY_CONFIG, JSON.stringify({ http: { port: 4800 } }));
+    const visit = await rerun(mac);
     expect(visit.code, visit.stdout).toBe(0);
-    expect(await mac.config()).toEqual({ gateway: { ...config.gateway, url: OWN } });
-    expect(reasonOf(visit, "join")).toContain("no longer at wss://own.example.com");
+    expect(reasonOf(visit, "join")).toContain("Your other gateway settings stay");
+    expect(await mac.config()).toMatchObject({ gateway: { url: "ws://127.0.0.1:4800", ...KEYS } });
+  });
+
+  it("says that its earlier token here is gone when it does not get away from another gateway", async () => {
+    const { gateway, mac } = await joinedAt(OWN);
+    await mac.put(CONFIG, JSON.stringify({ gateway: { url: ELSEWHERE, token: "slk_other" } }));
+    gateway.takes = false;
+    const visit = await rerun(mac);
+    expect(visit.code).toBe(1);
+    expect(visit.stderr).toContain("The token this worker had on this machine's gateway before");
+  });
+
+  /** why: `then` answers for the gateway from the look that finds the worker connected, which is the one the join waits for. */
+  async function whileLookedFor(
+    then: (made: Awaited<ReturnType<typeof joinedAt>>, ms: number) => "connected" | "unreachable",
+  ) {
+    const made = await joinedAt(PROXIED);
+    const { gateway, mac } = made;
+    const own = mac.gateways.get(PROXIED);
+    let found: number | undefined;
+    gateway.calls.length = 0;
+    mac.gateways.set(PROXIED, (token, upMs) => {
+      // why: setup reads the tokens once before it joins.
+      const joins = gateway.calls.some((call) => call === "tokens");
+      const first = joins && found === undefined;
+      if (first) found = mac.clock.now();
+      const state = found === undefined ? "connected" : then(made, mac.clock.now() - found);
+      return first || state === "connected" ? own?.(token, upMs) : { state };
+    });
+    const visit = await rerun(mac);
+    expect(gateway.calls).not.toContain("revoke");
+    expect(gateway.tokens.map(({ id }) => id)).toEqual(["tok_1"]);
+    expect(await mac.config()).toEqual(made.config);
+    return visit;
+  }
+  const LOST = "The worker stopped or lost its connection while setup looked for it at the gateway";
+
+  it.each<[string, Parameters<typeof whileLookedFor>[0]]>([
+    [
+      "is gone",
+      ({ mac }) => {
+        mac.running = async () => false;
+        return "connected";
+      },
+    ],
+    [
+      "does not say which one it is",
+      ({ mac }) => {
+        mac.saysWho = false;
+        return "connected";
+      },
+    ],
+    ["is not connected any more", () => "unreachable"],
+  ])(
+    "keeps its token and its settings when it %s as setup asks the gateway for it",
+    async (_how, then) => {
+      const visit = await whileLookedFor(then);
+      expect(visit.code).toBe(1);
+      expect(reasonOf(visit, "join")).toContain(LOST);
+    },
+  );
+
+  it("keeps its token and its settings when it loses its connection each time between the question to it and the one to the gateway", async () => {
+    let droppedAt = -1;
+    const visit = await whileLookedFor(({ gateway }, ms) => {
+      // why: it is back by the next look, so only a second question in the same look sees it gone.
+      gateway.lists = () => {
+        droppedAt = ms;
+        return false;
+      };
+      return droppedAt === ms ? "unreachable" : "connected";
+    });
+    expect(visit.code).toBe(1);
+    expect(reasonOf(visit, "join")).toContain(LOST);
+  });
+
+  it("is waited for when it comes back late and is listed later still, or when the first look alone takes long", async () => {
+    const late = await whileLookedFor(({ gateway }, ms) => {
+      gateway.lists = () => ms >= 6_000;
+      return ms < 4_900 ? "unreachable" : "connected";
+    });
+    expect(late.code, late.stdout).toBe(0);
+    expect(outcomes(late)).toMatchObject({ join: "unchanged" });
+
+    let looks = 0;
+    const slow = await whileLookedFor(({ gateway, mac }) => {
+      gateway.lists = () => {
+        looks += 1;
+        if (looks === 1) mac.clock.advance(6_000);
+        return looks > 1;
+      };
+      return "connected";
+    });
+    expect(slow.code, slow.stdout).toBe(0);
+    expect(outcomes(slow)).toMatchObject({ join: "unchanged" });
+  });
+
+  it("is not restarted onto other settings while it holds a lease, and nothing changes", async () => {
+    const { gateway, mac } = await joinedAt(OWN);
+    const other = { gateway: { url: ELSEWHERE, token: "slk_other" } };
+    await mac.put(CONFIG, JSON.stringify(other));
+    mac.leases = [{ id: "lse_1" }];
+    const starts = mac.startedWith.length;
+    const held = await mac.run([...BOTH, "--json"]);
+    expect({ code: held.code, stdout: held.stdout }).toEqual({ code: 1, stdout: "" });
+    expect(messageOf(held.stderr)).toContain("lse_1");
+    expect(mac.startedWith).toHaveLength(starts);
+    expect(await mac.config()).toEqual(other);
+    expect(gateway.tokens.map(({ id }) => id)).toEqual(["tok_1"]);
   });
 });
 
@@ -796,6 +1101,69 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     const never = await visit(mac, ...answers([START, "2", "enter"]));
     expect(never.terminal.screen).toContain("This restarts the gateway");
     expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(false);
+    expect(await gateway.running()).toBe(true);
+  });
+
+  it("has its start at login back when the gateway does not start without it, and says so truthfully", async () => {
+    const { gateway, mac } = await machine();
+    expect((await mac.run([...GATEWAY, "--start-at-login"])).code).toBe(0);
+    gateway.startFails = new Error("no room");
+    const started = gateway.launchd.onStart;
+    gateway.launchd.onStart = (environment) => {
+      gateway.startFails = undefined;
+      return started(environment);
+    };
+    const { code, terminal } = await visit(
+      mac,
+      [USE, "enter"],
+      [START, "2", "enter"],
+      [START, "enter"],
+      [REACH, "n"],
+      ...NO_TOKENS,
+      [AGENTS, "enter"],
+    );
+    expect(code, terminal.screen).toBe(0);
+    expect(wordsOf(terminal.screen)).toContain(
+      "The service was not changed The gateway did not start without its login service: no room. The service is back, and the gateway runs with it again. Choose another way",
+    );
+    expect(wordsOf(terminal.screen)).not.toContain("did not start again");
+    expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(true);
+    expect(await gateway.running()).toBe(true);
+  });
+
+  it("leaves the gateway running when Ctrl-C comes while its start at login is taken away", async () => {
+    const { gateway, mac } = await machine();
+    expect((await mac.run([...GATEWAY, "--start-at-login"])).code).toBe(0);
+    const stop = gateway.stop.bind(gateway);
+    gateway.stop = async () => {
+      mac.signals.emit("SIGINT");
+      await stop();
+    };
+    const terminal = new FakeTerminal([
+      [USE, "enter"],
+      [START, "2", "enter"],
+    ]);
+    expect((await mac.run(["setup"], terminal)).code, terminal.screen).toBe(130);
+    expect(await mac.filesystem.exists(GATEWAY_PLIST)).toBe(false);
+    expect(await gateway.running()).toBe(true);
+  });
+
+  it("offers a gateway alone also beside a worker of another release", async () => {
+    const { gateway, mac } = await withWorker();
+    expect((await mac.run(GATEWAY)).code).toBe(0);
+    mac.refuses = new SimlockError("PROTOCOL_VERSION_UNSUPPORTED", "protocol", "No overlap", {
+      client: { min: 132, max: 132 },
+      daemon: { min: 1, max: 1 },
+      daemonVersion: "x",
+    });
+    const answers: readonly ScriptedAnswer[] = [
+      [USE, "3", "enter"],
+      [START, "enter"],
+      [REACH, "n"],
+      ...NO_TOKENS,
+      [AGENTS, "enter"],
+    ];
+    expect((await visit(mac, ...answers)).code).toBe(0);
     expect(await gateway.running()).toBe(true);
   });
 

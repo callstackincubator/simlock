@@ -106,6 +106,8 @@ export class TestMac {
   output: CliEnvironment["stderr"] | undefined;
   /** why: a worker that answers and is not ready within the limit. */
   startFails: Error | undefined;
+  /** why: false is a worker that answers and does not say which one it is. */
+  saysWho = true;
   /** why: runs when a command asks the worker to stop. */
   onStop: () => void = () => undefined;
   /** why: runs while the check of the machine waits for the worker's answer. */
@@ -335,7 +337,9 @@ export class TestMac {
           foreignDevices: 0,
         })),
       }),
-      listWorkers: answers(async () => ({ workers: [{ id: WORKER_ID }] }) as never),
+      listWorkers: answers(
+        async () => ({ workers: this.saysWho ? [{ id: WORKER_ID }] : [] }) as never,
+      ),
       updateDaemon: async () => ({ update: null }) as never,
       stopDaemon: async () => {
         this.onStop();
