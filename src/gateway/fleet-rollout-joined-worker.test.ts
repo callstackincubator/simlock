@@ -119,6 +119,27 @@ const heldOf = (fleet: Awaited<ReturnType<typeof scenario>>["fleet"]): boolean =
 
 // why: an ordering the surface cannot force: the install of a worker arrives in a view change after the rollout sent it an update, and the tick loop runs on that change.
 describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
+  it("does not take a worker with a lease request waiting on it for an idle one", async () => {
+    const asked = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    asked.fleet.workers.refresh("wrk_joined", {
+      waiting: [
+        {
+          id: "req_1",
+          requesterId: "local-agent",
+          spec: { platform: "ios", model: "iPhone 17" },
+          createdAt: 1,
+          stage: "starting",
+        },
+      ],
+    });
+    await asked.rollout.tick();
+    expect(asked.launches).toEqual([]);
+    expect(asked.joined.holds, "the worker is not asked before it is idle").toEqual([]);
+    asked.fleet.workers.refresh("wrk_joined", { waiting: [] });
+    await asked.rollout.tick();
+    expect(asked.launches).toEqual([{ to: "0.12.0", withWorker: true }]);
+  });
+
   it("does not take a starting worker, which has reported no leases, for an idle one", async () => {
     const starting = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
     starting.fleet.workers.refresh("wrk_joined", { health: "starting", host: hostOf(INSTALL) });
@@ -181,6 +202,39 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     await ticked;
     expect(silent.launches, "a worker that does not answer").toEqual([]);
     expect(silent.joined.holds, "the late hold is given back").toEqual([true, false]);
+  });
+
+  it("asks a worker that reconnects while the updater installs to take no new lease again, and until it does", async () => {
+    const { fleet, joined, controls, launches, rollout } = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      undefined,
+      [],
+      true,
+    );
+    await rollout.tick();
+    expect(launches).toHaveLength(1);
+    await rollout.tick();
+    expect(joined.holds, "one connection is asked once").toEqual([true]);
+
+    fleet.workers.disconnected("wrk_joined");
+    const again = new ScriptedWorkerClient();
+    again.holdsWhenAsked = false;
+    fleet.directory.add("wrk_joined", again);
+    fleet.workers.connected("wrk_joined", undefined, "0.11.0");
+    await rollout.tick();
+    again.holdsWhenAsked = true;
+    await rollout.tick();
+    await rollout.tick();
+    expect(again.holds, "refused, given back, taken, and asked no more").toEqual([
+      true,
+      false,
+      true,
+    ]);
+
+    controls.running = false;
+    await rollout.tick();
+    expect(again.holds.at(-1), "given back once the update failed").toBe(false);
   });
 
   it("cancels a start whose window closed during its install check, and releases the hold; S1's now keeps it open", async () => {
@@ -529,6 +583,36 @@ describe("a worker connected but not yet read", () => {
       true,
     ]);
     expect(client.calls, "and is sent nothing of its own").toEqual([]);
+  });
+
+  it("is named by a workers-behind skip once it stayed unread for 10 minutes, also across a reconnect, until it is read", async () => {
+    const { fleet, launches, rollout } = await unreadScenario();
+    const skips: unknown[] = [];
+    fleet.eventBus.subscribe("daemon.update-skipped", (event) => skips.push(event.payload));
+    await rollout.tick();
+    fleet.clock.advance(5 * 60_000);
+    fleet.workers.disconnected("wrk_new");
+    fleet.workers.connected("wrk_new", undefined, "0.10.0");
+    await rollout.tick();
+    fleet.clock.advance(5 * 60_000 - 1);
+    await rollout.tick();
+    expect(rollout.status().lastSkip).toBeNull();
+
+    fleet.clock.advance(1);
+    await rollout.tick();
+    await rollout.tick();
+    expect(rollout.status().lastSkip).toMatchObject({
+      to: "0.13.0",
+      reason: "workers-behind",
+      message: "worker wrk_new is connected, but its status could not be read for 10 minutes",
+    });
+    expect(skips).toHaveLength(1);
+    expect(launches).toEqual([]);
+
+    fleet.workers.refresh("wrk_new", { health: "running", host: hostOf(INSTALL) });
+    expect(rollout.status().lastSkip).toBeNull();
+    await rollout.tick();
+    expect(launches).toEqual([true]);
   });
 
   it("is counted and sent an update from its first read on when it sends no install, as a worker one release older does", async () => {

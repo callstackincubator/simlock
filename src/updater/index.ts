@@ -326,19 +326,28 @@ async function replaceDaemons(
   worker: RunCommon | undefined,
 ): Promise<Replaced> {
   const copied: RunCommon[] = [];
+  const backUp = async (role: RunCommon): Promise<string | undefined> => {
+    try {
+      await backupDatabases(role);
+    } catch (error: unknown) {
+      return errorMessage(error);
+    }
+    copied.push(role);
+    return undefined;
+  };
   let kept = false;
   try {
+    // why: a command of the user may start the worker again on the new version while the gateway still stops, so its copy is taken now, while nothing holds its databases.
+    const workerNotCopied = worker === undefined ? undefined : await backUp(worker);
     const old = watchOldDaemon(options);
     await options.probe.stop();
     const settled = await awaitOldDaemon(options, old, keepRunning(options.to));
     if (settled !== "free" && settled !== "keep") return { copied, kept, reason: settled.held };
     kept = settled === "keep";
     const roles = [...(worker === undefined ? [] : [worker]), ...(kept ? [] : [options])];
-    // why: beside a kept gateway nothing is rolled back, so there is nothing to copy for.
-    for (const role of kept ? [] : roles) {
-      await backupDatabases(role);
-      copied.push(role);
-    }
+    // why: beside a kept gateway nothing is rolled back, so there is nothing to copy for and no copy to miss.
+    const notCopied = kept ? undefined : (workerNotCopied ?? (await backUp(options)));
+    if (notCopied !== undefined) return { copied, kept, reason: notCopied };
     return { copied, kept, reason: await startAll(roles, options.to) };
   } catch (error: unknown) {
     // why: every daemon is stopped by now, so whatever threw is a reason to roll back, never the end of the updater.
@@ -465,6 +474,7 @@ async function reportFailedWorker(
       () => undefined,
     );
   }
+  await removeBackups(roles).catch(() => undefined);
   return 1;
 }
 

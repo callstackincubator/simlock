@@ -8,6 +8,7 @@ import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import {
   FakeNpmCli,
   FakeUpdaterLauncher,
@@ -589,6 +590,7 @@ describe("startDaemon gateway update", () => {
     filesystem: MemoryFilesystem,
     directory: string,
     clock: FakeClock,
+    running: { readonly version?: string; readonly supervisor?: FakeProcessSupervisor } = {},
   ) {
     const { started: daemon } = await startOnFreePort((port) =>
       startDaemon({
@@ -610,8 +612,14 @@ describe("startDaemon gateway update", () => {
           view: [{ ok: true, output: "0.4.0" }],
         }),
         role: "gateway",
-        updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
-        version: "0.3.0",
+        ...(running.supervisor === undefined ? {} : { processSupervisor: running.supervisor }),
+        updater: {
+          launcher,
+          otherRoleRunning: async () => false,
+          packageRoot: "/opt/simlock",
+          simlockHome: directory,
+        },
+        version: running.version ?? "0.3.0",
       } as StartDaemonOptions),
     );
     runningDaemons.push(daemon);
@@ -657,6 +665,52 @@ describe("startDaemon gateway update", () => {
       })
       .toMatchObject({ reason: "gateway-failed", to: "0.4.0", workerId: null });
     clock.advance(5 * 60_000);
+    expect(launcher.launches).toEqual([]);
+  });
+
+  it("a gateway whose new release ran but was not accepted by its updater halts gateway-failed once the old one runs again, and launches it no more", async () => {
+    const launcher = new FakeUpdaterLauncher();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-unaccepted-"));
+    temporaryDirectories.push(directory);
+    await filesystem.mkdirp(directory);
+    const stored = join(directory, "auto-update.json");
+    const pending = { from: "0.3.0", to: "0.4.0", at: 900 };
+    await filesystem.writeFileAtomic(stored, JSON.stringify({ pending }));
+    await filesystem.writeFileAtomic(
+      join(directory, "updater.json"),
+      JSON.stringify({ pid: 555, role: "gateway", to: "0.4.0" }),
+    );
+    const supervisor = new FakeProcessSupervisor([555]);
+    supervisor.answerCommandLine(555, "/usr/bin/node /opt/simlock/dist/updater/main.js");
+    const clock = new FakeClock(1_000);
+    const next = await startAutoGateway(launcher, filesystem, directory, clock, {
+      version: "0.4.0",
+      supervisor,
+    });
+    expect((await daemonOf(next)).autoUpdate).toMatchObject({ lastUpdate: null });
+    await next.stop();
+
+    await filesystem.writeFileAtomic(
+      join(directory, "update-result.json"),
+      JSON.stringify({
+        stage: "restarting",
+        from: "0.3.0",
+        to: "0.4.0",
+        message: "0.4.0 did not start: health failed",
+        at: 1_000,
+      }),
+    );
+    supervisor.markDead(555);
+    const back = await startAutoGateway(launcher, filesystem, directory, clock, { supervisor });
+
+    await expect
+      .poll(async () => {
+        clock.advance(5 * 60_000);
+        return ((await daemonOf(back)).autoUpdate as { halted: unknown }).halted;
+      })
+      .toMatchObject({ reason: "gateway-failed", to: "0.4.0", workerId: null });
     expect(launcher.launches).toEqual([]);
   });
 

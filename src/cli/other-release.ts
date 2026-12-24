@@ -7,7 +7,7 @@ import type { CommandContext } from "./tree.js";
 
 export class OtherReleaseError extends ServiceFailedError {}
 
-const SETUP_AGAIN = "and run setup again";
+export const SETUP_AGAIN = "and run setup again";
 const UPDATE_THIS_COPY = "Update this copy with npm i -g simlock";
 
 /** why: after a Node change the service may still start the copy of Simlock that the old Node had, and every start brings that one back. */
@@ -80,4 +80,21 @@ export async function asOtherRelease(
   const refusal = firstCause(error);
   if (!isSimlockError(refusal) || refusal.code !== "PROTOCOL_VERSION_UNSUPPORTED") return undefined;
   return new OtherReleaseError(await adviceFor(context, refusal, again), { cause: error });
+}
+
+/** why: a worker of another release refuses the list of versions for good, so the caller hears which side to update, under the refusal's own code. */
+export async function asOtherReleaseOfWorker(
+  context: CommandContext,
+  error: unknown,
+  again: string,
+): Promise<unknown> {
+  const { isSimlockError, SimlockError } = await import("../contract/errors/index.js");
+  if (!isSimlockError(error)) return error;
+  const message =
+    error.code === "UNKNOWN_REQUEST"
+      ? `The worker that runs is an older release of Simlock. ${await restartByHand(context, again)}`
+      : (await asOtherRelease(context, error, again))?.message;
+  return message === undefined
+    ? error
+    : new SimlockError(error.code, error.kind, message, error.details);
 }

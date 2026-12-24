@@ -130,8 +130,13 @@ export class NodeNpmCli implements NpmCli {
     return this.#json(["view", "simlock", "time", "--json"], signal);
   }
 
+  // why: npm 12 prints one field as a one-element array, npm 10 and 11 print it bare; a deprecation that was lifted is an empty string, which says as little as no answer.
   async field(spec: string, path: string, signal?: AbortSignal): Promise<NpmJsonOutcome> {
-    return this.#json(["view", spec, path, "--json"], signal);
+    const outcome = await this.#json(["view", spec, path, "--json"], signal);
+    if (!outcome.ok) return outcome;
+    const printed: unknown = outcome.value;
+    const value: unknown = Array.isArray(printed) && printed.length === 1 ? printed[0] : printed;
+    return { ok: true, value: value === "" ? null : value };
   }
 
   async #json(args: readonly string[], signal?: AbortSignal): Promise<NpmJsonOutcome> {

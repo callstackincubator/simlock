@@ -42,7 +42,7 @@ Anyone who controls the gateway, or holds an operator token for it, can lease an
    simlock setup
    ```
 
-   It asks for the gateway's address (`wss://`, or `ws://` without TLS, with a path if your proxy serves the gateway under one, such as `wss://example.com/simlock`) and for the `secret`. It restarts the worker, waits until the gateway has connected it, and asks whether agents on this machine lease devices too. If the gateway refuses the worker, the old settings can come back.
+   It asks for the gateway's address (`wss://`, or `ws://` without TLS, with a path if your proxy serves the gateway under one, such as `wss://example.com/simlock`) and for the `secret`. It restarts the worker, waits until the gateway has connected it, and asks whether agents on this machine lease devices too and which iOS and Android versions to install. If the gateway refuses the worker, the old settings can come back.
 
    Setup asks for no name. To name the worker in `worker list`, pass `--label` as below, or set it afterwards with `simlock config set gateway.label mac-mini-2` and restart the worker.
 
