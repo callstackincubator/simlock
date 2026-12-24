@@ -18,7 +18,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | Exit | Error codes | Meaning |
 | --- | --- | --- |
 | 0 | — | Success (or a held `simlock lease` ended cleanly). |
-| 1 | `INTERNAL`, `PROVISION_FAILED`, `UNKNOWN_LEASE`, `UNKNOWN_FILE`, `NOT_A_FILE`, `NOT_A_FOLDER`, `UNKNOWN_APP`, `APP_FILES_UNSUPPORTED`, `APP_FILES_FAILED`, `STDIN_FILE_FAILED`, `FILE_TOO_LARGE`, `LEASE_FILES_FULL`, `FILE_BUSY`, `UPLOAD_STALLED`, `BASELINE_SAVE_FAILED`, `SEED_SETTLE_FAILED`, `FORBIDDEN`, `ADMIN_AUTHENTICATION_FAILED`, `SETUP_MCP_FAILED`, `DAEMON_STARTUP_FAILED`, `DAEMON_CONNECTION_LOST`, `REMOTE_UNREACHABLE`, `UNAUTHENTICATED`, `DAEMON_STOPPING`, `DAEMON_UPDATING`, `HANDSHAKE_REQUIRED`, `PROTOCOL_VERSION_UNSUPPORTED`, `WORKER_UNREACHABLE`, `RELAY_TARGET_MISSING`, `ALERT_SEND_FAILED`, `UPDATE_RESOLVE_FAILED`, `HISTORY_UNAVAILABLE`, `DOCTOR_UNAVAILABLE`, `INPUT_UNAVAILABLE`, `NUKE_UNAVAILABLE`, `UNKNOWN_DAEMON_ERROR`, `SERVICE_FAILED`, `CANCELLED`, `TUNNEL_UNSUPPORTED`, `TUNNEL_PORT_IN_USE`, `TUNNEL_PORT_NOT_ALLOWED`, `TUNNEL_BAD_PORT`, `TUNNEL_LIMIT`, `TUNNEL_FAILED`, `TUNNEL_UNAVAILABLE`, `TUNNEL_DISCONNECTED`, `TUNNEL_CALLER_PORT_IN_USE` | Command failed. |
+| 1 | `INTERNAL`, `PROVISION_FAILED`, `UNKNOWN_LEASE`, `UNKNOWN_FILE`, `NOT_A_FILE`, `NOT_A_FOLDER`, `UNKNOWN_APP`, `APP_FILES_UNSUPPORTED`, `APP_FILES_FAILED`, `STDIN_FILE_FAILED`, `FILE_TOO_LARGE`, `LEASE_FILES_FULL`, `FILE_BUSY`, `UPLOAD_STALLED`, `BASELINE_SAVE_FAILED`, `SEED_SETTLE_FAILED`, `FORBIDDEN`, `ADMIN_AUTHENTICATION_FAILED`, `SETUP_MCP_FAILED`, `SETUP_INSTALL_FAILED`, `DAEMON_STARTUP_FAILED`, `DAEMON_CONNECTION_LOST`, `REMOTE_UNREACHABLE`, `UNAUTHENTICATED`, `DAEMON_STOPPING`, `DAEMON_UPDATING`, `HANDSHAKE_REQUIRED`, `PROTOCOL_VERSION_UNSUPPORTED`, `WORKER_UNREACHABLE`, `RELAY_TARGET_MISSING`, `ALERT_SEND_FAILED`, `UPDATE_RESOLVE_FAILED`, `HISTORY_UNAVAILABLE`, `DOCTOR_UNAVAILABLE`, `INPUT_UNAVAILABLE`, `NUKE_UNAVAILABLE`, `UNKNOWN_DAEMON_ERROR`, `SERVICE_FAILED`, `CANCELLED`, `TUNNEL_UNSUPPORTED`, `TUNNEL_PORT_IN_USE`, `TUNNEL_PORT_NOT_ALLOWED`, `TUNNEL_BAD_PORT`, `TUNNEL_LIMIT`, `TUNNEL_FAILED`, `TUNNEL_UNAVAILABLE`, `TUNNEL_DISCONNECTED`, `TUNNEL_CALLER_PORT_IN_USE` | Command failed. |
 | 2 | `USAGE`, `BAD_REQUEST`, `BASELINE_MISMATCH`, `BAD_FRAME`, `UNKNOWN_REQUEST`, `IDEMPOTENCY_CONFLICT`, `PASSTHROUGH_REFUSED`, `UNKNOWN_PASSTHROUGH_TOOL`, `SETUP_REFUSED`, `GATEWAY_NOT_PRESENT`, `UPDATE_UNSUPPORTED_INSTALL`, `UPDATE_SHARED_INSTALL`, `UNSUPPORTED_IN_GATEWAY_MODE`, `UNSUPPORTED_IN_WORKER_MODE`, `WORKER_CONNECTED`, `WORKER_NOT_CONNECTED` | Invalid request or unsupported command. |
 | 10 | `QUEUE_TIMEOUT`, `EXEC_TIMEOUT`, `DOWNLOAD_TIMEOUT` | Timed out. |
 | 11 | `NO_CAPACITY`, `DEVICE_BUSY`, `COMPONENT_BUSY`, `DOWNLOAD_FAILED` | Busy; retry later. |
@@ -35,7 +35,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
 | `NO_CAPACITY` | 11 | 503 | No capacity available with `--no-wait`, or no eligible gateway worker. | Retry later or omit `--no-wait`. |
-| `DAEMON_UPDATING` | 1 | 503 | Daemon is updating and not accepting new leases. | Retry once the daemon restarts. |
+| `DAEMON_UPDATING` | 1 | 503 | Daemon is updating and not accepting new leases, or `daemon uninstall` ran during an update. | Retry once the update has ended. |
 | `QUEUE_TIMEOUT` | 10 | 500 | Timed out waiting in the queue. | Raise `--timeout` or inspect `simlock list --requests`. |
 | `REQUESTER_ALREADY_LEASED` | 13 | 409 | Requester already reached `lease.maxPerRequester`. | Release the existing lease or use separate agent IDs. |
 | `LEASE_ID_TAKEN` | 13 | 409 | `--lease-id` is already active or queued. | Use a new ID. |
@@ -44,7 +44,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `ADMISSION_FAILED` | 16 | 503 | Gateway admission command errored or timed out. | Check gateway logs and fix the admission command. |
 | `IDEMPOTENCY_CONFLICT` | 2 | 409 | Idempotency key reused with different request parameters. | Send a new key. |
 | `PROVISION_FAILED` | 1 | 500 | Creating or booting the device failed. | Check `simlock daemon logs` and run `simlock doctor`. |
-| `MODE_UNAVAILABLE` | 12 | 422 | Requested iOS mode is disabled or unsupported on this OS version. | Request a supported `--mode`. |
+| `MODE_UNAVAILABLE` | 12 | 422 | Requested iOS mode is disabled, unsupported on this OS version, or slim on a worker that cannot run simslim. | Request a supported `--mode`. |
 | `UNKNOWN_MODEL` | 12 | 422 | Model is unknown or virtual devices are disabled for this platform. | Check `simlock catalog`. |
 | `RUNTIME_MISSING` | 12 | 422 | Requested OS version or Android image tag is not installed, or the Android SDK has no system image for the level. When a worker's refusal includes an install command, the gateway relays it as `simlock --gateway component install <platform> <component> --worker <id>`. | Pass `--allow-download`, install it, or pick an installed OS. |
 | `NO_DRIVER` | 12 | 422 | Platform is unsupported on this host or prerequisites are missing. | Run `simlock doctor`, install missing tools, and restart. |
@@ -61,10 +61,11 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `DOWNLOAD_FAILED` | 11 | 502 | A download broke part way. | Run it again. |
 | `DOWNLOAD_TIMEOUT` | 10 | 504 | Component install exceeded `downloads.timeoutMs`. | Retry or raise `downloads.timeoutMs`. |
 | `DOWNLOADS_DISABLED` | 12 | 403 | `downloads.policy` is `never`. | Update `downloads.policy` or install manually. |
-| `INSUFFICIENT_DISK_SPACE` | 12 | 422 | Not enough free disk space for the component or file. | Free space or remove unused components. |
+| `INSUFFICIENT_DISK_SPACE` | 12 | 422 | Not enough free disk space for the component or file. A component must also leave `diskPressure.freeBytesThreshold` free. | Free space, remove unused components, or lower `diskPressure.freeBytesThreshold`. |
 | `LICENSE_NOT_ACCEPTED` | 12 | 422 | Android SDK licenses are not accepted. | Run `sdkmanager --licenses` or set `downloads.acceptAndroidLicenses`. |
 | `COMPONENT_NOT_OWNED` | 12 | 409 | Simlock did not install this component. | Remove it with the platform's own tool. |
 | `COMPONENT_IN_USE` | 12 | 409 | A device still uses this component. | Delete those devices first. |
+| `CAPABILITY_MISSING` | 12 | 422 | Installing or removing a component failed because the backend holding it is not running or its engine failed. | Start or fix the engine; `simlock doctor` says why. |
 | `COMPONENT_BUSY` | 11 | 409 | Another install or removal is running on this platform. | Retry once it finishes. |
 | `BASELINE_SAVE_FAILED` | 1 | 500 | Lease ended, but saving the baseline copy failed. | Lease a fresh device and save again. |
 | `SEED_SETTLE_FAILED` | 1 | 500 | `simlock seed` failed or timed out. | Check `simlock status` and retry. |
@@ -127,7 +128,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
-| `DAEMON_STARTUP_FAILED` | 1 | 503 | Daemon failed to start or timed out. | Check `simlock daemon logs` and fix the error. |
+| `DAEMON_STARTUP_FAILED` | 1 | 503 | Daemon failed to start, or to come back after `daemon restart`, or timed out. | Check `simlock daemon logs` and fix the error. |
 | `DAEMON_CONNECTION_LOST` | 1 | 503 | Local daemon connection dropped mid-command. | Once the daemon is back, [check and recover the lease](#recover-a-lease-manually). |
 | `REMOTE_UNREACHABLE` | 1 | 503 | Remote worker or gateway could not be reached. | Check the URL and network. |
 | `UNAUTHENTICATED` | 1 | 401 | Missing, invalid, expired, or revoked token. | Pass a valid token. |
@@ -176,7 +177,8 @@ For a lease taken through a gateway on this machine, use `simlock --gateway stat
 | `USAGE` | CLI | exit 2 | Bad flag, missing argument, or unknown command. | Run with `--help`. |
 | `SETUP_REFUSED` | CLI | exit 2 | A file or symlink blocks the `simlock` skill directory. | Move it aside and re-run `simlock setup`. |
 | `SETUP_MCP_FAILED` | CLI | exit 1 | Skill installed, but `mcp add` failed or timed out. | Run the tool's `mcp add` command manually. |
-| `SERVICE_FAILED` | CLI | exit 1 | The OS service manager failed or timed out, `sudo` got no valid password, or nobody is logged in at the screen for a macOS login service. | Fix the error shown and retry. |
+| `SETUP_INSTALL_FAILED` | CLI | exit 1 | `simlock setup --install-cli` could not install or update Simlock in npm's global folder, or you cannot write there. Nothing was set up. | Fix what the message names. With no Simlock there, `npm i -g simlock` installs it; an older one needs `simlock update`. |
+| `SERVICE_FAILED` | CLI | exit 1 | The OS service manager failed or timed out, `sudo` got no valid password, nobody is logged in at the screen for a macOS login service, the worker is in use and was not restarted, or it is another release of Simlock. | Fix what the message names and retry. |
 | `UNSUPPORTED_MEDIA_TYPE` | HTTP | 415 | Missing `Content-Type: application/json`. | Add the JSON header. |
 | `NO_LEASE` | MCP | tool error | Device tool called without an active session lease. | Call `lease_simulator` first. |
 | `UNKNOWN_LEASE_REQUEST` | HTTP | 404 | Lease request ID not found. | Check the ID returned when creating the request. |

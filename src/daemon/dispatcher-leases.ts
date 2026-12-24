@@ -1,12 +1,7 @@
 import { readsEveryLease, requestedDevice } from "../contract/index.js";
 import { effectiveAllowDownload } from "../core/config/index.js";
 import { UnknownLeaseError } from "../core/errors/index.js";
-import {
-  AVD_BACKEND,
-  RuntimeMissingError,
-  type DeviceRequest,
-  type Platform,
-} from "../driver-api/index.js";
+import { RuntimeMissingError, type DeviceRequest, type Platform } from "../driver-api/index.js";
 import { capacityReasonOf } from "../leasing/index.js";
 import { NoCapacityError } from "../leasing/errors/index.js";
 import { CredentialEvents, DispatchError, principalAsRequester } from "../dispatch/index.js";
@@ -268,5 +263,6 @@ function baselineBackendOf(
   ) {
     return undefined;
   }
-  return current.backend ?? (input.platform === "android" ? AVD_BACKEND : undefined);
+  // why: ADR 0131 §4: a baseline that names none was saved on the platform's declared default.
+  return current.backend ?? options.catalog.defaultBackend(input.platform);
 }

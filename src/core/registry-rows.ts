@@ -297,7 +297,14 @@ function deviceValues(device: DeviceRecord): SqliteValue[] {
 }
 
 function kindColumns(device: DeviceRecord): SqliteValue[] {
-  if (device.physical) return [device.hardwareSerial ?? null, tagsText(device.tags), null, null];
+  if (device.physical) {
+    return [
+      device.hardwareSerial ?? null,
+      tagsText(device.tags),
+      null,
+      device.spec.backend ?? null,
+    ];
+  }
   return [null, null, commaList(device.needs), device.spec.backend ?? null];
 }
 
@@ -555,6 +562,7 @@ function deviceFromRow(
         osVersion,
         physical: true,
         platform,
+        ...present("backend", reader.optText("backend")),
       },
       state: reader.oneOf("state", PHYSICAL_STATES),
     };

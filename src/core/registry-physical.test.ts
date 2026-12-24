@@ -36,6 +36,19 @@ describe("Registry: physical devices (ADR 0022 §1)", () => {
     ]);
   });
 
+  it("keeps the backend a phone was enrolled with through a reload, and none for a record enrolled without", async () => {
+    const { enroll, reload } = await seededWorld();
+    await enroll("iphone", { backend: "devicectl" });
+    await enroll("older");
+
+    const devices = (await reload()).snapshot.devices;
+
+    expect(devices.map((device) => [device.id, device.spec.backend])).toEqual([
+      ["dev_iphone", "devicectl"],
+      ["dev_older", undefined],
+    ]);
+  });
+
   it("keeps a physical record's hardware serial through a reload, and none for a record enrolled without", async () => {
     const { enroll, reload } = await seededWorld();
     await enroll("network", { driverDeviceId: "192.168.1.5:5555", hardwareSerial: "R58Y61A60HN" });

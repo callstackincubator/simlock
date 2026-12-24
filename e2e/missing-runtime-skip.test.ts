@@ -86,7 +86,7 @@ describe.skipIf(process.platform !== "darwin")("a slow-lane case whose runtime i
       ).filter((result) => result.name.includes(CASE));
       expect(ran).toEqual([
         {
-          name: "a lease of --mode slim --except store,other on iOS 18.5 finds every store and other label enabled",
+          name: "a lease of --mode slim --except store on iOS 18.5 boots once with every store service on and the rest of slim off",
           state: "skipped",
           note: "simlock catalog pairs no iOS model with iOS 18.5",
           errors: [],

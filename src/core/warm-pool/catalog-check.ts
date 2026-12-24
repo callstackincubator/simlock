@@ -18,8 +18,8 @@ interface CatalogCheckOptions {
   readonly clock: Clock;
   readonly hasDriver: (platform: Platform) => boolean;
   readonly logger: Logger;
-  /** why: the iOS modes the worker serves (ADR 0082 §2); a learned kind is planned from its stored spec and never resolved, so this is where its mode is checked. Absent means both. */
-  readonly servedModes?: readonly DeviceMode[] | undefined;
+  /** why: the iOS modes the worker serves now (ADR 0082 §2, ADR 0133 §4); a learned kind is planned from its stored spec and never resolved, so this is where its mode is checked. Absent means both. */
+  readonly servedModes?: (() => readonly DeviceMode[]) | undefined;
   /** why: a read lists a platform that had no answer, so the kinds waiting on it can be planned now, not at the next tick. A failed or timed out read does not call it: its retry would loop. */
   readonly onAnswer: () => void;
 }
@@ -72,7 +72,7 @@ export class CatalogCheck {
       baseline === undefined
         ? specMode(kind.spec)
         : this.options.baselines.current(baseline.name)?.mode;
-    return mode !== undefined && !servedModes.includes(mode);
+    return mode !== undefined && !servedModes().includes(mode);
   }
 
   /** why: the kinds whose platform has a driver and no answer yet: a read pending, failed or timed out. */

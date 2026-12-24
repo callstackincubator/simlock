@@ -8,7 +8,7 @@ Flows: [Android driver](../AGENTS.md), [input](../input/AGENTS.md), [stream](../
 The target:
 
 - The driver hands the capture one `ScreenTarget` per device. Every adb command and connection of a session goes through it: `args` start at the adb subcommand, and the target aims them at its device and picks its adb server.
-- The capture names no adb server port and runs no version check of its own. The physical handler (`../physical-handler.ts`) is the one place that knows both (architecture rule 10; safety rule: the check before every physical command). Each of a phone's `run`, `spawn` and `connect` passes the check first; a closed check sends nothing and throws `ScreenUnavailableError` with its message.
+- The capture names no adb server port and runs no version check of its own. The phone backend (`../backends/adb/physical-handler.ts`) is the one place that knows both (architecture rule 10; safety rule: the check before every physical command). Each of a phone's `run`, `spawn` and `connect` passes the check first; a closed check sends nothing and throws `ScreenUnavailableError` with its message.
 - A screen stream touches only its own `scid`: its jar path and socket name; never another stream's.
 
 What a stream does to the device:

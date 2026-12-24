@@ -134,7 +134,7 @@ export function stalledTransitionFinding(
  * looked at the root since. The finding therefore has to name the step that actually
  * retries the platform, or it reads as a repair that did not work.
  */
-const DRIVER_RETRY_REMEDY =
+export const DRIVER_RETRY_REMEDY =
   "Driver discovery runs once, at daemon startup: restart the daemon (`simlock daemon stop`, then any command relaunches it) once this is fixed, or the platform stays unavailable.";
 
 export function driverUnavailableFindings(rejections: readonly DriverRejection[]): DoctorFinding[] {
@@ -156,22 +156,30 @@ export function driverUnavailableFindings(rejections: readonly DriverRejection[]
 /** why: ADR 0102 §5: a tag equal to the id of a backend the registry defines names that backend, so one the worker does not run can never be met. */
 export function absentBackendTagFindings(
   tags: NonNullable<DoctorOptions["backendTags"]>,
-  running: readonly string[],
+  running: (platform: Platform) => readonly string[],
 ): DoctorFinding[] {
   return tags.lists.flatMap(({ key, tags: names }) =>
-    names
-      .filter((tag) => tags.backendIds.includes(tag) && !running.includes(tag))
-      .map((tag) => ({
-        key,
-        kind: "tag-names-absent-backend" as const,
-        message: `Tag "${tag}" in ${key} names the ${tag} backend, which this worker does not run`,
-        remedy: `list ${tag} in android.virtualDevices, or remove the tag`,
-        tag,
-      })),
+    names.flatMap((tag) => {
+      const backend = tags.backends.find((entry) => entry.id === tag);
+      if (backend === undefined || running(backend.platform).includes(tag)) return [];
+      return [
+        {
+          key,
+          kind: "tag-names-absent-backend" as const,
+          message: `Tag "${tag}" in ${key} names the ${tag} backend, which this worker does not run`,
+          // why: the iOS platform has one simulator backend today, so its remedy is the switch; Android's operator picks among several, so its remedy names the list.
+          remedy:
+            backend.platform === "ios"
+              ? "turn on ios.virtualDevices, or remove the tag"
+              : `list ${tag} in android.virtualDevices, or remove the tag`,
+          tag,
+        },
+      ];
+    }),
   );
 }
 
-// why: the iOS driver refuses every install below this (IOS_DOWNLOAD_FLOOR in drivers/ios/runtime-versions.ts), which core may not import; the gateway copies it too (fleet-download-policy.ts).
+// why: the iOS driver refuses every install below this (IOS_DOWNLOAD_FLOOR in drivers/ios/backends/simctl/runtime-versions.ts), which core may not import; the gateway copies it too (fleet-download-policy.ts).
 const IOS_DOWNLOAD_FLOOR = "16.0";
 
 const FLOOR_NOTE = `, and iOS ${IOS_DOWNLOAD_FLOOR} is the oldest runtime Simlock can install`;
@@ -216,6 +224,9 @@ function handInstallRemedy(platform: Platform, runtime: string, policy: Download
 export interface RemedyAdvice {
   readonly component: string | undefined;
   readonly policy: DownloadPolicy;
+  /** why: `ios.modes` as the operator wrote it. */
+  readonly configuredModes: readonly DeviceMode[];
+  readonly slimUnavailable: string | undefined;
 }
 
 function runtimeMissingRemedy(
@@ -241,7 +252,6 @@ export function unreachableTarget(
   target: WarmTargetFigures,
   catalog: DriverCatalogEntry | undefined,
   virtualDevices: boolean,
-  servedModes: readonly DeviceMode[],
   advice: RemedyAdvice,
 ): DoctorFinding[] {
   const { model, osVersion, platform, short } = target;
@@ -332,13 +342,27 @@ export function unreachableTarget(
     ];
   }
   if (short === "mode-unavailable") {
+    const { configuredModes, slimUnavailable } = advice;
+    if (slimUnavailable !== undefined && target.mode !== "full") {
+      return [
+        {
+          kind: "warm-pool-target-unreachable",
+          message: `${named} cannot be met: this worker cannot serve slim iOS simulators, because ${slimUnavailable}`,
+          platform,
+          reason: short,
+          remedy:
+            "do what the simslim-unavailable warning says, or remove the target from warmPool.targets",
+          target: named,
+        },
+      ];
+    }
     // why: the resolver refuses the asked mode if unserved, else the full spec a slim ask falls back to (iOS below 18.5); name the one it refused.
     const mode =
-      target.mode !== undefined && !servedModes.includes(target.mode) ? target.mode : "full";
+      target.mode !== undefined && !configuredModes.includes(target.mode) ? target.mode : "full";
     return [
       {
         kind: "warm-pool-target-unreachable",
-        message: `${named} cannot be met: this worker does not serve ${mode} iOS simulators (ios.modes is ${JSON.stringify(servedModes)})`,
+        message: `${named} cannot be met: this worker does not serve ${mode} iOS simulators (ios.modes is ${JSON.stringify(configuredModes)})`,
         platform,
         reason: short,
         remedy: `remove the target from warmPool.targets, or add ${mode} to ios.modes`,

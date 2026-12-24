@@ -7,7 +7,7 @@ export type CapacityMode = "slim" | "full";
 
 export interface PlannedCapacityDevice {
   readonly platform: CapacityPlatform;
-  /** why: the backend that made the device, so a backend with its own RAM figure counts at it; absent on iOS. */
+  /** why: the backend that made the device, so a backend with its own RAM figure counts at it; a device on a record from before the backends has none until the registry step names it. */
   readonly backend?: string | undefined;
   readonly mode: CapacityMode;
 }

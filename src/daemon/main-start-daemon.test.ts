@@ -383,6 +383,89 @@ describe("startDaemon", () => {
     }
   });
 
+  it("a worker's doctor names each setting that shows devices in a window while its service starts at boot, and never for a login service, no service or settings that show none; --fix changes nothing", async () => {
+    const boot = "com.callstack.simlock.worker.u501";
+    const atBoot = { state: "installed", path: "/p", name: boot, atBoot: true } as const;
+    const ios = { simulator: { headless: false } };
+    const android = { emulator: { headless: false } };
+    const admin = {
+      manageEventSubscription: () => undefined,
+      via: "socket",
+      principal: "operator",
+      role: "admin",
+    } as const;
+    const both = ["ios.simulator.headless", "android.emulator.headless"];
+    const cases: readonly {
+      readonly label: string;
+      readonly state: ServiceState;
+      readonly config: Readonly<Record<string, unknown>>;
+      readonly settings: readonly string[];
+    }[] = [
+      { label: "ios", state: atBoot, config: { ios }, settings: [both[0]!] },
+      { label: "android", state: atBoot, config: { android }, settings: [both[1]!] },
+      { label: "both", state: atBoot, config: { ios, android }, settings: both },
+      {
+        label: "both, not loaded",
+        state: { ...atBoot, state: "not-loaded" },
+        config: { ios, android },
+        settings: both,
+      },
+      {
+        label: "both, broken",
+        state: { ...atBoot, state: "broken", missing: ["/gone/node"] },
+        config: { ios, android },
+        settings: both,
+      },
+      { label: "defaults", state: atBoot, config: {}, settings: [] },
+      {
+        label: "login service",
+        state: { state: "installed", path: "/p" },
+        config: { ios, android },
+        settings: [],
+      },
+      {
+        label: "no service",
+        state: { state: "not-installed" },
+        config: { ios, android },
+        settings: [],
+      },
+    ];
+    for (const { label, state, config, settings } of cases) {
+      const manager = new FakeServiceManager({ state });
+      const { daemon } = await start({
+        configOverrides: config,
+        ...productionServiceCheck("worker", {
+          manager,
+          root: join("/Users/me", ".simlock"),
+          home: "/Users/me",
+          nodePath: "/here/node",
+          mainPath: "/here/main.js",
+          env: {},
+        }),
+      });
+      for (const input of [{}, { fix: true }, {}]) {
+        const { findings } = (await daemon.dispatch("doctor.run", input, admin)) as {
+          readonly findings: readonly Readonly<Record<string, unknown>>[];
+        };
+        const found = findings.filter(({ kind }) => kind === "boot-service-needs-screen");
+        expect(
+          found.map(({ setting }) => setting),
+          label,
+        ).toEqual(settings);
+        for (const { name, setting, remedy } of found) {
+          expect(name, label).toBe(boot);
+          expect(remedy, label).toContain(`simlock config set ${String(setting)} true`);
+          expect(remedy, label).toContain("simlock daemon install --at-login");
+        }
+      }
+      expect([manager.current, manager.installs, manager.uninstalls], label).toEqual([
+        state,
+        [],
+        [],
+      ]);
+    }
+  });
+
   it("productionServiceCheck on Windows reads the task: the path it names that is gone, none when all are there or there is no task, and no check on a gateway", async () => {
     const name = "com.callstack.simlock.worker";
     const query = {
@@ -446,6 +529,7 @@ describe("startDaemon", () => {
     expect(await serviceCheck?.check()).toEqual({
       name: "com.callstack.simlock.worker.u501",
       missing: ["/gone/node"],
+      atBoot: true,
     });
   });
 
@@ -459,6 +543,14 @@ describe("startDaemon", () => {
       },
       isAtBoot: async () => false,
       nodeVersion: async () => undefined,
+      saved: async () => undefined,
+      backup: async () => ({
+        kind: "none",
+        restore: async () => undefined,
+        remains: async () => ({ remains: "new" }),
+      }),
+      stage: async () => undefined,
+      startChoices: async () => ({ atLogin: {} }),
       prepare: async () => undefined,
       install: async ({ name, path }) => ({ name, path }),
       uninstall: async () => undefined,
@@ -814,5 +906,45 @@ describe("startDaemon", () => {
     );
 
     expect(listed).toEqual({ components: [] });
+  });
+
+  it("answers component.available for a platform whose tools were missing at start with what is missing", async () => {
+    const clock = new FakeClock(1_000);
+    const { daemon } = await start({
+      drivers: [new FakeDriver({ clock, platform: "ios" })],
+      prerequisiteChecks: [
+        {
+          check: async () => [
+            {
+              message: "No Android SDK found.",
+              prerequisite: "android-sdk",
+              remedy: "Install it.",
+            },
+          ],
+          platform: "android",
+        },
+      ],
+    });
+
+    const answer = await daemon.dispatch(
+      "component.available",
+      { platform: "android" },
+      {
+        manageEventSubscription: () => undefined,
+        via: "socket",
+        principal: "operator",
+        role: "admin",
+      },
+    );
+
+    expect(answer.platforms).toMatchObject([
+      {
+        platform: "android",
+        unavailable: {
+          code: "tools-missing",
+          reason: expect.stringContaining("No Android SDK found. Install it."),
+        },
+      },
+    ]);
   });
 });

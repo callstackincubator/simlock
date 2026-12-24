@@ -10,11 +10,12 @@ import type {
   DaemonFlag,
   DaemonHome,
   DaemonLauncher,
+  NpmCli,
   ServiceDefinition,
   ServiceManager,
 } from "../ports/service/index.js";
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
-import type { StdinLine } from "../ports/host/index.js";
+import type { StdinLine, Terminal } from "../ports/host/index.js";
 import type { HttpJsonClient, HttpStreamClient } from "../ports/http/index.js";
 import type { TcpListenerFactory, TcpStreamConnector } from "../ports/tcp/index.js";
 import type { WebSocketClientConnector } from "../ports/websocket/index.js";
@@ -22,14 +23,17 @@ import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch } from "../ports/supervision/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
+import type { RestartRecord } from "../updater/index.js";
 
 export interface Signals {
-  on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
-  off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  on(signal: "SIGHUP" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  off(signal: "SIGHUP" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
 }
 
 export interface Output {
   write(value: string): unknown;
+  /** why: a stream says so of a terminal that is gone, and ends the process when nobody listens. */
+  on?(event: "error", listener: () => void): unknown;
 }
 
 /** why: the CLI's own shape for "start the stdio MCP server and run until it closes";
@@ -38,6 +42,7 @@ export interface Output {
 export type McpStdioLauncher = (options: {
   readonly daemonFlag: DaemonFlag;
   readonly requesterId: string;
+  readonly workerEnv?: CopyAccess["workerEnv"];
   readonly remote?: {
     readonly url: string;
     readonly token: string;
@@ -70,8 +75,42 @@ export interface CliServiceAccess {
   readonly home: string;
   /** why: ADR 0134 §6: the settings that show devices in a window; that needs the screen, so `install --at-boot` refuses them. */
   readonly windowSettings: () => Promise<readonly string[]>;
+  /** why: the update this role's updater runs right now, also with no daemon; `uninstall` waits for its end. Absent where no process can be looked up. */
+  readonly updater?: () => Promise<{ readonly to: string } | undefined>;
+  /** why: what the helper of this role's last restart left: a stop waits for a live one, and `restart` for its end. Absent where no process can be looked up. */
+  readonly restart?: () => Promise<RestartRecord | undefined>;
   /** why: #2788: the Node this command runs; absent, `process.versions.node`. */
   readonly nodeVersion?: string | undefined;
+  /** why: a copy in npm's npx cache goes away with it, and a service would record its path. */
+  readonly fromNpx?: boolean;
+}
+
+/** why: the copies of Simlock `setup` chooses between: the one that runs, and the one npm installed globally, which stays. */
+export interface CopyAccess {
+  readonly packageRoot: string;
+  readonly version: () => Promise<string>;
+  /** why: the npm of the Node that runs this command, the one `simlock update` checks an install against. */
+  readonly npm: () => Promise<NpmCli>;
+  /** why: npm was asked to run `simlock`, whichever copy it chose. */
+  readonly viaNpx: boolean;
+  /** why: this setup goes on from one in another copy, which has asked and shown what comes first; the value is how it got this copy. */
+  readonly continued: "installed" | "updated" | "present" | undefined;
+  /** why: `PATH` as the person's shell has it, without the folders npm adds. */
+  readonly path: string;
+  /** why: Windows' `PATHEXT`. */
+  readonly pathExtensions?: string | undefined;
+  /** why: for a worker, which outlives the npx run that starts it. Absent when npx started nothing. */
+  readonly workerEnv?: NodeJS.ProcessEnv | undefined;
+  /** why: runs another copy in this terminal until it ends, without npm's variables, and answers its exit code. */
+  readonly run: (
+    packageRoot: string,
+    args: readonly string[],
+    options?: {
+      readonly continued?: CopyAccess["continued"];
+      /** why: with `--json` stdout is the report alone. */
+      readonly stdout?: "stderr";
+    },
+  ) => Promise<number>;
 }
 
 /** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is what `--token` or `--token-file` gave, else `SIMLOCK_TOKEN`, and may be missing. */
@@ -142,6 +181,9 @@ export interface CliEnvironment {
     readonly modules: readonly ModuleConfigEntry[];
   }>;
   readonly service?: CliServiceAccess;
+  readonly copy?: CopyAccess | undefined;
+  /** why: `setup` alone sets up both daemons of a machine, and each has its folder, its service and its admin token. */
+  readonly daemonOf?: (role: DaemonHome["role"]) => Promise<CliEnvironment>;
   readonly readLogFile?: () => Promise<string>;
   readonly followLogFile?: () => Promise<void>;
   readonly readEventHistory: (sinceTs: number) => Promise<readonly EventEnvelope[]>;
@@ -157,6 +199,8 @@ export interface CliEnvironment {
   /** why: a remote `simlock adb` writes the command's stderr as the bytes it wrote, as a local passthrough does. */
   readonly stderrBytes: (bytes: Uint8Array) => unknown;
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
+  /** why: `simlock setup` asks its questions here, key by key; absent, nobody can answer. */
+  readonly terminal?: Terminal | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   /** why: `simlock tunnel` reaches a worker or gateway over HTTP and WebSocket, not the daemon's socket; each port loads its adapter on first use. */
   readonly webSocket: WebSocketClientConnector;
@@ -195,11 +239,14 @@ export interface CliEnvironmentPorts {
   readonly hostPlatform?: NodeJS.Platform | undefined;
   readonly runTool: RunTool;
   readonly service?: ServiceSetup;
+  readonly copy?: CopyAccess;
   readonly parentWatch?: ParentWatch;
   readonly signals?: Signals;
   readonly stderr?: Output;
   readonly stdout?: Output;
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
+  /** why: `simlock setup` asks its questions here, key by key; absent, nobody can answer. */
+  readonly terminal?: Terminal | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   readonly readStdin?: () => Promise<string>;
   readonly stdinLine?: StdinLine;

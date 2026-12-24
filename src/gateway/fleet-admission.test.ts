@@ -9,7 +9,6 @@ import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import {
   GATEWAY_PREFIX,
   GatedRunner,
-  RecordingLogger,
   REQUEST,
   connectWorker,
   buildFleet,
@@ -18,6 +17,7 @@ import {
   saturatedIos,
   tick,
 } from "./test-fleet.js";
+import { RecordingLogger } from "./test-service.js";
 import { ScriptedWorkerClient, grantFixture, physicalDeviceFixture } from "./test-support.js";
 
 const COMMAND = ["bun", "/etc/simlock/policy.ts"] as const;

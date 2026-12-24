@@ -28,6 +28,7 @@ import {
 import {
   alertsTest,
   componentInstall,
+  componentAvailable,
   componentList,
   componentRemove,
   deviceAdd,
@@ -59,6 +60,7 @@ import {
   leaseReleaseRun,
   leaseRenew,
 } from "./operations-leases.js";
+import { statusGatewaySchema } from "../schema-parts.js";
 import {
   capabilityListSchema,
   daemonHealthSchema,
@@ -107,6 +109,8 @@ export const statusGet = defineOperation({
       consoleUrl: z.string().max(CONSOLE_URL_MAX_LENGTH).optional(),
       ...daemonUpdateFields,
     }),
+    /** why: present on every answer of a worker that has a gateway, a starting one's too, so its absence means an older daemon or no gateway. */
+    gateway: statusGatewaySchema.optional(),
     host: hostFactsSchema,
     load: hostLoadSchema.optional(),
     history: historyStatusSchema.optional(),
@@ -164,6 +168,7 @@ export const OPERATIONS = {
   "worker.update": workerUpdate,
   "component.install": componentInstall,
   "seed.make": seedMake,
+  "component.available": componentAvailable,
   "component.list": componentList,
   "worker.install-component": workerInstallComponent,
   "component.remove": componentRemove,

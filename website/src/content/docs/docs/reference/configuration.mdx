@@ -85,7 +85,7 @@ Each target uses `platform` (`ios` or `android`), `model`, and positive `count`;
 | `idle.deleteAfterMs` | `3600000` (1 h) | Delete a shut-down device after this long. |
 | `devices.deletedRetentionMs` | `3600000` (1 h) | How long a deleted device stays in `simlock status` and the console. At least `lease.requestRetentionMs`: to go below it, lower that key first. |
 | `devices.autoEnroll` | `false` | Automatically enroll connected USB phones. Lease cleanup removes apps that were not present at enrollment; use only with test phones. |
-| `diskPressure.freeBytesThreshold` | `10737418240` (10 GiB) | Below this free disk space, idle devices are deleted sooner. Applies immediately. |
+| `diskPressure.freeBytesThreshold` | `10737418240` (10 GiB) | Below this free disk space, idle devices are deleted sooner. A runtime or image install that would leave less is refused. Applies immediately. |
 | `memoryPressure.enabled` | `true` | Pause warming or new devices in response to host memory pressure. |
 | `memoryPressure.pauseWarming.level` | `warn` | Memory pressure level that pauses warming; `off` ignores the level. |
 | `memoryPressure.pauseWarming.minAvailablePercent` | `20` | Available-memory percentage below which warming pauses; `0` disables this threshold. |
@@ -128,10 +128,10 @@ Warm targets and class requests do not download. A gateway also applies its own 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `ios.defaultMode` | `full` | Default iOS mode; must be listed in `ios.modes`. |
-| `ios.modes` | `["slim","full"]` | iOS modes this worker serves. Slim mode requires iOS 18.5 or later. |
-| `ios.slim.categories` | All categories | Services disabled on slim devices. |
-| `ios.slim.include` | None | Launchd services to keep running on slim devices. |
-| `ios.slim.exclude` | None | Additional launchd services to disable on slim devices. |
+| `ios.modes` | `["slim","full"]` | iOS modes this worker serves. Slim mode requires iOS 18.5 or later, and is not served while [simslim cannot run](/simlock/docs/troubleshooting/worker#simslim-unavailable). |
+| `ios.slim.except` | None | Service categories left on, with all their services; every other category is disabled on slim devices, one added by a later version included. An unknown name is ignored, and `simlock doctor` reports it. |
+| `ios.slim.keep` | None | Launchd services to keep running on slim devices. |
+| `ios.slim.exclude` | None | Launchd services to disable on slim devices beside the categories. A service a category left on, `ios.slim.keep` or slim itself keeps running stays on, and `simlock doctor` reports it. |
 | `ios.slim.bootTimeoutMs` | `600000` (10 min) | Boot deadline for a slim iOS device. |
 | `ios.full.bootTimeoutMs` | `300000` (5 min) | Boot deadline for a full iOS device. |
 | `ios.sandbox.enabled` | `false` | Boot iOS simulators inside the supported macOS sandbox. Requires supported Apple silicon, macOS and Xcode. |
@@ -139,7 +139,7 @@ Warm targets and class requests do not download. A gateway also applies its own 
 | `ios.defaultModels.<class>` | Not set | Preferred iOS models for a device class, in order. |
 | `android.defaultModels.<class>` | Not set | Preferred Android models for a device class, in order. |
 | `android.defaultImageTag` | Not set | Preferred Android image tag; Simlock does not download it automatically. |
-| `ios.virtualDevices` | `true` | Set `false` to serve only enrolled physical iOS devices. |
+| `ios.virtualDevices` | `true` (`simctl`) | Set `false` to serve only enrolled physical iOS devices, or list iOS backends to serve, as `["simctl"]`. |
 | `android.virtualDevices` | `true` (`avd`) | Set `false` for physical devices only, or list Android backends to serve. |
 | `ios.virtualTags` | `[]` | Tags applied to every iOS simulator on this worker. |
 | `android.virtualTags` | `[]` | Tags applied to every Android emulator on this worker. |
@@ -248,7 +248,7 @@ Each module is controlled by `capabilities.<name>.enabled`. Modules are off by d
 
 ### Tags
 
-Worker configuration can define tags that describe capabilities available on all worker devices. Use `ios.virtualTags` or `android.virtualTags` for virtual devices only; use `simlock device tag` for an enrolled phone.
+Worker configuration can define tags that describe capabilities available on all worker devices. Use `ios.virtualTags` or `android.virtualTags` for virtual devices only; use `simlock device tag` for an enrolled phone. A tag that is the id of a virtual backend (`simctl`, `avd`, `redroid`) names that backend rather than a label of your own: `simlock doctor` reports it when this worker does not run the backend. The ids of the phone backends, `devicectl` and `adb`, name no tag, so a tag of that name stays an ordinary one: a phone shows its backend in `simlock status --json`, and `--physical --requires devicectl` is refused unless the worker's `tags` or the phone holds a tag of that name.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -274,5 +274,7 @@ Simlock still reads these names at every start. Once the daemon runs it carries 
 | `limits` | `capacity.config.limits`. Dropped when `capacity.strategy` is `fixed`. |
 | `ramBudget` | `capacity.config.ramBudget`. Dropped when `capacity.strategy` is `fixed`. |
 | `eventLog.rotateBytes` | Nothing; it is no longer used. |
+| `ios.slim.categories` | `ios.slim.except`, turned round: the old list named the categories to turn off, the new one names those left on. A name that is no category is dropped. |
+| `ios.slim.include` | `ios.slim.keep`. |
 
 The first write that carries old names over keeps the file as it was in `config.json.before-<version>` beside it, readable only by its owner. A later write makes no second copy. A file Simlock may not write (a read-only mode, a lock or a deny rule, or a link to one) is left as it is by the rewrite after a start, and a write that fails leaves it as it was with the same warning. A settings change you ask for still replaces it when the write succeeds: see [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).

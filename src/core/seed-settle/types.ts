@@ -12,6 +12,7 @@ import type { LeaseRequestRecord, SerializedDecision } from "../domain/index.js"
 export type SettlerDriver = Pick<
   Driver,
   | "platform"
+  | "defaultBackend"
   | "listSources"
   | "settleSeed"
   | "ensureSeed"

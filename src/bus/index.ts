@@ -273,10 +273,8 @@ export interface EventMap {
     readonly address: string;
     readonly platform: "ios";
     readonly categories: readonly string[];
-    readonly labelCount: number;
     readonly durationMs: number;
-    readonly signature: string;
-    readonly unknownLabels: readonly string[];
+    readonly simslimVersion: string;
   };
   "component.install-started": {
     readonly platform: string;
@@ -503,17 +501,16 @@ export interface EventMap {
   };
   "driver.adb-server-rejected": { readonly port: number; readonly reason: string };
   "driver.backend-rejected": {
-    readonly platform: "android";
+    readonly platform: "ios" | "android";
     readonly backend: string;
-    readonly reason:
-      | "sdk-incomplete"
-      | "docker-missing"
-      | "context-missing"
-      | "engine-unreachable"
-      | "engine-not-linux";
+    /** why: a word of the backend's own, `[a-z][a-z-]{0,63}`; the platform driver never reads it. */
+    readonly reason: string;
     readonly message: string;
   };
-  "driver.backend-started": { readonly platform: "android"; readonly backend: string };
+  "driver.backend-started": {
+    readonly platform: "ios" | "android";
+    readonly backend: string;
+  };
 }
 
 export type EventName = keyof EventMap;

@@ -25,6 +25,8 @@ export type {
   BaselineSaveOutput,
   CatalogGetInput,
   CatalogGetOutput,
+  ComponentAvailableInput,
+  ComponentAvailableOutput,
   ComponentListInput,
   ComponentListOutput,
   ComponentRemoveInput,

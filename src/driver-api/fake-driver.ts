@@ -10,7 +10,9 @@ import type {
 } from "./device.js";
 import {
   type ComponentInstallProgress,
+  type ComponentFootprint,
   type ComponentInstallResult,
+  type ComponentOffer,
   type ComponentReceipt,
   type ComponentRemoval,
   type ExactDeviceRequest,
@@ -28,6 +30,8 @@ import {
   type DriverRefusalReason,
   type InstalledComponent,
   type LegacyDevice,
+  type NoComponents,
+  type OfferedComponent,
   type ObservedRunState,
   type PassthroughCommand,
   PassthroughRefusedError,
@@ -53,6 +57,8 @@ import type { ScreenCapture } from "./io/screen/index.js";
 export type FakeDriverOperation =
   | "resolveSpec"
   | "findComponent"
+  | "availableComponents"
+  | "componentFootprint"
   | "installComponent"
   | "provision"
   | "makeReady"
@@ -83,6 +89,8 @@ export interface FakePhysicalDevice {
   readonly class?: PhysicalClass;
   readonly apps?: readonly string[];
   readonly hardwareSerial?: string;
+  /** why: I8/X16: the backend a platform driver would name on this phone's inspection; a phone that names none is a platform without backends (a fake given none reports none). */
+  readonly backend?: string;
   readonly refusal?: { readonly reason: DriverRefusalReason; readonly message: string };
 }
 
@@ -107,12 +115,22 @@ export interface FakeDriverOptions {
   /** why: models whose resolve with an image tag is refused as a missing runtime, as a real driver refuses a misfit or an image built for another CPU. */
   readonly taggedRefusals?: readonly string[];
   readonly clock: Clock;
-  readonly componentFootprint?: { readonly path: string; readonly bytes: number };
+  readonly componentFootprint?: Omit<ComponentFootprint, "estimated"> & {
+    readonly estimated?: boolean;
+  };
   /** why: the backend and API level a component serves, by component id; a component not listed serves its own version on this fake's `backend`, and on none when it has none. */
   readonly componentServes?: Readonly<Record<string, { backend?: string; osVersion: string }>>;
   /** why: components whose install reserves no disk space, as a Docker image's does. */
   readonly componentsWithoutFootprint?: readonly string[];
+  /** why: what an install could fetch, or why nothing; the fake says which are installed. Absent: the vendor lists nothing. */
+  readonly offer?:
+    | {
+        readonly components: readonly Omit<OfferedComponent, "installed">[];
+        readonly notices?: readonly string[];
+      }
+    | Extract<ComponentOffer, { readonly unavailable: NoComponents }>;
   readonly installProgress?: readonly number[];
+  readonly keptBytes?: number;
   readonly componentSizes?: Readonly<Record<string, number>>;
   readonly foreignDevices?: Readonly<Record<string, number>>;
   readonly removalResidue?: string;
@@ -161,6 +179,8 @@ export interface FakeDriverOptions {
   readonly backends?: readonly FakeDriverBackend[];
   /** why: the ids of backends taken off the operator's list that records still name, as a platform driver loads them. */
   readonly drainedBackends?: readonly string[];
+  /** why: I5: the backend the platform declares as its default, as a platform driver of several backends does. */
+  readonly defaultBackend?: string;
   /** why: false for a backend that takes no image tag; see `FakeDriverBackend.imageTags`. */
   readonly imageTags?: boolean;
   readonly legacyDevices?: Readonly<Record<string, LegacyDevice>>;
@@ -196,6 +216,7 @@ export class FakeDriverUnknownDeviceError extends Error {
 }
 
 export class FakeDriver implements Driver {
+  readonly defaultBackend: string | undefined;
   readonly platform: Platform;
   readonly #defaultModels: FakeDriverOptions["defaultModels"];
   readonly deviceRoot: string;
@@ -210,6 +231,8 @@ export class FakeDriver implements Driver {
     | "componentSizes"
     | "foreignDevices"
     | "installProgress"
+    | "keptBytes"
+    | "offer"
     | "removalResidue"
   >;
   #holdInstalls = false;
@@ -314,6 +337,7 @@ export class FakeDriver implements Driver {
     this.appFiles = options.appFiles;
     this.#passthrough = options.passthrough;
     this.platform = options.platform;
+    this.defaultBackend = options.defaultBackend;
     this.deviceRoot = options.deviceRoot ?? `/fake/${options.platform}`;
     this.#scriptedPhysicalDevices = options.physicalDevices;
     this.#install = options;
@@ -321,11 +345,13 @@ export class FakeDriver implements Driver {
   }
 
   /** why: like the Android driver, whose ready emulator can be one adb no longer lists. */
+  // fallow-ignore-next-line unused-class-member -- leasing reads it through the `Driver` interface (`acquisition-workflow.ts`).
   get confirmReadyBeforeGrant(): boolean {
     return this.platform === "android";
   }
 
   /** why: like the iOS driver, which renames a simulator after its lease's label; the Android fake has none. */
+  // fallow-ignore-next-line unused-class-member -- leasing reads it through the `Driver` interface (`acquisition-workflow.ts`).
   get nameForLease(): Driver["nameForLease"] {
     if (this.platform !== "ios") return undefined;
     return async (device, label) => {
@@ -337,15 +363,20 @@ export class FakeDriver implements Driver {
     return this.#slimTurnsOff;
   }
 
+  // fallow-ignore-next-line unused-class-member -- core reads it through the `Driver` interface (`baselines.ts`).
   saveRefusal(device: VirtualDriverDevice): string | undefined {
     return this.#saveRefusal?.(device);
   }
 
-  componentFootprint(
-    component: string,
-  ): { readonly path: string; readonly bytes: number } | undefined {
+  async componentFootprint(component: string): Promise<ComponentFootprint | undefined> {
+    await this.#beforeCall("componentFootprint", component);
     if (this.#install.componentsWithoutFootprint?.includes(component) === true) return undefined;
-    return this.#install.componentFootprint ?? { bytes: 0, path: this.deviceRoot };
+    return {
+      bytes: 0,
+      estimated: false,
+      path: this.deviceRoot,
+      ...this.#install.componentFootprint,
+    };
   }
 
   get calls(): readonly FakeDriverCall[] {
@@ -495,7 +526,31 @@ export class FakeDriver implements Driver {
     const receipt = { install: String(this.#installCount), version };
     this.#availableOsVersions.add(version);
     this.#receipts.set(version, receipt);
-    return { outcome: "installed", receipt, serves: this.#serves(version), version };
+    const { keptBytes } = this.#install;
+    return {
+      outcome: "installed",
+      receipt,
+      serves: this.#serves(version),
+      version,
+      ...(keptBytes === undefined ? {} : { keptBytes }),
+    };
+  }
+
+  async availableComponents(): Promise<ComponentOffer> {
+    await this.#beforeCall("availableComponents");
+    const { offer } = this.#install;
+    if (offer === undefined) {
+      return { unavailable: { code: "nothing-listed", reason: "The fake vendor lists nothing" } };
+    }
+    if ("unavailable" in offer) return offer;
+    return {
+      components: offer.components.map((component) => ({
+        ...component,
+        installed: this.#installed(component.version) !== undefined,
+      })),
+      notices: offer.notices ?? [],
+      path: this.#install.componentFootprint?.path ?? this.deviceRoot,
+    };
   }
 
   async listComponents(
@@ -1137,6 +1192,7 @@ function readPhysical(device: FakePhysicalDevice, id: string): PhysicalInspectio
     class: device.class ?? "phone",
     driverDeviceId: device.ids[0] ?? id,
     enrollable: true,
+    ...(device.backend === undefined ? {} : { backend: device.backend }),
     model: device.model ?? "Fake Phone",
     osVersion: device.osVersion ?? "1.0",
     ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),

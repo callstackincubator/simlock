@@ -1,6 +1,6 @@
+import { iosDriverOver } from "../drivers/ios/testing.js";
 import { describe, expect, it } from "vitest";
 
-import { IosSimctlDriver } from "../drivers/ios/index.js";
 import { memorySourceDatabase } from "../drivers/ios/testing.js";
 import { recorded } from "../drivers/test-recordings.js";
 import { FakeClock } from "../ports/clock/index.js";
@@ -47,7 +47,7 @@ class RecordedXcode implements ProcessRunner {
 async function worker(downloadsPolicy: "never" | "on-request") {
   const clock = new FakeClock(1_000);
   const host = new RecordedXcode();
-  const driver = await IosSimctlDriver.create({
+  const driver = await iosDriverOver({
     clock,
     database: await memorySourceDatabase(),
     driverConfig: { deviceRoot: "/Devices" },

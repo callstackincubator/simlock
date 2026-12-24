@@ -72,6 +72,7 @@ const ADMIN_MEMBERS: Record<Exclude<keyof SimlockAdminClient, keyof SimlockClien
   installComponent: true,
   makeSeed: true,
   installComponentOnWorkers: true,
+  listAvailableComponents: true,
   removeComponent: true,
   saveBaseline: true,
   listBaselines: true,

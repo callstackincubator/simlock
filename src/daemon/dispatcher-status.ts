@@ -3,8 +3,11 @@ import { redactConfig } from "../core/config/index.js";
 import { type DeviceMode } from "../driver-api/index.js";
 import { consoleUrlField } from "../contract/grammar/index.js";
 import {
+  boundedReason,
   fitPlatformCatalog,
   readsEveryLease,
+  type Role,
+  type StatusGateway,
   withoutQuarantineMessages,
 } from "../contract/index.js";
 import { readCapabilities, virtualTagsOf } from "./dispatcher-capabilities.js";
@@ -47,12 +50,15 @@ export class StatusHandlers {
   >(entry: Entry): Entry {
     const { ios, android } = this.options.config;
     if (entry.platform === "ios") {
+      // why: a worker that serves no mode now still sends the ones it is set to: absent would mean both, and its refusal sends a gateway to the next worker (ADR 0133 §4).
+      const inEffect = this.options.iosModes?.served ?? ios.modes;
+      const modes = inEffect.length === 0 ? ios.modes : inEffect;
       // why: sent only when one mode is served, because absent already means both for every older worker (ADR 0082 §4).
       return {
         ...entry,
         defaultMode: ios.defaultMode,
-        ...(ios.modes.length === 1 ? { modes: ios.modes } : {}),
-        ...(ios.modes.length === 1 ? withModelModes(entry, ios.modes) : {}),
+        ...(modes.length === 1 ? { modes } : {}),
+        ...(modes.length === 1 ? withModelModes(entry, modes) : {}),
       };
     }
     if (entry.platform === "android" && android.defaultImageTag !== undefined) {
@@ -79,11 +85,13 @@ export class StatusHandlers {
     const host = this.options.hostFacts();
     const load = this.options.load?.();
     const loadField = load === undefined ? {} : { load };
+    const gatewayField = this.#gatewayField(session.role);
     const memoryPressure = this.options.memoryPressure?.();
     // why: while starting, the registry has not been checked against the machine, so what it holds
     // is a claim nobody has looked at; the answer is the daemon, its host and the load reading.
     const history = this.options.eventHistory.status();
-    if (daemon.health === "starting") return { daemon, history, host, ...loadField };
+    if (daemon.health === "starting")
+      return { daemon, ...gatewayField, history, host, ...loadField };
     const capabilities = await readCapabilities(this.options);
     const snapshot = this.options.registry.snapshot;
     const answer = {
@@ -94,6 +102,7 @@ export class StatusHandlers {
       },
       devices: snapshot.devices.map((device) => decorateDevice(this.options, device)),
       daemon,
+      ...gatewayField,
       history,
       host,
       ...loadField,
@@ -106,6 +115,15 @@ export class StatusHandlers {
     };
     return readsEveryLease(session.role) ? answer : withoutQuarantineMessages(answer);
   };
+
+  /** why: the reason can name a host, so only an admin session gets it. */
+  #gatewayField(role: Role): { readonly gateway?: StatusGateway } {
+    const gateway = this.options.gatewayState?.();
+    if (gateway === undefined) return {};
+    const { reason, ...shown } = gateway;
+    if (role !== "admin" || reason === undefined) return { gateway: shown };
+    return { gateway: { ...shown, reason: boundedReason(reason) } };
+  }
 
   #updateFields(): UpdateProgress {
     return (

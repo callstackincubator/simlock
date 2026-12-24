@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SimlockError } from "../contract/errors/index.js";
+import type { ComponentAvailableOutput, SimlockAdminClient } from "../admin/index.js";
+import { ERROR_TABLE, SimlockError } from "../contract/errors/index.js";
 import { runCli } from "./index.js";
 import { fakeClient, outputCapture } from "./test-index.js";
 
@@ -643,6 +644,7 @@ describe("CLI: catalog", () => {
       expect(output.stdout).toBe(
         "Usage: simlock component install <ios|android> <version> [--worker <id>... | --all-workers]\n" +
           "       simlock component list [--platform <ios|android>]\n" +
+          "       simlock component list --available [--platform <ios|android>] [--json]\n" +
           "       simlock component remove <ios|android> <version> [--dry-run] [--yes]\n",
       );
       expect(connected).toBe(false);
@@ -850,5 +852,184 @@ describe("CLI: component list (ADR 0010 §8)", () => {
     expect(JSON.parse(output.stderr.trim().split("\n").at(-1) ?? "")).toMatchObject({
       error: { code: "USAGE" },
     });
+  });
+});
+
+describe("CLI: component list --available", () => {
+  const gibibyte = 1024 ** 3;
+  const answer: ComponentAvailableOutput = {
+    platforms: [
+      {
+        disk: { freeBytes: 30.19 * gibibyte, id: "disk-1", keepFreeBytes: 10 * gibibyte },
+        notices: ["Older versions come from \u009b31mApple"],
+        platform: "ios",
+        versions: [
+          row("27.0", 7.71, { estimated: true }),
+          row("26.5", 9, { installed: true }),
+          row("18.5", 21, { fits: false }),
+        ],
+      },
+      {
+        notices: [],
+        platform: "android",
+        unavailable: { code: "tools-missing", reason: "No SDK\u001b[2J\nfound." },
+        versions: [],
+      },
+    ],
+  };
+
+  function row(
+    version: string,
+    gibibytes: number,
+    state: Partial<ComponentAvailableOutput["platforms"][number]["versions"][number]>,
+  ) {
+    return {
+      estimated: false,
+      fits: true,
+      installBytes: Math.round(gibibytes * gibibyte),
+      installed: false,
+      version,
+      ...state,
+    };
+  }
+
+  async function run(
+    flags: readonly string[],
+    listAvailableComponents: SimlockAdminClient["listAvailableComponents"],
+  ) {
+    const output = outputCapture();
+    const code = await runCli(
+      ["component", "list", "--available", ...flags],
+      output.environmentWith({ connectAdmin: async () => fakeClient({ listAvailableComponents }) }),
+    );
+    return { code, output };
+  }
+
+  it("prints each platform's versions with a size rounded up, their state, the room rounded down, the notices and the reason, with no control character of theirs", async () => {
+    const { code, output } = await run([], async () => answer);
+
+    expect(code).toBe(0);
+    expect(output.stdout).toBe(`iOS
+  27.0  about 7.8 GiB
+  26.5        9.0 GiB  installed
+  18.5       21.0 GiB  does not fit
+  Free disk space: 30.1 GiB. An install must leave 10.0 GiB free.
+  Older versions come from \\u009b31mApple
+
+Android
+  No emulator image can be installed: No SDK\\u001b[2J\\u000afound.
+
+Install one by its version: simlock component install ios 27.0
+`);
+  });
+
+  it("prints the same answer as one JSON line with --json, control characters escaped, and asks for the platform named", async () => {
+    const asked: unknown[] = [];
+    const { code, output } = await run(["--json", "--platform", "ios"], async (input) => {
+      asked.push(input);
+      return answer;
+    });
+
+    expect(code).toBe(0);
+    expect(asked).toEqual([{ platform: "ios" }]);
+    expect(output.stdout.endsWith("\n")).toBe(true);
+    expect(output.stdout.trimEnd()).not.toMatch(/\p{Cc}/u);
+    expect(JSON.parse(output.stdout)).toEqual(answer);
+  });
+
+  it("keeps --local in its example", async () => {
+    const { output } = await run(["--local"], async () => answer);
+
+    expect(output.stdout).toContain(": simlock --local component install ios 27.0\n");
+  });
+
+  it("says what an install by name is counted as, beside the free space, when a platform's list cannot be read", async () => {
+    const { output } = await run([], async () => ({
+      platforms: [
+        {
+          disk: { freeBytes: 30 * gibibyte, id: "disk-1", keepFreeBytes: 10 * gibibyte },
+          notices: [],
+          platform: "android",
+          unavailable: {
+            code: "list-unreadable",
+            installBytes: 11 * gibibyte,
+            reason: "No answer.",
+          },
+          versions: [],
+        },
+      ],
+    }));
+
+    expect(output.stdout).toBe(`Android
+  No emulator image is listed: No answer.
+  An install by name is counted as about 11.0 GiB.
+  Free disk space: 30.0 GiB. An install must leave 10.0 GiB free.
+`);
+  });
+
+  it.each([
+    ["android", "tools-missing", "No emulator image can be installed"],
+    ["android", "license-not-accepted", "No emulator image can be installed"],
+    ["android", "list-unreadable", "No emulator image is listed"],
+    ["android", "nothing-listed", "No emulator image is listed"],
+    ["android", "failed", "No emulator image is listed"],
+    ["android", "downloads-disabled", "Nothing to install"],
+    ["ios", "tools-missing", "Nothing to install"],
+    ["ios", "nothing-listed", "Nothing to install"],
+  ] as const)(
+    "speaks of emulator images alone where another kind of Android image may still install, and never on iOS: %s %s",
+    async (platform, code, lead) => {
+      const { output } = await run([], async () => ({
+        platforms: [{ notices: [], platform, unavailable: { code, reason: "Why." }, versions: [] }],
+      }));
+
+      expect(output.stdout.split("\n")[1]).toBe(`  ${lead}: Why.`);
+    },
+  );
+
+  const RESTART =
+    "When nobody uses it, run simlock daemon stop, then simlock daemon start, and run this command again";
+  const mismatch = (daemon: number) =>
+    new SimlockError("PROTOCOL_VERSION_UNSUPPORTED", "protocol", "no overlap", {
+      client: { max: 134, min: 134 },
+      daemon: { max: daemon, min: daemon },
+      daemonVersion: "0.0.0",
+    });
+
+  it.each([
+    [
+      "an older worker",
+      mismatch(133),
+      `The worker that runs is an older release of Simlock. ${RESTART}`,
+    ],
+    [
+      "a worker that does not know the request",
+      new SimlockError("UNKNOWN_REQUEST", "protocol", "Unknown request type", {}),
+      `The worker that runs is an older release of Simlock. ${RESTART}`,
+    ],
+    [
+      "a newer worker",
+      mismatch(135),
+      "The worker that runs is a newer release than this copy of Simlock. Update this copy with npm i -g simlock, and run this command again",
+    ],
+    [
+      "a worker that does not say its release",
+      // why: a worker of another release sends what it likes, so its answer may lack the details.
+      new SimlockError(
+        "PROTOCOL_VERSION_UNSUPPORTED",
+        "protocol",
+        "no overlap",
+        undefined as never,
+      ),
+      `The worker that runs is another release of Simlock, and does not say which. Update this copy with npm i -g simlock first. ${RESTART}`,
+    ],
+  ] as const)("says which side to update for %s", async (_name, error, message) => {
+    const { code, output } = await run([], () => Promise.reject(error));
+
+    expect(code).toBe(ERROR_TABLE[error.code].cliExitCode);
+    expect(JSON.parse(output.stderr.trim().split("\n").at(-1) ?? "")).toEqual({
+      error: { code: error.code, message },
+    });
+    expect(output.stdout).toBe("");
   });
 });

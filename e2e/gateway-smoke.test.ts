@@ -174,22 +174,6 @@ const alertTo = (url: string) => ({
 const findingsOf = (json: unknown) => (json as { findings: DoctorFinding[] }).findings;
 
 /**
- * why: `daemon restart` hands over to a detached process that starts the next daemon and then asks it
- * how it is (`daemon.update`). A CLI command sent before that starts a daemon of its own, and the late
- * one outlives the test, so this reads the log and sends nothing.
- */
-async function restarted(env: TestEnv, logged: number): Promise<void> {
-  await waitFor(
-    async () => {
-      const since = (await readFile(env.logPath, "utf8")).slice(logged);
-      const started = since.lastIndexOf('"Daemon started"');
-      return started !== -1 && since.includes('"operation":"daemon.update"', started);
-    },
-    { label: "the restarted daemon answered the process that started it", timeout: 15_000 },
-  );
-}
-
-/**
  * why: Runs every command one finding prints, as printed but for its placeholders, and checks that
  * the finding has ended. A placeholder with several values runs its command once for each.
  */
@@ -216,10 +200,8 @@ async function runRemedy(
         placeholder === "" ? arg : arg.replace(placeholder, value),
       );
       expect(filled.join(" ")).not.toMatch(/<[a-z-]+>/);
-      const logged = (await readFile(env.logPath, "utf8")).length;
       const ran = await env.cli(filled);
       expect(ran.code, `${filled.join(" ")}: ${ran.stderr}`).toBe(0);
-      if (filled.join(" ") === "daemon restart") await restarted(env, logged);
     }
   }
   const left = findingsOf((await env.cli(["doctor"])).json).map((entry) => entry.kind);

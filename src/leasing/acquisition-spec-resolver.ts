@@ -1,7 +1,6 @@
 import { type OsRange } from "../contract/grammar/index.js";
 import { requestedClass } from "../contract/index.js";
 import {
-  AVD_BACKEND,
   BadDeviceRequestError,
   type DeviceRequest,
   type Driver,
@@ -54,6 +53,7 @@ export type AcquisitionSpecResolverOptions = Pick<
   | "drivers"
   | "modelPreferences"
   | "servedModes"
+  | "slimUnavailable"
 >;
 
 interface ResolvedSpec {
@@ -67,6 +67,22 @@ function isInstallable(error: unknown): boolean {
   return (
     error instanceof RuntimeMissingError && error.downloadable && error.component !== undefined
   );
+}
+
+/** why: ADR 0133 §4: names the program and doctor, not `ios.modes`, which the operator set right. */
+function slimUnavailableText(
+  asked: DeviceMode,
+  served: readonly DeviceMode[],
+  why: string,
+): string {
+  const refusal =
+    asked === "slim"
+      ? `This worker cannot serve slim iOS simulators: ${why}.`
+      : `This worker serves only slim iOS simulators, and cannot now: ${why}.`;
+  const other = served.includes("full")
+    ? ', or ask for a full one (--mode full, or mode: "full")'
+    : "";
+  return `${refusal} Run \`simlock doctor\` on that worker${other}`;
 }
 
 /** why: turns a request into the exact spec a driver resolves, and a baseline request into that baseline's spec, so the root and the workflow never resolve a spec themselves. */
@@ -271,6 +287,10 @@ export class AcquisitionSpecResolver {
   #requireServed(platform: Platform, mode: DeviceMode): void {
     const served = this.servedModes(platform);
     if (served.includes(mode)) return;
+    const why = platform === "ios" ? this.options.slimUnavailable?.() : undefined;
+    if (why !== undefined && (mode === "slim" || served.length === 0)) {
+      throw new ModeUnavailableError(mode, served, slimUnavailableText(mode, served, why));
+    }
     const other = mode === "full" ? "slim" : "full";
     throw new ModeUnavailableError(
       mode,
@@ -297,6 +317,14 @@ export class AcquisitionSpecResolver {
     const served = this.servedModes(spec.platform);
     const mode = specMode(spec);
     if (served.includes(mode)) return;
+    const why = mode === "slim" ? this.options.slimUnavailable?.() : undefined;
+    if (why !== undefined) {
+      throw new ModeUnavailableError(
+        mode,
+        served,
+        `Baseline "${name}" is slim. ${slimUnavailableText(mode, [], why)}`,
+      );
+    }
     throw new ModeUnavailableError(
       mode,
       served,
@@ -606,13 +634,15 @@ export class AcquisitionSpecResolver {
     return spec;
   }
 
-  /** why: ADR 0102 §3: seeds stay with the `avd` backend, so a seed's spec names it and walks no backends; with it not running, no driver settles seeds on the platform. */
+  /** why: ADR 0102 §3 and ADR 0131 §4: seeds stay with the platform's default backend, so a seed's spec names it and walks no backends; with it not running, no driver settles seeds on the platform. A platform with virtual devices off is refused by the resolution that follows (`VirtualDevicesOffError`), before any backend is chosen. */
   #seedBackend(platform: Platform): { readonly backend?: string } {
-    if (!this.options.catalog.hasBackends(platform)) return {};
-    if (!this.options.catalog.backends(platform).includes(AVD_BACKEND)) {
+    const { catalog } = this.options;
+    if (!catalog.hasBackends(platform) || !catalog.virtualDevices(platform)) return {};
+    const standing = catalog.defaultBackend(platform);
+    if (standing === undefined || !catalog.backends(platform).includes(standing)) {
       throw new Error(`no ${platform} driver settles seeds`);
     }
-    return { backend: AVD_BACKEND };
+    return { backend: standing };
   }
 
   async resolve(request: DeviceRequest): Promise<TargetResolution> {
@@ -644,7 +674,7 @@ export class AcquisitionSpecResolver {
 export function baselineSpec(current: CurrentBaseline): VirtualSpec {
   return {
     baseline: { name: current.name, version: current.version },
-    ...(current.platform === "android" ? { backend: current.backend ?? AVD_BACKEND } : {}),
+    ...(current.backend === undefined ? {} : { backend: current.backend }),
     model: current.model,
     osVersion: current.osVersion,
     physical: false,
