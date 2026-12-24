@@ -214,9 +214,10 @@ simlock instructions [--json]
 Set up this machine as a worker, a gateway or both, join a worker to a gateway, and install the Simlock skill into Claude Code and Codex. See [Connect your agent](/simlock/docs/getting-started/connect-your-agent), [Add a worker to a gateway](/simlock/docs/gateway/add-a-worker) and [Set up a gateway](/simlock/docs/gateway/setup).
 
 ```text
+npx simlock
 simlock setup
-simlock setup --as worker [--join <url> --join-token-file <path|-> [--label <name>]] [--start-at-login | --start-at-boot] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
-simlock setup --as <gateway|gateway+worker> [--public-url <https-url>] [--new-operator-token <label>] [--new-join-token <label>] [--label <name>] [--start-at-login] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
+simlock setup --as worker [--install-cli] [--join <url> --join-token-file <path|-> [--label <name>]] [--start-at-login | --start-at-boot] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
+simlock setup --as <gateway|gateway+worker> [--install-cli] [--public-url <https-url>] [--new-operator-token <label>] [--new-join-token <label>] [--label <name>] [--start-at-login] [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
 simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]
 ```
 
@@ -229,6 +230,7 @@ simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mc
 | `--as worker` | Sets up this machine's worker, with no questions. |
 | `--as gateway` | Starts a gateway on this machine. A worker beside it is not restarted or changed. |
 | `--as gateway+worker` | Starts a gateway, and joins this machine's worker to it. No token is asked for or shown. |
+| `--install-cli` | Puts Simlock in npm's global folder first, as `npx simlock` does, without a question. Needs `--as`. |
 | `--public-url <url>` | The `https://` address other machines use for the gateway. Setup checks that it answers and names it in the command for the worker; nothing is saved. Gateway only. |
 | `--new-operator-token <label>`, `--new-join-token <label>` | Makes a token and prints its secret once. Each run makes another. Gateway only. |
 | `--join <url>` | Joins this worker to a gateway, at a `ws://` or `wss://` address. Needs `--join-token-file`. |
@@ -263,7 +265,23 @@ With a gateway there are also the steps `gateway-service`, `gateway`, `public-ur
 
 A `join` step is there with `--join`, with `gateway+worker`, or when the worker is joined already. A step that did not do its work, or that restarted the worker, has a `reason`. The report also has `tools`, `scope` and `machine` when agents were set up. A failed step exits 1, and the other steps still run. A missing platform is not a failure.
 
-The wizard and `--as` need an installed copy (`npm i -g simlock`): run with `npx`, they exit 2.
+### Run it with npx
+
+`npx simlock` in a terminal opens setup. What setup leaves behind needs a Simlock that stays, so setup first sees to the one in npm's global folder and then goes on in it:
+
+| In npm's global folder | What setup does |
+| --- | --- |
+| Nothing | Asks, then runs `npm i -g simlock` at the version `npx` ran, with the npm of the Node that runs setup. |
+| An older Simlock | Asks, then updates it with `simlock update`. |
+| The same version, or a newer one | Uses it as it is. |
+
+`npx simlock` runs a Simlock that is installed already, also an older one. `npx simlock@latest` offers the update.
+
+When you say no, when the install fails, or when you cannot write to that folder, setup says why, sets nothing up and exits 1. It never runs npm with `sudo`. Ctrl-C during the install ends npm, says what is there and exits 130; an update that has begun goes on. An npm that does not end within 10 seconds of a Ctrl-C, or of its limit of 10 minutes, is killed and can leave a part of Simlock behind: setup names it, and `npm i -g simlock` repairs it.
+
+When your shell finds another copy of Simlock first, for example one from pnpm or another Node, setup names it and says what to do. The MCP server it connects for `--user` is then the installed copy, by its full path. With `--project` the entry stays `simlock mcp`, since others share `.mcp.json`, and starts the copy your shell finds first.
+
+With `--as`, add `--install-cli`: without it, `npx simlock` exits 2, also when it ran the copy of a project, unless it found the global one. The report then starts with the step `install-cli`. With no terminal, bare `npx simlock` prints the usage text, and `npx simlock <command>` runs that command without installing anything.
 
 ## simlock status
 

@@ -184,6 +184,8 @@ export class ProcessSpawnError extends Error {
  */
 export interface BoundedRunOptions extends ProcessRunOptions {
   readonly timeoutMs: number;
+  /** why: unlike `signal`, which kills at once: a program that is asked to end, as at the time limit, can take back what it began. */
+  readonly stop?: AbortSignal;
 }
 
 export interface ProcessRunner {

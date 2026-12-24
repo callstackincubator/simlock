@@ -10,6 +10,7 @@ import { ServiceFailedError } from "../../ports/service/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { atBootAccount, noticeTo, userForHint } from "../daemon-service.js";
 import { escapeControl } from "../escape.js";
+import { mcpCommand, sharedMcpNotice } from "../installed-command.js";
 import { InterruptedError } from "../interrupted.js";
 import { asOtherRelease } from "../other-release.js";
 import {
@@ -48,6 +49,7 @@ import {
   type RunningGateway,
   type NewToken,
 } from "../setup-gateway.js";
+import { setUpFromFlags, setUpFromNpx } from "../setup-copy.js";
 import {
   addressProblem,
   busyJoin,
@@ -86,8 +88,8 @@ import { errorMessage, withStop } from "../../shared/error-message/index.js";
 
 const AGENT_FLAGS = "[--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]";
 const USAGE = `Usage: simlock setup
-       simlock setup --as worker [--join <url> --join-token-file <path|-> [--label <name>]] [--start-at-login | --start-at-boot] ${AGENT_FLAGS}
-       simlock setup --as <gateway|gateway+worker> [--public-url <https-url>] [--new-operator-token <label>] [--new-join-token <label>] [--label <name>] [--start-at-login] ${AGENT_FLAGS}
+       simlock setup --as worker [--install-cli] [--join <url> --join-token-file <path|-> [--label <name>]] [--start-at-login | --start-at-boot] ${AGENT_FLAGS}
+       simlock setup --as <gateway|gateway+worker> [--install-cli] [--public-url <https-url>] [--new-operator-token <label>] [--new-join-token <label>] [--label <name>] [--start-at-login] ${AGENT_FLAGS}
        simlock setup ${AGENT_FLAGS}
 `;
 const USES = ["worker", "gateway", "gateway+worker"] as const;
@@ -143,6 +145,7 @@ interface SetupFlags {
   readonly mcp: boolean | undefined;
   readonly tool: AgentTool | undefined;
   readonly as: Use | undefined;
+  readonly installCli: boolean;
   readonly start: "login" | "boot" | undefined;
   readonly join: JoinFlags | undefined;
   /** why: the name of the worker that joins, whichever gateway it is. */
@@ -239,14 +242,23 @@ const JOIN_OPTIONS = {
   "new-join-token": { type: "string", multiple: true },
 } as const;
 
-/** why: `--token -` and the join token cannot both be the first line of stdin. */
+/** why: `--token -` and the join token cannot both be the first line of stdin, and what this copy reads there the installed one cannot. */
 function stdinReader(argv: readonly string[]): string | undefined {
+  if (argv.includes("--install-cli")) return "simlock setup --install-cli";
   const paths = argv.flatMap((word, index) => {
     if (word === "--join-token-file") return [argv[index + 1] ?? ""];
     return word.startsWith("--join-token-file=") ? [word.slice(word.indexOf("=") + 1)] : [];
   });
   const reads = paths.some((path) => path === "-" || isStdin(path, {}));
   return reads ? "simlock setup --join-token-file -" : undefined;
+}
+
+function parseInstallCli(value: unknown, as: SetupFlags["as"]): boolean {
+  if (value !== true) return false;
+  if (as === undefined) {
+    throw new UsageError("--install-cli needs --as <worker|gateway|gateway+worker>");
+  }
+  return true;
 }
 
 function parseSetupFlags(argv: readonly string[]): SetupFlags {
@@ -259,6 +271,7 @@ function parseSetupFlags(argv: readonly string[]): SetupFlags {
     mcp: { type: "boolean" },
     "no-mcp": { type: "boolean" },
     as: { type: "string", multiple: true },
+    "install-cli": { type: "boolean" },
     "start-at-login": { type: "boolean" },
     "start-at-boot": { type: "boolean" },
     ...JOIN_OPTIONS,
@@ -274,6 +287,7 @@ function parseSetupFlags(argv: readonly string[]): SetupFlags {
     mcp: values.mcp ? true : values["no-mcp"] ? false : undefined,
     tool: parseTool((values.tool ?? []) as string[]),
     as,
+    installCli: parseInstallCli(values["install-cli"], as),
     start: parseStart(values),
     join: parseJoin(values, as),
     label: once(values, "label"),
@@ -282,6 +296,7 @@ function parseSetupFlags(argv: readonly string[]): SetupFlags {
 }
 
 type StepName =
+  | "install-cli"
   | "gateway-service"
   | "gateway"
   | "public-url"
@@ -473,6 +488,7 @@ async function agentStep(
   try {
     const report = await setupAgentTools({
       ...context.environment,
+      mcpCommand: await mcpCommand(context.environment),
       scope,
       mcp,
       tool,
@@ -480,6 +496,8 @@ async function agentStep(
       interactive: false,
       keepCurrent: true,
     });
+    const notice = await sharedMcpNotice(context.environment, report);
+    if (notice !== undefined) noticeTo(context.environment)(notice);
     return { result: agentsResult(report), report };
   } catch (error: unknown) {
     return error instanceof SetupMcpFailedError
@@ -509,14 +527,6 @@ function renderSteps(
   return `${lines.join("\n")}\n${agents}${versions.join("")}`;
 }
 
-/** why: a service records the path of the copy that wrote it, and npm empties the cache an npx copy runs from. */
-function refuseNpxCopy({ environment }: CommandContext): void {
-  if (environment.service?.fromNpx !== true) return;
-  throw new UsageError(
-    "This copy of Simlock is in npm's npx cache, and what setup installs needs a copy that stays. Run npm i -g simlock, then simlock setup",
-  );
-}
-
 function asReport(
   context: CommandContext,
   as: Use,
@@ -537,6 +547,13 @@ function asReport(
       ? {}
       : { machine: machineOf(context, check.report) }),
   };
+}
+
+/** why: the copy that was run by npx prints no report of its own, so the installed one tells what became of it. */
+function installSteps({ environment }: CommandContext, { installCli }: SetupFlags): Step[] {
+  const how = environment.copy?.continued ?? (installCli ? "present" : undefined);
+  if (how === undefined) return [];
+  return [{ step: "install-cli", outcome: how === "present" ? "unchanged" : "done" }];
 }
 
 function workerSteps(
@@ -560,14 +577,16 @@ async function runAs(flags: SetupFlags, context: CommandContext): Promise<number
   if (environment.daemonHome.role === "gateway") {
     throw new UsageError("--as worker sets up this machine's worker: run simlock --local setup");
   }
-  refuseNpxCopy(context);
   await workerAccess(context).checkConfig();
+  const elsewhere = await setUpFromFlags(context, flags.installCli);
+  if (elsewhere !== undefined) return elsewhere;
   const asked = await prepareJoin(context, flags);
   const service = await serviceStep(context, flags.start);
   const machine = await machineStep(context, service);
   const join = await joinStep(context, asked);
   const agents = await agentStep(context, flags);
   const steps: Step[] = [
+    ...installSteps(context, flags),
     ...workerSteps(service, machine.result, join),
     { step: "agents", ...agents.result },
   ];
@@ -709,9 +728,10 @@ async function ownJoinOf(
 }
 
 async function runAsGateway(as: Use, flags: SetupFlags, context: CommandContext): Promise<number> {
-  refuseNpxCopy(context);
   const gateway = await contextOf(context, "gateway");
   await gatewayAccess(gateway).checkConfig();
+  const elsewhere = await setUpFromFlags(context, flags.installCli);
+  if (elsewhere !== undefined) return elsewhere;
   // why: before any change, so a gateway of another release ends the command here.
   const before = await lookAtGateway(gateway);
   const own = await ownJoinOf(context, gateway, before, flags);
@@ -724,6 +744,7 @@ async function runAsGateway(as: Use, flags: SetupFlags, context: CommandContext)
   const agents = await agentStep(context, flags);
   const tokens = await tokenSteps(gateway, flags.gateway, url);
   const steps: Step[] = [
+    ...installSteps(context, flags),
     ...gatewayDone,
     ...workerDone,
     { step: "agents", ...agents.result },
@@ -796,11 +817,12 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const { terminal } = environment;
   // why: `--gateway` names one daemon, and the wizard asks which ones there shall be, so with it setup stays what it was.
   if (argv.length === 0 && terminal?.isInteractive() === true && context.daemonFlag !== "gateway") {
-    refuseNpxCopy(context);
     const worker = await contextOf(context, "worker");
     await workerAccess(worker).checkConfig();
+    const elsewhere = await setUpFromNpx(context, terminal);
+    if (elsewhere !== undefined) return elsewhere;
     const { runWizard } = await import("../setup-wizard.js");
-    return runWizard(worker, terminal, { opening: true });
+    return runWizard(worker, terminal, { opening: environment.copy?.continued === undefined });
   }
   const print = (report: SetupReport | MachineSetupReport): void => {
     environment.stdout.write(flags.json ? `${JSON.stringify(report)}\n` : renderReport(report));
@@ -815,6 +837,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       mcp: flags.mcp,
       tool: flags.tool,
       runTool: environment.runTool,
+      mcpCommand: await mcpCommand(environment),
       confirm: environment.confirm ?? (async () => false),
       interactive: !flags.json,
     });

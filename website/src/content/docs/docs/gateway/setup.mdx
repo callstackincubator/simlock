@@ -12,7 +12,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 ## Before you start
 
-- A machine with Node.js 22.13 or later and Simlock (`npm i -g simlock`). It needs no Xcode and no Android SDK. It can be one of your workers.
+- A machine with Node.js 22.13 or later. It needs no Xcode and no Android SDK. It can be one of your workers.
 - A host name your workers and agents can reach, such as `gateway.example.com`, if they run on other machines.
 - Run every command on this page on the gateway machine, as the user who runs the gateway.
 
@@ -21,10 +21,12 @@ import { Aside } from '@astrojs/starlight/components';
 Run setup, and choose **Run a gateway**. To lease this machine's devices through it too, choose **Run a gateway, and lease this machine's devices through it**: setup then joins this machine's worker by itself, and shows no token for it.
 
 ```sh
-simlock setup
+npx simlock
 ```
 
-It starts the gateway, then asks for:
+If Simlock is not installed, setup asks to install it first.
+
+Setup starts the gateway, then asks for:
 
 - **When Simlock should start.** A gateway starts when you log in, or only when you start it. Installing or removing the login service restarts a running gateway: requests waiting for a lease end, and workers join again by themselves.
 - **The public address**, if other machines will reach the gateway. Setup checks it. If your proxy is not up yet, setup prints an example for it and leaves the gateway running: go on with [step 2](#2-put-https-in-front).
