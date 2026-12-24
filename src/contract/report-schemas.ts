@@ -98,6 +98,13 @@ const doctorFindingSchema = z.discriminatedUnion("kind", [
     remedy: z.string(),
   }),
   z.object({
+    kind: z.literal("boot-service-needs-screen"),
+    name: z.string().max(256),
+    setting: z.string().max(64),
+    message: z.string().max(1000),
+    remedy: z.string().max(1000),
+  }),
+  z.object({
     kind: z.literal("prerequisite-missing"),
     platform: platformSchema,
     prerequisite: z.string(),
