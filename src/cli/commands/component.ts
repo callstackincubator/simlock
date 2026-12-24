@@ -72,7 +72,8 @@ async function runComponentList(argv: readonly string[], context: CommandContext
   try {
     if (input.available) {
       const answer = await client.listAvailableComponents(filter).catch(async (error: unknown) => {
-        throw await asOtherReleaseOfWorker(context, error);
+        const { asOtherReleaseOfWorker } = await import("../other-release.js");
+        throw await asOtherReleaseOfWorker(context, error, "and run this command again");
       });
       environment.stdout.write(
         input.json
@@ -117,23 +118,6 @@ function parseComponentListArgs(argv: readonly string[]):
     json: values.json === true,
     platform: values.platform,
   };
-}
-
-/** why: a worker of another release refuses the question for good, so the command says which side to update, under the refusal's own code. */
-async function asOtherReleaseOfWorker(context: CommandContext, error: unknown): Promise<unknown> {
-  const [{ isSimlockError, SimlockError }, { asOtherRelease, restartByHand }] = await Promise.all([
-    import("../../contract/errors/index.js"),
-    import("../other-release.js"),
-  ]);
-  if (!isSimlockError(error)) return error;
-  const again = "and run this command again";
-  const message =
-    error.code === "UNKNOWN_REQUEST"
-      ? `The worker that runs is an older release of Simlock. ${await restartByHand(context, again)}`
-      : (await asOtherRelease(context, error, again))?.message;
-  return message === undefined
-    ? error
-    : new SimlockError(error.code, error.kind, message, error.details);
 }
 
 async function runComponentRemove(

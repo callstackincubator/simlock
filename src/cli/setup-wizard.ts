@@ -24,14 +24,7 @@ import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
 import { asOtherRelease, OtherReleaseError } from "./other-release.js";
 import { Prompts, type Choice } from "./prompts.js";
 import { openSetup, type JoinPicture } from "./setup-animation.js";
-import {
-  checkMachine,
-  installCommand,
-  lacksVersion,
-  platformsOf,
-  type MachineCheck,
-  type Platform,
-} from "./setup-machine.js";
+import { checkMachine, platformsOf, type MachineCheck, type Platform } from "./setup-machine.js";
 import {
   gatewayNow,
   leftJoined,
@@ -50,6 +43,7 @@ import {
   type OwnGateway,
 } from "./setup-wizard-gateway.js";
 import { askJoin, joinFlags, TOKEN_FILE } from "./setup-wizard-join.js";
+import { askVersions, installChosen, sumUpMissing } from "./setup-wizard-versions.js";
 import {
   changeStart,
   readPlan,
@@ -89,6 +83,10 @@ interface Visit {
   readonly summary: (readonly [name: string, value: string])[];
   readonly flags: string[];
   failed: boolean;
+  /** why: what this machine has and lacks. Absent when the worker could not be asked. */
+  check: MachineCheck | undefined;
+  /** why: every question is answered and carried out, and only the installs are left. */
+  installing: boolean;
   /** why: the service this run changed and could not put back, until a later change stands. */
   lost: { readonly start: Start; readonly saved: SavedDaemon | undefined } | undefined;
   /** why: the person said no to the new folders, or a service was lost while they were written. */
@@ -258,12 +256,8 @@ async function machineStep(visit: Visit, plan: WorkerPlan): Promise<void> {
     return;
   }
   showNotices(visit);
-  for (const platform of platformsOf(context)) {
-    platformLines(visit, check, platform);
-    if (lacksVersion(check, platform)) {
-      visit.summary.push([PLATFORM_NAMES[platform], `none yet: ${installCommand(platform)}`]);
-    }
-  }
+  visit.check = check;
+  for (const platform of platformsOf(context)) platformLines(visit, check, platform);
   const others = quietly(context);
   writeDoctorFindings(others.context.environment, {
     ...check.report,
@@ -566,6 +560,17 @@ async function agentStep(visit: Visit): Promise<void> {
   prompts.gap();
 }
 
+/** why: the downloads take minutes, so nothing is asked after the first one begins. */
+async function versionStep(visit: Visit): Promise<void> {
+  const versions = await askVersions(visit);
+  showNotices(visit);
+  visit.prompts.stopIfInterrupted();
+  sumUpMissing(visit, versions);
+  visit.installing = versions.length > 0;
+  await installChosen(visit, versions);
+  showNotices(visit);
+}
+
 function commandRows(parts: readonly string[]): string[] {
   const rows: string[] = [];
   for (const part of parts) {
@@ -731,6 +736,11 @@ async function tookWorkerStart(visit: Visit, start: "login" | "never"): Promise<
   return tookStart(visit, plan, start);
 }
 
+function lastWords({ failed, installing }: Visit): string {
+  if (!installing) return "Nothing more was changed.";
+  return failed ? "Not every step before it worked." : "Everything else is set up.";
+}
+
 /** why: an interrupt and a worker that setup cannot talk to end the visit in words; anything else is the command's error. */
 function endedBy(visit: Visit, error: unknown): number {
   const { prompts } = visit;
@@ -744,7 +754,7 @@ function endedBy(visit: Visit, error: unknown): number {
   if (error.cause !== undefined) {
     prompts.failure("The service was not changed", esc(withStop(errorMessage(error.cause))));
   }
-  const last = lost === undefined ? "Nothing more was changed." : "The service is not as it was.";
+  const last = lost === undefined ? lastWords(visit) : "The service is not as it was.";
   prompts.say("", `Stopped. ${last}`, "");
   return lost === undefined ? INTERRUPTED_EXIT_CODE : 1;
 }
@@ -762,6 +772,8 @@ export async function runWizard(
     summary: [],
     flags: [],
     failed: false,
+    check: undefined,
+    installing: false,
     lost: undefined,
     declined: false,
     left: [],
@@ -775,6 +787,7 @@ export async function runWizard(
     else await gatewaySteps(visit, use);
     const agents = await wantsAgents(visit, use);
     if (agents) await agentStep(visit);
+    if (use !== "own-gateway") await versionStep(visit);
     prompts.stopIfInterrupted();
     showNotices(visit);
     finish(visit, use, agents);
