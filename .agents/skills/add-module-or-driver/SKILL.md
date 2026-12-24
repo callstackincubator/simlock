@@ -120,11 +120,14 @@ core (rules 1 to 3).
 
 A backend is one `BackendModule` (`driver-api/backend.ts`) that the
 platform's one driver (`src/drivers/platform/`, ADR 0131) loads. The
-platform driver names no backend: a new one touches its own folder and
-its registration lines, and nothing else.
+platform driver names no backend: a new one touches its own folder,
+its registration lines, its row in the architecture map and any new shared
+service (below), and no other code.
 
 - Its folder is `src/drivers/<platform>/backends/<id>/`, entered through its `index.ts`,
-  which exports the module. `definition.ts` holds the `BackendDefinition`
+  which exports the module, with an `AGENTS.md` and the `CLAUDE.md` beside it
+  (step 2, 6). Code that is useless without this backend goes there; code
+  that several use goes beside `backends/`. `definition.ts` holds the `BackendDefinition`
   (id, platform, `default`, and `virtual`, present only when the backend
   has a virtual part: its image-tag flag and its component ids; a backend
   with phones alone has no `virtual`; `deviceNoun` words a device of it in a
@@ -132,18 +135,30 @@ its registration lines, and nothing else.
   code, so the config and the CLI load it alone.
 - The module holds `open(services)`, which starts the backend, and what
   the backend adds of its own: its `tables`, its `data` for `driverData`,
-  its `prerequisites`. It takes the driver's services by name and never
-  imports another backend.
+  its `prerequisites`. It takes the driver's services by name
+  (`src/drivers/<platform>/services.ts`), so a new shared thing is a new
+  named service, and it never imports another backend.
 - The registration lines: the platform's module list (`src/drivers/<platform>/modules.ts`, for Android or iOS),
   the registry's `backendDefinitions` (`src/driver-registry/index.ts`), a backend with phones alone
   too (`adb` and `devicectl` are there; only one with a virtual part may be listed in `<platform>.virtualDevices` or is reserved as a tag),
   and the config entry in the same registry when it has settings.
-- Its id is written nowhere else. `src/backend-names.repo.test.ts` and the
-  `backends-not-each-other` and `backend-by-its-index` rules name the file.
-- Prove it with `testBackendModule` (`src/drivers/platform/testing.ts`) in
-  `backendContract`, and add it to `WorkerOptions.backendModules` in a
-  test as `src/daemon/platform-backends.test.ts` does: it leases a device
-  with no file of the daemon edited.
+- Link its `AGENTS.md` from `docs/internal/ARCHITECTURE.md`; `src/docs-manuals.repo.test.ts` fails without it.
+- Prove it with a `backend-contract.test.ts` in its folder, which runs
+  `backendContract` (`src/driver-api/testing.ts`) for the parts it has, as
+  the backends there do. `src/daemon/platform-backends.test.ts` shows, with
+  a test backend it injects, that a module is enough to lease a device; it
+  does not read the registration lines, so lease from the new backend once
+  too. A new backend that needs other code edited has found a leak in the
+  contract, except for the id list below and a new shared service: its line
+  in `services.ts` and where the platform's `index.ts` makes it.
+- Four checks fail and name the file: `src/backend-names.repo.test.ts` (the
+  id is written outside the backends' folders, the registration lines and
+  the schema files; add the new id to one of its two lists. An id in
+  `NAMED_ANYWHERE`, as `redroid`, is found in any quoted form; use it unless
+  the word means something else too. The other list finds only a comparison with
+  or an assignment to a `backend`: `["avd"].includes(backend)` passes) and the dependency rules
+  `backends-not-each-other`, `backend-by-its-index` and
+  `definition-is-light`.
 
 ## 6. An extension point
 

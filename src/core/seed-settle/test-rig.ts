@@ -5,12 +5,7 @@ import { FakeSystemStats } from "../../ports/stats/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { CapacityCoordinator, createCapacityStrategy } from "../capacity/index.js";
 import type { MemoryPressureReader } from "../core-ports.js";
-import {
-  AVD_BACKEND,
-  type VirtualSpec,
-  type DriverSettleResult,
-  type DriverSource,
-} from "../../driver-api/index.js";
+import type { VirtualSpec, DriverSettleResult, DriverSource } from "../../driver-api/index.js";
 import { FakeDriver } from "../../driver-api/testing.js";
 import { SerializedDecision } from "../domain/index.js";
 import { flush, createHarness } from "../test-component-installer.js";
@@ -97,17 +92,15 @@ export interface RigOptions {
   readonly androidWithoutNeedsVerb?: boolean;
 }
 
-const SIMCTL_BACKEND = "simctl";
-
 /** why: the settler with a real capacity coordinator, installer and decision gate, and a fake driver per platform. */
 export async function settlerRig(options: RigOptions = {}) {
   const harness = await createHarness({
     drivers: (clock) => [
       new FakeDriver({
         availableOsVersions: ["26.5"],
-        backend: SIMCTL_BACKEND,
+        backend: "simctl",
         clock,
-        defaultBackend: SIMCTL_BACKEND,
+        defaultBackend: "simctl",
         platform: "ios",
       }),
       ...(options.androidApi === undefined
@@ -115,9 +108,9 @@ export async function settlerRig(options: RigOptions = {}) {
         : [
             new FakeDriver({
               availableOsVersions: [options.androidApi],
-              backend: AVD_BACKEND,
+              backend: "avd",
               clock,
-              defaultBackend: AVD_BACKEND,
+              defaultBackend: "avd",
               platform: "android",
             }),
           ]),
@@ -146,7 +139,7 @@ export async function settlerRig(options: RigOptions = {}) {
     needsVerb = true,
   ): SettlerDriver => ({
     platform,
-    defaultBackend: platform === "android" ? AVD_BACKEND : SIMCTL_BACKEND,
+    defaultBackend: platform === "android" ? "avd" : "simctl",
     ...(early ? { settlesSeedsEarly: true } : {}),
     listSources: async () => {
       rig.listCalls += 1;

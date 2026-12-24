@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { AVD_BACKEND, type VirtualSpec } from "../../driver-api/index.js";
+import type { VirtualSpec } from "../../driver-api/index.js";
 import {
   deferred,
   bootDevice,
@@ -17,7 +17,7 @@ import {
 } from "./test-rig.js";
 
 const androidSpec: VirtualSpec = {
-  backend: AVD_BACKEND,
+  backend: "avd",
   model: "Pixel 9",
   osVersion: "36",
   physical: false,
@@ -247,7 +247,7 @@ describe("seed settler: a lease that needs a new device", () => {
     expect(
       once.android.asked.map((asked) => asked.backend),
       "another backend of the same model and version is another kind",
-    ).toEqual([AVD_BACKEND, "redroid"]);
+    ).toEqual(["avd", "redroid"]);
 
     for (const failure of ["fails", "hangs"] as const) {
       const rig = await settlerRig();
