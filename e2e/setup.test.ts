@@ -54,6 +54,17 @@ const AT_80_BY_24 = 'stty cols 80 rows 24 && exec "$0" "$@"';
 
 const VISIT_LIMIT_MS = 60_000;
 
+const NO_SERVICE = "Only when an agent needs it";
+
+/** why: macOS has one start more than the others, and Enter on a number that is not there takes the first, which installs a real service. Ctrl-C when none is shown. */
+function numberOf(choice: string): (screen: string) => string {
+  return (screen) => {
+    const line = screen.split("\n").find((text) => text.includes(choice));
+    const number = /(\d+)\. /.exec(line ?? "")?.[1];
+    return number === undefined ? "\u0003" : `${number}\r`;
+  };
+}
+
 /** why: types each step's keys once its text is on the screen after the step before, as a person would. A visit that never gets there ends at the limit: a group of its own takes the wrapper, and the terminal that goes away with it takes the wizard. */
 function inTerminal(
   env: NodeJS.ProcessEnv,
@@ -65,7 +76,7 @@ function inTerminal(
   }: {
     argv?: readonly string[];
     cwd: string;
-    steps: readonly (readonly [text: string, keys: string])[];
+    steps: readonly (readonly [text: string, keys: string | ((screen: string) => string)])[];
     /** why: sent to the wizard alone once the last text is on the screen, since the terminal must stay to show what it says. */
     signal?: "SIGHUP" | "SIGTERM" | undefined;
   },
@@ -84,9 +95,10 @@ function inTerminal(
       screen += text;
       const [wanted, keys = ""] = steps[step] ?? [];
       if (wanted === undefined || !screen.includes(wanted, read)) return;
+      const typed = typeof keys === "string" ? keys : keys(screen.slice(read));
       step += 1;
       read = screen.length;
-      child.stdin.write(keys);
+      child.stdin.write(typed);
       if (signal === undefined || step < steps.length) return;
       const pids = execFileSync("ps", ["-ax", "-o", "pid=,command="], { encoding: "utf8" });
       for (const line of pids.split("\n")) {
@@ -526,7 +538,7 @@ describe("simlock setup", () => {
           cwd: project,
           steps: [
             ["How will you use Simlock here?", "\r"],
-            ["When should Simlock start?", "3\r"],
+            [NO_SERVICE, numberOf(NO_SERVICE)],
             ["Where should your agents find Simlock?", "\r"],
             ["Which iOS versions should your agents get?", " \r"],
             ["downloading", signal === undefined ? "\u0003" : ""],

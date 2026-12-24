@@ -83,6 +83,11 @@ function bytesSinkOf(
     : (bytes) => supplied.write(Buffer.from(bytes).toString("utf8"));
 }
 
+interface LaunchOptions {
+  readonly untilStarted?: boolean;
+  readonly signal?: AbortSignal;
+}
+
 class AutoLaunchAdminConnector {
   private startupDeadline: number | undefined;
   private launched: LaunchedDaemon | undefined;
@@ -90,6 +95,7 @@ class AutoLaunchAdminConnector {
   constructor(
     private readonly connectClient: (
       resolveCredential: () => Promise<string | undefined>,
+      signal?: AbortSignal,
     ) => Promise<SimlockAdminClient>,
     private readonly clock: Clock,
     private readonly launcher: DaemonLauncher,
@@ -99,14 +105,18 @@ class AutoLaunchAdminConnector {
 
   async connect(
     resolveCredential: () => Promise<string | undefined>,
-    options: { readonly untilStarted?: boolean } | undefined = undefined,
+    options: LaunchOptions | undefined = undefined,
   ): Promise<SimlockAdminClient> {
+    const signal = options?.signal;
+    const attempt = (): Promise<SimlockAdminClient> =>
+      this.finishConnection(this.connectClient(resolveCredential, signal), options);
     try {
-      return await this.finishConnection(this.connectClient(resolveCredential), options);
+      return await attempt();
     } catch (error: unknown) {
       if (!(await isUnavailable(error))) throw error;
     }
     await this.checkConfig();
+    await endIfAborted(signal);
     const launched = await this.launcher.launch();
     this.launched = launched;
     let exit: DaemonExit | undefined;
@@ -120,14 +130,14 @@ class AutoLaunchAdminConnector {
     let lastError: unknown;
     while (this.clock.now() < deadline) {
       try {
-        const client = await this.finishConnection(this.connectClient(resolveCredential), options);
+        const client = await attempt();
         return options?.untilStarted === true ? await this.untilStarted(client, launched) : client;
       } catch (error: unknown) {
         await this.failStoppingStart(error, options, launched);
         if (!(await isUnavailable(error))) throw error;
         lastError = error;
         if (exit !== undefined)
-          return await this.connectAfterExit(launched, exit, resolveCredential);
+          return await this.connectAfterExit(launched, exit, resolveCredential, signal);
         await new Promise<void>((resolve) => this.clock.setTimer(50, resolve));
       }
     }
@@ -209,10 +219,14 @@ class AutoLaunchAdminConnector {
     launched: LaunchedDaemon,
     exit: DaemonExit,
     resolveCredential: () => Promise<string | undefined>,
+    signal: AbortSignal | undefined,
   ): Promise<SimlockAdminClient> {
     const output = await launched.readOutput().catch(() => "");
     try {
-      return await this.finishConnection(this.connectClient(resolveCredential));
+      return await this.finishConnection(
+        this.connectClient(resolveCredential, signal),
+        signal && { signal },
+      );
     } catch (error: unknown) {
       if (!(await isUnavailable(error))) throw error;
     }
@@ -241,7 +255,7 @@ class AutoLaunchAdminConnector {
 
   private async finishConnection(
     connecting: Promise<SimlockAdminClient>,
-    options?: { readonly untilStarted?: boolean },
+    options?: LaunchOptions,
   ): Promise<SimlockAdminClient> {
     const { isSimlockError, SimlockError } = await import("../contract/errors/index.js");
     let client: SimlockAdminClient | undefined;
@@ -272,6 +286,8 @@ class AutoLaunchAdminConnector {
       // would hang the start this deadline bounds; other failures close against a live peer.
       if (timedOut) void client?.close().catch(() => undefined);
       else await client?.close();
+      // why: the connection an abort closed looks like a daemon that is gone or fails to start, and neither may start or wait for one.
+      await endIfAborted(options?.signal);
       if (
         this.startupDeadline !== undefined &&
         isSimlockError(error) &&
@@ -284,6 +300,18 @@ class AutoLaunchAdminConnector {
       if (timer !== undefined) this.clock.cancel(timer);
     }
   }
+}
+
+/** why: the code a connection has that the abort closed while its hello waited, so a caller meets one error however early it stopped. */
+async function endIfAborted(signal: AbortSignal | undefined): Promise<void> {
+  if (signal?.aborted !== true) return;
+  const { SimlockError } = await import("../contract/errors/index.js");
+  throw new SimlockError(
+    "DAEMON_CONNECTION_LOST",
+    "transport",
+    "The command stopped connecting to the daemon",
+    {},
+  );
 }
 
 async function isStoppingRefusal(error: unknown): Promise<boolean> {
@@ -474,6 +502,7 @@ export function buildCliEnvironment(
     signal?: AbortSignal,
   ): Promise<SimlockAdminClient> => {
     const { resolveDaemonSocketPath } = await import("../ports/service/index.js");
+    await endIfAborted(signal);
     // why: Resolved here rather than once during construction, because it can throw: a
     // `SIMLOCK_HOME` whose socket path exceeds the platform limit is a `SocketPathTooLongError`.
     // Every consumer of this path is behind a command already inside `runCli`'s own try, where
@@ -486,9 +515,14 @@ export function buildCliEnvironment(
     signal?.addEventListener("abort", () => void connection.close().catch(() => undefined), {
       once: true,
     });
+    // why: an abort before the listener was there fires nothing.
+    if (signal?.aborted === true) void connection.close().catch(() => undefined);
+    await endIfAborted(signal);
     // why: loaded once a daemon answered, so `config set` with no daemon running (an absent endpoint) loads no client.
     const { connectSimlockAdmin } = await import("../admin/index.js");
     const credential = await resolveCredential();
+    // why: a hello on a connection that is closed already is never answered, nor told that it was lost.
+    await endIfAborted(signal);
     return connectSimlockAdmin({
       connection,
       principal: requesterId,
@@ -497,7 +531,7 @@ export function buildCliEnvironment(
   };
 
   const autoLaunch = new AutoLaunchAdminConnector(
-    (resolveCredential) => connect(ipc, resolveCredential),
+    (resolveCredential, signal) => connect(ipc, resolveCredential, signal),
     clock,
     launcher,
     checkConfig,

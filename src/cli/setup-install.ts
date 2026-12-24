@@ -33,12 +33,12 @@ export function installByHand(context: CommandContext, { platform, version }: Ve
   return followUp(context, `component install ${platform} ${version}`);
 }
 
-export async function readOffers(context: CommandContext, stopped?: AbortSignal): Promise<Offers> {
-  const client = await connectDaemonClient(context.environment, context.token);
+export async function readOffers(context: CommandContext, stopped: AbortSignal): Promise<Offers> {
+  const client = await connectDaemonClient(context.environment, context.token, { signal: stopped });
   const letGo = (): void => void client.close().catch(() => undefined);
   try {
-    stopped?.throwIfAborted();
-    stopped?.addEventListener("abort", letGo, { once: true });
+    stopped.throwIfAborted();
+    stopped.addEventListener("abort", letGo, { once: true });
     const { platforms } = await client.listAvailableComponents();
     // why: asked last, so a download that begins while the vendors' lists are read is seen here too.
     const { installs = [] } = await client.getStatus();
@@ -52,7 +52,7 @@ export async function readOffers(context: CommandContext, stopped?: AbortSignal)
   } catch (error: unknown) {
     throw await asOtherReleaseOfWorker(context, error, SETUP_AGAIN);
   } finally {
-    stopped?.removeEventListener("abort", letGo);
+    stopped.removeEventListener("abort", letGo);
     await client.close();
   }
 }
@@ -218,8 +218,11 @@ export async function installVersions(
 ): Promise<readonly Installed[]> {
   let client: SimlockAdminClient;
   try {
-    client = await connectDaemonClient(context.environment, context.token);
+    client = await connectDaemonClient(context.environment, context.token, { signal: stopped });
   } catch (error: unknown) {
+    if (stopped.aborted) {
+      return versions.map((version) => ({ ...version, outcome: "not-started" }));
+    }
     const reason = errorMessage(error);
     return versions.map((version) => ({ ...version, outcome: "failed", reason }));
   }

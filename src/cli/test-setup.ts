@@ -124,6 +124,12 @@ export class TestMac {
     name: string,
     progress: (fraction: number) => void,
   ) => Promise<"there" | undefined | void> = async () => undefined;
+  /** why: the connection, counted from 1, at which the worker takes the socket and never answers. */
+  silentAt: number | undefined;
+  connections = 0;
+  /** why: such connections that are still open, each of which keeps a real process. */
+  unanswered = 0;
+  onSilence: () => void = () => undefined;
   /** why: how many connections to the worker were closed. */
   closed = 0;
   /** why: runs when setup starts a coding agent's own command. */
@@ -422,8 +428,16 @@ export class TestMac {
           throw new IpcError("endpoint-not-found", "No daemon", undefined);
         return this.#client();
       },
-      connectAdmin: async (resolveCredential) => {
+      connectAdmin: async (resolveCredential, { signal } = {}) => {
         await resolveCredential();
+        this.connections += 1;
+        if (this.connections === this.silentAt) {
+          this.unanswered += 1;
+          await new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
+            this.onSilence();
+          }).finally(() => (this.unanswered -= 1));
+        }
         // why: a service that was just loaded has started the worker by itself.
         if (!(await this.running())) await this.#start();
         if (this.startFails !== undefined) throw this.startFails;

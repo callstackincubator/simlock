@@ -92,6 +92,14 @@ const working = (
   state: "downloading" | "waiting" = "downloading",
 ) => ({ installs: [{ platform, component, state, since: 0, waiters: 0 }] });
 
+/** why: the last two connections of a visit are the list's and the installs'. */
+async function connectionsOf(visit: (mac: TestMac) => Promise<Visit>): Promise<number> {
+  const mac = await macWith([offer("ios", IOS_ROWS)]);
+  expect((await visit(mac)).code).toBe(0);
+  expect(mac.installs).toHaveLength(1);
+  return mac.connections;
+}
+
 /** why: a download that never ends by itself. */
 const forever = () => new Promise<undefined>(() => undefined);
 
@@ -336,6 +344,23 @@ describe.skipIf(process.platform === "win32")("simlock setup offers versions in 
     expect((await noList.run(["setup"], newest)).code, newest.screen).toBe(0);
     expect(newest.received).toContain("It is being installed now.");
     expect(noList.installs).toEqual(["ios latest"]);
+  });
+
+  it("at Ctrl-C while the worker never answers lets go of the connection for the list and for the installs, and begins nothing", async () => {
+    const answers: readonly ScriptedAnswer[] = [[USE, "enter"], ...BEFORE, [IOS, "enter"]];
+    const last = await connectionsOf((mac) => mac.run(["setup"], new FakeTerminal(answers)));
+    for (const [silentAt, said] of [
+      [last - 1, "Stopped. Nothing more was changed."],
+      [last, "iOS 27.2 was not begun. To install it: simlock component install ios 27.2"],
+    ] as const) {
+      const mac = await macWith([offer("ios", IOS_ROWS)]);
+      const terminal = new FakeTerminal(answers);
+      mac.silentAt = silentAt;
+      mac.onSilence = () => setImmediate(() => terminal.interrupt());
+      expect((await mac.run(["setup"], terminal)).code, said + terminal.screen).toBe(130);
+      expect(wordsOf(terminal.screen)).toContain(said);
+      expect(mac, said).toMatchObject({ unanswered: 0, installs: [] });
+    }
   });
 
   it("asks a worker beside a gateway too, and a gateway alone not", async () => {
@@ -627,6 +652,24 @@ describe.skipIf(process.platform === "win32")("simlock setup --install", () => {
       "the worker may go on with it. To follow it: simlock status",
     );
   });
+
+  it.each(["SIGINT", "SIGTERM", "SIGHUP"])(
+    "%s while the worker never answers ends the wait for the list and for the installs, and reports them as not begun",
+    async (signal) => {
+      const argv = [...AS_WORKER, ...install("ios:27.2"), "--json"];
+      const last = await connectionsOf((mac) => mac.run(argv));
+      for (const silentAt of [last - 1, last]) {
+        const mac = await macWith([offer("ios", IOS_ROWS)]);
+        mac.silentAt = silentAt;
+        mac.onSilence = () => setImmediate(() => mac.signals.emit(signal));
+        const visit = await mac.run(argv);
+        expect(visit.code, visit.stdout + visit.stderr).toBe(130);
+        expect(installsOf(visit)).toEqual(["ios 27.2 skipped"]);
+        expect(reasonsOf(visit)).toContain("Setup was stopped before it began.");
+        expect(mac).toMatchObject({ unanswered: 0, installs: [] });
+      }
+    },
+  );
 
   it("stopped by a signal prints the one report, with a new token in it and what the worker may go on with, and exits 130", async () => {
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
