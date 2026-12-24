@@ -437,6 +437,11 @@ describe("PassthroughRules", () => {
     expect(
       (await passthroughOf(emulatorRules, ["wait-for-device", "emu", "avd", "name"])).args,
     ).toEqual(["-P", String(adbServerPort), "wait-for-device", "emu", "avd", "name"]);
+    expect((await passthroughOf(emulatorRules, ["wait-for-device"])).args).toEqual([
+      "-P",
+      String(adbServerPort),
+      "wait-for-device",
+    ]);
     for (const command of refused) {
       await expect(
         passthroughOf(emulatorRules, command, noTerminal),

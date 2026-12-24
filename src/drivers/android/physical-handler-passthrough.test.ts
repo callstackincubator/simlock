@@ -133,6 +133,13 @@ describe("Android physical handler: passthrough", () => {
       "shell",
       "getprop",
     ]);
+    expect((await passthroughOf(driver, ["wait-for-device"])).args).toEqual([
+      "-P",
+      "5037",
+      "-s",
+      PHONE,
+      "wait-for-device",
+    ]);
     const refused = [
       ...REFUSED_SUBCOMMANDS.map((subcommand) => [subcommand]),
       ["tcpip", "5555"],
