@@ -449,13 +449,16 @@ async function uninstalled(options: UpdateRun): Promise<boolean> {
 async function giveUpOnWorker(options: UpdateRun, worker: RunCommon): Promise<number> {
   const { from, to } = options;
   if (await uninstalled(options)) return 1;
-  const notReinstalled = await install(options, from);
+  // why: a gateway another command started on the new version meanwhile runs from this install and may have migrated its databases, so the old version is not put back under it.
+  const kept = (await options.probe.state())?.version === to;
+  const version = kept ? to : from;
+  const notReinstalled = kept ? undefined : await install(options, from);
   if (notReinstalled !== undefined) {
     options.stderr.write(`rollback to ${from} failed: ${notReinstalled}\n`);
   } else if (!(await worker.probe.listening())) {
-    const notStarted = await startAll([worker], from).catch(errorMessage);
+    const notStarted = await startAll([worker], version).catch(errorMessage);
     if (notStarted !== undefined) {
-      options.stderr.write(`rollback to ${from} failed: ${notStarted}\n`);
+      options.stderr.write(`the worker was not started on ${version}: ${notStarted}\n`);
     }
   }
   const stuck = "the worker did not stop within 10 minutes";
@@ -464,7 +467,7 @@ async function giveUpOnWorker(options: UpdateRun, worker: RunCommon): Promise<nu
       ? stuck
       : `${stuck}, and ${from} was not installed again: ${notReinstalled}`;
   options.stderr.write(`update to ${to} failed: ${message}\n`);
-  await writeResult(options, "restarting", message).catch(() => undefined);
+  await writeResult(options, "restarting", message, { rolledBack: !kept }).catch(() => undefined);
   writeLine(options, { failed: { stage: "restarting", message } });
   return 1;
 }

@@ -37,3 +37,5 @@ A worker that does not stop within 10 minutes leaves the gateway running, and th
 The launch needs a worker that runs in the gateway's own `SIMLOCK_HOME` (`otherRoleRunning` in `src/daemon/update-coordinator.ts`); with none, the install check refuses with `UPDATE_SHARED_INSTALL` and the rollout skips `shared-install` before it holds the worker. The window and S1's `now` are read again, through `canStart`, after the install check and the pending write; a start that finds it closed is cancelled and releases the hold.
 
 **Known gap: the install id is a claim.** A worker with a valid token that reports the gateway's install id is taken for the local worker. It is then not updated automatically, it can hold off the gateway's own automatic update, and a local worker in the gateway's home is restarted without its idle hold.
+
+**Known gap: a lost uplink ends the joint update's hold.** When the worker on the gateway's Mac loses its link while the updater installs, a local agent can take a lease before the gateway asks for the hold again. The updater still restarts that worker: the lease goes on, but what ran on it is interrupted.
