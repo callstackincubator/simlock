@@ -35,7 +35,8 @@ Fast tests (do not widen): `src/daemon/platform-backends.test.ts`, `src/backend-
 7. With the engine up and `redroid-34` installed (`$SL component install android redroid-34`): lease and release
    Android with no `--requires`, then with `--requires avd`. Then `config set android.virtualDevices '["avd","redroid"]'`,
    restart, and lease and release once with `--requires avd` and once with `--requires redroid`.
-8. `config set android.virtualDevices '["avd","redroid"]'` and `android.redroid.context simlock-no-such-context`, restart. `$SL events --since 5m`;
+8. `config unset android.redroid.host` if it is set, as a host and a context together are refused. Then
+   `config set android.virtualDevices '["avd","redroid"]'` and `android.redroid.context simlock-no-such-context`, restart. `$SL events --since 5m`;
    lease and release Android with `--requires avd`, and a phone with `--physical`.
 9. Delete `simlock-orphan-18` with `avdmanager` as step 6 made it, never with `--purge-orphans`, which takes every orphan.
    Restore every key, restart. Remove the phones this brief enrolled, then `$SL doctor`.

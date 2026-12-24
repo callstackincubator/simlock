@@ -128,8 +128,8 @@ does today: a device root that is not Simlock's, an iOS sandbox that
 cannot run, an adb server that cannot start.
 
 A phone's record shows its backend id, but the id is no tag: a phone is
-asked for with `--physical` and the tags its operator gave it. So
-`--requires adb` matches a phone only if its operator gave it that tag.
+asked for with `--physical` and the tags its operator gave it or its
+worker. The backend id alone never makes `--requires adb` match a phone.
 
 ### 6. Shared parts belong to the driver
 
