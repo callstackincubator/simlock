@@ -25,7 +25,7 @@ Windows runs Android emulators only. iOS simulators and iPhones need a Mac: an i
 | 4 to 11 GiB disk per Android system image, and 10 GiB more that [stays free](/simlock/docs/worker/runtimes-and-images#how-much-disk-an-install-needs) | Installing an OS |
 | One user account on the machine | Simlock's data is not protected from other accounts on Windows. See [The data folder](#the-data-folder). |
 
-Install the tools **before** you run any `simlock` command except `--help`. The daemon looks for them only when it starts.
+Install Simlock first or the tools first: setup says what is missing, and [step 4](#4-check-the-machine) looks again.
 
 ## 1. Install Simlock
 
@@ -43,18 +43,26 @@ Install the tools **before** you run any `simlock` command except `--help`. The 
    Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
    ```
 
-   To leave the policy as it is, write `npm.cmd` and `simlock.cmd` wherever this site says `npm` and `simlock`.
+   To leave the policy as it is, write `npm.cmd`, `npx.cmd` and `simlock.cmd` wherever this site says `npm`, `npx` and `simlock`.
 
-3. Install Simlock:
+3. Install Simlock and set it up:
 
    ```powershell
-   npm i -g simlock
-   simlock --help
+   npx simlock
    ```
 
 </Steps>
 
-**Check:** `simlock --help` prints the command list.
+`npx` may first ask to download Simlock: answer `y`. Setup then asks:
+
+- **Install Simlock?** Yes installs it with `npm i -g`, and setup goes on in the installed copy.
+- **How will you use Simlock here?** Keep **Lease devices to agents on this machine**. For a farm, see [Set up a gateway](/simlock/docs/gateway/setup).
+- **When should Simlock start?** When you log in, or only when an agent needs it.
+- **Where should your agents find Simlock?** In every project, or only in this folder. If Claude Code or Codex is here, it also asks whether to connect the MCP server.
+
+**Check:** it ends with `Simlock is ready.` It also lists what this machine is missing: the next steps add it.
+
+If npm's global folder is not yours to write, setup installs nothing and says what to do instead. It never runs npm with `sudo`.
 
 ## 2. Turn on the Windows Hypervisor Platform
 
@@ -112,7 +120,10 @@ It prints a line like `WHPX(10.0.22631) is installed and usable.` Anything else 
 
 ## 4. Check the machine
 
+Simlock looks for the tools when it starts. Restart it, then check:
+
 ```powershell
+simlock setup --as worker
 simlock doctor
 ```
 
@@ -122,7 +133,7 @@ simlock doctor
 {"findings":[],"sources":[]}
 ```
 
-Each problem prints one line on stderr with the fix. Run the fix, then `simlock daemon stop`, then `simlock doctor` again: the daemon looks for tools only when it starts. For `android-sdk`, set `ANDROID_HOME` (step 3, item 1); for `android-jdk`, set `JAVA_HOME` (step 3, item 3).
+Each problem prints one line on stderr with the fix. Run the fix, then both commands again. For `android-sdk`, set `ANDROID_HOME` (step 3, item 1); for `android-jdk`, set `JAVA_HOME` (step 3, item 3).
 
 ## 5. Install an OS and lease
 
