@@ -359,7 +359,7 @@ describe("a first-level directory under vendor/", () => {
 
 /**
  * why: the digest in a `SHA256SUMS.txt` is the claim that a vendored binary is byte-identical to
- * what upstream published (for `vendor/simslim/`, to our rebuild of upstream's tag), and a claim nobody recomputes is a claim that rots. Computed here rather
+ * what upstream published (for simslim's Intel program, to our build of upstream's tag), and a claim nobody recomputes is a claim that rots. Computed here rather
  * than read back out of `NOTICE.md`, so both the notice and the text-scan exclusion this list feeds
  * rest on bytes on disk (vendor and third-party code rule 7).
  */
@@ -393,7 +393,7 @@ describe("a vendored artifact pinned by a SHA256SUMS.txt", () => {
   });
 
   it("names, in its NOTICE.md, the help command a maintainer is told to run", () => {
-    // why: the notice's verification lines are the maintainer's proof of the patch, and a line
+    // why: the notice's verification lines are the maintainer's proof that a program has the flag the slim boot needs, and a line
     // naming a command that exits 1 (`on --help` does) sends them looking for a fault that is not there.
     const notice = readFileSync(join(REPO_ROOT, "vendor/simslim/NOTICE.md"), "utf8");
     const line = notice.split("\n").find((l) => l.includes("| grep -- --no-boot"));

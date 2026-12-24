@@ -300,7 +300,7 @@ describe.skipIf(process.platform !== "darwin")(
           deviceId: expect.any(String),
           durationMs: expect.any(Number),
           platform: "ios",
-          simslimVersion: expect.stringMatching(/^0\.18\.0-simlock\.\d+$/),
+          simslimVersion: "0.19.0",
         });
 
         // why: The slim device stays leased, so the full one is a second device by construction.

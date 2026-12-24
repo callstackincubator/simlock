@@ -19,7 +19,7 @@ interface SimslimProgramOptions {
   readonly processRunner: ProcessRunner;
 }
 
-/** why: the longest answer is `profiles --json`, 27 KB in 0.18.0. */
+/** why: the longest answer is `profiles --json`, 27 KB in 0.19.0. */
 const MAX_STDOUT_BYTES = 1024 * 1024;
 const MAX_ERROR_TEXT = 200;
 
