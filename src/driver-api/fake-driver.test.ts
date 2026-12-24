@@ -437,11 +437,18 @@ describe("FakeDriver", () => {
     expect(new FakeDriver(options).defaultModels).toEqual({});
   });
 
-  it("reads a scripted physical device by any of its IDs, answering with the first as canonical and defaults for what is unset", async () => {
+  it("reads a scripted physical device by any of its IDs, answering with the first as canonical, the backend it names, and defaults for what is unset", async () => {
     const driver = new FakeDriver({
       clock: new FakeClock(),
       physicalDevices: [
-        { apps: ["a"], class: "tablet", ids: ["UDID", "ALIAS"], model: "iPad", osVersion: "18.5" },
+        {
+          apps: ["a"],
+          backend: "devicectl",
+          class: "tablet",
+          ids: ["UDID", "ALIAS"],
+          model: "iPad",
+          osVersion: "18.5",
+        },
         { ids: ["PLAIN"] },
       ],
       platform: "ios",
@@ -449,6 +456,7 @@ describe("FakeDriver", () => {
 
     await expect(driver.inspectPhysical("ALIAS")).resolves.toEqual({
       apps: ["a"],
+      backend: "devicectl",
       class: "tablet",
       driverDeviceId: "UDID",
       enrollable: true,

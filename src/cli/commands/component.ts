@@ -1,5 +1,7 @@
 import { connectDaemonClient } from "../connect.js";
 import { commandArgs, subcommandOrUsage, UsageError, withHelpHint, writeResult } from "../args.js";
+import { availableComponentsText } from "../available-components.js";
+import { escapeControl } from "../escape.js";
 import type { CommandContext } from "../tree.js";
 
 const WORKER_INSTALL_INCOMPLETE_EXIT_CODE = 15;
@@ -7,6 +9,7 @@ const WORKER_INSTALL_INCOMPLETE_EXIT_CODE = 15;
 const COMPONENT_USAGE =
   "Usage: simlock component install <ios|android> <version> [--worker <id>... | --all-workers]\n" +
   "       simlock component list [--platform <ios|android>]\n" +
+  "       simlock component list --available [--platform <ios|android>] [--json]\n" +
   "       simlock component remove <ios|android> <version> [--dry-run] [--yes]\n";
 
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
@@ -19,7 +22,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   );
   if (parsedSubcommand === 0) return 0;
   const { command, flagArgs } = parsedSubcommand;
-  if (command === "list") return runComponentList(flagArgs, environment, token);
+  if (command === "list") return runComponentList(flagArgs, context);
   if (command === "remove") return runComponentRemove(flagArgs, environment, token);
   if (command !== "install") {
     throw new UsageError(withHelpHint(`Unknown component command: ${String(command)}`));
@@ -57,35 +60,80 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   }
 }
 
-async function runComponentList(
-  argv: readonly string[],
-  environment: CommandContext["environment"],
-  token: string | undefined,
-): Promise<number> {
-  const values = commandArgs(argv, {
-    help: { type: "boolean", short: "h" },
-    platform: { type: "string" },
-  });
-  if (values.help) {
+async function runComponentList(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment, token } = context;
+  const input = parseComponentListArgs(argv);
+  if (input === "help") {
     environment.stdout.write(COMPONENT_USAGE);
     return 0;
   }
+  const filter = input.platform === undefined ? {} : { platform: input.platform };
+  const client = await connectDaemonClient(environment, token);
+  try {
+    if (input.available) {
+      const answer = await client.listAvailableComponents(filter).catch(async (error: unknown) => {
+        throw await asOtherReleaseOfWorker(context, error);
+      });
+      environment.stdout.write(
+        input.json
+          ? `${escapeControl(JSON.stringify(answer))}\n`
+          : availableComponentsText(context, answer),
+      );
+      return 0;
+    }
+    writeResult((value) => environment.stdout.write(value), await client.listComponents(filter));
+    return 0;
+  } finally {
+    await client.close();
+  }
+}
+
+function parseComponentListArgs(argv: readonly string[]):
+  | {
+      readonly available: boolean;
+      readonly json: boolean;
+      readonly platform: "ios" | "android" | undefined;
+    }
+  | "help" {
+  const values = commandArgs(argv, {
+    available: { type: "boolean" },
+    json: { type: "boolean" },
+    help: { type: "boolean", short: "h" },
+    platform: { type: "string" },
+  });
+  if (values.help) return "help";
   if (values.positionals.length > 0) {
     throw new UsageError(withHelpHint("component list takes no positional arguments"));
   }
   if (values.platform !== undefined && values.platform !== "ios" && values.platform !== "android")
     throw new UsageError("component list --platform must be ios or android");
-  const platform = values.platform as "ios" | "android" | undefined;
-  const client = await connectDaemonClient(environment, token);
-  try {
-    writeResult(
-      (value) => environment.stdout.write(value),
-      await client.listComponents(platform === undefined ? {} : { platform }),
+  if (values.json === true && values.available !== true) {
+    throw new UsageError(
+      "component list takes --json only with --available; without it, it prints JSON already",
     );
-    return 0;
-  } finally {
-    await client.close();
   }
+  return {
+    available: values.available === true,
+    json: values.json === true,
+    platform: values.platform,
+  };
+}
+
+/** why: a worker of another release refuses the question for good, so the command says which side to update, under the refusal's own code. */
+async function asOtherReleaseOfWorker(context: CommandContext, error: unknown): Promise<unknown> {
+  const [{ isSimlockError, SimlockError }, { asOtherRelease, restartByHand }] = await Promise.all([
+    import("../../contract/errors/index.js"),
+    import("../other-release.js"),
+  ]);
+  if (!isSimlockError(error)) return error;
+  const again = "and run this command again";
+  const message =
+    error.code === "UNKNOWN_REQUEST"
+      ? `The worker that runs is an older release of Simlock. ${await restartByHand(context, again)}`
+      : (await asOtherRelease(context, error, again))?.message;
+  return message === undefined
+    ? error
+    : new SimlockError(error.code, error.kind, message, error.details);
 }
 
 async function runComponentRemove(

@@ -125,7 +125,7 @@ pull request that changes source, and weekly). One run per machine: ports 4180,
 ## The screen capture programs
 
 `pnpm build` runs `scripts/build-capture.mjs`: it copies the vendored scrcpy
-server into `dist/vendor/scrcpy/` after checking its pinned SHA-256, and on a
+server into `dist/vendor/scrcpy/` and the two simslim programs into `dist/vendor/simslim/`, each after checking its pinned SHA-256, and on a
 Mac with Xcode selected it builds `vendor/screen-capture/` (Swift) into
 `dist/bin/simlock-screen-capture`, `dist/bin/simlock-device-capture` and
 `dist/bin/simlock-usb-capture`, one product per `swift build`, each whether or
@@ -169,7 +169,7 @@ whether they decode.
 
 ## The simulator jail
 
-The same script builds `src/drivers/ios/jail/` (Swift, ours, no upstream) into
+The same script builds `src/drivers/ios/backends/simctl/jail/` (Swift, ours, no upstream) into
 `dist/jail/`: `libsimlock-jail.dylib` for the iOS Simulator and `simlock-jail`
 for the Mac, with `profile.sb` copied beside them. Each binary is compiled by
 `swiftc` once per CPU (arm64 and x86_64) and joined by `lipo`; one that did not
@@ -178,7 +178,7 @@ beside both. The release job fails when `dist/jail/` lacks one of the three or t
 tarball does. The iOS driver uses them on a worker with `ios.sandbox.enabled` (ADR 0103):
 it compiles a profile per simulator and boots with the jail's keys.
 
-All of it rests on private Apple interfaces (`src/drivers/ios/jail/private.h`,
+All of it rests on private Apple interfaces (`src/drivers/ios/backends/simctl/jail/private.h`,
 the profile language, the `SIMCTL_CHILD_` environment of `simctl boot`), so a
 new macOS, Xcode or iOS runtime needs a check by hand:
 
@@ -216,6 +216,11 @@ left out with a warning. The release job checks the Developer ID signature of th
 packed app for each CPU. `src/ports/service/simlock-daemon.test.ts` runs the
 launcher against real processes on a Mac with Xcode or its command line tools; CI
 has no such unit run.
+
+`simlock daemon install` copies the app into the role's data directory, and a build
+without it installs the plist of ADR 0112. `e2e/service-launcher.test.ts` runs the real
+daemon under the built app, on a Mac that has one. launchd itself, `sudo` and Login Items
+are in no test.
 
 To run it by hand, copy `Simlock.app` to an empty folder, write a `service.json`
 beside it and start `Simlock.app/Contents/MacOS/simlock-daemon`.

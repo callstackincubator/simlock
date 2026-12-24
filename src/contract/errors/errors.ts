@@ -81,7 +81,7 @@ export interface ErrorDetailsMap {
     readonly model?: string;
     readonly class?: DeviceClass;
   };
-  /** why: an iOS lease or warm target whose resolved mode the worker's `ios.modes` does not list (ADR 0082 §3). */
+  /** why: an iOS lease or warm target whose resolved mode the worker does not serve: `ios.modes` leaves it out (ADR 0082 §3) or its simslim cannot run (ADR 0133 §4). */
   MODE_UNAVAILABLE: {
     readonly platform: "ios";
     readonly mode: "slim" | "full";

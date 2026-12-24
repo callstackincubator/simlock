@@ -1,3 +1,6 @@
+import { dirname } from "node:path";
+
+import type { DriverToolVersion } from "../../driver-api/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 
 /**
@@ -225,4 +228,44 @@ function compareCommandLineToolVersions(left: string, right: string): number {
 /** why: `emulator -help` prints each option on its own line, so a flag counts as listed only at the start of a line, never inside another option's description. */
 export function emulatorHelpLists(usage: string, flag: string): boolean {
   return new RegExp(`^\\s*${flag}(?:\\s|$)`, "m").test(usage);
+}
+
+/** why: the revision an SDK package's own `source.properties` names; `undefined` when it cannot be read or names none. */
+export async function packageRevision(
+  filesystem: Filesystem,
+  packagePath: string,
+): Promise<string | undefined> {
+  try {
+    const properties = await filesystem.readFile(`${packagePath}/source.properties`);
+    const revision = properties
+      .split(/\r?\n/)
+      .find((line) => line.startsWith("Pkg.Revision="))
+      ?.slice("Pkg.Revision=".length)
+      .trim();
+    return revision === "" ? undefined : revision;
+  } catch {
+    return undefined;
+  }
+}
+
+/** why: the versions of the SDK's tools, which `doctor` shows whichever backends run. */
+export async function sdkToolVersions(
+  sdk: AndroidSdkPaths,
+  filesystem: Filesystem,
+): Promise<readonly DriverToolVersion[]> {
+  const packages = [
+    { name: "emulator", path: dirname(sdk.emulator) },
+    { name: "platform-tools", path: dirname(sdk.adb) },
+    {
+      name: sdk.sdkmanager.includes("/cmdline-tools/") ? "cmdline-tools" : "tools",
+      path: dirname(dirname(sdk.sdkmanager)),
+    },
+  ];
+  const versions = await Promise.all(
+    packages.map(async ({ name, path }) => {
+      const version = await packageRevision(filesystem, path);
+      return version === undefined ? undefined : { name, version };
+    }),
+  );
+  return versions.filter((version) => version !== undefined);
 }

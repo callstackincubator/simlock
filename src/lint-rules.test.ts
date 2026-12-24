@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,6 +68,68 @@ describe("the repo's known violations", () => {
   });
 });
 
+describe("a backend's folder (ADR 0131 §3)", () => {
+  it("names the file when one backend imports another, when code outside imports a file of a backend that is not its index or definition, or when its definition imports its own code, and passes the imports that are allowed", () => {
+    const plant = (file: string, text: string): void => {
+      mkdirSync(dirname(join(scratch, "backends", file)), { recursive: true });
+      writeFileSync(join(scratch, "backends", file), text);
+    };
+    mkdirSync(join(scratch, "backends"), { recursive: true });
+    writeFileSync(
+      join(scratch, "backends", "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext" } }),
+    );
+    const android = "src/drivers/android";
+    const ios = "src/drivers/ios";
+    // why: android's files break the rules, ios's follow them: the same shapes, so a rule that fires on both is no rule.
+    plant(`${android}/backends/a/index.ts`, 'import "../b/index.js"; export const a = 1;');
+    plant(`${android}/backends/b/index.ts`, "export const b = 1;");
+    plant(`${android}/index.ts`, 'import "./backends/a/inner.js"; export const x = 1;');
+    plant(`${android}/backends/a/inner.ts`, "export const inner = 1;");
+    plant(
+      `${android}/backends/a/definition.ts`,
+      'import { inner } from "./inner.js"; export const d = inner;',
+    );
+    plant(`${ios}/backends/a/index.ts`, 'import "./inner.js"; export const a = 1;');
+    plant(`${ios}/backends/a/inner.ts`, "export const inner = 1;");
+    plant(
+      `${ios}/backends/a/definition.ts`,
+      'import type { Inner } from "./inner.js"; export type D = Inner;',
+    );
+    plant(
+      `${ios}/index.ts`,
+      'import "./backends/a/index.js"; import "./backends/a/definition.js"; export const x = 1;',
+    );
+
+    const found = cruise(join(scratch, "backends"), [
+      "src",
+      "--config",
+      join(repoRoot, ".dependency-cruiser.mjs"),
+    ])
+      .filter((violation) =>
+        ["backends-not-each-other", "backend-by-its-index", "definition-is-light"].includes(
+          violation.rule.name,
+        ),
+      )
+      .map((violation) => [violation.rule.name, violation.from, violation.to])
+      .sort();
+
+    expect(found).toEqual([
+      ["backend-by-its-index", `${android}/index.ts`, `${android}/backends/a/inner.ts`],
+      [
+        "backends-not-each-other",
+        `${android}/backends/a/index.ts`,
+        `${android}/backends/b/index.ts`,
+      ],
+      [
+        "definition-is-light",
+        `${android}/backends/a/definition.ts`,
+        `${android}/backends/a/inner.ts`,
+      ],
+    ]);
+  });
+});
+
 // why: architecture rule 9's clock half, which no import rule can see: application code reads the
 // time and sets timers through the Clock port. The list holds what the repo had when the check
 // came in; a fix removes its entry, and nothing joins it.
@@ -94,9 +164,8 @@ describe("the time outside src/ports/", () => {
 });
 
 describe("src/shared", () => {
-  it("has no index above its seven families, and each family has an index of its own", () => {
+  it("has no index above its six families, and each family has an index of its own", () => {
     const families = [
-      "android-backends",
       "error-message",
       "failure-message",
       "loopback-host",

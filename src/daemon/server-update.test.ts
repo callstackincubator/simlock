@@ -3,9 +3,16 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
-import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { EventBus } from "../bus/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeIpcTransport } from "../ports/link/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { createDaemonProbe } from "../updater/index.js";
+import { eventPayload } from "../test-support/events.js";
+import { promiseState } from "../test-support/promise-state.js";
+import { createUpdateCoordinator } from "./update-coordinator.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import {
   type ServerFrame,
@@ -480,6 +487,136 @@ describe("daemon.update", () => {
     }
   });
 
+  it("reports a failed install once: on the pipe while the daemon runs, from the result file when it was stopping or was started again during the install", async () => {
+    const message = "npm error code EACCES";
+    const file = JSON.stringify({
+      from: "0.3.0",
+      to: "0.4.0",
+      stage: "installing",
+      message,
+      at: 500,
+      rolledBack: false,
+    });
+    const path = "/data/update-result.json";
+    const failuresOf = (rig: Awaited<ReturnType<typeof createHarness>>) =>
+      rig.eventBus.replay().filter(({ event }) => event === "daemon.update-failed").length;
+    class HeldLauncher extends FakeUpdaterLauncher {
+      fail: () => void = () => undefined;
+      readonly #failed = new Promise<void>((resolve) => {
+        this.fail = resolve;
+      });
+      override async launch(...args: Parameters<FakeUpdaterLauncher["launch"]>) {
+        await super.launch(...args);
+        const promise = this.#failed;
+        return {
+          lines: (async function* (): AsyncGenerator<string> {
+            await promise;
+            yield JSON.stringify({ failed: { stage: "installing", message } });
+          })(),
+          exited: promise.then(() => 1),
+        };
+      }
+    }
+
+    const onPipe = new HeldLauncher();
+    const running = await updateRig(0, 2, { launcher: onPipe });
+    await running.client.request("daemon.update", {});
+    await running.updateFilesystem.writeFileAtomic(path, file);
+    onPipe.fail();
+    await expect.poll(() => failuresOf(running)).toBe(1);
+    expect(await running.updateFilesystem.exists(path)).toBe(false);
+
+    const unread = new HeldLauncher();
+    const stopping = await updateRig(0, 2, { launcher: unread });
+    await stopping.client.request("daemon.update", {});
+    await stopping.updateFilesystem.writeFileAtomic(path, file);
+    const stopped = stopping.daemon.stop("test");
+    unread.fail();
+    await stopped;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(failuresOf(stopping)).toBe(0);
+    expect(await stopping.updateFilesystem.exists(path)).toBe(true);
+
+    const theirs = file.replace(message, "npm error code E404");
+    const beside = new HeldLauncher();
+    const second = await updateRig(0, 2, { launcher: beside });
+    await second.client.request("daemon.update", {});
+    await second.updateFilesystem.writeFileAtomic(path, theirs);
+    beside.fail();
+    await expect.poll(() => failuresOf(second)).toBe(1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(await second.updateFilesystem.readFile(path)).toBe(theirs);
+
+    const supervisor = new FakeProcessSupervisor([555]);
+    supervisor.answerCommandLine(555, "/usr/bin/node /opt/simlock/dist/updater/main.js");
+    const again = await createHarness({
+      update: {
+        npm: new FakeNpmCli(),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.3.0",
+        supervisor,
+        lock: JSON.stringify({ pid: 555, role: "worker", to: "0.4.0" }),
+      },
+    });
+    const client = await createClient(again.socketPath);
+    await hello(client);
+    const lastFailure = async () =>
+      ((await client.request("daemon.update", { query: true })).payload as Record<string, unknown>)
+        .lastUpdateFailure;
+    await again.updateFilesystem.writeFileAtomic(path, file);
+    expect(await lastFailure()).toBeNull();
+    supervisor.markDead(555);
+    await expect
+      .poll(async () => {
+        again.clock.advance(1_000);
+        return lastFailure();
+      })
+      .toMatchObject({ stage: "installing", message });
+    expect(failuresOf(again)).toBe(1);
+    expect(await again.updateFilesystem.exists(path)).toBe(false);
+
+    const gatewayUpdater = new FakeProcessSupervisor([555]);
+    gatewayUpdater.answerCommandLine(555, "/usr/bin/node /opt/simlock/dist/updater/main.js");
+    const other = await createHarness({
+      update: {
+        npm: new FakeNpmCli(),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.3.0",
+        supervisor: gatewayUpdater,
+        lock: JSON.stringify({ pid: 555, role: "gateway", to: "0.4.0" }),
+      },
+    });
+    await other.updateFilesystem.writeFileAtomic(path, file);
+    gatewayUpdater.markDead(555);
+    other.clock.advance(10_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(failuresOf(other)).toBe(0);
+  });
+
+  it("a stop that comes while the updater is being started ends the daemon only after that start", async () => {
+    let open: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    const launcher = new (class extends FakeUpdaterLauncher {
+      override async launch(...args: Parameters<FakeUpdaterLauncher["launch"]>) {
+        await opened;
+        return super.launch(...args);
+      }
+    })();
+    const rig = await updateRig(0, 2, { launcher });
+    const asked = rig.client.request("daemon.update", {}).catch(() => undefined);
+    await expect.poll(rig.updateOf).toMatchObject({ stage: "installing" });
+    const stopped = rig.daemon.stop("test");
+    const stoppingEvents = () =>
+      rig.eventBus.replay().filter(({ event }) => event === "daemon.stopping").length;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(stoppingEvents()).toBe(0);
+    open();
+    await stopped;
+    expect(stoppingEvents()).toBe(1);
+    expect(launcher.launches).toHaveLength(1);
+    await asked;
+  });
+
   it("refuses an update that cannot resolve, change or install anything, and answers upToDate when nothing is needed", async () => {
     const newerThanLatest = { version: "0.5.0-rc.1" };
     const cases: readonly {
@@ -633,5 +770,148 @@ describe("daemon.update", () => {
       ok: true,
     });
     await expect.poll(rig.updateOf).toEqual(run("installing", false));
+  });
+});
+
+// why: a stop lands between two awaits of one call, an ordering no request over the socket can force.
+describe("the update coordinator when the daemon stops", () => {
+  type Gate = "lookup" | "install check" | "lease hold" | "launch";
+
+  function gatedRig(gate: Gate | undefined, leases: unknown[] = [], launchFails = false) {
+    const filesystem = new MemoryFilesystem();
+    let reached: () => void = () => undefined;
+    let open: () => void = () => undefined;
+    const atGate = new Promise<void>((resolve) => (reached = resolve));
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    const pass = async (at: Gate): Promise<void> => {
+      if (at !== gate) return;
+      reached();
+      await opened;
+    };
+    const clock = new FakeClock(1_000);
+    const eventBus = new EventBus(clock);
+    const launcher = new (class extends FakeUpdaterLauncher {
+      override async launch(...args: Parameters<FakeUpdaterLauncher["launch"]>) {
+        await pass("launch");
+        if (launchFails) throw new Error("spawn node EAGAIN");
+        return super.launch(...args);
+      }
+    })();
+    const coordinator = createUpdateCoordinator({
+      npm: {
+        view: async () => {
+          await pass("lookup");
+          return { ok: true, output: "0.4.0" };
+        },
+        globalRoot: async () => {
+          await pass("install check");
+          return { ok: true, output: "/opt" };
+        },
+      },
+      latestVersion: () => null,
+      launcher,
+      settings: { fileProblem: async () => undefined },
+      logger: new NoopLogger(),
+      leasing: {
+        holdForUpdate: () => pass("lease hold"),
+        holdForUpdateIfIdle: async () => true,
+        releaseUpdateHold: async () => undefined,
+      },
+      registry: { snapshot: { leases } },
+      eventBus,
+      clock,
+      version: "0.3.0",
+      filesystem,
+      supervisor: new FakeProcessSupervisor(),
+      dataDirectory: "/data",
+      otherRoleRunning: async () => false,
+      packageRoot: "/opt/simlock",
+      simlockHome: "/data",
+      role: "worker",
+      logPath: "/data/daemon.log",
+      pid: 4242,
+    });
+    const ready = filesystem.mkdirp("/opt/simlock").then(() => filesystem.mkdirp("/data"));
+    return { atGate, coordinator, eventBus, filesystem, launcher, open, ready };
+  }
+
+  it.each(["lookup", "install check", "lease hold"] as const)(
+    "a stop during the %s ends the update with DAEMON_STOPPING and starts no updater",
+    async (gate) => {
+      const free = gatedRig(undefined);
+      await free.ready;
+      await free.coordinator.request({});
+      expect(free.launcher.launches).toHaveLength(1);
+
+      const rig = gatedRig(gate);
+      await rig.ready;
+      const asked = rig.coordinator.request({});
+      await rig.atGate;
+      await rig.coordinator.stop();
+      rig.open();
+      await expect(asked).rejects.toMatchObject({ code: "DAEMON_STOPPING" });
+      expect(rig.launcher.launches).toEqual([]);
+    },
+  );
+
+  it("a stop during an automatic update's install check starts no updater and stores nothing, whatever its caller still wants", async () => {
+    const rig = gatedRig("install check");
+    await rig.ready;
+    await rig.coordinator.readResultFile();
+    const asked = rig.coordinator.startAutomatic("0.4.0", () => true);
+    await rig.atGate;
+    await rig.coordinator.stop();
+    rig.open();
+    expect(await asked).toBe("cancelled");
+    expect(rig.launcher.launches).toEqual([]);
+    expect(await rig.filesystem.exists("/data/auto-update.json")).toBe(false);
+  });
+
+  it("a last lease that ends, or a forced call that waited its turn, starts no updater once the daemon stops", async () => {
+    for (const stops of [false, true]) {
+      const leases = [{}];
+      const rig = gatedRig(undefined, leases);
+      await rig.ready;
+      await rig.coordinator.request({});
+      expect(rig.coordinator.state().update).toMatchObject({ stage: "waiting" });
+      const forced = stops ? rig.coordinator.request({ force: true }) : undefined;
+      if (stops) await rig.coordinator.stop();
+      leases.pop();
+      rig.eventBus.emit("lease.expired", eventPayload("lease.expired"), "test");
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(rig.launcher.launches).toHaveLength(stops ? 0 : 1);
+      if (forced !== undefined) {
+        await expect(forced).rejects.toMatchObject({ code: "DAEMON_STOPPING" });
+      }
+    }
+  });
+
+  it("a stop waits for an updater being started, which then goes on, and leaves a failed start for the next daemon", async () => {
+    for (const launchFails of [false, true]) {
+      const rig = gatedRig("launch", [], launchFails);
+      await rig.ready;
+      const asked = rig.coordinator.request({});
+      await rig.atGate;
+      expect(rig.coordinator.state().update).toMatchObject({ stage: "installing" });
+      const stopping = promiseState(rig.coordinator.stop());
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(stopping.state).toBe("pending");
+      rig.open();
+      await asked;
+      await expect.poll(() => stopping.state).toBe("fulfilled");
+      expect(rig.launcher.launches).toHaveLength(launchFails ? 0 : 1);
+      const left = await rig.filesystem.readFile("/data/update-result.json").catch(() => "{}");
+      expect(JSON.parse(left)).toEqual(
+        launchFails
+          ? {
+              from: "0.3.0",
+              to: "0.4.0",
+              stage: "installing",
+              message: "spawn node EAGAIN",
+              at: 1_000,
+            }
+          : {},
+      );
+    }
   });
 });

@@ -8,6 +8,8 @@ type DeviceClass = "phone" | "tablet" | "watch" | "tv" | "vision" | "auto" | "de
 export type FakeDriverOperation =
   | "resolveSpec"
   | "findComponent"
+  | "availableComponents"
+  | "componentFootprint"
   | "installComponent"
   | "provision"
   | "makeReady"
@@ -53,6 +55,8 @@ export interface ScriptedPhysicalDevice {
   readonly apps?: readonly string[];
   readonly installedApps?: readonly string[];
   readonly hardwareSerial?: string;
+  /** why: I8/X16: the backend a platform driver names on this phone's inspection; a fake that names none has no backends. */
+  readonly backend?: string;
   readonly present?: boolean;
   readonly absentReason?: "locked" | "untrusted" | "not-present";
   readonly refusal?: { readonly reason: FakeDriverRefusalReason; readonly message: string };
@@ -119,6 +123,15 @@ export interface FakeDriverPlatformScript {
     readonly build?: string;
   }[];
   readonly installProgress?: readonly number[];
+  /** why: what an install says it needs on the disk of the temporary folder; absent: it reserves nothing. */
+  readonly componentBytes?: number;
+  /** why: what the vendor lists, on the disk of the temporary folder; the fake says which are installed. Absent: it lists nothing. */
+  readonly offeredComponents?: readonly {
+    readonly version: string;
+    readonly bytes: number;
+    readonly estimated: boolean;
+  }[];
+  readonly offerNotices?: readonly string[];
   readonly componentSizes?: Readonly<Record<string, number>>;
   readonly foreignDevices?: Readonly<Record<string, number>>;
   readonly removalResidue?: string;

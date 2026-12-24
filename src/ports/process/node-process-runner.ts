@@ -79,9 +79,10 @@ export class NodeProcessRunner implements ProcessRunner {
   ): Promise<ProcessResult> {
     const process = this.#launch(command, args, options);
     let killTimeout: NodeJS.Timeout | undefined;
-    const timeout = setTimeout(() => {
+    const end = (endedBy: "aborted" | "timeout"): void => {
+      if (killTimeout !== undefined) return;
       try {
-        process.kill("SIGTERM", "timeout");
+        process.kill("SIGTERM", endedBy);
       } catch {
         // why: The child may have exited between the timer firing and the kill.
       }
@@ -97,11 +98,17 @@ export class NodeProcessRunner implements ProcessRunner {
           // why: The child may have exited between the timer firing and the kill.
         }
       }, this.sigkillGraceMs);
-    }, options.timeoutMs);
+    };
+    const timeout = setTimeout(() => end("timeout"), options.timeoutMs);
+    const { stop } = options;
+    const stopped = (): void => end("aborted");
+    if (stop?.aborted === true) stopped();
+    else stop?.addEventListener("abort", stopped, { once: true });
 
     try {
       return await process.wait();
     } finally {
+      stop?.removeEventListener("abort", stopped);
       clearTimeout(timeout);
       if (killTimeout !== undefined) {
         clearTimeout(killTimeout);
@@ -616,6 +623,11 @@ function launchOf(
   options: ProcessRunOptions,
 ): ChildLaunch {
   const launch = childLaunch(command, args);
+  if (options.ignoresTerminalSignals === true && process.platform !== "win32") {
+    // why: Node cannot start a child with a signal ignored. `exec` keeps the pid, and a program inherits what the shell ignores.
+    const script = 'trap "" INT HUP; exec "$0" "$@"';
+    return { ...launch, command: "/bin/sh", args: ["-c", script, launch.command, ...launch.args] };
+  }
   return options.outlivesCaller === true ? headlessLaunch(launch) : launch;
 }
 

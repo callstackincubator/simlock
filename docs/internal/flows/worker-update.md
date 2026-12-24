@@ -13,3 +13,6 @@ refreshes the view. An unknown id → `UNKNOWN_WORKER`; a disconnected one →
   `update: null` from the next status clears the view.
 - `daemon.update` on the gateway itself goes through the `update` option
   (`src/daemon/update-coordinator.ts`): no lease wait, straight to installing. Under `update.auto` the rollout (`src/gateway/fleet-rollout.ts`) starts it, only once no counted worker is behind and no fleet request waits, and sends each worker the same `daemon.update` with the gateway's version.
+- A `daemon stop` before `installing` ends the update. Past that the updater goes on without the daemon: it
+  starts the new version or rolls back. A failed install starts nothing and is reported by the next
+  daemon, or by the running one when the updater ends ([updater](../../../src/updater/AGENTS.md)).

@@ -78,6 +78,7 @@ export function buildDegradedClient(
     installComponent: () => rejected(),
     installComponentOnWorkers: () => rejected(),
     makeSeed: () => rejected(),
+    listAvailableComponents: () => rejected(),
     removeComponent: () => rejected(),
     saveBaseline: () => rejected(),
     listBaselines: () => rejected(),

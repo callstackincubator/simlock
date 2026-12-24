@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { JsonLinesLogger, MemoryLogSink, type Logger } from "../ports/logging/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
@@ -87,6 +88,18 @@ interface RigExtra {
   readonly npm?: FakeNpmCli;
   readonly version?: string;
   readonly settle?: () => Promise<void>;
+  readonly updater?: LiveUpdaterRig;
+}
+
+interface LiveUpdaterRig {
+  readonly supervisor: FakeProcessSupervisor;
+  readonly lock: string;
+}
+
+function liveUpdaterOf(role: "worker" | "gateway"): LiveUpdaterRig {
+  const supervisor = new FakeProcessSupervisor([555]);
+  supervisor.answerCommandLine(555, "/usr/bin/node /opt/simlock/dist/updater/main.js");
+  return { supervisor, lock: JSON.stringify({ pid: 555, role, to: "0.12.0" }) };
 }
 
 function optionalUpdate(extra: RigExtra) {
@@ -94,6 +107,7 @@ function optionalUpdate(extra: RigExtra) {
     ...(extra.packageRoot === undefined ? {} : { packageRoot: extra.packageRoot }),
     ...(extra.autoUpdateFile === undefined ? {} : { autoUpdateFile: extra.autoUpdateFile }),
     ...(extra.logger === undefined ? {} : { logger: extra.logger }),
+    ...extra.updater,
     ...(extra.resultFile === undefined ? {} : { resultFile: extra.resultFile }),
     ...(extra.otherRoleRunning === undefined ? {} : { otherRoleRunning: extra.otherRoleRunning }),
   };
@@ -493,6 +507,57 @@ describe("a worker with update.auto on", () => {
     refused.clock.advance(60 * 60_000);
     await flush();
     expect(refused.launcher.launches, "the release that failed is not tried again").toHaveLength(1);
+  });
+
+  it("keeps the update pending while the updater of the daemon before it still runs, and remembers how that one ended", async () => {
+    const pending = { from: "0.11.0", to: "0.12.0", at: 5 };
+    const updater = liveUpdaterOf("worker");
+    const again = await rigFor({ autoUpdateFile: JSON.stringify({ pending }), updater });
+    again.clock.advance(11 * 60_000);
+    await flush();
+    expect(await again.stored(), "neither done nor failed yet").toEqual({ pending });
+    expect(again.launcher.launches, "no second updater beside it").toEqual([]);
+    expect(again.skipped).toEqual([]);
+
+    await again.updateFilesystem.writeFileAtomic(
+      "/data/update-result.json",
+      JSON.stringify({
+        stage: "installing",
+        from: "0.11.0",
+        to: "0.12.0",
+        message: "npm failed",
+        at: 9,
+      }),
+    );
+    updater.supervisor.markDead(555);
+    again.clock.advance(2_000);
+    await flush();
+    expect(await again.stored()).toEqual({
+      failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: again.clock.now() },
+    });
+    again.clock.advance(11 * 60_000);
+    await flush();
+    expect(again.launcher.launches).toEqual([]);
+    expect(again.skipped).toMatchObject([{ to: "0.12.0", reason: "failed-before" }]);
+  });
+
+  it("waits, and remembers no failure, while the gateway's updater holds the install", async () => {
+    const updater = liveUpdaterOf("gateway");
+    const beside = await rigFor({ updater });
+    beside.clock.advance(11 * 60_000);
+    await flush();
+    expect(beside.launcher.launches).toEqual([]);
+    expect(await beside.stored()).toEqual({});
+    const leased = await beside.lease("agent");
+    expect(leased, "the hold went back").toMatchObject({ ok: true });
+    await beside.client.request("lease.release", { leaseId: leaseIdOf(leased) });
+
+    updater.supervisor.markDead(555);
+    await advanceUntil(beside.clock, () => beside.launcher.launches.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    expect(beside.launcher.launches).toMatchObject([{ to: "0.12.0" }]);
   });
 
   it("makes one launch when a tick and a lease end overlap", async () => {

@@ -109,6 +109,7 @@ export class Dispatcher {
       "token.revoke": this.#admin.tokenRevoke,
       "component.install": this.#components.componentInstall,
       "seed.make": this.#seeds.seedMake,
+      "component.available": this.#components.componentAvailable,
       "component.list": this.#components.componentList,
       "component.remove": this.#components.componentRemove,
       "device.add": this.#devices.deviceAdd,

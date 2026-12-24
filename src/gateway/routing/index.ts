@@ -1,6 +1,7 @@
 export {
   type CapacityReason,
   explainStages,
+  type RequiredBackend,
   type RoutableRequest,
   type RoutingStage,
   runStages,

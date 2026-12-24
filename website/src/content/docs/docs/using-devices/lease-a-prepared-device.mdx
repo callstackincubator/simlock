@@ -49,6 +49,6 @@ The baseline fixes platform, model, OS, mode and image tag. Options you pass mus
 | `UNKNOWN_BASELINE` | 12 | No baseline has that name. | Check `simlock baseline list`. |
 | `BASELINE_MISMATCH` | 2 | An option you passed differs from the baseline. The message names the option. | Drop the option, or change it to match. |
 | `BASELINE_STALE` | 12 | The OS or system image the baseline was saved on is gone from the worker. | Ask the operator to install it again, or to save a new version. |
-| `MODE_UNAVAILABLE` | 12 | The baseline is a slim or full iOS simulator, and the worker no longer serves that mode. | Ask the operator to serve that mode again (`ios.modes`). |
+| `MODE_UNAVAILABLE` | 12 | The baseline is a slim or full iOS simulator, and the worker does not serve that mode now. | Ask the operator to serve that mode again (`ios.modes`), or, when the message names simslim, to run `simlock doctor`. |
 
 All errors: [Errors reference](/simlock/docs/reference/errors).

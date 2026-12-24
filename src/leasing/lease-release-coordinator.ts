@@ -88,6 +88,8 @@ export class LeaseReleaseCoordinator
 {
   readonly #activeWorkflows = new Set<Promise<void>>();
   readonly #backgroundReclaims = new Set<Promise<void>>();
+  /** why: a save ended its lease when asked and may wait for its turn, so no lease keeps its device; a stop waits for it, or the next start deletes the device it was to save (#2801). */
+  readonly #saves = new Set<Promise<void>>();
   readonly #logger: Logger;
   readonly #maintenanceWaiters: (() => void)[] = [];
   readonly #participantCalls = new Set<ParticipantCalls>();
@@ -121,13 +123,22 @@ export class LeaseReleaseCoordinator
         ),
       );
       const claim = this.options.claims.tryClaim(released.device.id, "reclaim");
-      try {
-        await this.#callParticipants(released, "explicit", true)?.done;
-        return await save(released);
-      } finally {
-        claim?.release();
-        this.options.notifyAvailability();
-      }
+      const saving = (async () => {
+        try {
+          await this.#callParticipants(released, "explicit", true)?.done;
+          return await save(released);
+        } finally {
+          claim?.release();
+          this.options.notifyAvailability();
+        }
+      })();
+      const tracked = saving.then(
+        () => undefined,
+        () => undefined,
+      );
+      this.#saves.add(tracked);
+      void tracked.finally(() => this.#saves.delete(tracked));
+      return saving;
     });
   }
 
@@ -251,12 +262,12 @@ export class LeaseReleaseCoordinator
     });
   }
 
-  /** why: a graceful stop waits only for reclaims; the participants' wait is cut short and later endings do not wait. */
+  /** why: a graceful stop waits only for reclaims and saves; the participants' wait is cut short and later endings do not wait. */
   async settleBackgroundReclaims(): Promise<void> {
     this.#stopping = true;
     this.#cutShortWaits();
-    while (this.#backgroundReclaims.size > 0) {
-      await Promise.allSettled(this.#backgroundReclaims);
+    while (this.#backgroundReclaims.size > 0 || this.#saves.size > 0) {
+      await Promise.allSettled([...this.#backgroundReclaims, ...this.#saves]);
     }
   }
 

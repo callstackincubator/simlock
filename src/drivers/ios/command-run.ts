@@ -1,9 +1,11 @@
 import { DriverCrashError } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
-import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
-import type { ProcessOutcome } from "./boot-courtesies.js";
 import { errorMessage } from "../../shared/error-message/index.js";
+
+export type ProcessOutcome =
+  | { readonly kind: "finished"; readonly result: ProcessResult }
+  | { readonly kind: "timed-out" };
 
 /** why: what `runCommand` does with a command it stopped waiting for, instead of killing it at once. */
 export interface LateAnswer {
@@ -74,26 +76,5 @@ export async function runCommand(
     throw new DriverCrashError(`${argv.join(" ")} failed: ${errorMessage(error)}`);
   } finally {
     clock.cancel(timer);
-  }
-}
-
-/** why: the UDID a command printed after its limit is the driver's own, so it is deleted; none printed is logged. */
-export async function deleteLateSimulator(
-  args: readonly string[],
-  result: ProcessResult | undefined,
-  logger: Logger | undefined,
-  remove: (udid: string) => Promise<void>,
-): Promise<void> {
-  const udid = result?.code === 0 ? result.stdout.trim() : "";
-  if (udid === "") {
-    logger?.warn(`simctl ${args.join(" ")} gave no simulator after its limit`);
-    return;
-  }
-  try {
-    await remove(udid);
-  } catch (error: unknown) {
-    logger?.warn(
-      `could not delete simulator ${udid} that simctl ${args.join(" ")} made after its limit: ${errorMessage(error)}`,
-    );
   }
 }

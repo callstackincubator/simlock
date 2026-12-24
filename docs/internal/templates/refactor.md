@@ -14,7 +14,7 @@ line it printed. -->
 ## Target shape
 
 <!-- What moves where, or what replaces what, one bullet per file or
-symbol: "`startEmulator` and its helpers move to `src/drivers/android/emulator.ts`".
+symbol: "`startEmulator` and its helpers move to `src/drivers/android/backends/avd/emulator.ts`".
 Name the accepted ADR it follows, if one does. Never a new behaviour. -->
 
 ## Out of bounds

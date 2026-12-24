@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { driverConfig, loadConfig } from "../../core/config/index.js";
 import { FakeSystemStats } from "../../ports/stats/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { androidDriverConfig } from "./definition.js";
+import { adbDriverConfig, type AdbDriverConfig } from "./backends/adb/definition.js";
+import { avdDriverConfig, type AvdDriverConfig } from "./backends/avd/definition.js";
+import { androidDriverConfig, type AndroidDriverConfig } from "./definition.js";
 
 const configPath = "/home/agent/.simlock/config.json";
 
@@ -14,12 +16,15 @@ async function load(file: unknown) {
   await filesystem.writeFileAtomic(configPath, JSON.stringify(file));
   const config = await loadConfig({
     configPath,
-    driverSections: [androidDriverConfig],
+    driverSections: [androidDriverConfig, avdDriverConfig, adbDriverConfig],
     filesystem,
     systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * 1024 ** 3 }),
     warn,
   });
-  return { section: driverConfig(config, androidDriverConfig), warn };
+  const section = driverConfig(config, androidDriverConfig) as AndroidDriverConfig &
+    AvdDriverConfig &
+    AdbDriverConfig;
+  return { section, warn };
 }
 
 const accepted = {

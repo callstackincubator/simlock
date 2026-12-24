@@ -613,6 +613,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         osVersion: input.osVersion,
         physical: true,
         platform: input.platform,
+        ...backendField(input.backend),
       },
       state: "ready",
     };
@@ -658,6 +659,8 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         osVersion: input.osVersion,
         physical: true,
         platform: device.spec.platform,
+        // why: a re-read names the backend that read the phone now; a caller with none keeps the record's own.
+        ...backendField(input.backend ?? device.spec.backend),
       },
     };
     const devices = [...this.#devices];
@@ -1055,4 +1058,9 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         );
     }
   }
+}
+
+/** why: a phone's spec carries the backend only when its enrolment named one. */
+function backendField(backend: string | undefined): { readonly backend?: string } {
+  return backend === undefined ? {} : { backend };
 }

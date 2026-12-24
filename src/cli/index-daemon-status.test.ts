@@ -467,27 +467,32 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
       });
     }
 
-    it("daemon status warns in text and --json only for an older Node of the command's major, names a boot service by its installed name, and still prints the service", async () => {
+    it("daemon status always names the service's Node in text and --json when it can be read, warns only for an older one of the command's major, and names a boot service by its installed name", async () => {
+      const kinds = [
+        { manager: "launchd", state: agent, name: worker },
+        { manager: "launchd at boot", state: boot, name: `${worker}.u501` },
+      ];
       for (const row of rows) {
-        for (const [kind, state, name] of [
-          ["login", agent, worker],
-          ["boot", boot, `${worker}.u501`],
-        ] as const) {
-          const label = `${row.label}, ${kind}`;
+        const node = row.service === undefined ? "" : `, Node ${row.service}`;
+        for (const { manager, state, name } of kinds) {
+          const label = `${row.label}, ${manager}`;
+          const warned = row.warns
+            ? {
+                lines: [warning(name, row.service ?? "", row.command)],
+                outdatedNode: { service: row.service, command: row.command },
+              }
+            : { lines: [], outdatedNode: undefined };
           const text = outputCapture();
           await expect(
             runCli(["daemon", "status"], environmentFor(text, row, state)),
           ).resolves.toBe(0);
           const lines = text.stdout.split("\n");
           expect(lines, label).toContain("Daemon stopped");
-          expect(
-            lines.some((line) => line.startsWith("Service: installed")),
-            label,
-          ).toBe(true);
+          expect(lines, label).toContain(`Service: installed (${manager}, ${name}${node})`);
           expect(
             lines.filter((line) => line.startsWith("Warning")),
             label,
-          ).toEqual(row.warns ? [warning(name, row.service ?? "", row.command)] : []);
+          ).toEqual(warned.lines);
 
           const json = outputCapture();
           await expect(
@@ -495,9 +500,8 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
           ).resolves.toBe(0);
           const { service } = JSON.parse(json.stdout) as { service: Record<string, unknown> };
           expect(service.state, label).toBe("installed");
-          expect(service.outdatedNode, label).toEqual(
-            row.warns ? { service: row.service, command: row.command } : undefined,
-          );
+          expect(service.nodeVersion, label).toBe(row.service);
+          expect(service.outdatedNode, label).toEqual(warned.outdatedNode);
         }
       }
     });
@@ -760,6 +764,41 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
       );
       expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
     }
+  });
+
+  it("simlock doctor prints a boot-service-needs-screen finding to stderr with its remedy, before a broken service whose remedy needs it done first, exits 0 and keeps it in the JSON report", async () => {
+    const output = outputCapture();
+    const findings = [
+      {
+        kind: "service-broken" as const,
+        manager: "launchd" as const,
+        name: "com.callstack.simlock.worker.u501",
+        missing: ["/gone/node"],
+        remedy: "Install again.",
+      },
+      {
+        kind: "boot-service-needs-screen" as const,
+        name: "com.callstack.simlock.worker.u501",
+        setting: "ios.simulator.headless",
+        message: "No screen.",
+        remedy: "Fix it.",
+      },
+    ];
+
+    await expect(
+      runCli(
+        ["doctor"],
+        output.environmentWith({
+          connectAdmin: async () =>
+            fakeClient({ runDoctor: () => Promise.resolve({ findings, sources: [] }) }),
+        }),
+      ),
+    ).resolves.toBe(0);
+
+    expect(output.stderr).toContain(
+      "Warning [boot-service-needs-screen] No screen. Fix it.\nService broken: com.callstack.simlock.worker.u501 ",
+    );
+    expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
   });
 
   it("simlock doctor prints a driver-advisory finding to stderr as `Warning [<platform>] <code>: <message>`", async () => {
