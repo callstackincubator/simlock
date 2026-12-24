@@ -31,6 +31,8 @@ const PLUTIL_MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
 const SDK_VERSION_TIMEOUT_MS = 10_000;
 const HOST_VERSION_TIMEOUT_MS = 10_000;
 const VERSION = /^\d{1,3}(?:\.\d{1,3}){1,2}$/;
+/** why: from this SDK on `xcodebuild` was seen to fetch the arm64 image on Apple silicon, where a version also has a universal one; an older Xcode may fetch the larger. */
+const FETCHES_ARM64_SINCE = "27.0";
 const REQUIREMENTS = [
   "minXcodeVersion",
   "maxXcodeVersion",
@@ -43,7 +45,7 @@ type Requirements = Readonly<Partial<Record<(typeof REQUIREMENTS)[number], strin
 interface PublishedRuntime {
   readonly version: string;
   readonly bytes: number;
-  /** why: absent when Apple names none, as it does for iOS 18, whose downloads run on every Mac. */
+  /** why: absent when Apple names none, as for iOS 18: Xcode 27 refuses exactly those rows, so they have a size and are not offered. */
   readonly architectures?: readonly string[];
   readonly requirements: Requirements;
 }
@@ -56,7 +58,7 @@ export type RunnableRuntimes = { readonly sdkVersion: string } & (
 
 export interface PublishedRuntimesOptions {
   readonly clock: Clock;
-  /** why: Node's name for the CPU (`arm64`, `x64`): Apple lists some runtimes for Apple silicon only. Absent: no runtime is left out for its CPU. */
+  /** why: Node's name for the CPU (`arm64`, `x64`): Apple lists some runtimes for Apple silicon only. Absent: no runtime is left out for its CPU, and each has its largest size. */
   readonly hostArch?: string | undefined;
   readonly logger: Logger | undefined;
   readonly processRunner: ProcessRunner;
@@ -141,9 +143,20 @@ export class PublishedRuntimes {
       runtimes: [...versions]
         .toSorted((left, right) => compareVersions(right, left))
         .slice(0, MAX_OFFERED)
-        .map((version) => ({ bytes: bytesOf(listed, version) ?? 0, version })),
+        .map((version) => ({
+          bytes: bytesOf(listed, version, this.#fetchesArm64(sdkVersion)) ?? 0,
+          version,
+        })),
       sdkVersion,
     };
+  }
+
+  #fetchesArm64(sdkVersion: string | undefined): boolean {
+    return (
+      this.options.hostArch === "arm64" &&
+      sdkVersion !== undefined &&
+      compareVersions(sdkVersion, FETCHES_ARM64_SINCE) >= 0
+    );
   }
 
   #rows(signal: AbortSignal): Promise<readonly PublishedRuntime[]> {
@@ -200,7 +213,12 @@ export class PublishedRuntimes {
   async #listedBytes(component: string, signal: AbortSignal): Promise<number | undefined> {
     if (this.#list === undefined) return undefined;
     if (component !== LATEST_COMPONENT) {
-      return bytesOf(await this.#list.rows(signal), component);
+      const rows = await this.#list.rows(signal);
+      const largest = bytesOf(rows, component, false);
+      // why: Xcode is asked only when its version changes the size.
+      if (largest === bytesOf(rows, component, true)) return largest;
+      const sdk = await this.#sdkVersion(signal).catch(() => undefined);
+      return bytesOf(rows, component, this.#fetchesArm64(sdk));
     }
     const [runtimes, sdkVersion] = await Promise.all([
       this.#list.rows(signal),
@@ -212,7 +230,9 @@ export class PublishedRuntimes {
       .filter((version) => runsOnSdk(version, sdkVersion))
       .toSorted(compareVersions)
       .at(-1);
-    return newest === undefined ? undefined : bytesOf(runtimes, newest);
+    return newest === undefined
+      ? undefined
+      : bytesOf(runtimes, newest, this.#fetchesArm64(sdkVersion));
   }
 
   async #sdkVersion(signal: AbortSignal): Promise<string> {
@@ -234,8 +254,10 @@ function runsOnSdk(version: string, sdkVersion: string): boolean {
 }
 
 function runsOnCpu({ architectures }: PublishedRuntime, hostArch: string | undefined): boolean {
-  if (hostArch === undefined) return true;
-  return architectures?.includes(hostArch === "arm64" ? "arm64" : "x86_64") ?? true;
+  if (architectures === undefined) return false;
+  return (
+    hostArch === undefined || architectures.includes(hostArch === "arm64" ? "arm64" : "x86_64")
+  );
 }
 
 function within(
@@ -258,13 +280,23 @@ function compareNumbers(left: string, right: string): number {
 }
 
 /** why: a bare major (`18`) is whichever release Apple serves for it, so the largest one of that major is the safe size. */
-function bytesOf(runtimes: readonly PublishedRuntime[], component: string): number | undefined {
-  const sizes = runtimes
-    .filter(({ version }) =>
-      component.includes(".") ? version === component : isReleaseOf(version, component),
-    )
+function bytesOf(
+  runtimes: readonly PublishedRuntime[],
+  component: string,
+  fetchesArm64: boolean,
+): number | undefined {
+  const named = runtimes.filter(({ version }) =>
+    component.includes(".") ? version === component : isReleaseOf(version, component),
+  );
+  const forArm64 = new Set(named.filter(isArm64Only).map(({ version }) => version));
+  const sizes = named
+    .filter((row) => !fetchesArm64 || isArm64Only(row) || !forArm64.has(row.version))
     .map(({ bytes }) => bytes);
   return sizes.length === 0 ? undefined : Math.max(...sizes);
+}
+
+function isArm64Only({ architectures }: PublishedRuntime): boolean {
+  return architectures?.length === 1 && architectures[0] === "arm64";
 }
 
 /** why: `plutil` ships with macOS. The list goes in on stdin, so its text is never part of a command and is not written to disk. */
@@ -287,7 +319,7 @@ async function fromPlist(
  * why: ADR 0148 §4: every row is a claim, and one that is not exactly as expected is left out. Only a
  * release is named `iOS <version> Simulator Runtime`; a beta or a release candidate says so in its
  * name. `xcodebuild` fetches a `mobileAsset` row only: it refused iOS 17.5, listed for the
- * developer site. A version with two downloads (arm64 and universal) keeps both rows.
+ * developer site. A version with two downloads (arm64 and universal) keeps both rows. A row that names no architecture is kept for its size only.
  */
 function publishedRuntimes(list: unknown): readonly PublishedRuntime[] {
   if (!isRecord(list) || !Array.isArray(list.downloadables)) {

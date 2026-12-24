@@ -35,7 +35,7 @@ export async function offeredRuntimes(options: {
     return {
       unavailable: {
         code: "nothing-listed",
-        reason: `Apple lists no iOS version that this Mac and its Xcode (iOS ${sdkVersion} SDK) can download and run.`,
+        reason: `Apple lists no iOS version that this Mac and its Xcode (iOS ${sdkVersion} SDK) can download and run. \`simlock component install ios latest\` still asks Xcode for its own version.`,
       },
     };
   }
@@ -70,7 +70,7 @@ function withoutList(
     ],
     notices: [
       `Apple's list could not be read (${unreadable}), so only the newest version is here: the one that Xcode's iOS ${sdkVersion} SDK runs. Any other still installs by its version.`,
-      byHand("Older iOS versions that Xcode does not download"),
+      byHand("some older iOS versions"),
     ],
     path: IOS_RUNTIME_ASSET_ROOT,
   };
@@ -78,5 +78,5 @@ function withoutList(
 
 function byHand(which: string): string {
   // why: Apple has iOS 16.0 and later as disk images, which `simctl` adds; an older one is an installer package for older Macs.
-  return `${which} are on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on, download the disk image and add it with \`xcrun simctl runtime add <file>\`; some need an older Xcode or macOS.`;
+  return `This Xcode does not download ${which}. Look for one on Apple's developer site, https://developer.apple.com/download/all/. From iOS 16.0 on it is a disk image: add it with \`xcrun simctl runtime add <file>\`. Some need an older Xcode or macOS.`;
 }

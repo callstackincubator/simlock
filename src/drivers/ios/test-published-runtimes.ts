@@ -7,7 +7,7 @@ export interface ListedRuntime {
   readonly name?: string;
   readonly downloadMethod?: string;
   readonly platform?: string;
-  /** why: `undefined` is a row that names none, as the real iOS 18 rows. */
+  /** why: `undefined` is a row that names none, as the real iOS 18 rows, which Xcode 27 refuses. */
   readonly architectures?: readonly string[] | undefined;
   readonly hostRequirements?: Readonly<Record<string, string>>;
 }
@@ -31,6 +31,64 @@ export function appleList(rows: readonly ListedRuntime[]): string {
     version: "2",
   });
 }
+
+/** why: four rows as Apple's list had them on 2026-12-24, whole: iOS 18 names no architecture, and 26.0 has a universal and an arm64 image. */
+export const APPLE_ROWS = JSON.stringify({
+  downloadables: [
+    {
+      category: "simulator",
+      contentType: "cryptexDiskImage",
+      dictionaryVersion: 2,
+      downloadMethod: "mobileAsset",
+      fileSize: 8_858_598_681,
+      identifier: "com.apple.dmg.iPhoneSimulatorSDK18_5",
+      name: "iOS 18.5 Simulator Runtime",
+      platform: "com.apple.platform.iphoneos",
+      simulatorVersion: { buildUpdate: "22F77", version: "18.5" },
+      version: "18.5.0.0",
+    },
+    {
+      category: "simulator",
+      contentType: "cryptexDiskImage",
+      dictionaryVersion: 2,
+      downloadMethod: "mobileAsset",
+      fileSize: 8_858_413_428,
+      identifier: "com.apple.dmg.iPhoneSimulatorSDK18_6",
+      name: "iOS 18.6 Simulator Runtime",
+      platform: "com.apple.platform.iphoneos",
+      simulatorVersion: { buildUpdate: "22G86", version: "18.6" },
+      version: "18.6.0.0",
+    },
+    {
+      architectures: ["arm64", "x86_64"],
+      category: "simulator",
+      contentType: "cryptexDiskImage",
+      dictionaryVersion: 2,
+      downloadMethod: "mobileAsset",
+      fileSize: 10_066_611_438,
+      identifier: "com.apple.dmg.iPhoneSimulatorSDK26_0",
+      name: "iOS 26.0 Simulator Runtime",
+      platform: "com.apple.platform.iphoneos",
+      simulatorVersion: { buildUpdate: "23A343", version: "26.0" },
+      version: "26.0.0.0",
+    },
+    {
+      architectures: ["arm64"],
+      category: "simulator",
+      contentType: "cryptexDiskImage",
+      dictionaryVersion: 2,
+      downloadMethod: "mobileAsset",
+      fileSize: 7_986_028_446,
+      identifier: "com.apple.dmg.iPhoneSimulatorSDK26_0_arm64",
+      name: "iOS 26.0 Simulator Runtime",
+      platform: "com.apple.platform.iphoneos",
+      simulatorVersion: { buildUpdate: "23A343", version: "26.0" },
+      version: "26.0.0.0",
+    },
+  ],
+  refreshInterval: 86_400,
+  version: "2",
+});
 
 /** why: the body is not read: the fake `plutil` answers with `appleList` whatever it is given. */
 export function publishAppleList(reader: FakePublishedListReader): void {

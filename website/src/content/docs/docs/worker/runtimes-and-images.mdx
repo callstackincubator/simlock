@@ -53,11 +53,11 @@ simlock component list --available
 
 ```text
 iOS
-  26.5  9.9 GiB  installed
-  26.4  9.4 GiB
-  18.6  8.2 GiB
+  26.5  8.0 GiB  installed
+  26.4  7.9 GiB
+  26.0  7.5 GiB
   Free disk space: 64.2 GiB. An install must leave 10.0 GiB free.
-  iOS versions older than 18.6 are on Apple's developer site, ...
+  This Xcode does not download iOS versions older than 26.0. ...
 
 Android
   37.0  9.8 GiB
@@ -76,7 +76,7 @@ Add `--json` for the structured form, and `--platform` for one platform.
 
 ### Add an older iOS version by hand
 
-Xcode does not download versions older than the list shows. If the list has only the newest version because Apple's list could not be read, try `simlock component install ios <version>` first. From iOS 16.0 on, [Apple's developer site](https://developer.apple.com/download/all/) has the runtime as a disk image, though some need an older Xcode or macOS. Download it, then add the file by its path:
+Xcode does not download versions older than the list shows: Xcode 27 offers iOS 26.0 and later. If the list has only the newest version because Apple's list could not be read, try `simlock component install ios <version>` first. From iOS 16.0 on, [Apple's developer site](https://developer.apple.com/download/all/) has the runtime as a disk image, though some need an older Xcode or macOS. Download it, then add the file by its path:
 
 ```sh
 xcrun simctl runtime add "$HOME/Downloads/iOS_17.5_Simulator_Runtime.dmg"

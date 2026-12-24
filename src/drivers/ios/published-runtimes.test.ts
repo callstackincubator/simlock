@@ -7,7 +7,7 @@ import {
   ScriptedProcessRunner,
 } from "../../ports/process/testing.js";
 import { IOS_RUNTIME_LIST_URL, PublishedRuntimes } from "./published-runtimes.js";
-import { appleList } from "./test-published-runtimes.js";
+import { APPLE_ROWS, appleList } from "./test-published-runtimes.js";
 
 const gibibyte = 1024 ** 3;
 const DAY_MS = 24 * 60 * 60_000;
@@ -109,7 +109,7 @@ describe("PublishedRuntimes", () => {
     }
   });
 
-  it("runs only the versions for its CPU: one that names no CPU runs on every Mac", async () => {
+  it("runs only the versions that name its CPU", async () => {
     const list = appleList([
       { architectures: undefined, version: "18.5" },
       { architectures: ["arm64"], version: "27.0" },
@@ -117,8 +117,8 @@ describe("PublishedRuntimes", () => {
       { architectures: ["arm64", "x86_64"], version: "26.5" },
     ]);
     for (const [arch, versions] of [
-      ["arm64", ["27.0", "26.5", "18.5"]],
-      ["x64", ["26.5", "26.0", "18.5"]],
+      ["arm64", ["27.0", "26.5"]],
+      ["x64", ["26.5", "26.0"]],
     ] as const) {
       const { published } = runtimes([sdk("27.0\n"), converted(list)], arch);
       const answer = await published.runnable(never);
@@ -126,6 +126,43 @@ describe("PublishedRuntimes", () => {
         versions,
       );
     }
+  });
+
+  it("offers of Apple's own rows only those that name an architecture, which Xcode downloads, and still knows the size of the others", async () => {
+    const { published } = runtimes([sdk("27.3\n"), converted(APPLE_ROWS)]);
+
+    expect(await published.runnable(never)).toMatchObject({
+      runtimes: [{ bytes: 7_986_028_446, version: "26.0" }],
+    });
+    expect(await published.installBytes("18.5", never)).toEqual({
+      bytes: 8_858_598_681,
+      estimated: false,
+    });
+  });
+
+  it("sizes a version with two images as the arm64 one on Apple silicon from Xcode 27 on, else as the larger, the same in the list and before an install", async () => {
+    const arm64 = 7_986_028_446;
+    const universal = 10_066_611_438;
+    for (const [arch, sdkOutput, bytes] of [
+      ["arm64", "27.3\n", arm64],
+      ["arm64", "26.5\n", universal],
+      ["x64", "27.3\n", universal],
+    ] as const) {
+      const name = `${arch} ${sdkOutput}`;
+      const { published } = runtimes(
+        [sdk(sdkOutput), converted(APPLE_ROWS), sdk(sdkOutput), sdk(sdkOutput), sdk(sdkOutput)],
+        arch,
+      );
+      expect(await published.runnable(never), name).toMatchObject({ runtimes: [{ bytes }] });
+      for (const component of ["26.0", "26", "latest"]) {
+        expect(await published.installBytes(component, never), `${name} ${component}`).toEqual({
+          bytes,
+          estimated: false,
+        });
+      }
+    }
+    const { published } = runtimes([converted(APPLE_ROWS), sdk("no SDK\n")]);
+    expect((await published.installBytes("26.0", never)).bytes).toBe(universal);
   });
 
   it("leaves out a version for another Xcode or macOS, or whose need cannot be checked, and keeps those whose range holds this machine's", async () => {
