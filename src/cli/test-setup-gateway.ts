@@ -43,6 +43,7 @@ export class TestOwnGateway implements SecondDaemon {
   #up = false;
   /** why: the address of the gateway that runs, which its settings file may no longer name. */
   #port = 0;
+  #host = "";
   starts = 0;
   /** why: whether the worker's last dial ended at this gateway, whatever address it used. */
   #reached = false;
@@ -114,7 +115,7 @@ export class TestOwnGateway implements SecondDaemon {
   async #started(): Promise<void> {
     this.starts += 1;
     this.#up = true;
-    this.#port = (await this.#http()).port;
+    ({ host: this.#host, port: this.#port } = await this.#http());
     this.answers(`${this.url}/v1/healthz`);
     const { url } = this;
     this.mac.gateways.set(url.replace("http", "ws"), (secret) => {
@@ -152,7 +153,9 @@ export class TestOwnGateway implements SecondDaemon {
         return { ...EMPTY_STATUS, daemon } as unknown as StatusGetOutput;
       }),
       getSettings: answer("settings", async () => ({
-        rows: [{ key: "http.host", saved: (await this.#http()).host }] as never,
+        rows: [
+          { key: "http.host", running: this.#host, saved: (await this.#http()).host },
+        ] as never,
         consoleUrl: null,
         ...consoleUrlField({ enabled: true, ...(await this.#http()) }),
       })),

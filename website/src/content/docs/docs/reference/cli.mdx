@@ -251,7 +251,7 @@ When this gateway has no record of the join the worker had, for example because 
 
 A gateway whose `http.host` or `http.port` was changed since it started is restarted first, and the worker follows it. When only the address changes, `gateway.localLeases` stays. `gateway.headers` stays from one loopback address to another, and is dropped when the worker leaves a public address, because it can hold a secret for the proxy there.
 
-With `gateway` alone, a changed address is only reported, unless `--start-at-login` installs the login service: that restarts the gateway, and it then answers at the new address. The report says so. Setup tries a new port on its `http.host` before it stops the gateway, and does not restart it when another program holds the port. If the gateway still does not start again, the report says that it is down and which command starts it.
+With `gateway` alone, a changed address is only reported, unless `--start-at-login` installs the login service: that restarts the gateway, and it then answers at the new address. The report says so. Setup tries the new address before it stops the gateway, and does not restart it when another program holds that address. On the same port it can only try a move from one IP address to another, not to or from a host name or `0.0.0.0`. If the gateway still does not start again, the report says that it is down and which command starts it.
 
 With `--as` and `--json`, the report has one entry per step. `outcome` is `done`, `unchanged`, `skipped` or `failed`:
 

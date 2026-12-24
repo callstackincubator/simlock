@@ -86,6 +86,8 @@ export interface GatewayAddress {
   readonly next: string;
   /** why: the host it will listen on, which an address for a browser does not say of `0.0.0.0`. */
   readonly nextHost: string | undefined;
+  /** why: the host it listens on now. */
+  readonly host: string | undefined;
 }
 
 export async function lookAtGateway(gateway: CommandContext): Promise<GatewayAddress | undefined> {
@@ -94,11 +96,12 @@ export async function lookAtGateway(gateway: CommandContext): Promise<GatewayAdd
     const { consoleUrl } = (await client.getStatus()).daemon;
     if (consoleUrl === undefined) throw new Error("The gateway does not say where it answers");
     const { consoleUrl: next, rows } = await client.getSettings();
-    const host = rows.find(({ key }) => key === "http.host")?.saved;
+    const { running, saved } = rows.find(({ key }) => key === "http.host") ?? {};
     return {
       url: plain(consoleUrl),
       next: plain(next ?? consoleUrl),
-      nextHost: typeof host === "string" ? host : undefined,
+      nextHost: typeof saved === "string" ? saved : undefined,
+      host: typeof running === "string" ? running : undefined,
     };
   });
 }
@@ -141,13 +144,33 @@ function portOf(url: string): number {
   return port === "" ? 80 : Number(port);
 }
 
-/** why: a restart that cannot end well must not take down a gateway that works, so its next address is opened once before the stop, as the gateway will. On the port it has now that would only meet the gateway itself. */
+/** why: one address in one spelling, `undefined` for a name, and for an address that takes in others: every interface, or IPv4 written as IPv6. */
+function oneAddress(host: string | undefined): string | undefined {
+  if (host === undefined) return undefined;
+  const text = `http://${host.includes(":") ? `[${host.replace(/^\[|\]$/g, "")}]` : host}`;
+  if (!URL.canParse(text)) return undefined;
+  const { hostname } = new URL(text);
+  if (hostname === "0.0.0.0" || hostname === "[::]" || hostname.startsWith("[::ffff:")) {
+    return undefined;
+  }
+  return /^(?:\[.*\]|[\d.]+)$/.test(hostname) ? hostname : undefined;
+}
+
+/** why: a try of an address that the gateway itself holds would only meet the gateway. On the port it has now, just two addresses that are surely different rule that out. */
+function mayHoldNext({ host, next, nextHost, url }: GatewayAddress): boolean {
+  if (portOf(next) !== portOf(url)) return false;
+  const [now, then] = [oneAddress(host), oneAddress(nextHost)];
+  return now === undefined || then === undefined || now === then;
+}
+
+/** why: a restart that cannot end well must not take down a gateway that works, so its next address is opened once before the stop, as the gateway will. */
 async function refuseTakenPort(
   { environment }: CommandContext,
-  { next, nextHost, url }: GatewayAddress,
+  address: GatewayAddress,
 ): Promise<void> {
+  const { next, nextHost, url } = address;
   const port = portOf(next);
-  if (nextHost === undefined || port === portOf(url) || port === 0) return;
+  if (nextHost === undefined || port === 0 || mayHoldNext(address)) return;
   let why = "Another program holds";
   try {
     const listener = await environment.tcpListeners.listen(port, nextHost);

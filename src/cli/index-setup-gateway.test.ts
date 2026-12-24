@@ -416,13 +416,11 @@ describe.skipIf(process.platform === "win32")("a gateway that starts again durin
       expect(gateway.starts).toBe(2);
       expect(outcomes(visit)).toMatchObject({ "gateway-service": "done", gateway: "done" });
       expect(reasonOf(visit, "gateway-service")).toBe("The gateway was restarted");
-      expect(reasonOf(visit, "gateway")).toContain(
-        `It answers at http://127.0.0.1:${String(port)}`,
+      expect(reasonOf(visit, "gateway")).toBe(
+        port === 4700
+          ? "It answers at http://127.0.0.1:4700. It was restarted"
+          : "It answers at http://127.0.0.1:4800. It was restarted to use its new address, and no longer answers at http://127.0.0.1:4700",
       );
-      expect(reasonOf(visit, "gateway")).toContain("It was restarted");
-      expect(
-        reasonOf(visit, "gateway")?.includes("no longer answers at http://127.0.0.1:4700"),
-      ).toBe(port !== 4700);
       expect(visit.stderr).toContain(`reverse_proxy 127.0.0.1:${String(port)}`);
 
       const again = await mac.run(argv);
@@ -457,6 +455,12 @@ describe.skipIf(process.platform === "win32")("a gateway that starts again durin
       [{ host: "0.0.0.0", port: 4800 }, "0.0.0.0:4800", true],
       [{ host: "::1", port: 4800 }, "::1:4800", true],
       [{ host: "::1", port: 4800 }, "127.0.0.1:4800", false],
+      [{ host: "::1", port: 4700 }, "::1:4700", true],
+      // why: these the gateway may hold itself, so they are not tried.
+      [{ host: "0.0.0.0", port: 4700 }, "0.0.0.0:4700", false],
+      [{ host: "::", port: 4700 }, ":::4700", false],
+      [{ host: "localhost", port: 4700 }, "localhost:4700", false],
+      [{ host: "::ffff:127.0.0.1", port: 4700 }, "::ffff:127.0.0.1:4700", false],
     ] as const) {
       const at = `${JSON.stringify(http)} with ${taken} taken`;
       const { gateway, mac } = await machine();
@@ -623,9 +627,9 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
         gateway.http.requests.length = 0;
         const visit = await rerun(mac);
         expect(gateway.http.requests.map(({ token }) => token)).not.toContain("slk_other");
-        expect(mac.told.filter((line) => line.includes(ELSEWHERE)).join("\n")).not.toContain(
-          "slk_secret",
-        );
+        const shown = mac.told.map((line) => line.split(" "));
+        const elsewhere = shown.filter(([url]) => url === ELSEWHERE).map(([, token]) => token);
+        expect(new Set(elsewhere), at).toEqual(new Set(["slk_other"]));
         if (takes) {
           expect(visit.code, `${at} ${visit.stdout}`).toBe(0);
           expect(outcomes(visit), at).toMatchObject({ join: "done" });
@@ -701,10 +705,11 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
         expect(await mac.config()).toEqual({
           gateway: { url: OWN, token: gateway.made.at(-1)?.secret, localLeases: "deny" },
         });
-        const waits = visit.stderr.includes(
-          `Waiting up to 60 s for the worker to connect to ${url}`,
-        );
-        expect(waits).toBe(!refuses);
+        const notice = `Waiting up to 60 s for the worker to connect to ${url}`;
+        const waits = visit.stderr
+          .split("\n")
+          .filter((line) => line === JSON.stringify({ notice }));
+        expect(waits).toHaveLength(refuses ? 0 : 1);
         expect(visit.stdout).not.toContain("Waiting up to 60 s for the worker");
       }
     }
@@ -727,6 +732,36 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
     const visit = await rerun(mac);
     expect(visit.code).toBe(1);
     expect(visit.stderr).toContain("The token this worker had on this machine's gateway before");
+  });
+
+  it("keeps its token and its settings when it is gone, or does not say which one it is, as setup asks the gateway for it", async () => {
+    for (const how of ["gone", "nameless"]) {
+      const { config, gateway, mac } = await joinedAt(PROXIED);
+      const own = mac.gateways.get(PROXIED);
+      const running = mac.running.bind(mac);
+      let gone = false;
+      mac.running = async () => !gone && (await running());
+      gateway.calls.length = 0;
+      mac.gateways.set(PROXIED, (token, upMs) => {
+        // why: setup reads the tokens once before it joins, so this is the look that finds the worker connected.
+        if (gateway.calls.some((call) => call === "tokens")) {
+          if (how === "gone") gone = true;
+          else mac.saysWho = false;
+        }
+        return own?.(token, upMs);
+      });
+      const visit = await rerun(mac);
+      expect(gateway.calls, how).not.toContain("revoke");
+      expect(
+        gateway.tokens.map(({ id }) => id),
+        how,
+      ).toEqual(["tok_1"]);
+      expect(await mac.config(), how).toEqual(config);
+      expect(visit.code, how).toBe(1);
+      expect(reasonOf(visit, "join"), how).toContain(
+        "The worker stopped or lost its connection while setup looked for it at the gateway",
+      );
+    }
   });
 
   it("is not restarted onto other settings while it holds a lease, and nothing changes", async () => {
