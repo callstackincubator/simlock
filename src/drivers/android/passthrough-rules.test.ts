@@ -9,7 +9,7 @@ import { PassthroughRules } from "./passthrough-rules.js";
 const adbServerPort = 5038;
 const sdkAdb = "/android-sdk/platform-tools/adb";
 
-function rulesFor(): PassthroughRules {
+function rulesFor(options: { readonly refusesEmu?: boolean } = {}): PassthroughRules {
   const processRunner = new ScriptedProcessRunner([]);
   return new PassthroughRules({
     adb: sdkAdb,
@@ -29,6 +29,7 @@ function rulesFor(): PassthroughRules {
     },
     platform: "android",
     processRunner,
+    ...options,
   });
 }
 
@@ -399,6 +400,84 @@ describe("PassthroughRules", () => {
       "shell",
     ]);
     expect((await passthroughOf(driver, ["shell"])).args).toContain("shell");
+  });
+
+  it("refuses emu kill, emu avd stop, emu avd snapshot save, disconnect and a terminal-less bare shell behind every wait-for prefix, and a Redroid device's emu behind one", async () => {
+    // why: #2908. adb runs `wait-for[-TRANSPORT]-STATE <command>` as a wait and then `<command>`
+    // (`adb help`, "scripting"; seen on an emulator: `wait-for-device emu avd name` answered from
+    // the console), so a refusal of `<command>` holds only if it also holds behind that prefix.
+    const emulator = {
+      address: "emulator-5554",
+      deviceId: "device",
+      driverData: {},
+      physical: false,
+    } as const;
+    const noTerminal = { hasTerminal: false, platform: "android" } as const;
+    const prefixes = [
+      ["wait-for-device"],
+      ["wait-for-any-device"],
+      ["wait-for-local-device"],
+      ["wait-for-usb-device"],
+      ["wait-for-recovery"],
+      ["wait-for-disconnect"],
+      ["-s", "emulator-5554", "wait-for-device"],
+      ["-e", "wait-for-device"],
+    ];
+    const refused = [
+      ["emu", "kill"],
+      ["emu", "avd", "stop"],
+      ["emu", "avd", "snapshot", "save", "simlock_boot"],
+      ["disconnect"],
+      ["disconnect", "emulator-5556"],
+      ["shell"],
+    ];
+    const emulatorRules = rulesFor();
+    const redroidRules = rulesFor({ refusesEmu: true });
+
+    expect(
+      (await passthroughOf(emulatorRules, ["wait-for-device", "emu", "avd", "name"])).args,
+    ).toEqual(["-P", String(adbServerPort), "wait-for-device", "emu", "avd", "name"]);
+    expect((await passthroughOf(emulatorRules, ["wait-for-device"])).args).toEqual([
+      "-P",
+      String(adbServerPort),
+      "wait-for-device",
+    ]);
+    for (const command of refused) {
+      await expect(
+        passthroughOf(emulatorRules, command, noTerminal),
+        command.join(" "),
+      ).rejects.toBeInstanceOf(PassthroughRefusedError);
+    }
+    await expect(
+      passthroughOf(redroidRules, ["emu", "avd", "name"], noTerminal),
+    ).rejects.toBeInstanceOf(PassthroughRefusedError);
+
+    const passed: string[] = [];
+    const tryEach = async (
+      rules: PassthroughRules,
+      label: string,
+      commands: readonly (readonly string[])[],
+    ) => {
+      for (const prefix of prefixes) {
+        for (const command of commands) {
+          const args = [...prefix, ...command];
+          for (const [caller, context, device] of [
+            ["no device", { hasTerminal: false }, undefined],
+            ["device.exec", noTerminal, emulator],
+          ] as const) {
+            const refusedHere = await passthroughOf(rules, args, context, device).then(
+              () => false,
+              (error: unknown) => error instanceof PassthroughRefusedError,
+            );
+            if (!refusedHere) passed.push(`${label} ${caller}: adb ${args.join(" ")}`);
+          }
+        }
+      }
+    };
+    await tryEach(emulatorRules, "emulator", refused);
+    await tryEach(redroidRules, "Redroid", [["emu", "avd", "name"]]);
+
+    expect(passed).toEqual([]);
   });
 
   it("proxies the emu subcommands that do not stop a device", async () => {

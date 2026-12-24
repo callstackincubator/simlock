@@ -33,14 +33,14 @@ interface Step {
 }
 
 /** why: cmd.exe takes single quotes as part of the word, and a double-quoted one still reads `$` in a shell, so only the plainest words stay bare. */
-function shellWord(text: string, windows: boolean): string {
+export function shellWord(text: string, windows: boolean): string {
   if (/^[\w@%+=:,./-]+$/.test(text)) return text;
   return windows ? `"${text.replaceAll('"', '\\"')}"` : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 export function joinFlags(
   { environment: { hostPlatform } }: CommandContext,
-  { label, url }: JoinAnswer,
+  { label, url }: Pick<JoinAnswer, "label" | "url">,
 ): readonly string[] {
   const word = (text: string): string => shellWord(esc(text), hostPlatform === "win32");
   return [
@@ -78,7 +78,7 @@ async function askAnswer(step: Step, present: PresentJoin): Promise<JoinAnswer> 
 }
 
 /** why: a lease on this worker is someone's running test, so it is named and no is the easy answer. */
-function mayRestart({ prompts }: Step, busy: string): Promise<boolean> {
+export function mayRestart({ prompts }: Pick<Step, "prompts">, busy: string): Promise<boolean> {
   return prompts.confirm(
     "Restart this worker anyway?",
     false,

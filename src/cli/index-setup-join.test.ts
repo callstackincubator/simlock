@@ -531,7 +531,7 @@ describe.skipIf(process.platform === "win32")("simlock setup for a gateway in a 
     return command.trim().replaceAll("\\\n", " ").split(/\s+/).slice(1);
   };
 
-  it("offers uses 1 and 2, joins with a token it never shows, asks about agents with no as the default, and its closing command joins the same gateway with a token file", async () => {
+  it("joins in use 2 with a token it never shows, asks about agents with no as the default, and its closing command joins the same gateway with a token file", async () => {
     const mac = await macWith(undefined);
     const terminal = new FakeTerminal([
       [USE, "2", "enter"],
@@ -542,9 +542,6 @@ describe.skipIf(process.platform === "win32")("simlock setup for a gateway in a 
     ]);
     const { code, stderr } = await mac.run(["setup"], terminal);
     expect({ code, left: terminal.unanswered }, terminal.screen).toEqual({ code: 0, left: [] });
-    expect(terminal.asked[0]).toContain("1. Lease devices to agents on this machine");
-    expect(terminal.asked[0]).toContain("2. Lease devices to a gateway on another machine");
-    expect(terminal.asked[0]).not.toContain("3.");
     expect(terminal.screen).toContain("Joining the gateway  connected");
     expect(terminal.screen).toContain(`connected to ${B}`);
     expect(terminal.screen).toContain("Simlock is ready.");

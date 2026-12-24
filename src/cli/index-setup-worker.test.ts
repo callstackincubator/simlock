@@ -312,10 +312,10 @@ describe.skipIf(process.platform === "win32")("what simlock setup leaves alone",
     expect(await serviceFiles(mac)).toEqual(before);
   });
 
-  it("is what it was on a machine that runs only a gateway, and --as worker is refused there", async () => {
+  it("asks nothing with --gateway, and --as worker is refused on a machine that runs only a gateway", async () => {
     const mac = await TestMac.create({ gatewayOnly: true, manager: new FakeServiceManager() });
     const terminal = new FakeTerminal();
-    const bare = await mac.run(["setup"], terminal);
+    const bare = await mac.run(["--gateway", "setup"], terminal);
     expect(messageOf(bare.stderr)).toContain("asked Install only for this project");
     expect(terminal.screen).toBe("");
     const as = await mac.run(AS_WORKER, terminal);

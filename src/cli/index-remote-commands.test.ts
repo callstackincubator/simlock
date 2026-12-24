@@ -115,6 +115,18 @@ describe("CLI: commands in remote mode", () => {
     expect(output.stderr).toContain("Update Simlock on that machine with npm i -g simlock");
   });
 
+  it("calls the daemon at the URL a worker, also on a machine that has only a gateway of its own, when component list --available finds another release there", async () => {
+    const { output } = await remote(["component", "list", "--available"], {
+      answers: { "component.available": () => fault("PROTOCOL_VERSION_UNSUPPORTED", "No overlap") },
+      overrides: {
+        daemonHome: { role: "gateway", dataDirectory: "/data/gateway", gatewayPresent: true },
+      },
+      role: "admin",
+    });
+
+    expect(output.stderr).toContain("The worker that runs is another release of Simlock");
+  });
+
   it("keeps --url in the install that component list --available gives as an example, so it reaches the worker asked", async () => {
     const row = { estimated: false, fits: true, installBytes: 1, installed: false };
     const { output } = await remote(["component", "list", "--available", "--url", URL], {
