@@ -11,6 +11,7 @@ import { promiseState } from "../../../../test-support/promise-state.js";
 
 import { memorySourceDatabase } from "../../testing.js";
 import {
+  exceptAllBut,
   deviceRoot,
   driverData,
   flushMicrotasks221,
@@ -39,7 +40,7 @@ describe("iOS simulators boot deadline", () => {
     },
     {
       budgetMs: 250_000,
-      config: { slim: { bootTimeoutMs: 250_000, categories: ["widgets"] } },
+      config: { slim: { bootTimeoutMs: 250_000, except: exceptAllBut("widgets") } },
       data: slim18_5,
       key: "ios.slim.bootTimeoutMs",
       options: prepareSlim,

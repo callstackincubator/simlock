@@ -86,7 +86,8 @@ flowchart LR
 - A maintainer who renames a setting writes one function and its test, and
   adds it to the list of the keys' owner.
 - An operator who updates finds their file changed. The daemon log says
-  what changed and where the old file is; it never holds a value.
+  what changed and where the old file is; it never holds a value, except
+  the name of an unknown slim category it dropped (ADR 0133).
 - An operator who goes back to an older version by hand puts the backup
   back themselves.
 - A joined worker's token and a gateway's webhook secrets are in the

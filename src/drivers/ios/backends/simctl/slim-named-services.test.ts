@@ -7,6 +7,7 @@ import type { Logger } from "../../../../ports/logging/index.js";
 import type { SimctlDriverConfig } from "./definition.js";
 import { SLIM_CATEGORIES, type SlimmedFact, type SlimSkippedFact } from "../../index.js";
 import {
+  exceptAllBut,
   createSlimDriver,
   driverData,
   FaultyFilesystem,
@@ -118,7 +119,7 @@ async function boot(options: {
   return { filesystem, onSlimSkipped, onSlimmed, outcome, record, warn, written };
 }
 
-describe("iOS simulators makeReady with include and exclude names", () => {
+describe("iOS simulators makeReady with keep and exclude names", () => {
   const apsd = "com.apple.apsd";
   const everyCategory = SLIM_CATEGORIES.map((category) => category.name);
   const slimMode = { result: expect.objectContaining({ mode: "slim" }) };
@@ -126,7 +127,7 @@ describe("iOS simulators makeReady with include and exclude names", () => {
 
   it("grants the mode the readback shows for the named services", async () => {
     const excludeOnly = await boot({
-      slim: { categories: [], exclude: [diagnosticd] },
+      slim: { except: exceptAllBut(), exclude: [diagnosticd] },
       readback: { [diagnosticd]: "disabled" },
     });
     expect(excludeOnly.written[diagnosticd]).toBe(true);
@@ -157,7 +158,7 @@ describe("iOS simulators makeReady with include and exclude names", () => {
     );
 
     const includeDisabled = await boot({
-      slim: { include: [apsd] },
+      slim: { keep: [apsd] },
       readback: disabledReadback(everyCategory, []),
     });
     expect(includeDisabled.outcome).toEqual(fullMode);
@@ -173,18 +174,21 @@ describe("iOS simulators makeReady with include and exclude names", () => {
 
     const nothingOff = await boot({
       slim: {
-        categories: ["store"],
-        include: SLIM_CATEGORIES.find((c) => c.name === "store")!.labels,
+        except: exceptAllBut("store"),
+        keep: SLIM_CATEGORIES.find((c) => c.name === "store")!.labels,
       },
     });
     expect(nothingOff.outcome).toEqual(fullMode);
     expect(nothingOff.onSlimmed).not.toHaveBeenCalled();
 
-    const exceptCoversSet = await boot({ slim: { categories: ["store"] }, except: ["store"] });
+    const exceptCoversSet = await boot({
+      slim: { except: exceptAllBut("store") },
+      except: ["store"],
+    });
     expect(exceptCoversSet.outcome).toEqual(fullMode);
     expect(exceptCoversSet.onSlimmed).not.toHaveBeenCalled();
 
-    const noCategories = await boot({ slim: { categories: [] } });
+    const noCategories = await boot({ slim: { except: exceptAllBut() } });
     expect(noCategories.outcome).toEqual(fullMode);
     expect(noCategories.written).toEqual({});
     expect(noCategories.onSlimSkipped).toHaveBeenCalledWith(
@@ -192,14 +196,14 @@ describe("iOS simulators makeReady with include and exclude names", () => {
     );
 
     const noCategoriesCases = [
-      { slim: { categories: [], include: [apsd] } },
+      { slim: { except: exceptAllBut(), keep: [apsd] } },
       {
-        slim: { categories: [] },
+        slim: { except: exceptAllBut() },
         plist: { [diagnosticd]: true },
         record: JSON.stringify([diagnosticd]),
       },
-      { slim: { categories: [], include: [apsd] }, readbackFails: true },
-      { slim: { categories: [], include: [apsd] }, failing: "writeRecord" as const },
+      { slim: { except: exceptAllBut(), keep: [apsd] }, readbackFails: true },
+      { slim: { except: exceptAllBut(), keep: [apsd] }, failing: "writeRecord" as const },
     ];
     for (const options of noCategoriesCases) {
       const result = await boot(options);
@@ -211,7 +215,7 @@ describe("iOS simulators makeReady with include and exclude names", () => {
     }
 
     const unconfiguredWriteFails = await boot({
-      slim: { categories: [] },
+      slim: { except: exceptAllBut() },
       plist: { [diagnosticd]: true },
       record: JSON.stringify([diagnosticd]),
       failing: "writeFileAtomic",
@@ -219,14 +223,14 @@ describe("iOS simulators makeReady with include and exclude names", () => {
     expect(unconfiguredWriteFails.outcome).toEqual(fullMode);
     expect(unconfiguredWriteFails.onSlimSkipped).toHaveBeenCalledWith(
       expect.objectContaining({
-        detail: expect.stringMatching(/none of the configured.*could not write the launchd/),
+        detail: expect.stringMatching(/leaves every slim category on.*could not write the launchd/),
       }),
     );
 
     const nothingOffUnreadable = await boot({
       slim: {
-        categories: ["store"],
-        include: SLIM_CATEGORIES.find((c) => c.name === "store")!.labels,
+        except: exceptAllBut("store"),
+        keep: SLIM_CATEGORIES.find((c) => c.name === "store")!.labels,
       },
       readbackFails: true,
     });
@@ -266,7 +270,7 @@ describe("iOS simulators makeReady writes the managed labels of a slim device", 
   const gamed = "com.apple.gamed";
 
   it("writes each managed label as the precedence of the named services says, and keeps the record of the names", async () => {
-    const included = await boot({ slim: { include: [apsd] } });
+    const included = await boot({ slim: { keep: [apsd] } });
     expect(included.written[apsd]).toBe(false);
     expect(included.written[passd]).toBe(true);
 
@@ -297,7 +301,7 @@ describe("iOS simulators makeReady writes the managed labels of a slim device", 
     ]);
 
     const droppedWithNoCategory = await boot({
-      slim: { categories: [] },
+      slim: { except: exceptAllBut() },
       plist: { [diagnosticd]: true },
       record: JSON.stringify([diagnosticd]),
     });
@@ -340,7 +344,7 @@ describe("iOS simulators makeReady writes the managed labels of a slim device", 
 
   it("counts a failed record write as a failed overrides write", async () => {
     const failed = await boot({
-      slim: { categories: [], exclude: [diagnosticd] },
+      slim: { except: exceptAllBut(), exclude: [diagnosticd] },
       readback: { [diagnosticd]: "disabled" },
       failing: "writeRecord",
     });
@@ -365,25 +369,29 @@ describe("iOS simulators slimTurnsOff", () => {
       readonly turnsOff: boolean;
     }[] = [
       { slim: {}, needs: ["push"], turnsOff: true },
-      { slim: { categories: ["web"] }, needs: ["push"], turnsOff: false },
-      { slim: { include: [apsd] }, needs: ["push"], turnsOff: false },
-      { slim: { categories: [], exclude: [apsd] }, needs: ["push"], turnsOff: true },
+      { slim: { except: exceptAllBut("web") }, needs: ["push"], turnsOff: false },
+      { slim: { keep: [apsd] }, needs: ["push"], turnsOff: false },
+      { slim: { except: exceptAllBut(), exclude: [apsd] }, needs: ["push"], turnsOff: true },
       { slim: {}, needs: ["game-center"], turnsOff: false },
       { slim: { exclude: [gamed] }, needs: ["game-center"], turnsOff: true },
       { slim: {}, needs: ["push", "game-center"], turnsOff: true },
       { slim: {}, needs: ["game-center", "push"], turnsOff: true },
       { slim: {}, needs: ["siri"], turnsOff: true },
       {
-        slim: { categories: [], exclude: ["com.apple.corespeechd"] },
+        slim: { except: exceptAllBut(), exclude: ["com.apple.corespeechd"] },
         needs: ["siri"],
         turnsOff: true,
       },
       {
-        slim: { categories: [], exclude: ["com.apple.passd"] },
+        slim: { except: exceptAllBut(), exclude: ["com.apple.passd"] },
         needs: ["storekit"],
         turnsOff: true,
       },
-      { slim: { categories: [], exclude: [apsd] }, needs: ["siri", "storekit"], turnsOff: false },
+      {
+        slim: { except: exceptAllBut(), exclude: [apsd] },
+        needs: ["siri", "storekit"],
+        turnsOff: false,
+      },
     ];
     for (const row of cases) {
       const driver = await createSlimDriver(new ScriptedProcessRunner([]), new FaultyFilesystem(), {

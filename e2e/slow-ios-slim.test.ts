@@ -482,7 +482,7 @@ describe.skipIf(process.platform !== "darwin")(
     );
 
     it(
-      "a worker's exclude turns off a service no category holds, and its include keeps a category's service running",
+      "a worker's exclude turns off a service no category holds, and its keep list keeps a category's service running",
       { timeout: 1_800_000 },
       async (context) => {
         const diagnosticd = "com.apple.diagnosticd";
@@ -496,7 +496,7 @@ describe.skipIf(process.platform !== "darwin")(
           (versions) => versions.find((version) => Number(version.split(".")[0]) >= 26),
         );
         await env.withConfig(
-          { ios: { slim: { categories: [], exclude: [diagnosticd] } } },
+          { ios: { slim: { except: [...ALL_CATEGORY_NAMES], exclude: [diagnosticd] } } },
           async () => {
             const excluded = await leaseDetached(env, model, os, "slim-exclude");
             await expectSlim(env, excluded.mode, "a worker with only an exclude must grant slim");
@@ -509,11 +509,11 @@ describe.skipIf(process.platform !== "darwin")(
           },
         );
 
-        await env.withConfig({ ios: { slim: { include: [apsd] } } }, async () => {
-          const included = await leaseDetached(env, model, os, "slim-include");
-          await expectSlim(env, included.mode, "a worker with only an include must grant slim");
-          const disabled = await printDisabled(included);
-          expect(disabled.has(apsd), "apsd is kept running by include").toBe(false);
+        await env.withConfig({ ios: { slim: { keep: [apsd] } } }, async () => {
+          const kept = await leaseDetached(env, model, os, "slim-keep");
+          await expectSlim(env, kept.mode, "a worker with only a keep list must grant slim");
+          const disabled = await printDisabled(kept);
+          expect(disabled.has(apsd), "apsd is kept running by ios.slim.keep").toBe(false);
           expect(
             [...ALL_LABELS].filter((label) => label !== apsd && !disabled.has(label)),
             "every other category label is disabled",

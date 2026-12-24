@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -331,6 +339,7 @@ describe.skipIf(process.platform === "win32")(
     function check(
       defect: Defect = {},
       broken: string = PROGRAMS[0] ?? "",
+      migrated: readonly string[] = CATEGORIES,
     ): { status: number | null; errors: string } {
       root = mkdtempSync(join(tmpdir(), "simlock-check-simslim-"));
       const repo = join(root, "repo");
@@ -340,15 +349,23 @@ describe.skipIf(process.platform === "win32")(
         0o644,
       );
       write(join(repo, "vendor/simslim/LICENSES", LICENCE), "licence\n", 0o644);
-      write(
-        join(repo, "dist/contract/slim-features/slim-features.js"),
+      // why: a stand-in for a built file whose source is gone would hide that the script reads a path the build no longer makes.
+      const built = (module: string, text: string): void => {
+        expect(existsSync(join(REPO_ROOT, `src/${module}.ts`)), module).toBe(true);
+        write(join(repo, `dist/${module}.js`), text, 0o644);
+      };
+      built(
+        "contract/slim-features/slim-features",
         `export const SLIM_FEATURE_NAMES = ${JSON.stringify(FEATURES)};\n`,
-        0o644,
       );
-      write(
-        join(repo, "dist/drivers/ios/slim-labels.js"),
+      built(
+        "drivers/ios/backends/simctl/slim-labels",
         `export const SLIM_CATEGORIES = ${JSON.stringify(CATEGORIES.map((name) => ({ name })))};\n`,
-        0o644,
+      );
+      built(
+        "drivers/ios/backends/simctl/definition",
+        `const section = { slim: { except: ${JSON.stringify(migrated)} } };
+         export const simctlDriverConfig = { migrations: [{ migrate: () => ({ section }) }] };\n`,
       );
       const shipped = join(root, "stage/package/dist/vendor/simslim");
       write(join(shipped, "NOTICE.md"), "notice\n", 0o644);
@@ -376,6 +393,16 @@ describe.skipIf(process.platform === "win32")(
       return { status: run.status, errors: run.stderr };
     }
 
+    it("fails when the migration writes a category name the programs do not have", () => {
+      expect(check({}, "", [...CATEGORIES, "gone"])).toEqual({
+        status: 1,
+        errors: PROGRAMS.map(
+          (program) =>
+            `::error::${program} has no category [gone], which the ios.slim.categories migration writes\n`,
+        ).join(""),
+      });
+    });
+
     it("passes a package whose both programs run, and fails one that holds a program it cannot run, a licence it lacks or names that differ from Simlock's, whichever program is at fault", () => {
       expect(stepRun).toContain("scripts/check-packed-simslim.mjs");
       expect(check()).toEqual({ status: 0, errors: "" });
@@ -397,7 +424,10 @@ describe.skipIf(process.platform === "win32")(
         "a category differs": [
           { categories: ["widgets"] },
           (program) =>
-            `::error::${program}: profiles --json lacks [siri] and adds [] against Simlock's names`,
+            [
+              `::error::${program}: profiles --json lacks [siri] and adds [] against Simlock's names`,
+              `::error::${program} has no category [siri], which the ios.slim.categories migration writes`,
+            ].join("\n"),
         ],
       };
       const messages: Record<string, string> = {};

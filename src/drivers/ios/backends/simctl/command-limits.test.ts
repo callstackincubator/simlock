@@ -4,6 +4,7 @@ import { FakeClock } from "../../../../ports/clock/index.js";
 import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
 import { promiseState } from "../../../../test-support/promise-state.js";
 import {
+  exceptAllBut,
   FaultyFilesystem,
   createSlimDriver,
   driverData,
@@ -75,7 +76,7 @@ async function readback(): Promise<Hanging> {
     slimBootCalls(udid, "").map(({ match }, index) => ({ hangs: index === 4, match })),
   );
   const clock = new FakeClock();
-  const slim = { bootTimeoutMs: 300_000, categories: ["widgets"] };
+  const slim = { bootTimeoutMs: 300_000, except: exceptAllBut("widgets") };
   const driver = await createSlimDriver(
     runner,
     filesystem,

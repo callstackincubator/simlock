@@ -10,6 +10,7 @@ import { supportsPersistentSlim } from "./slim-boot.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
 import { memorySourceDatabase } from "../../testing.js";
 import {
+  exceptAllBut,
   driverData,
   FaultyFilesystem,
   plantManagedDevice,
@@ -104,11 +105,10 @@ describe("iOS simulators", () => {
     it.each([
       { name: "no file yet", existing: undefined, expected: wantedOverrides(), rewritten: true },
       {
-        name: "an unknown category beside a known one, which is reported",
+        name: "an `ios.slim.except` with a name no category has, which is reported",
         existing: undefined,
         expected: wantedOverrides(),
         rewritten: true,
-        configured: ["widgets", "nonsense"],
         unknown: ["nonsense"],
       },
       {
@@ -140,7 +140,7 @@ describe("iOS simulators", () => {
       },
     ])(
       "writes the launchd overrides before the one boot and grants slim after the readback: $name",
-      async ({ existing, expected, rewritten, configured, unknown }) => {
+      async ({ existing, expected, rewritten, unknown }) => {
         const filesystem = new FaultyFilesystem();
         await plantManagedDevice(filesystem);
         await plantOverrides(filesystem, existing);
@@ -151,7 +151,7 @@ describe("iOS simulators", () => {
         const driver = await createSlimDriver(
           runner,
           filesystem,
-          { bootTimeoutMs: 300_000, categories: configured ?? ["widgets"] },
+          { bootTimeoutMs: 300_000, except: [...exceptAllBut("widgets"), ...(unknown ?? [])] },
           onSlimmed,
           onSlimSkipped,
           false,
@@ -359,40 +359,40 @@ describe("iOS simulators", () => {
         name: "full mode",
         runtimeId: slim18_5.runtimeId,
         options: { mode: "full", purpose: "prepare" } as const,
-        categories: ["widgets"],
+        except: exceptAllBut("widgets"),
         skipped: undefined,
       },
       {
         name: "a purpose: 'recover' boot, which only reboots",
         runtimeId: slim18_5.runtimeId,
         options: { mode: "slim", purpose: "recover" } as const,
-        categories: ["widgets"],
+        except: exceptAllBut("widgets"),
         skipped: undefined,
       },
       {
         name: "runtime 18.4",
         runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-18-4",
         options: prepareSlim,
-        categories: ["widgets"],
+        except: exceptAllBut("widgets"),
         skipped: "runtime-too-old",
       },
       {
         name: "a runtime id that does not parse",
         runtimeId: "not-a-runtime-id",
         options: prepareSlim,
-        categories: ["widgets"],
+        except: exceptAllBut("widgets"),
         skipped: "unknown-runtime",
       },
       {
-        name: "configured categories none of which is known",
+        name: "an `ios.slim.except` that names every category",
         runtimeId: slim18_5.runtimeId,
         options: prepareSlim,
-        categories: ["nonsense"],
+        except: exceptAllBut(),
         skipped: "apply-failed",
       },
     ])(
       "touches no overrides file and runs no readback for a device that must not be slimmed: $name",
-      async ({ runtimeId, options, categories, skipped }) => {
+      async ({ runtimeId, options, except, skipped }) => {
         const filesystem = new FaultyFilesystem();
         await plantManagedDevice(filesystem);
         filesystem.writes.length = 0;
@@ -409,7 +409,7 @@ describe("iOS simulators", () => {
         const driver = await createSlimDriver(
           runner,
           filesystem,
-          { bootTimeoutMs: 300_000, categories },
+          { bootTimeoutMs: 300_000, except },
           onSlimmed,
           onSlimSkipped,
         );

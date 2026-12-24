@@ -8,6 +8,7 @@ import { promiseState } from "../../../../test-support/promise-state.js";
 import { type SilenceFailedFact } from "../../index.js";
 import { memorySourceDatabase } from "../../testing.js";
 import {
+  exceptAllBut,
   deviceRoot,
   sourcesSetPath,
   driverData,
@@ -146,7 +147,7 @@ describe("iOS simulators simulator audio", () => {
         simlockHome: "/home/.simlock",
         config: {
           simulator: { audio: c.audio ?? false, createTimeoutMs: 30_000, headless: true },
-          slim: { bootTimeoutMs: 300_000, categories: ["widgets"] },
+          slim: { bootTimeoutMs: 300_000, except: exceptAllBut("widgets") },
         },
       });
 

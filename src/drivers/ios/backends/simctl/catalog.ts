@@ -94,7 +94,7 @@ export class SimulatorCatalog {
     if (request.imageTag !== undefined) {
       throw new UnsupportedRequestOptionError("ios", "imageTag");
     }
-    checkExcept(request.except ?? [], resolveSlimCategories(this.#slim?.categories));
+    checkExcept(request.except ?? [], resolveSlimCategories(this.#slim?.except));
     const kept = this.#keptCatalog();
     let spec: VirtualSpec;
     try {
@@ -288,7 +288,7 @@ export class SimulatorCatalog {
       ),
       models,
       runtimes: [...new Set(installedRuntimes.map((runtime) => runtime.version))],
-      slimCategories: resolveSlimCategories(this.#slim?.categories).categories.map(
+      slimCategories: resolveSlimCategories(this.#slim?.except).categories.map(
         (category) => category.name,
       ),
     };

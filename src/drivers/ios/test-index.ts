@@ -20,6 +20,7 @@ import {
   driverData,
   dataPath,
   instanceId,
+  exceptAllBut,
   printDisabled,
   inPosixForm,
 } from "./test-slim.js";
@@ -145,7 +146,7 @@ export const PHYSICAL_DEVICE = {
 } as const;
 
 export function slimOptions(bootTimeoutMs = 300_000) {
-  return { bootTimeoutMs, categories: ["widgets"] } as const;
+  return { bootTimeoutMs, except: exceptAllBut("widgets") } as const;
 }
 
 export const runtimeListInvocation = simctl("runtime", "list", "-j");
@@ -321,7 +322,7 @@ export class RecordingLogger implements Logger {
 // why: spelled out here, not imported: the labels simslim v0.13.0 never disables (ADR 0060 §1).
 export const neverDisabled = ["com.apple.assistantd", "com.apple.gamed", "com.apple.sharingd"];
 
-/** why: What the driver must write for categories ["widgets"]: its labels on, every other managed label off. */
+/** why: What the driver must write when only `widgets` is slimmed: its labels on, every other managed label off. */
 export function wantedOverrides(): Record<string, boolean> {
   const wanted: Record<string, boolean> = {};
   for (const category of SLIM_CATEGORIES) {

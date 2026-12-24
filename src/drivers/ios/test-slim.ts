@@ -10,7 +10,7 @@ import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { SimctlDriverConfig } from "./backends/simctl/definition.js";
-import { type SlimmedFact, type SlimSkippedFact } from "./index.js";
+import { SLIM_CATEGORIES, type SlimmedFact, type SlimSkippedFact } from "./index.js";
 import { memorySourceDatabase } from "./test-sources.js";
 
 // why: the slim boot's fixtures, shared by the driver's two test files (index.test.ts is at its size limit).
@@ -37,6 +37,11 @@ export const driverData = {
   runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
   udid: "00000000-0000-0000-0000-000000000001",
 } as const;
+
+/** why: the `ios.slim.except` list of a worker that slims these categories only. */
+export function exceptAllBut(...slimmed: readonly string[]): readonly string[] {
+  return SLIM_CATEGORIES.map((category) => category.name).filter((name) => !slimmed.includes(name));
+}
 
 export const dataPath = `${deviceRoot}/${driverData.udid}/data`;
 
@@ -227,7 +232,7 @@ export type ReadbackScript =
 export async function prepareSlimWith(
   filesystem: FaultyFilesystem,
   readback: ReadbackScript,
-  slimOptions: { readonly categories?: readonly string[]; readonly bootTimeoutMs: number },
+  slimOptions: { readonly except?: readonly string[]; readonly bootTimeoutMs: number },
 ): Promise<{
   readonly onSlimSkipped: Mock<(fact: SlimSkippedFact) => void>;
   readonly onSlimmed: Mock<(fact: SlimmedFact) => void>;

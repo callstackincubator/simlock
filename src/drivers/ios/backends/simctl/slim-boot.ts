@@ -24,7 +24,7 @@ import { errorMessage } from "../../../../shared/error-message/index.js";
 // why: ADR 0060 §2: simslim's limit for a simulator just after its first boot.
 const READBACK_TIMEOUT_MS = 120_000;
 const OVERRIDES_FILE_NAME = "disabled.plist";
-// why: ADR 0083 S2: the names the worker's `include` and `exclude` held at the last write.
+// why: ADR 0083 S2: the names the worker's `keep` and `exclude` held at the last write.
 const RECORD_FILE_NAME = "simlock-managed.json";
 export const DEFAULT_OVERRIDES_ROOT = "/private/var/tmp";
 const OVERRIDES_FOLDER_PREFIX = "com.apple.CoreSimulator.SimDevice.";
@@ -110,9 +110,9 @@ export class SlimBoot {
   /** why: ADR 0105 §4: whether this worker's slim boot writes a service of these needs off, which a ready simulator has already. */
   turnsOff(needs: readonly string[]): boolean {
     if (this.#slim === undefined) return false;
-    const baseline = overridesFor(resolveSlimCategories(this.#slim.categories).categories, [], {
+    const baseline = overridesFor(resolveSlimCategories(this.#slim.except).categories, [], {
       exclude: this.#slim.exclude ?? [],
-      include: this.#slim.include ?? [],
+      keep: this.#slim.keep ?? [],
       recorded: [],
     });
     return labelsOfFeatures(needs).some((label) => baseline.get(label) === true);
@@ -181,22 +181,22 @@ export class SlimBoot {
     except: readonly string[] = [],
     needs: readonly string[] = [],
   ): Promise<SlimWrite> {
-    const configured = resolveSlimCategories(slim.categories);
+    const configured = resolveSlimCategories(slim.except);
     const { kept, resolved } = splitByExcept(configured, except);
     const folder = this.#overridesFolder(udid);
-    const include = slim.include ?? [];
+    const keep = slim.keep ?? [];
     const exclude = slim.exclude ?? [];
-    const names = [...new Set([...include, ...exclude])].sort();
+    const names = [...new Set([...keep, ...exclude])].sort();
     const recorded = await this.#readRecord(join(folder, RECORD_FILE_NAME));
     const noCategories = configured.categories.length === 0;
-    const noCategoriesDetail = `none of the configured slim categories (${(slim.categories ?? []).join(", ")}) are known`;
+    const noCategoriesDetail = "ios.slim.except leaves every slim category on";
     // why: a name the worker dropped is still written back on (ADR 0083 §5), so a record or a name keeps the write going even with no category.
     if (noCategories && names.length === 0 && recorded.length === 0) {
       return { detail: noCategoriesDetail, kind: "no-categories" };
     }
 
     const startedAt = this.#clock.now();
-    const named = { exclude, include, recorded };
+    const named = { exclude, keep, recorded };
     const needed = labelsOfFeatures(needs);
     // why: a need the worker would turn off is kept and read back strictly; a met need is neither (ADR 0105 §3).
     const turnedOff = overridesFor(resolved.categories, kept, named);
@@ -334,7 +334,7 @@ export class SlimBoot {
       return this.#skipApply(device, data, details.join("; "), "slim");
     }
 
-    // why: nothing written off (an except list naming the whole slim set, or an include covering it) slims nothing: full, no `device.slimmed` (ADR 0083 §4).
+    // why: nothing written off (an except list naming the whole slim set, or a `keep` covering it) slims nothing: full, no `device.slimmed` (ADR 0083 §4).
     if (!writesOff(write)) return this.#asIs(device, data, "full");
     this.#reportSlimmed(device, data, write);
     return this.#asIs(device, data, "slim");
