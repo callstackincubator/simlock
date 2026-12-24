@@ -445,7 +445,19 @@ async function uninstalled(options: UpdateRun): Promise<boolean> {
   return true;
 }
 
-// why: the gateway still runs, so nothing is restored: the old version goes back on disk. The worker was asked to stop and may do so late, and nobody else would start it again.
+// why: the worker was asked to stop and may do so late, and nobody else would start it again.
+async function startLateWorker(
+  options: UpdateRun,
+  worker: RunCommon,
+  version: string,
+): Promise<void> {
+  if (await worker.probe.listening()) return;
+  const notStarted = await startAll([worker], version).catch(errorMessage);
+  if (notStarted === undefined) return;
+  options.stderr.write(`the worker was not started on ${version}: ${notStarted}\n`);
+}
+
+// why: the gateway still runs, so nothing is restored: the old version goes back on disk.
 async function giveUpOnWorker(options: UpdateRun, worker: RunCommon): Promise<number> {
   const { from, to } = options;
   if (await uninstalled(options)) return 1;
@@ -455,11 +467,8 @@ async function giveUpOnWorker(options: UpdateRun, worker: RunCommon): Promise<nu
   const notReinstalled = kept ? undefined : await install(options, from);
   if (notReinstalled !== undefined) {
     options.stderr.write(`rollback to ${from} failed: ${notReinstalled}\n`);
-  } else if (!(await worker.probe.listening())) {
-    const notStarted = await startAll([worker], version).catch(errorMessage);
-    if (notStarted !== undefined) {
-      options.stderr.write(`the worker was not started on ${version}: ${notStarted}\n`);
-    }
+  } else {
+    await startLateWorker(options, worker, version);
   }
   const stuck = "the worker did not stop within 10 minutes";
   const message =
