@@ -390,8 +390,13 @@ async function visit(
   const prompts = new Prompts(terminal, setup.context.environment.clock);
   const isUpdate = found.state === "blocked" ? found.isUpdate : found.state === "older";
   try {
-    prompts.say("", `${prompts.accent("simlock")} ${prompts.bold("setup")}`, "");
-    if (found.state === "blocked") return failure(prompts, withStop(found.reason), isUpdate);
+    if (found.state === "blocked") {
+      prompts.say("", `${prompts.accent("simlock")} ${prompts.bold("setup")}`, "");
+      return failure(prompts, withStop(found.reason), isUpdate);
+    }
+    // why: loaded for a terminal alone, as the wizard is.
+    const { openSetup } = await import("./setup-animation.js");
+    await openSetup(prompts, terminal, { opening: true });
     return (await askAndPut(setup, found, prompts)) ? undefined : 1;
   } catch (error: unknown) {
     if (error instanceof SetupInstallError) {

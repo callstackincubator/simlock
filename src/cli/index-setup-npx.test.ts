@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FakeStdinLine, FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { ownFolder } from "./setup-copy.js";
 import { GLOBAL, NpxMac, type NpxOptions } from "./test-setup-copy.js";
 import { LOGIN_PLIST, USE } from "./test-setup.js";
@@ -26,6 +27,35 @@ const errorOf = (stderr: string): { code: string; message: string } =>
 /** why: the words of a screen, whatever rows and rails they were wrapped over. */
 const wordsOf = (screen: string): string => screen.replaceAll(/\n│?/g, " ").replaceAll(/\s+/g, " ");
 const times = (text: string, part: string): number => text.split(part).length - 1;
+
+const WINDOW = { columns: 80, rows: 24, colors: "truecolor" } as const;
+const PIXELS = /[█▀▄]/;
+
+/** why: a visit looked at every 50 ms, which counts how often the fleet fills the window; `act` runs at 200 ms. */
+async function watched(
+  npx: NpxMac,
+  terminal: FakeTerminal,
+  act?: () => void,
+): Promise<{ code: number; plays: number }> {
+  const { clock } = npx.mac;
+  const run = npx.run([], terminal);
+  let ended = false;
+  let isFull = false;
+  let plays = 0;
+  void run.finally(() => (ended = true));
+  await advanceUntil(
+    clock,
+    () => {
+      const rows = terminal.screen.split("\n").filter((line) => PIXELS.test(line)).length;
+      if (rows >= 20 && !isFull) plays += 1;
+      isFull = rows >= 20;
+      if (clock.now() === 200) act?.();
+      return ended;
+    },
+    { withinMs: 90_000, stepMs: 50 },
+  );
+  return { code: (await run).code, plays };
+}
 
 // why: these are launchd's paths, which a Windows host joins with `\`.
 describe.skipIf(process.platform === "win32")("npx simlock", () => {
@@ -157,6 +187,51 @@ describe.skipIf(process.platform === "win32")("npx simlock", () => {
       expect(npx.runs, name).toEqual([]);
       expect(terminal, name).toMatchObject({ raw: false, cursorShown: true });
     }
+  });
+
+  it("opens with the fleet once, before the first question, whether npx installs, updates or finds the global copy, and never in both copies", async () => {
+    const rows: [NpxOptions, readonly ScriptedAnswer[]][] = [
+      [{}, [["Simlock is not installed", "enter"]]],
+      [{ installed: "1.2.0" }, [["Simlock 1.2.0 is installed", "enter"]]],
+      [{ installed: "1.2.3" }, []],
+      [{ installed: "1.2.3", from: GLOBAL }, []],
+    ];
+    for (const [options, first] of rows) {
+      const name = JSON.stringify(options);
+      const npx = await NpxMac.create(options);
+      const terminal = new FakeTerminal([...first, [USE, "ctrl-c"]], WINDOW);
+      const { code, plays } = await watched(npx, terminal);
+      expect({ code, unexpected: terminal.unexpected }, name).toEqual({
+        code: 130,
+        unexpected: undefined,
+      });
+      expect(plays, name).toBe(1);
+      expect(terminal.unanswered, name).toEqual([]);
+      expect(terminal.asked, name).toHaveLength(first.length + 1);
+      expect(terminal.asked[0], name).toMatch(/ SIMLOCK {2}setup\n\n◆/);
+      expect(times(terminal.screen, " SIMLOCK "), name).toBe(1);
+      expect(terminal.screen, name).not.toContain("simlock setup\n");
+    }
+  });
+
+  it("is skipped by a key that answers nothing before the install question, and ended by Ctrl-C with nothing changed", async () => {
+    const skipping = await NpxMac.create();
+    const terminal = new FakeTerminal([["Simlock is not installed", "n"]], WINDOW);
+    const skipped = await watched(skipping, terminal, () => terminal.type("enter"));
+    expect(skipped).toMatchObject({ code: 1, plays: 0 });
+    expect(terminal.asked).toHaveLength(1);
+    expect(skipping.npmRuns).toEqual([]);
+
+    const stopping = await NpxMac.create();
+    const before = await stopping.mac.files();
+    const stopped = new FakeTerminal([], WINDOW);
+    expect((await watched(stopping, stopped, () => stopped.interrupt())).code).toBe(130);
+    expect(stopped.asked).toEqual([]);
+    expect(stopped.screen).toContain("Stopped. Nothing was changed.");
+    expect(stopped.screen).not.toMatch(PIXELS);
+    expect(stopped).toMatchObject({ raw: false, cursorShown: true });
+    expect(await stopping.mac.files()).toEqual(before);
+    expect(stopping.runs).toEqual([]);
   });
 
   it("names another copy that is before npm's on PATH and what to do, does not say that none is installed, and connects MCP to the installed one by its path", async () => {

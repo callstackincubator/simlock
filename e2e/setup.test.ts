@@ -41,27 +41,40 @@ async function fakeClaude(env: TestEnv): Promise<{ bin: string; record: string }
 const IN_A_TERMINAL =
   "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))";
 
+/** why: a pseudo-terminal has no size until someone gives it one. */
+const AT_80_BY_24 = 'stty cols 80 rows 24 && exec "$0" "$@"';
+
 const VISIT_LIMIT_MS = 60_000;
 
-/** why: types `keys` once `question` is on the screen, as a person would. A visit that never gets there ends at the limit: a group of its own takes the wrapper, and the terminal that goes away with it takes the wizard. */
+/** why: types each step's keys once its text is on the screen after the step before, as a person would. A visit that never gets there ends at the limit: a group of its own takes the wrapper, and the terminal that goes away with it takes the wizard. */
 function inTerminal(
   env: NodeJS.ProcessEnv,
   {
     argv = [join(REPO_ROOT, "dist/cli/main.js"), "setup"],
     cwd,
-    keys,
-    question,
-  }: { argv?: readonly string[]; cwd: string; keys: string; question: string },
+    steps,
+  }: {
+    argv?: readonly string[];
+    cwd: string;
+    steps: readonly (readonly [text: string, keys: string])[];
+  },
 ): Promise<{ code: number | null; screen: string }> {
   return new Promise((resolve, reject) => {
     const cli = [process.execPath, ...argv];
-    const child = spawn("python3", ["-c", IN_A_TERMINAL, ...cli], { cwd, env, detached: true });
+    const child = spawn("python3", ["-c", IN_A_TERMINAL, "sh", "-c", AT_80_BY_24, ...cli], {
+      cwd,
+      env,
+      detached: true,
+    });
     let screen = "";
-    let typed = false;
+    let step = 0;
+    let read = 0;
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
       screen += text;
-      if (typed || !screen.includes(question)) return;
-      typed = true;
+      const [wanted, keys = ""] = steps[step] ?? [];
+      if (wanted === undefined || !screen.includes(wanted, read)) return;
+      step += 1;
+      read = screen.length;
       child.stdin.write(keys);
     });
     const limit = setTimeout(() => {
@@ -242,16 +255,24 @@ describe("simlock setup", () => {
   });
 
   it.skipIf(process.platform === "win32")(
-    "opens the wizard in a real terminal, and Ctrl-C at its first question gives the terminal back and leaves no service or skill",
+    "opens the wizard in a real terminal with the fleet, which a key skips without an answer to the first question, and Ctrl-C there gives the terminal back and leaves no service or skill",
     async () => {
       const env = await withDaemon({ mode: "auto" });
       const { home, project } = await operatorDirectories(env);
       const visit = await inTerminal(
-        { ...env.env, HOME: home, TERM: "xterm-256color" },
-        { cwd: project, keys: "\u0003", question: "How will you use Simlock here?" },
+        { ...env.env, HOME: home, TERM: "xterm-256color", COLORTERM: "truecolor", NO_COLOR: "" },
+        {
+          cwd: project,
+          steps: [
+            ["\u2580", "\r"],
+            ["How will you use Simlock here?", "\u0003"],
+          ],
+        },
       );
       expect(visit.code, visit.screen).toBe(130);
+      expect(visit.screen).toContain(" SIMLOCK ");
       expect(visit.screen).toContain("Stopped. Nothing more was changed.");
+      expect(visit.screen).not.toContain("Checking this machine");
       expect(visit.screen.lastIndexOf("\u001b[?25h")).toBeGreaterThan(
         visit.screen.lastIndexOf("\u001b[?25l"),
       );
@@ -260,22 +281,32 @@ describe("simlock setup", () => {
   );
 
   it.skipIf(process.platform === "win32")(
-    "bare simlock run by npx opens the wizard once, in the installed copy, and Ctrl-C there ends npx's command with 130",
+    "bare simlock run by npx opens the wizard once, in the installed copy and with the fleet, and Ctrl-C there ends npx's command with 130",
     async () => {
       const env = await withDaemon({ mode: "auto" });
       const { home, project } = await operatorDirectories(env);
       const { npm, npx } = await npxCopies(env);
       const visit = await inTerminal(
-        { ...env.env, ...npm, HOME: home, TERM: "xterm-256color" },
+        {
+          ...env.env,
+          ...npm,
+          HOME: home,
+          TERM: "xterm-256color",
+          COLORTERM: "truecolor",
+          NO_COLOR: "",
+        },
         {
           argv: [join(npx, "dist/cli/main.js")],
           cwd: project,
-          keys: "\u0003",
-          question: "How will you use Simlock here?",
+          steps: [
+            ["\u2580", "\r"],
+            ["How will you use Simlock here?", "\u0003"],
+          ],
         },
       );
       expect(visit.code, visit.screen).toBe(130);
       expect(visit.screen.split("Stopped. Nothing more was changed.")).toHaveLength(2);
+      expect(visit.screen.split(" SIMLOCK ")).toHaveLength(2);
       expect(visit.screen).not.toContain("Install simlock");
     },
   );

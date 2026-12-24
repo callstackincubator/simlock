@@ -23,6 +23,7 @@ import { mcpCommand } from "./installed-command.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
 import { asOtherRelease, OtherReleaseError } from "./other-release.js";
 import { Prompts, type Choice } from "./prompts.js";
+import { openSetup, type JoinPicture } from "./setup-animation.js";
 import {
   checkMachine,
   installCommand,
@@ -507,10 +508,10 @@ async function leaveJoin({ context, prompts, summary }: Visit, url: string): Pro
   prompts.gap();
 }
 
-async function joinStep(visit: Visit): Promise<void> {
+async function joinStep(visit: Visit, picture: JoinPicture | undefined): Promise<void> {
   const { context, flags, prompts, summary } = visit;
   try {
-    const { connected, settings } = await askJoin(context, prompts);
+    const { connected, settings } = await askJoin(context, prompts, picture);
     if (!connected) visit.failed = true;
     if (settings === undefined) {
       summary.push(["Gateway", "not joined. Run simlock setup again"]);
@@ -648,10 +649,15 @@ function finish(visit: Visit, use: Use, leases: boolean): void {
   prompts.say("");
 }
 
-async function workerSteps(visit: Visit, use: Use, present: PresentJoin): Promise<void> {
+async function workerSteps(
+  visit: Visit,
+  use: Use,
+  present: PresentJoin,
+  picture: JoinPicture | undefined,
+): Promise<void> {
   const plan = await readPlan(visit.context);
   await machineStep(visit, plan);
-  if (use === "gateway") await joinStep(visit);
+  if (use === "gateway") await joinStep(visit, picture);
   else if (present.url !== undefined) await leaveJoin(visit, present.url);
   await startStep(visit, plan.used);
 }
@@ -741,11 +747,10 @@ function endedBy(visit: Visit, error: unknown): number {
   return lost === undefined ? INTERRUPTED_EXIT_CODE : 1;
 }
 
-/** why: `opening: false` is a setup that goes on from one in another copy, which has shown the first lines. */
 export async function runWizard(
   outer: CommandContext,
   terminal: Terminal,
-  { opening }: { readonly opening: boolean },
+  options: { readonly opening: boolean },
 ): Promise<number> {
   const { context, lines } = quietly(outer);
   const prompts = new Prompts(terminal, context.environment.clock);
@@ -761,10 +766,10 @@ export async function runWizard(
     notices: lines,
   };
   try {
-    if (opening) prompts.say("", `${prompts.accent("simlock")} ${prompts.bold("setup")}`, "");
+    const joinPicture = await openSetup(prompts, terminal, options);
     const present = await readJoin(context);
     const use = await askUse(visit, await presentUse(context, present));
-    if (use === "agents" || use === "gateway") await workerSteps(visit, use, present);
+    if (use === "agents" || use === "gateway") await workerSteps(visit, use, present, joinPicture);
     else await gatewaySteps(visit, use);
     const agents = await wantsAgents(visit, use);
     if (agents) await agentStep(visit);
