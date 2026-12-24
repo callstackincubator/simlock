@@ -10,9 +10,10 @@ const CONTINUED_AFTER = ["installed", "updated", "present"] as const;
 const RUNS_SIMLOCK = /^(["']?)simlock\1(?:\s|$)/;
 const NPM_BIN = /[\\/]node_modules[\\/]\.bin[\\/]?$/;
 const NODE_GYP_BIN = /[\\/]run-script[\\/]lib[\\/]node-gyp-bin[\\/]?$/;
-/** why: what npm says of the run under way. */
+/** why: what npm says of the run under way, name by name: `NPM_TOKEN` and its like are the person's. */
 const OF_THIS_RUN =
-  /^(?:npm_(?!config_).*|npm_config_(?:call|global_prefix|include_workspace_root|init_module|local_prefix|node_gyp|npm_version|package|user_agent|workspaces?|yes)|INIT_CWD|COLOR)$/i;
+  /^(?:npm_(?:command|execpath|node_execpath|lifecycle_(?:event|script)|(?:old|new)_version|package_(?:json|name|version|resolved|integrity|dev|optional|peer|dev_optional|(?:bin|config|engines)(?:_.*)?))|npm_config_(?:call|global_prefix|include_workspace_root|init_module|local_prefix|node_gyp|npm_version|package|user_agent|workspaces?|yes)|INIT_CWD|COLOR)$/;
+const OF_THIS_RUN_ON_WINDOWS = new RegExp(OF_THIS_RUN.source, "i");
 
 export function isInNpxCache(path: string): boolean {
   return path.split(/[\\/]/).includes("_npx");
@@ -28,14 +29,20 @@ export function startedByNpx(env: NodeJS.ProcessEnv, path: string): boolean {
   return script === undefined ? isInNpxCache(path) : RUNS_SIMLOCK.test(script);
 }
 
-/** why: npm puts its folders in front, the last of them for `node-gyp`. A script may have put one of its own between them, which stays. */
-function withoutNpmFolders(path: string): string {
-  const separator = process.platform === "win32" ? ";" : ":";
+/** why: npm puts its folders in front, the last of them for `node-gyp`, and its global one first when it runs a global copy. A script may have put one of its own between them, which stays. */
+function withoutNpmFolders(
+  path: string,
+  { npm_config_global_prefix: prefix = "" }: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): string {
+  const windows = platform === "win32";
+  const separator = windows ? ";" : ":";
+  const globalBin = windows ? prefix : posix.join(prefix, "bin");
   const folders = path.split(separator);
   const last = folders.findLastIndex((folder) => NODE_GYP_BIN.test(folder));
-  return folders
-    .filter((folder, at) => at > last || !(NPM_BIN.test(folder) || NODE_GYP_BIN.test(folder)))
-    .join(separator);
+  const isNpms = (folder: string): boolean =>
+    folder === globalBin || NPM_BIN.test(folder) || NODE_GYP_BIN.test(folder);
+  return folders.filter((folder, at) => at > last || !isNpms(folder)).join(separator);
 }
 
 /**
@@ -43,9 +50,12 @@ function withoutNpmFolders(path: string): string {
  * They belong to the Node that ran it, which is not always the one that runs setup. A person's own
  * value differs from them, and stays: an install must follow it.
  */
-function workedOut(env: NodeJS.ProcessEnv): Readonly<Record<string, (value: string) => boolean>> {
+function workedOut(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): Readonly<Record<string, (value: string) => boolean>> {
   const { DESTDIR = "", npm_config_global_prefix: prefix, npm_node_execpath: node = "" } = env;
-  const windows = process.platform === "win32";
+  const windows = platform === "win32";
   const { dirname, join } = windows ? win32 : posix;
   const home = env.HOME ?? env.USERPROFILE ?? "";
   const beside = windows ? dirname(node) : join(DESTDIR, dirname(dirname(node)));
@@ -58,27 +68,35 @@ function workedOut(env: NodeJS.ProcessEnv): Readonly<Record<string, (value: stri
     npm_config_cache: (value) =>
       value === (windows ? join(env.LOCALAPPDATA ?? "", "npm-cache") : join(home, ".npm")),
     // why: npm names the editor it would open when the person names none.
-    editor: (value) => value === "vi" || /\\notepad\.exe$/i.test(value),
+    [windows ? "editor" : "EDITOR"]: (value) => value === "vi" || /\\notepad\.exe$/i.test(value),
     npm_config_noproxy: (value) => ["", env.NO_PROXY, env.no_proxy].includes(value),
   };
 }
 
 /** why: the environment the person has without npm's run around it. Outside of npm nothing changes. */
-export function withoutNpm(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function withoutNpm(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
   const { npm_node_execpath: node } = env;
   if (node === undefined) return { ...env };
-  const own = workedOut(env);
+  const own = workedOut(env, platform);
+  // why: only Windows takes two spellings for one name; elsewhere a name in capitals is the person's.
+  const windows = platform === "win32";
+  const ofThisRun = windows ? OF_THIS_RUN_ON_WINDOWS : OF_THIS_RUN;
   return Object.fromEntries(
     Object.entries(env)
       .filter(
         ([name, value = ""]) =>
-          !OF_THIS_RUN.test(name) &&
-          own[name.toLowerCase()]?.(value) !== true &&
+          !ofThisRun.test(name) &&
+          own[windows ? name.toLowerCase() : name]?.(value) !== true &&
           !(name === "NODE" && value === node),
       )
       .map(([name, value]) => [
         name,
-        /^path$/i.test(name) && value !== undefined ? withoutNpmFolders(value) : value,
+        /^path$/i.test(name) && value !== undefined
+          ? withoutNpmFolders(value, env, platform)
+          : value,
       ]),
   );
 }

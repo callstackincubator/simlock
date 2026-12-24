@@ -159,6 +159,46 @@ describe.skipIf(process.platform === "win32")("npx simlock", () => {
     }
   });
 
+  it("names another copy that is before npm's on PATH and what to do, does not say that none is installed, and connects MCP to the installed one by its path", async () => {
+    const mcp = "claude mcp add -s user simlock -- /opt/node/bin/simlock mcp";
+    const fresh = await NpxMac.create();
+    const other = await fresh.putOther();
+    const notice = `The simlock on your PATH is another copy, ${other}, and not the one in /opt/node/bin that setup uses. Put /opt/node/bin first on your PATH`;
+    const question =
+      "Another copy of Simlock is on your PATH. Install simlock 1.2.3 with npm i -g?";
+    const terminal = new FakeTerminal([[question, "enter"], ...REST]);
+    const { code } = await fresh.run([], terminal);
+    expect({ code, unexpected: terminal.unexpected }).toEqual({ code: 0, unexpected: undefined });
+    expect(wordsOf(terminal.screen)).toContain(notice);
+    expect(terminal.screen).not.toContain("not installed");
+    expect(fresh.mac.toolRuns).toEqual([mcp]);
+
+    for (const options of [{}, { installed: "1.2.3" }, { installed: "1.2.3", from: GLOBAL }]) {
+      const npx = await NpxMac.create(options);
+      await npx.putOther();
+      const visit = await npx.run([...BY_FLAGS, "--user", "--mcp"]);
+      expect(visit.code, visit.stderr).toBe(0);
+      expect(visit.stderr).toContain(notice);
+      expect(npx.mac.toolRuns).toEqual([mcp]);
+    }
+    for (const from of [undefined, GLOBAL]) {
+      const npx = await NpxMac.create({ installed: "1.2.3", ...(from && { from }) });
+      await npx.putOther();
+      expect((await npx.run([], new FakeTerminal(REST))).stdout).toContain(notice);
+      expect(npx.mac.toolRuns).toEqual([mcp]);
+    }
+  });
+
+  it("says that npm left a part when it failed and did not take it back, such as at its time limit", async () => {
+    const npx = await NpxMac.create();
+    npx.installFails = "npm did not finish within 10 minutes";
+    npx.failsWithPart = true;
+    const terminal = new FakeTerminal([[INSTALL, "enter"]]);
+    expect((await npx.run([], terminal)).code).toBe(1);
+    const says = `npm did not finish within 10 minutes. npm left a part of Simlock in ${GLOBAL}. To repair it: npm i -g simlock`;
+    expect(wordsOf(terminal.screen)).toContain(says);
+  });
+
   it("ends with the command for npx also after an update where only a gateway runs, which is then the daemon simlock reaches", async () => {
     const npx = await NpxMac.create();
     new TestOwnGateway(npx.mac);

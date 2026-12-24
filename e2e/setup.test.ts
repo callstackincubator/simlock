@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { renderSkill } from "../src/instructions/index.js";
+import { mcpClient } from "./helpers/mcp.js";
 import {
   mintJoinToken,
   pidsHoldingSocket,
@@ -279,18 +280,27 @@ describe("simlock setup", () => {
     },
   );
 
-  it.skipIf(process.platform === "win32")(
-    "a worker that a command run by npx starts has none of npm's variables or folders of that run",
-    async () => {
+  it.skipIf(process.platform === "win32").each(["daemon start", "mcp"])(
+    "a worker that a command run by npx starts has none of npm's variables or folders of that run, and has the person's token (%s)",
+    async (command) => {
       const env = await withDaemon({ mode: "auto" });
       const { npm, npx } = await npxCopies(env);
       const bin = join(env.home, "project/node_modules/.bin");
       const gyp = "/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin";
-      const started = await env.cli(["daemon", "start"], {
-        env: { ...npm, PATH: `${bin}:${gyp}:${process.env.PATH ?? ""}` },
-        entry: join(npx, "dist/cli/main.js"),
-      });
-      expect(started.code, started.stderr).toBe(0);
+      const run = {
+        ...npm,
+        NPM_TOKEN: "of-the-person",
+        PATH: `${bin}:${gyp}:${process.env.PATH ?? ""}`,
+      };
+      if (command === "mcp") {
+        const agent = await mcpClient({ ...env.env, ...run });
+        await agent.client.callTool({ name: "list_devices", arguments: {} });
+        await agent.close();
+      } else {
+        const entry = join(npx, "dist/cli/main.js");
+        const started = await env.cli(["daemon", "start"], { env: run, entry });
+        expect(started.code, started.stderr).toBe(0);
+      }
       const [pid] = await pidsHoldingSocket(env.socketPath);
       // why: with `e` ps prints the environment behind the command.
       const worker = execFileSync("ps", ["eww", "-o", "command=", "-p", String(pid)], {
@@ -300,6 +310,7 @@ describe("simlock setup", () => {
       expect(worker).not.toMatch(
         /\s(INIT_CWD|npm_(command|lifecycle_\w+|node_execpath)|npm_config_(global_prefix|globalconfig|noproxy))=/,
       );
+      expect(worker).toContain("NPM_TOKEN=of-the-person");
       expect(worker).not.toContain(bin);
       expect(worker).not.toContain(gyp);
     },

@@ -195,6 +195,7 @@ function copyAccess(packageRoot: string, homeDirectory: string): CopyAccess {
   // why: taken before the environment is copied, so nothing this command starts has it.
   const continued = takeContinued(process.env);
   const env = withoutNpm(process.env);
+  const viaNpx = startedByNpx(process.env, packageRoot);
   return {
     packageRoot,
     version: async () => (await import("../ports/host/index.js")).readPackageVersion(),
@@ -213,9 +214,11 @@ function copyAccess(packageRoot: string, homeDirectory: string): CopyAccess {
         env,
       });
     },
-    viaNpx: startedByNpx(process.env, packageRoot),
+    viaNpx,
+    workerEnv: viaNpx ? env : undefined,
     continued,
     path: env.PATH ?? env.Path ?? "",
+    pathExtensions: env.PATHEXT,
     run: async (root, args, options) => {
       const { runCopy } = await import("./passthrough.js");
       return runCopy(root, args, { ...options, env });
@@ -279,8 +282,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
         mainPath,
         serviceManager,
         notify: (line) => process.stderr.write(`${line}\n`),
-        // why: a worker outlives the npx run that starts it, so nothing of that run may stay in it.
-        ...(copy.viaNpx ? { env: withoutNpm(process.env) } : {}),
+        ...(copy.workerEnv === undefined ? {} : { env: copy.workerEnv }),
       }),
       daemonHome,
       copy,

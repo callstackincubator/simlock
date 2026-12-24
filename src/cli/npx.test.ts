@@ -61,7 +61,39 @@ describe("an npx run", () => {
   });
 });
 
+describe("the person's own variables that look like npm's", () => {
+  const own = {
+    NPM_AUTH_TOKEN: "a",
+    NPM_TOKEN: "t",
+    NPM_CONFIG_REGISTRY: "https://npm.example.com",
+    npm_token: "l",
+  };
+  const run = { npm_command: "exec", npm_package_bin_simlock: "x", npm_package_json: "/p.json" };
+
+  it("stay on every platform, a token in capitals too", () => {
+    for (const platform of ["darwin", "linux", "win32"] as const) {
+      const node = platform === "win32" ? "C:\\node\\node.exe" : NODE;
+      const env = { ...own, ...run, npm_node_execpath: node };
+      expect(withoutNpm(env, platform), platform).toEqual(own);
+    }
+  });
+
+  it("go on Windows in any spelling when the name is npm's, since there it is one variable", () => {
+    const env = { NPM_COMMAND: "exec", NPM_TOKEN: "t", npm_node_execpath: "C:\\node.exe" };
+    expect(withoutNpm(env, "win32")).toEqual({ NPM_TOKEN: "t" });
+    expect(withoutNpm(env, "linux")).toEqual({ NPM_COMMAND: "exec", NPM_TOKEN: "t" });
+  });
+});
+
 describe.skipIf(process.platform === "win32")("the environment without npm's run", () => {
+  it("drops npm's global folder of commands, which npx puts first when it runs the global copy, and keeps the person's own mention of it", () => {
+    const run = { npm_config_global_prefix: "/opt/node", npm_node_execpath: NODE };
+    const added = `/opt/node/bin:/work/node_modules/.bin:${GYP}`;
+    expect(withoutNpm({ ...run, PATH: `${added}:/pnpm:/opt/node/bin:/usr/bin` })).toEqual({
+      PATH: "/pnpm:/opt/node/bin:/usr/bin",
+    });
+  });
+
   it("drops what npm says of the run and its folders on PATH, and keeps the person's own settings and folders", () => {
     const env = {
       HOME: "/Users/me",

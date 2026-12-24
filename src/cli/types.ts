@@ -42,6 +42,7 @@ export interface Output {
 export type McpStdioLauncher = (options: {
   readonly daemonFlag: DaemonFlag;
   readonly requesterId: string;
+  readonly workerEnv?: CopyAccess["workerEnv"];
   readonly remote?: {
     readonly url: string;
     readonly token: string;
@@ -96,6 +97,10 @@ export interface CopyAccess {
   readonly continued: "installed" | "updated" | "present" | undefined;
   /** why: `PATH` as the person's shell has it, without the folders npm adds. */
   readonly path: string;
+  /** why: Windows' `PATHEXT`. */
+  readonly pathExtensions?: string | undefined;
+  /** why: for a worker, which outlives the npx run that starts it. Absent when npx started nothing. */
+  readonly workerEnv?: NodeJS.ProcessEnv | undefined;
   /** why: runs another copy in this terminal until it ends, without npm's variables, and answers its exit code. */
   readonly run: (
     packageRoot: string,

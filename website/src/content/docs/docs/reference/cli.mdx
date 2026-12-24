@@ -277,7 +277,9 @@ A `join` step is there with `--join`, with `gateway+worker`, or when the worker 
 
 `npx simlock` runs a Simlock that is installed already, also an older one. `npx simlock@latest` offers the update.
 
-When you say no, when the install fails, or when you cannot write to that folder, setup changes nothing, says why and exits 1. It never runs npm with `sudo`. Ctrl-C during the install ends npm, says what is there and exits 130; an update that has begun goes on.
+When you say no, when the install fails, or when you cannot write to that folder, setup says why, sets nothing up and exits 1. It never runs npm with `sudo`. Ctrl-C during the install ends npm, says what is there and exits 130; an update that has begun goes on. An npm that does not end within 10 seconds of a Ctrl-C, or of its limit of 10 minutes, is killed and can leave a part of Simlock behind: setup names it, and `npm i -g simlock` repairs it.
+
+When your shell finds another copy of Simlock first, for example one from pnpm or another Node, setup names it and says what to do. The MCP server it connects is then the installed copy, by its full path.
 
 With `--as`, add `--install-cli`: without it, `npx simlock` exits 2, also when it ran the copy of a project, unless it found the global one. The report then starts with the step `install-cli`. With no terminal, bare `npx simlock` prints the usage text, and `npx simlock <command>` runs that command without installing anything.
 

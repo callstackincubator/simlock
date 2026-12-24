@@ -1,6 +1,6 @@
 // why: what setup leaves behind names the copy of Simlock that wrote it, so setup from another copy
 // first sees to the one npm installs globally, and then goes on in it.
-import { dirname, join, posix, win32 } from "node:path";
+import { dirname, join, win32 } from "node:path";
 
 import { isNewerVersion } from "../contract/grammar/index.js";
 import type { NpmOutcome } from "../ports/service/index.js";
@@ -9,6 +9,7 @@ import { errorMessage, withStop } from "../shared/error-message/index.js";
 import { checkInstall } from "../updater/index.js";
 import { HELD_SIGNALS, holdingSignals, noticeTo } from "./daemon-service.js";
 import { escapeControl as esc, escapeControlLines } from "./escape.js";
+import { foldersOf, reachedByName, type Folders } from "./installed-command.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
 import { Prompts } from "./prompts.js";
 import { SetupInstallError } from "./setup-copy-error.js";
@@ -19,15 +20,9 @@ import { UsageError } from "./usage-error.js";
 const BY_HAND = "npm i -g simlock";
 const GO_ON = "To go on: simlock setup";
 
-interface Folders {
-  /** why: where npm puts a global `simlock`, whether or not one is there. */
-  readonly package: string;
-  readonly bin: string;
-}
-
 type Found =
   /** why: the copy that runs is the global one, so setup goes on where it is. */
-  | { readonly state: "this" }
+  | { readonly state: "this"; readonly folders: Folders }
   | {
       readonly state: "blocked";
       readonly reason: string;
@@ -53,13 +48,6 @@ function copyOf(context: CommandContext): CopyAccess {
   const { copy } = context.environment;
   if (copy === undefined) throw new Error("No copy of Simlock can be installed from here");
   return copy;
-}
-
-function foldersOf(root: string, platform: NodeJS.Platform | undefined): Folders {
-  // why: on Windows npm puts packages and commands side by side in the prefix; elsewhere in `lib/node_modules` and `bin`.
-  return platform === "win32"
-    ? { package: win32.join(root, "simlock"), bin: win32.dirname(root) }
-    : { package: posix.join(root, "simlock"), bin: posix.join(root, "..", "..", "bin") };
 }
 
 async function globalRoot({ copy }: Setup): Promise<NpmOutcome> {
@@ -117,10 +105,10 @@ async function lookAt(setup: Setup): Promise<Found> {
     };
   }
   const npm = { globalRoot: async () => root };
-  if ((await checkInstall({ npm, filesystem, packageRoot: copy.packageRoot })).ok) {
-    return { state: "this" };
-  }
   const folders = foldersOf(root.output.trim(), hostPlatform);
+  if ((await checkInstall({ npm, filesystem, packageRoot: copy.packageRoot })).ok) {
+    return { state: "this", folders };
+  }
   const here = await copy.version();
   const there = await versionAt(setup, folders.package);
   if (there === undefined) {
@@ -184,10 +172,21 @@ function stoppedWith(words: string): InterruptedError {
 async function afterStop(setup: Setup, copy: Copy, isDone: boolean): Promise<string> {
   const { package: folder } = copy.folders;
   if (isDone) return `Simlock is installed, and nothing was set up. ${GO_ON}`;
-  if (!(await setup.context.environment.filesystem.exists(folder))) {
-    return "Simlock was not installed, and nothing was set up.";
-  }
-  return `npm left a part of Simlock in ${folder}, and nothing was set up. To repair it: ${BY_HAND}`;
+  return (await isLeft(setup, copy))
+    ? `npm left a part of Simlock in ${folder}, and nothing was set up. To repair it: ${BY_HAND}`
+    : "Simlock was not installed, and nothing was set up.";
+}
+
+function isLeft({ context }: Setup, { folders }: Copy): Promise<boolean> {
+  return context.environment.filesystem.exists(folders.package);
+}
+
+/** why: an npm that has to be killed, such as at its time limit, takes nothing back. */
+async function afterFailure(setup: Setup, copy: Copy, message: string): Promise<string> {
+  const failed = `npm i -g simlock@${copy.here} failed: ${message}`;
+  return (await isLeft(setup, copy))
+    ? `${withStop(failed)} npm left a part of Simlock in ${copy.folders.package}. To repair it: ${BY_HAND}`
+    : failed;
 }
 
 /** why: `asked` is a Ctrl-C the wizard read as a key; a signal is seen here. */
@@ -207,7 +206,7 @@ function install(
         .install(spec, stop)
         .catch((error: unknown): NpmOutcome => ({ ok: false, message: errorMessage(error) }));
       if (stop.aborted) throw stoppedWith(await afterStop(setup, copy, answer.ok));
-      if (!answer.ok) throw new SetupInstallError(`npm i -g ${spec} failed: ${answer.message}`);
+      if (!answer.ok) throw new SetupInstallError(await afterFailure(setup, copy, answer.message));
       await makeSure(setup, copy);
     },
     asked,
@@ -240,19 +239,18 @@ async function update(setup: Setup, copy: Copy, stdout?: "stderr"): Promise<void
   await makeSure(setup, copy);
 }
 
-/** why: agents start `simlock mcp` by its name, so a command nobody finds is told before setup goes on. */
+/** why: the person's shell, and agents that run `simlock`, may reach another copy or none, which is told before setup goes on. */
 async function pathNotice(
-  { context: { environment }, copy }: Setup,
-  { bin }: Folders,
+  { context: { environment } }: Setup,
+  folders: Folders,
 ): Promise<string | undefined> {
-  const windows = environment.hostPlatform === "win32";
-  const { join: joined } = windows ? win32 : posix;
-  for (const folder of copy.path.split(windows ? ";" : ":")) {
-    if (folder === "") continue;
-    const file = joined(folder, windows ? "simlock.cmd" : "simlock");
-    if (await environment.filesystem.exists(file)) return undefined;
+  const reached = await reachedByName(environment, folders);
+  const { bin } = folders;
+  if (reached.by === "installed") return undefined;
+  if (reached.by === "none") {
+    return `${bin} is not on your PATH, so your shell and your agents do not find simlock. Add it.`;
   }
-  return `${bin} is not on your PATH, so your shell and your agents do not find simlock. Add it.`;
+  return `The simlock on your PATH is another copy, ${reached.file}, and not the one in ${bin} that setup uses. Put ${bin} first on your PATH, and take the other copy away with the tool that installed it.`;
 }
 
 function newerNotice({ here, state, there }: Copy): string | undefined {
@@ -301,9 +299,13 @@ export async function setUpFromFlags(
   }
   const setup = { context, copy: copyOf(context) };
   const found = await lookAt(setup);
-  if (found.state === "this") return undefined;
-  if (found.state === "blocked") throw new SetupInstallError(found.reason);
   const notice = noticeTo(environment);
+  if (found.state === "this") {
+    const other = await pathNotice(setup, found.folders);
+    if (other !== undefined) notice(other);
+    return undefined;
+  }
+  if (found.state === "blocked") throw new SetupInstallError(found.reason);
   if (found.state === "none") {
     notice(`Installing simlock ${found.here} with npm i -g in ${found.folders.package}`);
     await install(setup, found);
@@ -334,12 +336,17 @@ function failure(prompts: Prompts, reason: string, isUpdate: boolean): number {
 async function askAndPut(setup: Setup, found: Copy, prompts: Prompts): Promise<boolean> {
   const { folders, here, there } = found;
   const isOlder = found.state === "older";
+  const reached = await reachedByName(setup.context.environment, folders);
+  const [present, where] =
+    reached.by === "other"
+      ? ["Another copy of Simlock is on your PATH.", `That copy is ${esc(reached.file)}. `]
+      : ["Simlock is not installed on this machine.", ""];
   const wanted = await prompts.confirm(
     isOlder
       ? `Simlock ${esc(there)} is installed on this machine. Update it to ${here} with simlock update?`
-      : `Simlock is not installed on this machine. Install simlock ${here} with npm i -g?`,
+      : `${present} Install simlock ${here} with npm i -g?`,
     true,
-    `Setup goes on in the copy in ${esc(folders.package)}.`,
+    `${isOlder ? "" : where}Setup goes on in the copy in ${esc(folders.package)}.`,
   );
   if (!wanted) {
     prompts.say(`Nothing was changed. ${byHand(isOlder)}`, "");
@@ -414,7 +421,11 @@ export async function setUpFromNpx(
   if (service?.fromNpx !== true && copy?.viaNpx !== true) return undefined;
   const setup = { context, copy: copyOf(context) };
   const found = await lookAt(setup);
-  if (found.state === "this") return undefined;
+  if (found.state === "this") {
+    const notice = await pathNotice(setup, found.folders);
+    if (notice !== undefined) stdout.write(`${esc(notice)}\n`);
+    return undefined;
+  }
   if (found.state !== "present") {
     const code = await visit(setup, found, terminal);
     if (code !== undefined || found.state === "blocked") return code;

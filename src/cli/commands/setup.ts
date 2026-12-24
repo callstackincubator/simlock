@@ -10,6 +10,7 @@ import { ServiceFailedError } from "../../ports/service/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { atBootAccount, noticeTo, userForHint } from "../daemon-service.js";
 import { escapeControl } from "../escape.js";
+import { mcpCommand } from "../installed-command.js";
 import { InterruptedError } from "../interrupted.js";
 import { asOtherRelease } from "../other-release.js";
 import {
@@ -487,6 +488,7 @@ async function agentStep(
   try {
     const report = await setupAgentTools({
       ...context.environment,
+      mcpCommand: await mcpCommand(context.environment),
       scope,
       mcp,
       tool,
@@ -833,6 +835,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       mcp: flags.mcp,
       tool: flags.tool,
       runTool: environment.runTool,
+      mcpCommand: await mcpCommand(environment),
       confirm: environment.confirm ?? (async () => false),
       interactive: !flags.json,
     });

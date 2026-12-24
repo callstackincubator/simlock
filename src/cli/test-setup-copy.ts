@@ -9,6 +9,7 @@ import type { CopyAccess } from "./types.js";
 
 export const GLOBAL = "/opt/node/lib/node_modules/simlock";
 const CACHED = "/Users/me/.npm/_npx/3f9c/node_modules/simlock";
+const MAIN = `${GLOBAL}/dist/cli/main.js`;
 const VERSION = "1.2.3";
 
 export interface NpxOptions {
@@ -22,6 +23,7 @@ export interface NpxOptions {
 export class NpxMac {
   /** why: npm's own answer to an install, in place of one that works. */
   installFails: string | undefined;
+  failsWithPart = false;
   /** why: the version `simlock update` leaves, and its exit code. */
   update = { code: 0, to: VERSION };
   /** why: runs while npm installs. */
@@ -58,6 +60,17 @@ export class NpxMac {
     return npx;
   }
 
+  /** why: a copy that pnpm, yarn or another Node put on PATH before npm's. */
+  async putOther(): Promise<string> {
+    const other = "/Users/me/Library/pnpm/simlock";
+    await this.mac.put(other);
+    this.mac.shell = { PATH: `/Users/me/Library/pnpm:${this.mac.shell.PATH ?? ""}` };
+    if (this.mac.copy !== undefined) {
+      this.mac.copy = { ...this.mac.copy, path: this.mac.shell.PATH ?? "" };
+    }
+    return other;
+  }
+
   /** why: the version of the global copy now. */
   async version(): Promise<string | undefined> {
     const file = join(GLOBAL, "package.json");
@@ -68,7 +81,10 @@ export class NpxMac {
   async #put(version: string): Promise<void> {
     await this.mac.put(join(GLOBAL, "package.json"), JSON.stringify({ name: "simlock", version }));
     await this.mac.put(join(GLOBAL, "dist/daemon/main.js"));
-    await this.mac.put("/opt/node/bin/simlock");
+    await this.mac.put(join(GLOBAL, "dist/cli/main.js"));
+    await this.mac.filesystem.mkdirp("/opt/node/bin");
+    await this.mac.filesystem.rm("/opt/node/bin/simlock");
+    await this.mac.filesystem.symlink(MAIN, "/opt/node/bin/simlock");
   }
 
   #access(root: string, state: Pick<CopyAccess, "continued" | "viaNpx">): CopyAccess {
@@ -87,6 +103,7 @@ export class NpxMac {
             if (this.stopLeaves === "part") await this.mac.put(join(GLOBAL, "dist/cli/main.js"));
             return { ok: false, message: "npm was ended" };
           }
+          if (this.failsWithPart) await this.mac.put(MAIN);
           if (this.installFails !== undefined) return { ok: false, message: this.installFails };
           await this.#put(spec.replace("simlock@", ""));
           return { ok: true, output: "" };
