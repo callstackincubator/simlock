@@ -480,6 +480,12 @@ describe.skipIf(process.platform === "win32")("a gateway that starts again durin
     gateway.ports.listen = () => Promise.reject(new Error("listen EACCES"));
     const denied = await mac.run([...BOTH, "--json"]);
     expect(reasonOf(denied, "gateway")).toContain("cannot open (listen EACCES) port 80");
+    expect(reasonOf(denied, "gateway")).toContain("config set http.port <port>");
+    const nowhere = Object.assign(new Error("listen EADDRNOTAVAIL"), { code: "EADDRNOTAVAIL" });
+    gateway.ports.listen = () => Promise.reject(nowhere);
+    const absent = reasonOf(await mac.run([...BOTH, "--json"]), "gateway");
+    expect(absent).toContain("simlock --gateway config set http.host <address>");
+    expect(absent).not.toContain("http.port");
     expect(gateway.calls).not.toContain("stop");
   });
 
@@ -640,6 +646,7 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
           expect(await mac.config(), at).toEqual({
             gateway: { url: OWN, token: gateway.made[1]?.secret },
           });
+          expect(gateway.tokens.map(({ id }) => id)).toEqual(["tok_2"]);
         } else {
           expect(visit.code, at).toBe(1);
           expect(await mac.config(), at).toEqual(other);
@@ -734,34 +741,89 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
     expect(visit.stderr).toContain("The token this worker had on this machine's gateway before");
   });
 
-  it("keeps its token and its settings when it is gone, or does not say which one it is, as setup asks the gateway for it", async () => {
-    for (const how of ["gone", "nameless"]) {
-      const { config, gateway, mac } = await joinedAt(PROXIED);
-      const own = mac.gateways.get(PROXIED);
-      const running = mac.running.bind(mac);
-      let gone = false;
-      mac.running = async () => !gone && (await running());
-      gateway.calls.length = 0;
-      mac.gateways.set(PROXIED, (token, upMs) => {
-        // why: setup reads the tokens once before it joins, so this is the look that finds the worker connected.
-        if (gateway.calls.some((call) => call === "tokens")) {
-          if (how === "gone") gone = true;
-          else mac.saysWho = false;
-        }
-        return own?.(token, upMs);
-      });
-      const visit = await rerun(mac);
-      expect(gateway.calls, how).not.toContain("revoke");
-      expect(
-        gateway.tokens.map(({ id }) => id),
-        how,
-      ).toEqual(["tok_1"]);
-      expect(await mac.config(), how).toEqual(config);
-      expect(visit.code, how).toBe(1);
-      expect(reasonOf(visit, "join"), how).toContain(
-        "The worker stopped or lost its connection while setup looked for it at the gateway",
-      );
-    }
+  /** why: `then` answers for the gateway from the look that finds the worker connected, which is the one the join waits for. */
+  async function whileLookedFor(
+    then: (made: Awaited<ReturnType<typeof joinedAt>>, ms: number) => "connected" | "unreachable",
+  ) {
+    const made = await joinedAt(PROXIED);
+    const { gateway, mac } = made;
+    const own = mac.gateways.get(PROXIED);
+    let found: number | undefined;
+    gateway.calls.length = 0;
+    mac.gateways.set(PROXIED, (token, upMs) => {
+      // why: setup reads the tokens once before it joins.
+      const joins = gateway.calls.some((call) => call === "tokens");
+      const first = joins && found === undefined;
+      if (first) found = mac.clock.now();
+      const state = found === undefined ? "connected" : then(made, mac.clock.now() - found);
+      return first || state === "connected" ? own?.(token, upMs) : { state };
+    });
+    const visit = await rerun(mac);
+    expect(gateway.calls).not.toContain("revoke");
+    expect(gateway.tokens.map(({ id }) => id)).toEqual(["tok_1"]);
+    expect(await mac.config()).toEqual(made.config);
+    return visit;
+  }
+  const LOST = "The worker stopped or lost its connection while setup looked for it at the gateway";
+
+  it.each<[string, Parameters<typeof whileLookedFor>[0]]>([
+    [
+      "is gone",
+      ({ mac }) => {
+        mac.running = async () => false;
+        return "connected";
+      },
+    ],
+    [
+      "does not say which one it is",
+      ({ mac }) => {
+        mac.saysWho = false;
+        return "connected";
+      },
+    ],
+    ["is not connected any more", () => "unreachable"],
+  ])(
+    "keeps its token and its settings when it %s as setup asks the gateway for it",
+    async (_how, then) => {
+      const visit = await whileLookedFor(then);
+      expect(visit.code).toBe(1);
+      expect(reasonOf(visit, "join")).toContain(LOST);
+    },
+  );
+
+  it("keeps its token and its settings when it loses its connection each time between the question to it and the one to the gateway", async () => {
+    let droppedAt = -1;
+    const visit = await whileLookedFor(({ gateway }, ms) => {
+      // why: it is back by the next look, so only a second question in the same look sees it gone.
+      gateway.lists = () => {
+        droppedAt = ms;
+        return false;
+      };
+      return droppedAt === ms ? "unreachable" : "connected";
+    });
+    expect(visit.code).toBe(1);
+    expect(reasonOf(visit, "join")).toContain(LOST);
+  });
+
+  it("is waited for when it comes back late and is listed later still, or when the first look alone takes long", async () => {
+    const late = await whileLookedFor(({ gateway }, ms) => {
+      gateway.lists = () => ms >= 6_000;
+      return ms < 4_900 ? "unreachable" : "connected";
+    });
+    expect(late.code, late.stdout).toBe(0);
+    expect(outcomes(late)).toMatchObject({ join: "unchanged" });
+
+    let looks = 0;
+    const slow = await whileLookedFor(({ gateway, mac }) => {
+      gateway.lists = () => {
+        looks += 1;
+        if (looks === 1) mac.clock.advance(6_000);
+        return looks > 1;
+      };
+      return "connected";
+    });
+    expect(slow.code, slow.stdout).toBe(0);
+    expect(outcomes(slow)).toMatchObject({ join: "unchanged" });
   });
 
   it("is not restarted onto other settings while it holds a lease, and nothing changes", async () => {

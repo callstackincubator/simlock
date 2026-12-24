@@ -218,42 +218,53 @@ export interface OwnOutcome {
   readonly answer: JoinAnswer;
 }
 
-/** why: `not-listed` may still change, and `unknown` is a worker that is gone, is not connected or does not say which one it is, so nobody can look for it. */
+/** why: which connection the worker has now, `undefined` for a worker that is gone, is not connected or does not say which one it is. */
+async function connectionOf(
+  worker: CommandContext,
+): Promise<{ readonly id: string; readonly since: number } | undefined> {
+  const seen = await askRunning(worker, async (client) => ({
+    self: (await client.listWorkers()).workers[0],
+    link: (await client.getStatus()).gateway,
+  }));
+  if (seen?.self === undefined || seen.link?.state !== "connected") return undefined;
+  return { id: seen.self.id, since: seen.link.since };
+}
+
+/** why: `unknown` is a worker nobody can look for. It is asked again after the gateway, since the gateway's answer is about the connection only when that did not change. */
 async function lookForWorker({
   gateway,
   worker,
 }: OwnJoin): Promise<"here" | "elsewhere" | "not-listed" | "unknown"> {
-  const own = await askRunning(worker, async (client) => ({
-    id: (await client.listWorkers()).workers[0]?.id,
-    state: (await client.getStatus()).gateway?.state,
-  }));
+  const before = await connectionOf(worker);
   const { tokens, workers } = await askGateway(gateway, async (client) => ({
     ...(await client.listWorkers()),
     ...(await client.listTokens()),
   }));
-  if (own?.id === undefined || own.state !== "connected") return "unknown";
+  const after = await connectionOf(worker);
+  if (before === undefined || before.id !== after?.id || before.since !== after.since) {
+    return "unknown";
+  }
   // why: the gateway ties a token to the worker before it takes the connection, so with none there is nothing to wait for.
-  if (!tokens.some(({ workerId }) => workerId === own.id)) return "elsewhere";
-  return isListed(workers, own.id) ? "here" : "not-listed";
+  if (!tokens.some(({ workerId }) => workerId === before.id)) return "elsewhere";
+  return isListed(workers, before.id) ? "here" : "not-listed";
 }
 
-/** why: false means that the worker is in another gateway, and its tokens here may then go. So a worker nobody can look for is an error and not a no. */
+/** why: false means that the worker is in another gateway, and its tokens here may then go. So it takes a worker that was connected and not listed for the whole limit; one nobody can look for is an error and not a no. */
 async function listsWorker(own: OwnJoin, stop: AbortSignal): Promise<boolean> {
   const { clock } = own.gateway.environment;
-  const until = clock.now() + LIST_LIMIT_MS;
-  for (;;) {
+  const until = clock.now() + 3 * LIST_LIMIT_MS;
+  let missingSince: number | undefined;
+  do {
     const seen = await lookForWorker(own);
     if (seen === "here") return true;
     if (seen === "elsewhere" || stop.aborted) return false;
-    if (clock.now() >= until) {
-      // why: the worker says that it is connected a moment before the gateway lists it, and no later.
-      if (seen === "not-listed") return false;
-      throw new Error(
-        `The worker stopped or lost its connection while setup looked for it at the gateway. See ${followUp(own.worker, "daemon logs")}`,
-      );
-    }
+    missingSince = seen === "unknown" ? undefined : (missingSince ?? clock.now());
+    if (missingSince !== undefined && clock.now() - missingSince >= LIST_LIMIT_MS) return false;
     await new Promise<void>((resolve) => clock.setTimer(LIST_EVERY_MS, resolve));
-  }
+  } while (clock.now() < until);
+  throw new Error(
+    `The worker stopped or lost its connection while setup looked for it at the gateway. See ${followUp(own.worker, "daemon logs")}`,
+  );
 }
 
 /** why: no join counts because of its address or its token: only this gateway's own list of workers says that the worker is in it. */

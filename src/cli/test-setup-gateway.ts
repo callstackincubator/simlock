@@ -51,6 +51,8 @@ export class TestOwnGateway implements SecondDaemon {
   takes = true;
   startFails: Error | undefined;
   refuses: Error | undefined;
+  /** why: false is a gateway that does not list a worker it has yet. */
+  lists: () => boolean = () => true;
   /** why: runs when a token was made, before the command has the answer. */
   onToken: (token: Token) => void | Promise<void> = () => undefined;
   onWorker: () => void = () => undefined;
@@ -180,7 +182,7 @@ export class TestOwnGateway implements SecondDaemon {
         this.mac.gatewayNow();
         const connected = (await this.mac.running()) && this.#reached;
         return {
-          workers: connected ? [{ id: WORKER_ID, connection: "connected" }] : [],
+          workers: connected && this.lists() ? [{ id: WORKER_ID, connection: "connected" }] : [],
         } as never;
       }),
       updateDaemon: async () => ({ update: null }) as never,

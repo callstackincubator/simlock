@@ -163,6 +163,12 @@ function mayHoldNext({ host, next, nextHost, url }: GatewayAddress): boolean {
   return now === undefined || then === undefined || now === then;
 }
 
+/** why: the host is wrong then, and no other port helps: this machine does not have the address, or nobody knows the name. */
+function isNoAddressHere(error: unknown): boolean {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  return code === "EADDRNOTAVAIL" || code === "ENOTFOUND";
+}
+
 /** why: a restart that cannot end well must not take down a gateway that works, so its next address is opened once before the stop, as the gateway will. */
 async function refuseTakenPort(
   { environment }: CommandContext,
@@ -172,14 +178,18 @@ async function refuseTakenPort(
   const port = portOf(next);
   if (nextHost === undefined || port === 0 || mayHoldNext(address)) return;
   let why = "Another program holds";
+  let advice = "Free the port, or set another: simlock --gateway config set http.port <port>";
   try {
     const listener = await environment.tcpListeners.listen(port, nextHost);
     if (listener !== undefined) return await listener.close();
   } catch (error: unknown) {
     why = `This machine cannot open (${withoutFinalStop(errorMessage(error))})`;
+    if (isNoAddressHere(error)) {
+      advice = "Set a host this machine has: simlock --gateway config set http.host <address>";
+    }
   }
   throw new ServiceFailedError(
-    `${why} port ${String(port)} on ${nextHost}, which the gateway's settings name now, so the gateway was not restarted and still answers at ${url}. Free the port, or set another: simlock --gateway config set http.port <port>`,
+    `${why} port ${String(port)} on ${nextHost}, which the gateway's settings name now, so the gateway was not restarted and still answers at ${url}. ${advice}`,
   );
 }
 
