@@ -1,6 +1,6 @@
 import type { SimlockAdminClient } from "../../admin/index.js";
 import { isSimlockError, SimlockError } from "../../contract/errors/index.js";
-import { downgradeRefusal } from "../../contract/grammar/index.js";
+import { checkDowngrade } from "../../contract/grammar/index.js";
 import { updateRequestedVersionSchema } from "../../contract/index.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
 import { connectDaemonClient } from "../connect.js";
@@ -200,13 +200,16 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const termination = waitForTermination(environment.signals);
   const follower = new Follower(client, context, say, termination);
   try {
-    const refusal = await downgradeRefusal(
-      args,
+    const checked = await checkDowngrade(
+      args.request,
+      args.allowDowngrade,
       () => client.updateDaemon({ query: true }),
       "To go back, add --allow-downgrade.",
     );
-    if (refusal !== undefined) throw new SimlockError("UPDATE_DOWNGRADE", "domain", refusal, {});
-    const first = await client.updateDaemon(args.request);
+    if ("refusal" in checked) {
+      throw new SimlockError("UPDATE_DOWNGRADE", "domain", checked.refusal, {});
+    }
+    const first = await client.updateDaemon(checked.request);
     if (first.upToDate) {
       if (args.json) writeResult((value) => environment.stdout.write(value), first);
       else say(upToDateMessage(first, args.version));

@@ -43,7 +43,7 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
     that it starts a daemon and does not reach the one that ran, and read the log and `shasum` the file once more.
     `$SL --gateway daemon stop`.
 
-11. `$SL daemon start`, `$SL update --version $PREVIOUS`, `$SL status`.
+11. `$SL daemon start`, `$SL update --version 0.5.0`, `$SL status`.
 
 ## Must see
 

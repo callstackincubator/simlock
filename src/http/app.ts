@@ -6,7 +6,7 @@ import type { LeaseSocket, LeaseSocketAccept, SessionOutcome } from "../ports/li
 
 import type { Identity } from "../auth/index.js";
 import { eventsPageQuery } from "../contract/events-page/index.js";
-import { downgradeRefusal, usageWindow } from "../contract/grammar/index.js";
+import { checkDowngrade, usageWindow } from "../contract/grammar/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import { registerLeaseRequestRoutes } from "./app-lease-request-routes.js";
 import { registerLeaseRoutes } from "./app-lease-routes.js";
@@ -356,13 +356,14 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   app.openapi({ ...updateRoute, middleware: [agentAuth, emptyBodyAsNone] }, async (c) => {
     const { allowDowngrade, ...request } = c.req.valid("json");
     const session = buildHttpSession(c.get("identity"));
-    const refusal = await downgradeRefusal(
-      { allowDowngrade, version: request.version },
+    const checked = await checkDowngrade(
+      request,
+      allowDowngrade,
       () => deps.dispatch("daemon.update", { query: true }, session),
       'To go back, add "allowDowngrade": true.',
     );
-    if (refusal !== undefined) throw new DispatchError("UPDATE_DOWNGRADE", refusal);
-    const update = await deps.dispatch("daemon.update", request, session);
+    if ("refusal" in checked) throw new DispatchError("UPDATE_DOWNGRADE", checked.refusal);
+    const update = await deps.dispatch("daemon.update", checked.request, session);
     return c.json(update, update.started ? 202 : 200);
   });
 
