@@ -195,6 +195,7 @@ function writeSecurityFindings(
       case "operator-token-never-expires":
       case "proxy-signs-in-operators":
       case "alert-destination-private":
+      case "node-lacks-security-fixes":
         environment.stderr.write(
           `Warning [${finding.kind}] ${esc(finding.message)} ${esc(finding.remedy)}\n`,
         );

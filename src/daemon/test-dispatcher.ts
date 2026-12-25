@@ -241,6 +241,8 @@ export async function buildDispatcher(
     /** why: a joined worker's `gateway.url` and `gateway.localLeases`, for a test of a worker that denies local leases. */
     readonly gatewayJoin?: { readonly url: string; readonly localLeases?: "allow" | "deny" };
     readonly http?: Config["http"];
+    /** why: the Node `doctor` judges; absent, one newer than any list, so no report depends on this machine's. */
+    readonly nodeVersion?: string;
     readonly claims?: { isClaimed(deviceId: string): boolean };
     readonly otherStallDrivers?: readonly FakeDriver[];
     /** why: a second platform's driver for the leasing engine, for a test that leases on both. */
@@ -415,6 +417,7 @@ export async function buildDispatcher(
     secrets: new CryptoTokenSecrets(),
   });
   const dispatcher = new Dispatcher({
+    nodeVersion: overrides.nodeVersion ?? "99.0.0",
     awaitReady: overrides.awaitReady ?? (() => Promise.resolve()),
     ...(overrides.capabilitySources === undefined
       ? {}

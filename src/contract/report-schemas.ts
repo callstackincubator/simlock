@@ -29,13 +29,14 @@ const driverDeviceSchema = z.object({
   mode: deviceModeSchema.optional(),
 });
 
-/** why: what a daemon of either role finds in its own config and tokens (ADR 0140), made in `src/dispatch` and never by core's `Doctor`. */
+/** why: what a daemon of either role finds in its own config, tokens and Node (ADR 0140, ADR 0147 §10), made in `src/dispatch` and never by core's `Doctor`. */
 const SECURITY_FINDING_KINDS = [
   "uplink-unencrypted",
   "http-exposed",
   "operator-token-never-expires",
   "proxy-signs-in-operators",
   "alert-destination-private",
+  "node-lacks-security-fixes",
 ] as const;
 export type SecurityFindingKind = (typeof SECURITY_FINDING_KINDS)[number];
 

@@ -181,6 +181,7 @@ export function harness(
     readonly eventHistory?: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
     readonly historyPath?: string;
     readonly tokenRecords?: readonly FakeTokenRecord[];
+    readonly nodeVersion?: string;
     readonly withoutTokens?: boolean;
     readonly http?: (typeof gatewayConfig)["http"];
     readonly health?: "starting" | "running" | "failed";
@@ -254,6 +255,7 @@ export function harness(
         });
   const update = new ScriptedUpdate();
   const dispatcher = new GatewayDispatcher({
+    nodeVersion: options.nodeVersion ?? "99.0.0",
     awaitReady: async () => {},
     latestVersion: () => null,
     update,

@@ -266,6 +266,37 @@ A running daemon answers its status in place of `"status":"stopped"`. The `servi
 
 When a daemon answers but refuses the connection, `daemon status` prints `Daemon handshake refused: <CODE>: <message>` and exits 1, with no `Service:` line. With `--json` it prints `{"status":"handshake-refused","error":{"code":"<CODE>","message":"<message>"}}`.
 
+## Move the daemon to a newer Node
+
+The daemon keeps the Node it was installed or started with. When that Node lacks security fixes, `simlock doctor` warns, and everything goes on working:
+
+```text
+Warning [node-lacks-security-fixes] The daemon runs Node 26.15.0, which lacks security fixes that Node 26.15.1 has. ...
+```
+
+<Steps>
+
+1. Install the Node version the warning names and make it the one your shell runs: `node --version` prints it. With a version manager such as nvm, install Simlock under it too: `npm i -g simlock`.
+
+2. If the daemon runs as a service, install the service again. It keeps starting when it did before, at login or at boot:
+
+   ```sh
+   simlock daemon install
+   ```
+
+   Without a service, stop and start the daemon:
+
+   ```sh
+   simlock daemon stop
+   simlock daemon start
+   ```
+
+</Steps>
+
+Leases are kept. For a gateway, add `--gateway` to each command, for example `simlock --gateway daemon install`.
+
+**Check:** `simlock doctor` no longer prints the warning.
+
 ## Where files live
 
 <Tabs syncKey="os">

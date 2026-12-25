@@ -698,7 +698,9 @@ describe("gateway smoke", () => {
 
     const before = await gateway.cli(["doctor"]);
     expect(before.code).toBe(0);
-    expect(findingsOf(before.json).map(({ kind }) => kind)).toEqual([
+    // why: the finding about Node depends on the Node this test runs on, and no command here changes that.
+    const kinds = findingsOf(before.json).map(({ kind }) => kind);
+    expect(kinds.filter((kind) => kind !== "node-lacks-security-fixes")).toEqual([
       "http-exposed",
       "proxy-signs-in-operators",
       "operator-token-never-expires",
