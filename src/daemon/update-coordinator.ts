@@ -51,6 +51,7 @@ export interface UpdateCoordinator {
   state(): UpdateProgress;
   restart(): Promise<void>;
   requireInstall(): Promise<void>;
+  newerOnDisk(to: string): Promise<boolean>;
   autoState(): AutoUpdateRecord;
   automaticReady(): boolean;
   startAutomatic(to: string, canStart: () => boolean): Promise<AutomaticStart>;
@@ -93,6 +94,8 @@ const updaterLineSchema = z.union([
   }),
 ]);
 
+const packageSchema = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+/) });
+
 function describe(error: unknown): string {
   return errorMessage(error);
 }
@@ -130,6 +133,7 @@ class Coordinator implements UpdateCoordinator {
   #unannounced: UpdateFailure | undefined;
   #calls: Promise<unknown> = Promise.resolve();
   #restarting = false;
+  #loggedOnDisk: string | undefined;
   #auto: AutoUpdateRecord = {};
   #autoLoaded = false;
   #committing: Promise<void> = Promise.resolve();
@@ -177,6 +181,29 @@ class Coordinator implements UpdateCoordinator {
 
   requireInstall(): Promise<void> {
     return this.#requireNpmInstall();
+  }
+
+  // why: a version put on disk by hand while this daemon ran is the operator's choice, and an automatic update would install an older release over it. It waits for a restart, so it is logged once and not at every tick. A file that cannot be read says nothing.
+  async newerOnDisk(to: string): Promise<boolean> {
+    const version = await this.#versionOnDisk();
+    if (version === undefined || !isNewerVersion(version, to)) return false;
+    if (this.#loggedOnDisk !== version) {
+      this.#loggedOnDisk = version;
+      this.options.logger.info(
+        `simlock ${version} is installed and waits for a daemon restart, so the automatic update to ${to} does not start`,
+      );
+    }
+    return true;
+  }
+
+  async #versionOnDisk(): Promise<string | undefined> {
+    const { filesystem, packageRoot } = this.options;
+    try {
+      const contents = await filesystem.readFile(join(packageRoot, "package.json"));
+      return packageSchema.safeParse(JSON.parse(contents)).data?.version;
+    } catch {
+      return undefined;
+    }
   }
 
   autoState(): AutoUpdateRecord {

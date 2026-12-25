@@ -119,8 +119,10 @@ export interface AutoUpdateOptions {
   readonly leasing: Pick<UpdateHold, "holdForUpdateIfIdle" | "releaseUpdateHold">;
   readonly coordinator: Pick<
     UpdateCoordinator,
-    "requireInstall" | "startAutomatic" | "autoState" | "automaticReady"
+    "requireInstall" | "newerOnDisk" | "startAutomatic" | "autoState" | "automaticReady"
   >;
+  /** why: a component install or removal and a nuke hold no lease, and the update's restart would end one halfway. */
+  readonly operatorWorkRunning: () => boolean;
 }
 
 export interface AutoUpdate {
@@ -205,7 +207,8 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   };
   const minuteNow = (): number => options.localMinuteOfDay(clock.now());
   const windowOpen = (minute: number): boolean => inWindow(config.update.window, minute);
-  const canStart = (): boolean => !disposed && windowOpen(minuteNow());
+  const canStart = (): boolean =>
+    !disposed && windowOpen(minuteNow()) && !options.operatorWorkRunning();
   const launch = async (to: string): Promise<Stop> => {
     try {
       await coordinator.requireInstall();
@@ -213,7 +216,8 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       if (skipFor(to, error)) return "other";
       throw error;
     }
-    if (!canStart()) return undefined;
+    if (await coordinator.newerOnDisk(to)) return "other";
+    if (!canStart()) return options.operatorWorkRunning() ? "other" : undefined;
     if (!(await leasing.holdForUpdateIfIdle())) return { heldFor: to };
     let cancelled: boolean;
     try {
