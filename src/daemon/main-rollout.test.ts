@@ -332,11 +332,18 @@ describe("a gateway's rollout composed by startDaemon", () => {
     expect((await workersOf(gateway.daemon))[0]?.held).toBe(false);
   });
 
-  it("launches no update for a worker on its install while no worker runs in the gateway's own home (B27)", async () => {
-    const gateway = await startGateway({ otherRoleRunning: false });
+  it("launches no update for a worker on its install while no worker runs in the gateway's own home (B27), and does not blame the database an earlier worker left there", async () => {
+    const home = await mkdtemp(join(tmpdir(), "simlock-main-rollout-home-"));
+    temporaryDirectories.push(home);
+    vi.stubEnv("SIMLOCK_HOME", home);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const npm = new ReleaseNpm();
+    npm.databases = { "state.db": { registry: 13 } };
+    const gateway = await startGateway({ npm, otherRoleRunning: false });
     const workerFilesystem = new MemoryFilesystem();
     await workerFilesystem.mkdirp("/opt/simlock");
     await joinWorker(gateway, "0.2.0", {
+      dataDirectory: home,
       filesystem: workerFilesystem,
       updater: {
         launcher: new FakeUpdaterLauncher(),

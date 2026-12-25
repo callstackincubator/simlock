@@ -68,7 +68,10 @@ release older. Two more facts shape the rest:
    day when there is none; a worker that refuses the update for its
    install, or answers `UPDATE_RESOLVE_FAILED` because its npm cannot
    resolve the release, is skipped too, and either keeps the gateway on
-   its release. A worker that answers `DAEMON_STOPPING` is sent the
+   its release. So is one that answers `UPDATE_DOWNGRADE` or
+   `UPDATE_DATABASE_NEWER` ([ADR
+   0147](0147-an-update-installs-only-a-release-it-has-checked-and-an-older-one-only-when-asked.md)
+   §7, §8): that is about this one machine, not the release. A worker that answers `DAEMON_STOPPING` is sent the
    update again on the next tick. The hold is apart
    from the drain set; a drained worker is left alone.
 8. **A failure halts; a skip does not.** A worker or the gateway failing

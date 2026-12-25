@@ -40,6 +40,11 @@ describe("daemon.update", () => {
     readonly npm?: FakeNpmCli;
     readonly lease?: { readonly defaultTtlMs: number };
   }
+  const updateSetup = ({ databases, otherRoleRunning, packageRoot }: RigSetup) => ({
+    ...(databases === undefined ? {} : { databases }),
+    ...(packageRoot === undefined ? {} : { packageRoot }),
+    ...(otherRoleRunning === undefined ? {} : { otherRoleRunning }),
+  });
   async function updateRig(leases: number, devices = 2, setup: RigSetup = {}) {
     const npm =
       setup.npm ??
@@ -51,16 +56,7 @@ describe("daemon.update", () => {
     const harness = await createHarness({
       iosMaxDevices: devices,
       ...(setup.lease === undefined ? {} : { lease: setup.lease }),
-      update: {
-        npm,
-        launcher,
-        version: setup.version ?? "0.3.0",
-        ...(setup.databases === undefined ? {} : { databases: setup.databases }),
-        ...(setup.packageRoot === undefined ? {} : { packageRoot: setup.packageRoot }),
-        ...(setup.otherRoleRunning === undefined
-          ? {}
-          : { otherRoleRunning: setup.otherRoleRunning }),
-      },
+      update: { npm, launcher, version: setup.version ?? "0.3.0", ...updateSetup(setup) },
     });
     const client = await createClient(harness.socketPath);
     await hello(client);

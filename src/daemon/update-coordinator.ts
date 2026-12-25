@@ -229,7 +229,9 @@ class Coordinator implements UpdateCoordinator {
   // why: ADR 0147 §8: a release refuses to start on a part that is newer than it reads, so it is refused here, while this daemon still runs.
   async #requireReadable({ version, databases }: Release, withWorker: boolean): Promise<void> {
     if (databases === undefined) return;
-    const refusal = databaseRefusal(version, databases, await this.options.databases(withWorker));
+    // why: with no worker running in this home, the files there are not the joined worker's, and the install check says so.
+    const readWorker = withWorker && (await this.options.otherRoleRunning());
+    const refusal = databaseRefusal(version, databases, await this.options.databases(readWorker));
     if (refusal !== undefined) throw new DispatchError("UPDATE_DATABASE_NEWER", refusal);
   }
 

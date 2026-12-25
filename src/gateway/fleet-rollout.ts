@@ -503,13 +503,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   // why: a refused install is not asked again in the round: each check runs npm, and a tick runs on every view change.
   let installRefused = false;
-  // why: the refusal is that of the update asked for, alone or with that joined worker, so one refused while the worker was away is asked again once it is back.
-  let refusedFor: { readonly joined: string | undefined } | undefined;
+  // why: the refusal is that of the update asked for, that release alone or with that joined worker, so a newer release is asked for, and one refused while the worker was away is asked again once it is back.
+  let refusedFor: { readonly to: string; readonly joined: string | undefined } | undefined;
   const skipFor = (to: string, error: unknown, joined: WorkerView | undefined): void => {
     const reason = SKIPPING_CODES[codeOf(error) ?? ""];
     if (reason === undefined) return;
     installRefused = true;
-    refusedFor = { joined: joined?.id };
+    refusedFor = { to, joined: joined?.id };
     skip(to, reason, errorMessage(error), () => installRefused);
   };
   // why: with a worker counted, the step the daily check kept for an empty fleet gives way to its nearer release when the first serves no worker as old as the gateway's.
@@ -633,7 +633,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     skip(to, "busy", message, () => skipped.get(id) === "busy" || !isOpen());
   };
   const installAllowed = async (to: string, joined: WorkerView | undefined): Promise<boolean> => {
-    if (refusedFor !== undefined && refusedFor.joined === joined?.id) return false;
+    if (refusedFor?.to === to && refusedFor.joined === joined?.id) return false;
     if (await options.update.newerOnDisk(to)) return false;
     try {
       await options.update.requireInstall(
