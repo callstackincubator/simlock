@@ -47,6 +47,8 @@ export type FleetStep =
 export interface GatewayOwnUpdate {
   ready(): boolean;
   requireInstall(): Promise<void>;
+  /** why: true when a release newer than `to` waits on the disk for a restart, which an automatic update would undo. */
+  newerOnDisk(to: string): Promise<boolean>;
   start(to: string): Promise<unknown>;
 }
 
@@ -415,7 +417,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const step = ownStep();
     if (typeof step === "string") return step;
     if (requestWaiting(step.to)) return "waiting";
-    if (refusedThisRound) return "skipped";
+    if (refusedThisRound || (await options.update.newerOnDisk(step.to))) return "skipped";
     try {
       await options.update.requireInstall();
       installRefused = false;

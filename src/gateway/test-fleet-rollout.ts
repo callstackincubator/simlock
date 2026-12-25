@@ -2,6 +2,7 @@ import {
   createFleetRollout,
   type FleetRolloutOptions,
   type FleetRolloutRecord,
+  type GatewayOwnUpdate,
 } from "./fleet-rollout.js";
 import type { EventBus } from "../bus/index.js";
 import { inWindow } from "../daemon/update-window.js";
@@ -39,16 +40,26 @@ export function memoryFile(initial: FleetRolloutRecord = {}) {
 // why: the fake clock starts at minute 0 of a local day, so a window is written in minutes since the test began.
 const minuteOf = (epochMs: number): number => Math.floor(epochMs / 60_000) % 1_440;
 
+type RolloutExtra = Partial<Omit<FleetRolloutOptions, "update">> & {
+  readonly update?: Partial<GatewayOwnUpdate>;
+};
+
 export function rolloutOver(
   fleet: RolloutFleet,
   maxUnavailable = 1,
   file: ReturnType<typeof memoryFile> = memoryFile(),
   window: string | undefined = undefined,
-  extra: Partial<FleetRolloutOptions> = {},
+  { update, ...extra }: RolloutExtra = {},
 ) {
   return createFleetRollout({
     step: () => null,
-    update: { ready: () => true, requireInstall: async () => {}, start: async () => true },
+    update: {
+      ready: () => true,
+      requireInstall: async () => {},
+      newerOnDisk: async () => false,
+      start: async () => true,
+      ...update,
+    },
     clock: fleet.clock,
     coordinator: fleet.coordinator,
     localMinuteOfDay: minuteOf,

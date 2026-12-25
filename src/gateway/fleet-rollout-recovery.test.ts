@@ -373,3 +373,27 @@ describe("a sent worker an operator removes", () => {
     expect(file.record.halted).toMatchObject({ workerId: "wrk_a", reason: "worker-failed" });
   });
 });
+describe("the gateway's own update and a newer version on its disk", () => {
+  it("starts nothing and asks npm nothing", async () => {
+    const fleet = buildFleet();
+    const own = ownUpdate();
+    const asked: string[] = [];
+    let newer = true;
+    const update = {
+      ...own.options.update,
+      newerOnDisk: async (to: string) => {
+        asked.push(to);
+        return newer;
+      },
+    };
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, { ...own.options, update });
+    await rollout.tick();
+    expect(asked).toEqual(["0.13.0"]);
+    expect(own.checks()).toBe(0);
+    expect(own.started).toEqual([]);
+
+    newer = false;
+    await rollout.tick();
+    expect(own.started).toEqual(["0.13.0"]);
+  });
+});

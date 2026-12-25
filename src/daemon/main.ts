@@ -713,6 +713,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           update: {
             ready: () => update.automaticReady(),
             requireInstall: () => update.requireInstall(),
+            newerOnDisk: (to) => update.newerOnDisk(to),
             start: (to) => update.startAutomatic(to, () => !stopping),
           },
           version: options.version,
