@@ -78,6 +78,8 @@ const EVENT_NAMES: Record<EventName, true> = {
   "worker.drain-started": true,
   "worker.drain-ended": true,
   "request.dispatched": true,
+  "fleet.update-halted": true,
+  "fleet.update-finished": true,
   "request.granted": true,
   "lease.declined": true,
   "warm-pool.target-missed": true,

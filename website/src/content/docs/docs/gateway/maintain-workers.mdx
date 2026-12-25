@@ -35,7 +35,7 @@ simlock --gateway worker list
 | `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the device limit per platform, and leases held. A worker that has not reported them yet shows `capacity unknown` or `leases unknown`. |
 | `protocol 4-4 vs gateway 5-5` | On an `incompatible` worker, and after it disconnects until it reconnects: the protocol versions the worker speaks, then the ones the gateway speaks, so you can tell which of the two to update. |
 | `simlock 0.3.0 (0.4.0 available)` | Its Simlock version, and npm's newest release when that is newer. |
-| `updating to <version>: <stage>` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. |
+| `updating to <version>: <stage>`, `held for an automatic update` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. While the gateway holds it for an automatic update it takes no new leases; see [Update the fleet automatically](#update-the-fleet-automatically). |
 | System | Its OS, platform tools and optional modules. |
 | `memory: warming paused`, `memory: new devices paused` | While the host is short of memory. Nothing otherwise, and nothing while disconnected. |
 | `Load:` line | The last load reading. |
@@ -112,6 +112,22 @@ The worker waits for its leases to end, installs the update and restarts, as `si
 - In the console, the worker's **⋯** menu offers **Update…**, and **Update now** while it waits for leases. See [Web console](/simlock/docs/reference/console#update-a-worker).
 
 To update the gateway itself, run `simlock update --gateway` on its machine. It installs and restarts at once, with no wait; requests waiting in the fleet queue are lost, as in any gateway restart.
+
+## Update the fleet automatically
+
+Set `update.auto` to `latest` or `patch` on the gateway and it keeps its whole fleet current, inside `update.window` and no earlier than `update.minAgeMs` after a release is published.
+
+1. The gateway updates itself first. It waits while a worker it counts is behind it or a request waits in the fleet queue, and from the moment its own update starts it refuses a request it would queue with `DAEMON_UPDATING`. With a worker counted it takes the newest release that still serves a worker as old as its own, never one that serves none; with no worker counted yet it takes the newest release.
+2. It then updates one worker, the one holding the fewest leases, and waits 10 minutes for it to stay connected on the new release.
+3. It updates the rest, `update.maxUnavailable` at a time, the workers with the fewest leases first.
+
+A worker the gateway is about to update is held: it gets no new leases, and `worker list` shows ` -- held for an automatic update`. While it restarts to update, a request only it could serve waits in the queue. It is sent the update once it holds no lease and no request waits on it, also none from agents on its own machine. One that is still not idle after 30 minutes is released and tried again later. One that has its update but still waits for a lease, because an agent on its own machine took one just before, keeps its turn until that lease ends. A worker you drained is never updated, and one that is `incompatible` is updated at once, inside the window or not.
+
+For 10 minutes after the gateway starts, also after its own update, it holds no worker, announces no end and does not update itself, while its workers reconnect. An `incompatible` worker behind it is still updated at once.
+
+The gateway starts no step once the window ends; the workers already sent finish. `simlock status` on the gateway shows the policy, the last skip and a halt. A skip is `fleet-window` (no release is within one release of the gateway), `fleet-queue`, `workers-behind` (a worker that refused its update), or one of the reasons a single worker gives.
+
+A failure halts the rollout and keeps it halted across a gateway restart. A halt is one `fleet.update-halted` event: a worker that reported a failed update, one not back within 30 minutes of starting its update or disconnected within 10 minutes of updating, or the gateway's own release that failed to start. The end is one `fleet.update-finished` event, sent only when the gateway updated itself and every worker it counts is on its release. The last worker is still watched for its 10 minutes then, so a halt can follow that event; the gateway takes no newer release before they end. A worker that refuses its update (`unsupported-install`, `shared-install`, `resolve-failed`) is skipped, not a halt.
 
 ## Install runtimes and images on workers
 

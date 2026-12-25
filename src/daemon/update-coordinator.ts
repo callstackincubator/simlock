@@ -53,6 +53,7 @@ export interface UpdateCoordinator {
   requireInstall(): Promise<void>;
   newerOnDisk(to: string): Promise<boolean>;
   autoState(): AutoUpdateRecord;
+  autoFile(): AutoUpdateFile;
   automaticReady(): boolean;
   startAutomatic(to: string, canStart: () => boolean): Promise<AutomaticStart>;
   readResultFile(): Promise<void>;
@@ -208,6 +209,11 @@ class Coordinator implements UpdateCoordinator {
 
   autoState(): AutoUpdateRecord {
     return this.#auto;
+  }
+
+  // why: a gateway's rollout keeps its own keys in S1 and writes through here, so this coordinator's next write carries them and never overwrites them with an older copy.
+  autoFile(): AutoUpdateFile {
+    return { read: async () => this.#auto, write: (record) => this.#storeAuto(record) };
   }
 
   // why: S1 is read once at start; before that `autoState()` is empty, so a failed release would read as never tried. A run, a restart or an earlier daemon's updater in progress is an update already, and a second updater would replace its run.

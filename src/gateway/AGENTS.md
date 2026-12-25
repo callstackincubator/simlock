@@ -12,7 +12,7 @@ Trust in a worker:
 - A worker must not crash, stall or corrupt its gateway: a bad reply fails that call, every view read is bounded, a link whose refreshes keep timing out is closed.
 - Only `WorkerLink` republishes onto the bus, live or caught up, adding `workerId` and keeping the worker's event id, name and timestamp.
 - On connect, `events.replay` is paged back to the cursor and republished oldest first; live pushes wait; a snapshot read meanwhile only adds lease index entries, never removes one. No cursor, none.
-- A worker event named like one only a gateway authors (`GATEWAY_OWN_EVENTS` in `worker-link.ts`), nested past `MAX_RELAYED_PAYLOAD_DEPTH` or not serializable is dropped; any other name is forwarded, known here or not.
+- A worker event named like one only a gateway authors (`GATEWAY_OWN_EVENTS` in `worker-link.ts`), nested past `MAX_RELAYED_PAYLOAD_DEPTH` or not serializable is dropped; any other name is forwarded.
 - Only a `worker` token pinned to the claimed worker id opens an uplink; a new one under a live worker id replaces the old, and `token.revoke` closes the token's.
 - A protocol mismatch leaves the link open: the view is `incompatible` and that worker is asked only `daemon.update` with `query`.
 - A gateway refuses `fleetRequestId` and `owner` on `lease.request` from everyone; only its own dispatch sets them.
@@ -30,7 +30,12 @@ Leases:
 - A worker's failure before its first progress push sends the request to another worker or the queue; after one it ends `worker-failed`.
 - A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.
 - `lease.maxPerRequester` counts the index plus a pending request, not a lease past its last reported deadline on a disconnected worker.
-- `gateway.execTimeoutMs` is a backstop over the worker's `exec.timeoutMs`, not the limit.
+
+Fleet rollout:
+
+- State is S1 (`auto-update.json`), written only via `update.autoFile()`; a halt lasts until `resume`.
+- A tick starts nothing after a halt, pause or stop; a sent worker stays in flight until back or 30 minutes, counted once it no longer waits for a lease.
+- During its own update, a queuing request fails `DAEMON_UPDATING`.
 
 State and reads:
 
@@ -52,12 +57,9 @@ Relay:
 
 ## Flow: a lease through a gateway
 
-1. `GatewayDispatcher` fills and caps `ttlMs` from the gateway's own `lease` config.
-2. `FleetLeaseCoordinator` admits under its own `SerializedDecision`: replay, requester limit, taken lease id, ended lease id; then stores the request and emits `lease.requested`. With `gateway.admission.command` set it runs outside the lock; no decision refuses (ADR 0074 §1).
-3. It walks the open requests by priority, then oldest first, on admit, each view change and each settled attempt. [Routing](routing/AGENTS.md)'s `assess` ends a request no worker can serve, but a missing runtime the policy allows is first installed on one worker (ADR 0115); `select` picks among workers not claimed this pass or refused at their current view.
-4. No pick: a `noWait` request ends `NO_CAPACITY`; any other queues in the gateway (`lease.queued`).
-5. A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it restarts the walk without that worker.
-6. Grant: the gateway lease id is the caller's `leaseId`, else `<workerId>.<workerLeaseId>`. The index entry is added, `request.granted` emitted, and the worker's view re-read before any answer.
+1. `FleetLeaseCoordinator` admits under its own `SerializedDecision`: replay, requester limit, taken or ended lease id; then stores the request and emits `lease.requested`. With `gateway.admission.command` set it runs outside the lock; no decision refuses (ADR 0074 §1).
+2. It walks the open requests by priority then age on admit, each view change and each settled attempt. [Routing](routing/AGENTS.md)'s `assess` ends a request no worker can serve, but a missing runtime the policy allows is first installed on one worker; `select` picks among workers not claimed this pass or refused at their view.
+3. No pick: `noWait` ends `NO_CAPACITY`, else it queues. A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it restarts the walk without it. Grant: lease id is the caller's `leaseId`, else `<workerId>.<workerLeaseId>`.
 
 ## Known gaps
 
@@ -66,6 +68,6 @@ Relay:
 - **A dispatched request whose uplink drops may have granted a lease anyway.** Client sees `WORKER_UNREACHABLE`; the lease stands until TTL; a re-request may name it or get a second lease.
 - **A lease survives a gateway restart, but nothing renews it until the gateway is back.** Renew, release and exec fail; past the TTL it expires.
 - **Local agents and the gateway share a worker's capacity.** A busy machine answers `NO_CAPACITY`; `worker drain` leaves it to the owner.
-- **`device.exec` backpressure through a gateway does not slow the worker's own process.** A slow fleet client is buffered in the gateway.
+- **`device.exec` backpressure through a gateway does not slow the worker's own process.** A slow client is buffered in the gateway.
 - **A worker's future-stamped event keeps its own timestamp.** ADR 0014 §2 has the gateway republish the worker's `timestamp`; amending it is the maintainer's call.
 - **Gateway warm hits miss some devices.** A slim-pool device that failed its slim pass reports and counts as `full`; a default-slim worker's full device on an unslimmable runtime is no hit for a mode-less request, and a `--mode slim` request there misses a ready full device.

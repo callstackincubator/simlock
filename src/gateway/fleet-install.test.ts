@@ -25,6 +25,33 @@ const MISSING = { ...REQUEST, osVersion: "16.4" };
 
 // why: FleetInstalls is a part of the decomposed fleet coordinator; its ordering (which worker is asked, when a waiter queues) cannot be forced through one public call, so these tests drive the coordinator with scripted workers and read the install calls.
 describe("FleetLeaseCoordinator installs a missing runtime for a lease request, then routes it (ADR 0115)", () => {
+  it("refuses a request that would queue for an install with DAEMON_UPDATING and asks no worker to install while the gateway updates", async () => {
+    const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
+    const client = new ScriptedWorkerClient();
+    directory.add("wrk_a", client);
+    connectWorker(workers, "wrk_a", { downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS });
+    const installs: ComponentInstallInput[] = [];
+    client.installComponentHandler = async (input) => {
+      installs.push(input);
+      return {
+        component: input.version,
+        outcome: "installed",
+        platform: input.platform,
+        version: input.version,
+      };
+    };
+    coordinator.refuseQueuing(true);
+
+    const ended = coordinator
+      .request(MISSING, requestOptions({ allowDownload: true }))
+      .catch((error: unknown) => error);
+    await tick();
+
+    expect(await ended).toMatchObject({ code: "DAEMON_UPDATING" });
+    expect(installs).toEqual([]);
+    expect(coordinator.waitingRequests()).toEqual([]);
+  });
+
   it("asks one worker to install the exact version, lists the request as installing meanwhile, then grants it on the worker that lists the version", async () => {
     const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
     const client = new ScriptedWorkerClient();

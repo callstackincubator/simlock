@@ -38,6 +38,7 @@ export type WorkerReasonCode =
   | "unhealthy"
   | "drained"
   | "updating"
+  | "held"
   | "busy"
   | "no-driver"
   | "mode-unavailable"

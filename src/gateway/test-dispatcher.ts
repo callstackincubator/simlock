@@ -184,6 +184,8 @@ export function harness(
     readonly http?: (typeof gatewayConfig)["http"];
     readonly health?: "starting" | "running" | "failed";
     readonly load?: ConstructorParameters<typeof GatewayDispatcher>[0]["load"];
+    /** why: the daemon's composition of the rollout's skips and halt into the gateway's `status.get`; none leaves the option out. */
+    readonly autoUpdate?: GatewayDispatcherOptions["autoUpdate"];
     /** why: real alerts over a fake poster, wired as `testDestination`; none leaves the option out. */
     readonly alertDestinations?: readonly AlertDestination[];
     /** why: replaces the fake poster behind `alertDestinations`, for a case that needs a real connection. */
@@ -266,6 +268,7 @@ export function harness(
     version: "0.0.0-test",
     host: GATEWAY_HOST,
     ...(options.load === undefined ? {} : { load: options.load }),
+    ...(options.autoUpdate === undefined ? {} : { autoUpdate: options.autoUpdate }),
     leaseIndex,
     errorCode: (error) => (error instanceof DispatchError ? error.code : undefined),
     logger: new JsonLinesLogger({ clock, module: "gateway", sink: logSink }),

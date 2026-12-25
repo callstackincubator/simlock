@@ -28,6 +28,7 @@ export type { WorkerDirectory } from "./fleet-ports.js";
 // fallow-ignore-next-line unused-type -- public port shape: what a WorkerDirectory resolves a worker id to, for anyone supplying their own directory.
 export type { WorkerDispatchTarget } from "./fleet-ports.js";
 export { FleetLeaseCoordinator } from "./fleet-coordinator.js";
+export { createFleetRollout, startFleetRolloutTicks } from "./fleet-rollout.js";
 export { FleetLeaseIndex } from "./lease-index.js";
 export { REBUILD_WINDOW_MS } from "./fleet-forwarding.js";
 export type { FleetLeaseEntry } from "./lease-index.js";

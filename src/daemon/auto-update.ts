@@ -18,7 +18,13 @@ type SkipReason = NonNullable<AutoUpdateStatus["lastSkip"]>["reason"];
 export type AutoPolicy = "latest" | "patch";
 
 export type AutoPick =
-  | { readonly ok: true; readonly to: string | null }
+  | {
+      readonly ok: true;
+      readonly to: string | null;
+      readonly blocked?: string;
+      readonly oldestWorker?: string;
+      readonly nearer?: { readonly to: string; readonly oldestWorker: string };
+    }
   | { readonly ok: false; readonly message: string };
 
 const MAX_DEPRECATION_LOOKUPS = 3;
@@ -31,9 +37,16 @@ export async function pickAutoUpdate(
   now: number,
   npm: NpmCli,
   signal?: AbortSignal,
+  counted?: readonly string[],
 ): Promise<AutoPick> {
   try {
-    return await resolvePick(policy, running, minAgeMs, now, npm, signal);
+    const found = await qualifying(policy, running, minAgeMs, now, npm, signal);
+    if (!found.ok) return found;
+    const picked =
+      counted === undefined
+        ? await firstUndeprecated(found.candidates.slice(0, MAX_DEPRECATION_LOOKUPS), npm, signal)
+        : await resolveStep(found.candidates, running, counted, npm, signal);
+    return picked.ok ? picked : unresolved(policy, picked.message);
   } catch (error: unknown) {
     return unresolved(policy, errorMessage(error));
   }
@@ -45,14 +58,19 @@ function readPublishTimes(value: unknown) {
   return z.record(z.string(), z.string()).safeParse(record);
 }
 
-async function resolvePick(
+type Qualifying =
+  | { readonly ok: true; readonly candidates: readonly string[] }
+  | { readonly ok: false; readonly message: string };
+
+// why: the releases newer than the running one that the policy allows and that are old enough, newest first.
+async function qualifying(
   policy: AutoPolicy,
   running: string,
   minAgeMs: number,
   now: number,
   npm: NpmCli,
   signal: AbortSignal | undefined,
-): Promise<AutoPick> {
+): Promise<Qualifying> {
   const [tag, versions, times] = await Promise.all([
     npm.view("simlock@latest", signal),
     npm.versions(signal),
@@ -73,17 +91,85 @@ async function resolvePick(
         : version.split(".").slice(0, 2).join(".") === `${runningMajor}.${runningMinor}`,
     )
     .filter((version) => now - Date.parse(published.data[version] ?? "") >= minAgeMs)
-    .sort((left, right) => (isNewerVersion(left, right) ? -1 : 1))
-    .slice(0, MAX_DEPRECATION_LOOKUPS);
+    .sort((left, right) => (isNewerVersion(left, right) ? -1 : 1));
+  return { ok: true, candidates };
+}
+
+async function firstUndeprecated(
+  candidates: readonly string[],
+  npm: NpmCli,
+  signal: AbortSignal | undefined,
+): Promise<AutoPick> {
   for (const version of candidates) {
     const flagged = await npm.field(`simlock@${version}`, "deprecated", signal);
-    if (!flagged.ok) return unresolved(policy, flagged.message);
+    if (!flagged.ok) return { ok: false, message: flagged.message };
     if (flagged.value === null) return { ok: true, to: version };
   }
   return { ok: true, to: null };
 }
 
-function unresolved(policy: AutoPolicy, message: string): AutoPick {
+const MAX_STEP_LOOKUPS = 20;
+
+interface StepRelease {
+  readonly to: string;
+  readonly oldestWorker: string;
+}
+
+// why: a deprecated release is no step; one that names no `oldestWorker` serves workers from itself on.
+async function readStepRelease(
+  version: string,
+  npm: NpmCli,
+  signal?: AbortSignal,
+): Promise<{ ok: true; step: StepRelease | null } | { ok: false; message: string }> {
+  const flagged = await npm.field(`simlock@${version}`, "deprecated", signal);
+  if (!flagged.ok) return { ok: false, message: flagged.message };
+  if (flagged.value !== null) return { ok: true, step: null };
+  const oldest = await npm.field(`simlock@${version}`, "simlock.oldestWorker", signal);
+  if (!oldest.ok) return { ok: false, message: oldest.message };
+  return {
+    ok: true,
+    step: { to: version, oldestWorker: typeof oldest.value === "string" ? oldest.value : version },
+  };
+}
+
+/**
+ * why: I12: the gateway's step is the newest candidate that is not deprecated and whose `oldestWorker` is at or before the gateway's own release (a release that serves no older worker than the gateway's is safe to step to), or with no counted workers the newest not deprecated, kept with its `oldestWorker` and the nearer release that does qualify, for a worker that connects before the gateway steps. Run by the daily check, so no tick runs npm.
+ */
+async function resolveStep(
+  candidates: readonly string[],
+  gatewayRelease: string,
+  counted: readonly string[],
+  npm: NpmCli,
+  signal?: AbortSignal,
+): Promise<AutoPick> {
+  let first: StepRelease | undefined;
+  let newest: StepRelease | undefined;
+  for (const version of candidates.slice(0, MAX_STEP_LOOKUPS)) {
+    const read = await readStepRelease(version, npm, signal);
+    if (!read.ok) return read;
+    const { step } = read;
+    if (step === null) continue;
+    newest ??= step;
+    if (!isNewerVersion(step.oldestWorker, gatewayRelease)) {
+      return first === undefined ? { ok: true, ...step } : { ok: true, ...first, nearer: step };
+    }
+    if (counted.length === 0) first ??= step;
+  }
+  return withoutQualifying(first, newest);
+}
+
+// why: no candidate serves the gateway's own release; with no counted worker the newest is kept anyway for a fleet that is not there yet, else none is a step and the newest that is not deprecated is named as blocked, with the oldest worker it serves; when every candidate is deprecated nothing is blocked, there is only nothing to step to.
+function withoutQualifying(
+  first: StepRelease | undefined,
+  newest: StepRelease | undefined,
+): AutoPick {
+  if (first !== undefined) return { ok: true, ...first };
+  return newest === undefined
+    ? { ok: true, to: null }
+    : { ok: true, to: null, blocked: newest.to, oldestWorker: newest.oldestWorker };
+}
+
+function unresolved(policy: AutoPolicy, message: string): { ok: false; message: string } {
   return { ok: false, message: `could not resolve simlock@${policy}: ${message}` };
 }
 
@@ -91,6 +177,7 @@ export function autoUpdateStatusOf(
   config: Pick<Config, "gateway" | "update">,
   lastSkip: AutoUpdateStatus["lastSkip"] = null,
   lastUpdate: AutoUpdateStatus["lastUpdate"] = null,
+  rollout: Pick<AutoUpdateStatus, "halted" | "paused"> = { halted: null, paused: false },
 ): AutoUpdateStatus {
   const { update } = config;
   return {
@@ -100,8 +187,8 @@ export function autoUpdateStatusOf(
     managedBy: isJoined(config) ? "gateway" : null,
     lastUpdate,
     lastSkip,
-    paused: false,
-    halted: null,
+    paused: rollout.paused,
+    halted: rollout.halted,
   };
 }
 

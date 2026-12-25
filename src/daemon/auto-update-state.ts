@@ -15,11 +15,24 @@ const stampSchema = z.object({
   at: z.number().int().min(0),
 });
 
+const haltedSchema = z.object({
+  to: versionSchema,
+  workerId: versionSchema.nullable(),
+  reason: z.enum(["worker-failed", "worker-unhealthy", "gateway-failed"]),
+  message: z.string().max(2000),
+  at: z.number().int().min(0),
+});
+
 // why: S1 holds a gateway's keys too (#2449, #2451), so unknown keys are carried through every write.
 const recordSchema = z.looseObject({
   pending: stampSchema.optional(),
   lastUpdate: stampSchema.optional(),
   failed: stampSchema.extend({ stage: z.enum(["installing", "restarting"]) }).optional(),
+  // why: the gateway's rollout keys (#2449): a halt, the pause, the operator's `now` and the release whose `fleet.update-finished` went out.
+  halted: haltedSchema.optional(),
+  paused: z.literal(true).optional(),
+  now: z.object({ at: z.number().int().min(0) }).optional(),
+  announced: versionSchema.optional(),
 });
 
 export type AutoUpdateRecord = z.infer<typeof recordSchema>;

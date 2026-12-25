@@ -190,6 +190,20 @@ describe("GatewayDispatcher", () => {
     expect(list.workers.map((worker) => worker.installs)).toEqual([[install], []]);
   });
 
+  it("worker.list says which workers the rollout holds: held true for one, held false for the rest", async () => {
+    const { dispatcher, workers } = harness();
+    workers.connected("wrk_1", undefined, "0.3.0");
+    workers.connected("wrk_2", undefined, "0.3.0");
+    workers.setHeld("wrk_2", true);
+
+    const list = await dispatcher.dispatch("worker.list", {}, session());
+
+    expect(list.workers.map((worker) => [worker.id, worker.held])).toEqual([
+      ["wrk_1", false],
+      ["wrk_2", true],
+    ]);
+  });
+
   it("reports its own host with no tools on status.get, and each worker's on its view", async () => {
     const { dispatcher, workers } = harness();
     workers.connected("wrk_1", "mac-mini-1", "0.3.0");
