@@ -433,7 +433,11 @@ export async function buildDispatcher(
     eventHistory: resolveEventHistoryOverride(eventBus, overrides.eventHistory),
     ...(overrides.historyPath === undefined ? {} : { historyPath: overrides.historyPath }),
     ...(overrides.gatewayState === undefined ? {} : { gatewayState: overrides.gatewayState }),
-    gatewayUpdateHold: new GatewayUpdateHold({ leasing: engine.leasing, updating: () => false }),
+    gatewayUpdateHold: new GatewayUpdateHold({
+      leasing: engine.leasing,
+      updating: () => false,
+      operatorWorkRunning: () => wiring.components.inProgress().length > 0,
+    }),
     health: () => overrides.health ?? "running",
     hostFacts: overrides.hostFacts ?? (() => ({ ...HOST_SYSTEM, tools: [] })),
     instanceId: "instance-1",

@@ -729,6 +729,7 @@ export async function composeWorker(
     });
     leasing.announceQueueDepth();
   };
+  const operatorWorkRunning = (): boolean => components.busy || core.nuke.busy;
   let update: ReturnType<typeof createUpdateCoordinator> | undefined;
   let autoUpdate: AutoUpdate | undefined;
   const tokenConnections = createTokenConnections();
@@ -776,6 +777,7 @@ export async function composeWorker(
     gatewayUpdateHold: new GatewayUpdateHold({
       leasing,
       updating: () => (update?.state().update ?? null) !== null,
+      operatorWorkRunning,
     }),
     ...(memoryPressure === undefined
       ? {}
@@ -1034,7 +1036,7 @@ export async function composeWorker(
       pick: () => versionCheck.pick(),
       leasing,
       coordinator: update,
-      operatorWorkRunning: () => components.busy || core.nuke.busy,
+      operatorWorkRunning,
     });
   }
   const daemonStarted = daemon.start().finally(() => {
