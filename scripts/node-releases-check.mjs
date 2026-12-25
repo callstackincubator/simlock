@@ -3,12 +3,13 @@
 // [--index <url|file>] [--schedule <url|file>]`: says when src/dispatch/node-releases.json, the list of
 // Node versions `simlock doctor` judges a daemon's Node by, is older than what Node has published. A
 // person keeps that list: `fixedIn` holds each supported line's first version with every security fix,
-// `lookedAt` the UTC day somebody last compared it with Node's own pages, and `postsThatDay` the last part
-// of the URL of each post dated that same day which they had read. It finds:
+// `lookedAt` the UTC day somebody last compared it with Node's own pages, and `postsRead` the last part
+// of the URL of each post dated that day or up to two days before it which they had read. It finds:
 //
-//   a new post           in Node's vulnerability feed, dated after `lookedAt`, or on that day and not
-//                        in `postsThatDay`. The posts count because the index does not mark every one:
-//                        it has 26.15.1 as an ordinary release.
+//   a new post           in Node's vulnerability feed, dated two days before `lookedAt` or later, and not
+//                        in `postsRead`: Node publishes some posts a day after their date. The posts
+//                        count because the index does not mark every one: it has 26.15.1 as an
+//                        ordinary release.
 //   a security release   in the release index, of a line Node supports and above that line in the list
 //   an ended line        a line in the list whose support, by the release schedule, is over
 //   an unreadable source one that does not answer or has another shape than the one read here
@@ -46,6 +47,7 @@ const SOURCES = {
 };
 const FETCH_TIMEOUT_MS = 30_000;
 const TITLE_SHOWN_MAX = 200;
+const LATE_POST_MS = 2 * 24 * 60 * 60_000;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const VERSION = /^(\d+)\.\d+\.\d+$/;
 const INDEX_VERSION = /^v\d+\.\d+\.\d+(-[\w.]+)?$/;
@@ -75,7 +77,7 @@ function readList(path, today) {
   const list = JSON.parse(readFileSync(path, "utf8"));
   demand(isDate(list.lookedAt), `${path}: lookedAt is no YYYY-MM-DD date`);
   demand(list.lookedAt <= today, `${path}: lookedAt is in the future`);
-  demand(Array.isArray(list.postsThatDay), `${path}: postsThatDay is no array`);
+  demand(Array.isArray(list.postsRead), `${path}: postsRead is no array`);
   const lines = Object.entries(list.fixedIn);
   demand(lines.length > 0, `${path}: fixedIn names no line`);
   for (const [line, version] of lines) {
@@ -162,10 +164,9 @@ async function readSource(key, list) {
 }
 
 function newPosts(posts, list) {
+  const from = new Date(Date.parse(list.lookedAt) - LATE_POST_MS).toISOString().slice(0, 10);
   return posts
-    .filter(({ date, slug }) =>
-      date === list.lookedAt ? !list.postsThatDay.includes(slug) : date > list.lookedAt,
-    )
+    .filter(({ date, slug }) => date >= from && !list.postsRead.includes(slug))
     .map(
       ({ date, slug, title }) =>
         `A post of ${date}, ${asCode(title)}: https://nodejs.org/en/blog/vulnerability/${slug}`,
@@ -174,7 +175,9 @@ function newPosts(posts, list) {
 
 /** why: nothing inside a code span is a mention, a link, an issue reference or HTML, and only a backtick ends one. */
 function asCode(text) {
-  return `\`${oneLine(text.replaceAll("`", "")).slice(0, TITLE_SHOWN_MAX)}\``;
+  // why: cut between characters, since half of one is written as another and would look new each week.
+  const shown = [...oneLine(text.replaceAll("`", ""))].slice(0, TITLE_SHOWN_MAX).join("");
+  return `\`${shown}\``;
 }
 
 function isNewer(candidate, listed) {
@@ -256,8 +259,8 @@ ${bullets(lines)}
 To settle this, in one change:
 
 1. In \`fixedIn\`, set each line Node supports to its first version with every fix. Read each post: the release index does not mark every fix. Remove a line whose support ended.
-2. Set \`lookedAt\` to today (UTC), and \`postsThatDay\` to the last part of the URL of each post dated today that you read, or to \`[]\`.
-3. Give the table in \`src/dispatch/security-findings.test.ts\` the same versions.
+2. Set \`lookedAt\` to today (UTC), and \`postsRead\` to the last part of the URL of each post dated today or in the two days before that you read, or to \`[]\`.
+3. Give the table in \`src/dispatch/security-findings.test.ts\` the same versions, and move the rows just below and above them and the nightly ones along.
 4. If a source could not be read, fix \`scripts/node-releases-check.mjs\`.
 
 While this issue is open, the weekly check adds what is new here as a comment.

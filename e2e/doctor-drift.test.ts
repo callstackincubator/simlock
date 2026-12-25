@@ -18,6 +18,13 @@ interface Finding {
   readonly detail?: string;
 }
 
+/** why: the finding about Node depends on the Node this test runs on, and no command here changes that. */
+function findingsOf(result: { readonly json?: unknown }): Finding[] {
+  return (result.json as { findings: Finding[] }).findings.filter(
+    ({ kind }) => kind !== "node-lacks-security-fixes",
+  );
+}
+
 async function deviceRows(env: Awaited<ReturnType<typeof withDaemon>>): Promise<DeviceRow[]> {
   const result = await env.cli(["list", "--devices"]);
   if (result.code !== 0) throw new Error(`simlock list --devices failed: ${result.stderr}`);
@@ -236,7 +243,7 @@ describe("doctor and drift", () => {
 
     const missing = await env.cli(["doctor"]);
     expect(missing.code).toBe(0);
-    expect((missing.json as { findings: unknown[] }).findings).toEqual([
+    expect(findingsOf(missing)).toEqual([
       { kind: "prerequisite-missing", platform: "android", ...emulator },
     ]);
     expect(missing.stderr).toContain(
@@ -246,7 +253,7 @@ describe("doctor and drift", () => {
 
     await env.driverScript.set({ android: {} });
     const installed = await env.cli(["doctor"]);
-    expect((installed.json as { findings: unknown[] }).findings).toEqual([]);
+    expect(findingsOf(installed)).toEqual([]);
     expect(installed.stderr).not.toContain("Missing [");
   });
 
@@ -262,8 +269,7 @@ describe("doctor and drift", () => {
     };
     await env.driverScript.set({ ios: orphanScript });
     const operations = async () => (await env.driverLog.calls()).map((call) => call.operation);
-    const kinds = (result: { json?: unknown }) =>
-      (result.json as { findings: Finding[] }).findings.map((f) => f.kind);
+    const kinds = (result: { json?: unknown }) => findingsOf(result).map((f) => f.kind);
 
     const reported = await env.cli(["doctor"]);
     expect(reported.code).toBe(0);
@@ -309,7 +315,7 @@ describe("doctor and drift", () => {
     const purged = await env.cli(["doctor", "--purge-orphans", "--yes"]);
     expect(purged.code).toBe(0);
     // why: Both findings go: destroying the device covers the process it was running.
-    expect((purged.json as { findings: Finding[] }).findings).toEqual([]);
+    expect(findingsOf(purged)).toEqual([]);
     expect(
       (await operations()).filter((operation) => operation !== "listManaged"),
       "the root is re-proven before anything is destroyed",

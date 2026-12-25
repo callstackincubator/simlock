@@ -26,17 +26,18 @@ const JSON_PARSE_POST = `- A post of 2026-12-17, \`Node.js 26.15.1 fixes a criti
 
 interface List {
   readonly lookedAt: string;
-  readonly postsThatDay: readonly string[];
+  readonly postsRead: readonly string[];
   readonly fixedIn: Readonly<Record<string, string>>;
 }
 const CURRENT: List = {
   lookedAt: "2026-12-18",
-  postsThatDay: [],
+  postsRead: [JSON_PARSE_SLUG],
   fixedIn: { "22": "22.24.0", "24": "24.24.0", "26": "26.15.1" },
 };
 const BEFORE_JSON_PARSE: List = {
   ...CURRENT,
   lookedAt: "2026-12-10",
+  postsRead: ["december-2026-security-releases"],
   fixedIn: { ...CURRENT.fixedIn, "26": "26.15.0" },
 };
 
@@ -126,6 +127,8 @@ interface RunOptions {
   readonly today?: string;
 }
 
+const LONG_TITLE = `${"x".repeat(199)}😀😀`;
+
 describe("the weekly look at Node's releases (scripts/node-releases-check.mjs)", () => {
   it("finds a post since the list's date, a security release above the list and an ended line in Node's own sources, and nothing once the list and its date are updated", async () => {
     const { run } = setup();
@@ -138,7 +141,13 @@ describe("the weekly look at Node's releases (scripts/node-releases-check.mjs)",
           // why: the post came out later on the day somebody looked, and they then list it.
           list: { ...BEFORE_JSON_PARSE, lookedAt: "2026-12-17" },
           found: [JSON_PARSE_POST],
-          updated: { ...CURRENT, lookedAt: "2026-12-17", postsThatDay: [JSON_PARSE_SLUG] },
+          updated: { ...CURRENT, lookedAt: "2026-12-17" },
+        },
+        {
+          // why: Node dated the post the day before it came out, and somebody looked in between.
+          list: { ...BEFORE_JSON_PARSE, lookedAt: "2026-12-18" },
+          found: [JSON_PARSE_POST],
+          updated: CURRENT,
         },
         {
           list: { ...CURRENT, fixedIn: { ...CURRENT.fixedIn, "22": "22.23.5" } },
@@ -293,6 +302,19 @@ describe("the weekly look at Node's releases (scripts/node-releases-check.mjs)",
     const refused = await run(BEFORE_JSON_PARSE, { sources: { posts: elsewhere } });
     expect(refused.status).toBe(1);
     expect(refused.stdout).not.toContain("evil.example");
+  });
+
+  it("cuts a long title between characters, so it is not taken for new the next week", async () => {
+    const { file, issueAt, run } = setup();
+    const posts = readFileSync(SOURCES.posts, "utf8");
+    const real = "Node.js 26.15.1 fixes a critical vulnerability in JSON.parse";
+    const long = file("long.xml", posts.replace(real, LONG_TITLE));
+
+    await run(BEFORE_JSON_PARSE, { sources: { posts: long } });
+    await run(BEFORE_JSON_PARSE, { sources: { posts: long } });
+
+    expect(issueAt(0).body).toContain(`${"x".repeat(199)}😀\``);
+    expect(issueAt(0).comments).toEqual([]);
   });
 
   it("refuses a list whose date is in the future or whose version is of another line, instead of finding nothing", async () => {
