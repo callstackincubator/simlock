@@ -344,14 +344,8 @@ class Coordinator implements UpdateCoordinator {
     this.#refuseWhenStopped();
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     const run = this.#run;
-    if (run !== undefined) {
-      if (input.force === true && run.stage === "waiting") {
-        run.forced = true;
-        await this.#install(run);
-      }
-      return this.#outcome(false, null);
-    }
-    if (this.#shared !== undefined) return this.#outcome(false, null);
+    if (run !== undefined && input.force === true) await this.#forceNow(run);
+    if (run !== undefined || this.#shared !== undefined) return this.#outcome(false, null);
     const to = await this.#resolve(input.version ?? "latest");
     const { version } = this.options;
     if (to === version || (input.version === undefined && !isNewerVersion(to, version))) {
@@ -360,6 +354,12 @@ class Coordinator implements UpdateCoordinator {
     await this.#requireNpmInstall(false);
     await this.#begin(to, input.force === true);
     return this.#outcome(true, to);
+  }
+
+  async #forceNow(run: Run): Promise<void> {
+    if (run.stage !== "waiting") return;
+    run.forced = true;
+    await this.#install(run);
   }
 
   async #resolve(spec: string): Promise<string> {

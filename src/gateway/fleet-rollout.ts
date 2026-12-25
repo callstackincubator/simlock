@@ -231,6 +231,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const giveUpRestart = (id: string): void => {
     if (restartingSince.delete(id)) workers.setRestarting(id, undefined);
   };
+  const showWait = (id: string, entry: SentEntry, waits: boolean): void => {
+    if (waits && clock.now() - entry.at >= IDLE_WAIT_MS) skipped.set(id, "busy");
+    if (!waits && entry.waits === true) skipped.delete(id);
+  };
   // why: how long a lease lasts is no health failure, so the 30 minutes start again until the wait ends; the worker refuses leases meanwhile, so it keeps its place and is shown as busy once it has waited as long as a held one may.
   const observeWaits = (): void => {
     const now = clock.now();
@@ -240,8 +244,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         entry.since = now;
         if (restartingSince.has(id)) restartingSince.set(id, now);
       }
-      if (waits && now - entry.at >= IDLE_WAIT_MS) skipped.set(id, "busy");
-      if (!waits && entry.waits === true) skipped.delete(id);
+      showWait(id, entry, waits);
       entry.waits = waits;
     }
   };
@@ -609,6 +612,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       return false;
     }
   };
+  const takeStep = (picked: ReturnType<typeof stepFor>): { readonly to: string } | "skipped" => {
+    if (ownUpdateHeld(picked) || picked.to === null) return "skipped";
+    return installUnclear(picked.to) ? "skipped" : { to: picked.to };
+  };
   // why: "waiting" is a skip a later tick may lift (a queued request, a busy updater, a closed window, a worker that fell behind meanwhile), so S1's `now` stays; "skipped" is the step's own refusal for this round.
   const ownStep = (): { readonly to: string } | OwnUpdate => {
     const kept = options.step();
@@ -622,10 +629,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       skip(null, "resolve-failed", kept.message, () => options.step()?.ok === false);
       return "skipped";
     }
-    if (kept === null) return "skipped";
-    const picked = stepFor(kept);
-    if (ownUpdateHeld(picked) || picked.to === null) return "skipped";
-    return installUnclear(picked.to) ? "skipped" : { to: picked.to };
+    return kept === null ? "skipped" : takeStep(stepFor(kept));
   };
   // why: an attempt that ends before its launch gives back the holds it took, but not a running updater's: it will stop the joined worker.
   const endAttempt = (result: OwnUpdate): OwnUpdate => {
@@ -891,13 +895,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         ? [view]
         : [];
     });
+  // why: a sent worker refuses leases until its update ends, so it keeps its hold and its place however long that takes.
+  const staysHeld = (view: WorkerView, heldAt: number): boolean =>
+    sent.has(view.id) || isIdle(view) || clock.now() - heldAt < IDLE_WAIT_MS;
   const releaseSettled = (behind: readonly WorkerView[]): void => {
     for (const [id, heldAt] of held) {
       if (id === joinedView()?.id) continue;
       const view = behind.find((candidate) => candidate.id === id);
-      // why: a sent worker refuses leases until its update ends, so it keeps its hold and its place however long that takes.
-      if (view !== undefined && sent.has(id)) continue;
-      if (view !== undefined && (isIdle(view) || clock.now() - heldAt < IDLE_WAIT_MS)) continue;
+      if (view !== undefined && staysHeld(view, heldAt)) continue;
       if (view !== undefined) skipped.set(id, "busy");
       held.delete(id);
       workers.setHeld(id, false);
