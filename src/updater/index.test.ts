@@ -865,6 +865,15 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
   const readResult = async (filesystem: MemoryFilesystem, path: string): Promise<unknown> =>
     (await filesystem.exists(path)) ? JSON.parse(await filesystem.readFile(path)) : undefined;
 
+  const partsOf = (role: DaemonRole) => {
+    const gateway = role === "gateway";
+    const args = started(...(gateway ? ["--gateway"] : []));
+    return {
+      dataDirectory: gateway ? "/home/.simlock/gateway" : "/home/.simlock",
+      start: { match: { command: process.execPath, args } },
+    };
+  };
+
   const orphan = async (
     spec: {
       readonly role?: DaemonRole;
@@ -887,7 +896,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     const role = spec.role ?? "worker";
     const clock = new FakeClock(EPOCH);
     const filesystem = spec.filesystem ?? new MemoryFilesystem();
-    const dataDirectory = role === "gateway" ? "/home/.simlock/gateway" : "/home/.simlock";
+    const { dataDirectory, start } = partsOf(role);
     await filesystem.mkdirp(dataDirectory);
     await filesystem.mkdirp(PACKAGE_ROOT);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
@@ -929,12 +938,6 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       ...(spec.install === undefined ? {} : { install: spec.install }),
       ...(spec.hash === undefined ? {} : { downloadedHash: [spec.hash] }),
     });
-    const start = {
-      match: {
-        command: process.execPath,
-        args: started(...(role === "gateway" ? ["--gateway"] : [])),
-      },
-    };
     const runs = spec.runs ?? [true];
     const processes = new ScriptedProcessRunner(
       runs.map((works, index) => ({

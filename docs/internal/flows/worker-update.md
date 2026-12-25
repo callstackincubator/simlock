@@ -36,7 +36,7 @@ refused or event emitted (`src/daemon/update-coordinator.ts`):
 - It has 20 s with its start, and a stop of the daemon ends it, so with npm's two calls a worker answers within its gateway's 90 s.
 - The signed hash is kept in the run over a wait for leases and handed to the updater as `--sha512`. A release that was proved is not asked about again while the daemon runs:
   an automatic update that waits for leases looks at every tick.
-- With `update.verify` false no server is asked and the updater gets no hash. A joint update is checked once, under the gateway's setting.
+- With `update.verify` false no server is asked and the updater gets no hash. A worker that starts so also forgets the release it could not prove; a halted rollout still waits for `resume`. A joint update is checked once, under the gateway's setting.
 - **Automatic updates.** A lone worker keeps an `UPDATE_NOT_VERIFIED` release as `failed` with `notVerified` in `auto-update.json`, says `not-verified` once and leaves it until a newer release
   or `resume`; after `UPDATE_RESOLVE_FAILED` it waits 15 minutes, a new window or `update now`. The rollout halts on the first, from a worker (`worker-failed`) or for the gateway's own update
   (`gateway-failed`), and skips on the second for the round.

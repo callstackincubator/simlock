@@ -168,11 +168,7 @@ export class NodeProcessRunner implements ProcessRunner {
       options.lineEnd ?? "newline",
       this.exitDeferralCapMs,
       this.exitGraceMs,
-      windowsKillOf(
-        launch.windowsVerbatimArguments || options.killTree === true,
-        options.killChildren === true || options.keepsTerminal === true,
-        options.outlivesCaller === true,
-      ),
+      killFor(launch, options),
       runLimits(options),
     );
   }
@@ -671,4 +667,12 @@ function windowsKillOf(wrapped: boolean, killChildren: boolean, headless: boolea
   if (wrapped) return "tree";
   if (headless && process.platform === "win32") return killChildren ? "grandchildren" : "children";
   return killChildren ? "children" : "child";
+}
+
+function killFor(launch: ChildLaunch, options: ProcessRunOptions): WindowsKill {
+  return windowsKillOf(
+    launch.windowsVerbatimArguments || options.killTree === true,
+    options.killChildren === true || options.keepsTerminal === true,
+    options.outlivesCaller === true,
+  );
 }

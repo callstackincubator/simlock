@@ -250,7 +250,7 @@ describe("simlock update against a local npm registry", () => {
     expect(unchecked.error).toEqual({
       code: "UPDATE_RESOLVE_FAILED",
       message:
-        "could not check who built simlock 0.0.1-b: registry.npmjs.org did not answer (ECONNREFUSED). If this machine cannot reach it, run simlock config set update.verify false and simlock daemon restart. Nothing changed.",
+        "could not check who built simlock 0.0.1-b: registry.npmjs.org did not answer (ECONNREFUSED). If that daemon's machine cannot reach it, run simlock config set update.verify false and simlock daemon restart there. Nothing changed.",
     });
     expect(await versionRunning()).toBe("0.0.1-a");
     expect((await env.events()).filter(({ event }) => event.startsWith("daemon.update"))).toEqual(

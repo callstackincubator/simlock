@@ -256,7 +256,7 @@ class Coordinator implements UpdateCoordinator {
     const run = role === "gateway" ? "simlock --gateway" : "simlock";
     throw new DispatchError(
       "UPDATE_RESOLVE_FAILED",
-      `could not check who built simlock ${to}: ${checked.message}. If this machine cannot reach it, run ${run} config set update.verify false and ${run} daemon restart. Nothing changed.`,
+      `could not check who built simlock ${to}: ${checked.message}. If that daemon's machine cannot reach it, run ${run} config set update.verify false and ${run} daemon restart there. Nothing changed.`,
     );
   }
 
@@ -787,8 +787,10 @@ class Coordinator implements UpdateCoordinator {
   async #reconcileAutoRecord(): Promise<void> {
     await this.#loadRaw();
     const { pending, ...record } = this.#auto;
-    // why: S1: a start on a version other than `failed.from` is a later update by hand or a rollback, so the release that failed gets another try.
-    const stale = record.failed !== undefined && record.failed.from !== this.options.version;
+    // why: S1: a start on a version other than `failed.from` is a later update by hand or a rollback, so the release that failed gets another try. One nobody could prove gets it once `update.verify` is off too.
+    const { failed } = record;
+    const unchecked = failed?.notVerified === true && this.options.releaseCheck === null;
+    const stale = unchecked || (failed !== undefined && failed.from !== this.options.version);
     const kept = stale ? omitFailed(record) : record;
     this.#auto = this.#settlePending(kept, pending);
     if (stale || pending !== undefined) await this.#persist(this.#auto);

@@ -18,9 +18,11 @@ const HASH = "ab".repeat(64);
 const LATE = "the check did not end within 20 seconds";
 const BROKEN = "the check did not end as it should";
 
+type Run = Partial<ProcessResult> | "hangs";
+
 async function rig(
-  result: Partial<ProcessResult> | "hangs",
-  { ignoresSigterm = false }: { readonly ignoresSigterm?: boolean } = {},
+  result: Run,
+  { ignoresSigterm = false, next }: { ignoresSigterm?: boolean; next?: Run } = {},
 ) {
   const clock = new FakeClock(1_000);
   const filesystem = new MemoryFilesystem();
@@ -29,17 +31,18 @@ async function rig(
   await filesystem.mkdirp(KEYS);
   await filesystem.writeFileAtomic(join(KEYS, "root.json"), "cut sho");
   const keysAtStart: string[][] = [];
-  const runner = new ScriptedProcessRunner([
-    {
+  const runs = next === undefined ? [result] : [result, next];
+  const runner = new ScriptedProcessRunner(
+    runs.map((run) => ({
       match: { command: NODE, args: [NPM, "run", "-g", "--silent", "release-check"] },
-      ...(result === "hangs"
+      ...(run === "hangs"
         ? { hangs: true, ignoresSigterm }
-        : { result: { code: 0, stdout: "", stderr: "", ...result } }),
+        : { result: { code: 0, stdout: "", stderr: "", ...run } }),
       onSpawn: async () => {
         keysAtStart.push(await filesystem.readdir(KEYS));
       },
-    },
-  ]);
+    })),
+  );
   const check = new NodeReleaseCheck({
     clock,
     filesystem,
@@ -70,10 +73,24 @@ describe("NodeReleaseCheck", () => {
     expect(options.env).toMatchObject({
       Path: `/opt/node/bin${delimiter}/usr/bin`,
       SIMLOCK_RELEASE_CHECK: "0.4.0",
-      SIMLOCK_RELEASE_CHECK_KEYS: KEYS,
+      SIMLOCK_RELEASE_CHECK_KEYS: join(KEYS, "1"),
     });
-    expect(keysAtStart).toEqual([[]]);
-    expect(await filesystem.exists(KEYS)).toBe(false);
+    expect(keysAtStart).toEqual([["1"]]);
+    expect(await filesystem.readdir(KEYS)).toEqual([]);
+  });
+
+  it("leaves the keys of a check that still runs alone while another beside it starts and ends", async () => {
+    const { check, clock, filesystem, runner } = await rig("hangs", { next: { stdout: good } });
+    const running = check.check("0.4.0", never);
+    await expect.poll(() => runner.calls.length).toBe(1);
+    await filesystem.writeFileAtomic(join(KEYS, "1", "root.json"), "whole");
+
+    expect(await check.check("0.4.0", never)).toMatchObject({ outcome: "verified" });
+
+    expect(await filesystem.readdir(KEYS)).toEqual(["1"]);
+    expect(await filesystem.readFile(join(KEYS, "1", "root.json"))).toBe("whole");
+    await clock.advance(20_000);
+    expect(await running).toEqual({ outcome: "unavailable", message: LATE });
   });
 
   it("takes only a whole answer about this version for verified, and calls whatever else the process does unavailable", async () => {

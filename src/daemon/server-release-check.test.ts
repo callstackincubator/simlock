@@ -84,7 +84,7 @@ describe("daemon.update and who built the release (ADR 0147)", () => {
       {
         code: "UPDATE_RESOLVE_FAILED",
         message:
-          "could not check who built simlock 0.4.0: registry.npmjs.org did not answer. If this machine cannot reach it, run simlock config set update.verify false and simlock daemon restart. Nothing changed.",
+          "could not check who built simlock 0.4.0: registry.npmjs.org did not answer. If that daemon's machine cannot reach it, run simlock config set update.verify false and simlock daemon restart there. Nothing changed.",
       },
     ];
     for (const error of refusals) {

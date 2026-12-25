@@ -910,6 +910,17 @@ describe("a worker with update.auto on", () => {
     expect(check.checked).toEqual([]);
   });
 
+  it("takes a release it could not prove once a start finds update.verify off", async () => {
+    const failed = { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5, notVerified: true };
+    const worker = await rigFor({
+      npm: releases(),
+      autoUpdateFile: JSON.stringify({ failed }),
+    });
+    worker.clock.advance(5 * 60_000);
+    await expect.poll(() => worker.launcher.launches).toMatchObject([{ to: "0.12.0" }]);
+    expect(worker.skipped).toEqual([]);
+  });
+
   it("tries a release again that could not be checked, not at each tick or lease but a quarter of an hour later or at update now, and checks one it proved no second time while leases hold it back", async () => {
     const down = { outcome: "unavailable", message: "registry.npmjs.org did not answer" } as const;
     const check = new FakeReleaseCheck([down, down, down, signed]);

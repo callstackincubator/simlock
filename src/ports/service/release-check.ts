@@ -77,6 +77,9 @@ const LATE = "the check did not end within 20 seconds";
  * As a global call (`-g`) in Simlock's own package folder, npm reads that folder's `package.json` and no project's npmrc. Tried on npm 10, 11 and 12.
  */
 export class NodeReleaseCheck implements ReleaseCheck {
+  #cleared: Promise<void> | undefined;
+  #checks = 0;
+
   constructor(private readonly options: NodeReleaseCheckOptions) {}
 
   async check(version: string, stop: AbortSignal): Promise<ReleaseCheckOutcome> {
@@ -99,13 +102,10 @@ export class NodeReleaseCheck implements ReleaseCheck {
   }
 
   async #run(version: string, stop: AbortSignal): Promise<ReleaseCheckOutcome> {
-    const { dataDirectory, filesystem, packageRoot, runner } = this.options;
+    const { filesystem, packageRoot, runner } = this.options;
     const node = this.options.execPath ?? process.execPath;
     const script = await npmScript(filesystem, node);
-    // why: emptied for each check, as one that was killed halfway leaves files the library would trip over for good.
-    const keys = join(dataDirectory, KEYS_FOLDER);
-    await filesystem.rm(keys);
-    await filesystem.mkdir(keys, { mode: DATA_DIRECTORY_MODE });
+    const keys = await this.#keysFolder();
     try {
       const result = await runner.run(node, [script, "run", "-g", "--silent", "release-check"], {
         cwd: packageRoot,
@@ -124,6 +124,23 @@ export class NodeReleaseCheck implements ReleaseCheck {
     } finally {
       await filesystem.rm(keys).catch(() => undefined);
     }
+  }
+
+  // why: a folder for each check, as an automatic one and one a user asked for may run at once. What a daemon killed halfway left would trip the library over for good, so the first check clears it.
+  async #keysFolder(): Promise<string> {
+    const { dataDirectory, filesystem } = this.options;
+    const root = join(dataDirectory, KEYS_FOLDER);
+    this.#checks += 1;
+    const keys = join(root, String(this.#checks));
+    this.#cleared ??= filesystem.rm(root);
+    try {
+      await this.#cleared;
+    } catch (error: unknown) {
+      this.#cleared = undefined;
+      throw error;
+    }
+    await filesystem.mkdirp(keys, { mode: DATA_DIRECTORY_MODE });
+    return keys;
   }
 }
 

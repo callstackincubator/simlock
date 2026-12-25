@@ -623,6 +623,61 @@ describe("the gateway's own update to a release nobody can prove to be ours (ADR
       expect(started).toEqual(["0.12.0"]);
     },
   );
+
+  it("keeps the operator's update now through the halt, so a resume outside the window goes on", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    let wrong = true;
+    const started: string[] = [];
+    const rollout = rolloutOver(fleet, 1, memoryFile(), "02:00-03:00", {
+      version: "0.11.0",
+      step: () => ({ ok: true, to: "0.12.0", oldestWorker: "0.11.0" }),
+      update: {
+        requireInstall: async () => {
+          if (wrong) throw new SimlockError("UPDATE_NOT_VERIFIED", "domain", "npm has none", {});
+        },
+        start: async (to) => {
+          started.push(to);
+          return true;
+        },
+      },
+    });
+    await rollout.now();
+    await rollout.tick();
+    expect(rollout.report().halted).toMatchObject({ reason: "gateway-failed" });
+
+    wrong = false;
+    await rollout.resume();
+    await rollout.tick();
+    await tick();
+    expect(started).toEqual(["0.12.0"]);
+  });
+
+  it("queues requests again after a refused start whose halt the disk did not take", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const file = memoryFile();
+    const full: typeof file = {
+      ...file,
+      update: async (edit) => {
+        edit(await file.read());
+        throw new Error("ENOSPC: no space left on device");
+      },
+    };
+    const refuseQueuing = vi.spyOn(fleet.coordinator, "refuseQueuing");
+    const rollout = rolloutOver(fleet, 1, full, undefined, {
+      version: "0.11.0",
+      step: () => ({ ok: true, to: "0.12.0", oldestWorker: "0.11.0" }),
+      update: {
+        start: async () => {
+          throw new SimlockError("UPDATE_NOT_VERIFIED", "domain", "npm has none", {});
+        },
+      },
+    });
+    await rollout.tick();
+    await tick();
+    expect(refuseQueuing.mock.calls).toEqual([[true], [false]]);
+  });
 });
 
 describe("the gateway's own update and a pause during its install check (ADR 0125 §6)", () => {
