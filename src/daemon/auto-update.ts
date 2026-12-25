@@ -331,15 +331,17 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   // why: asked again by `startAutomatic` after each await before the launch, so a pause or a closed window landing in any of them stops the attempt.
   const canStart = (): boolean =>
     startable(windowOpen(minuteNow())) && !options.operatorWorkRunning();
-  const launch = async (to: string): Promise<Stop> => {
+  const installBlocked = async (to: string): Promise<boolean> => {
     try {
       await coordinator.requireInstall();
     } catch (error: unknown) {
-      if (!skipFor(to, error)) throw error;
-      await dropNow();
-      return "other";
+      if (skipFor(to, error)) return true;
+      throw error;
     }
-    if (await coordinator.newerOnDisk(to)) {
+    return coordinator.newerOnDisk(to);
+  };
+  const launch = async (to: string): Promise<Stop> => {
+    if (await installBlocked(to)) {
       await dropNow();
       return "other";
     }
