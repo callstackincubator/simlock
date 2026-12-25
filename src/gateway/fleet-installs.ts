@@ -15,6 +15,7 @@ import {
   servesMode,
 } from "./routing/index.js";
 import type { RoutableRequest } from "./routing/index.js";
+import type { WorkerCounts } from "./worker-counts.js";
 import type { WorkerView } from "./worker-registry.js";
 
 type WorkerResult = Awaited<ReturnType<typeof relayComponentInstall>>["results"][number];
@@ -45,6 +46,8 @@ export interface FleetInstallsOptions {
   readonly clock: Clock;
   readonly directory: WorkerDirectory;
   readonly views: Pick<FleetViews, "view" | "views">;
+  /** why: an install goes on after its request ended, so the worker stays at work until its answer. */
+  readonly openWork: Pick<WorkerCounts, "during">;
   readonly queue: FleetQueue;
   readonly outcomes: FleetOutcomes;
   /** why: the namespaced form a worker already records for a gateway's leases (ADR 0115 §4). */
@@ -146,7 +149,7 @@ export class FleetInstalls {
     record.asked.add(view.id);
     const model = this.#modelOf(view, request);
     record.model = model;
-    void relayComponentInstall(
+    const install = relayComponentInstall(
       {
         clock: this.options.clock,
         directory: this.options.directory,
@@ -160,7 +163,8 @@ export class FleetInstalls {
         ...(model === undefined ? {} : { model }),
       },
       { onProgress: (progress) => this.#progress(waiter, record, progress) },
-    ).then(
+    );
+    void this.options.openWork.during(view.id, install).then(
       ({ results }) => this.#answered(waiter, record, request, results[0]),
       (error: unknown) =>
         this.#answered(waiter, record, request, {

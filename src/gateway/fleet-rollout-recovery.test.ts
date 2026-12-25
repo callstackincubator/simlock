@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { SimlockError } from "../contract/errors/index.js";
 import type { FleetStep } from "./fleet-rollout.js";
-import { buildFleet } from "./test-fleet.js";
+import { buildFleet, GATEWAY_PREFIX, REQUEST, requestOptions, tick } from "./test-fleet.js";
 import {
   addWorker,
   GATEWAY_VERSION,
@@ -10,6 +10,7 @@ import {
   rolloutOver,
   type RolloutFleet,
 } from "./test-fleet-rollout.js";
+import { grantFixture, leaseFixture, noCapacityError } from "./test-support.js";
 
 const MINUTE = 60_000;
 const SENT = [{ version: GATEWAY_VERSION }];
@@ -132,6 +133,137 @@ describe("the fleet rollout's idle worker", () => {
       expect(other.workers.view("wrk_a")?.held).not.toBe(true);
       expect(never.updateInputs).toEqual([]);
       expect(next.updateInputs, "one that is never idle does not stall the rest").toEqual(SENT);
+    },
+  );
+});
+
+describe("the fleet rollout and work the gateway gave a worker its view does not show yet", () => {
+  it("sends a held worker no update while a lease request is out to it, also past the gateway's own wait for the answer, nor while the lease it granted is held", async () => {
+    const fleet = buildFleet({ leaseRequestTimeoutMs: MINUTE });
+    const worker = addWorker(fleet, "wrk_a", "0.11.0");
+    let grant = (): void => undefined;
+    worker.requestLeaseQueue.push({
+      kind: "grant",
+      grant: grantFixture(),
+      beforeGrant: () =>
+        new Promise<void>((resolve) => {
+          grant = resolve;
+        }),
+    });
+    const rollout = rolloutOver(fleet);
+    const request = fleet.coordinator.request(REQUEST, requestOptions());
+    await tick();
+    expect(worker.calls).toContain(`lease.request:${GATEWAY_PREFIX}agent-1`);
+    await rollout.tick();
+    expect(fleet.workers.view("wrk_a")?.held).toBe(true);
+    expect(worker.updateInputs, "the request is with the worker").toEqual([]);
+
+    grant();
+    const { lease } = await request;
+    await rollout.tick();
+    expect(worker.updateInputs, "no view lists the lease yet").toEqual([]);
+
+    await fleet.coordinator.release(lease.id);
+    await rollout.tick();
+    expect(worker.updateInputs).toEqual(SENT);
+
+    const late = buildFleet({ leaseRequestTimeoutMs: MINUTE });
+    const slow = addWorker(late, "wrk_a", "0.11.0");
+    let refuse = (): void => undefined;
+    slow.requestLeaseQueue.push({
+      kind: "grant",
+      grant: grantFixture(),
+      beforeGrant: () =>
+        new Promise<void>((_resolve, reject) => {
+          refuse = () => reject(noCapacityError());
+        }),
+    });
+    const passing = rolloutOver(late);
+    const given = late.coordinator.request(REQUEST, requestOptions());
+    const ended = expect(given).rejects.toMatchObject({ code: "WORKER_UNREACHABLE" });
+    await tick();
+    late.clock.advance(MINUTE);
+    await ended;
+    await passing.tick();
+    expect(slow.updateInputs, "the worker still works on it").toEqual([]);
+    refuse();
+    await tick();
+    await passing.tick();
+    expect(slow.updateInputs).toEqual(SENT);
+  });
+
+  it("sends a held worker no update while it installs a runtime a waiting request needs", async () => {
+    const fleet = buildFleet({ downloads: { policy: "workers" } });
+    const worker = addWorker(fleet, "wrk_a", "0.11.0");
+    fleet.workers.refresh("wrk_a", { downloads: { policy: "on-request", timeoutMs: 60 * MINUTE } });
+    let fail = (): void => undefined;
+    worker.installComponentHandler = () =>
+      new Promise((_resolve, reject) => {
+        fail = () => reject(new SimlockError("INTERNAL", "domain", "no room on disk", {}));
+      });
+    const rollout = rolloutOver(fleet);
+    const request = fleet.coordinator.request(
+      { ...REQUEST, osVersion: "27.0" },
+      requestOptions({ allowDownload: true }),
+    );
+    const ended = expect(request).rejects.toMatchObject({ code: "RUNTIME_MISSING" });
+    await tick();
+    expect(worker.calls).toContain("component.install:ios:27.0");
+    await rollout.tick();
+    expect(fleet.workers.view("wrk_a")?.held).toBe(true);
+    expect(worker.updateInputs).toEqual([]);
+
+    fail();
+    await ended;
+    await rollout.tick();
+    expect(worker.updateInputs).toEqual(SENT);
+  });
+});
+
+describe("the fleet rollout and a sent worker that waits for a lease", () => {
+  it.each(["connected", "incompatible"] as const)(
+    "halts nothing however long a worker that is %s waits, shows it busy, and counts its 30 minutes from the end of the wait",
+    async (connection) => {
+      const fleet = buildFleet();
+      addWorker(fleet, "wrk_a", "0.11.0");
+      const next = addWorker(fleet, "wrk_b", "0.11.0", 1);
+      if (connection === "incompatible") {
+        const protocol = { gateway: { max: 9, min: 9 }, worker: { max: 8, min: 8 } };
+        fleet.workers.incompatible("wrk_a", undefined, protocol, "0.11.0");
+      }
+      const file = memoryFile();
+      const rollout = rolloutOver(fleet, 1, file);
+      await rollout.tick();
+      const update = { forced: false, from: "0.11.0", startedAt: 1, to: GATEWAY_VERSION };
+      fleet.workers.refresh("wrk_a", {
+        leases: [leaseFixture("local", "dev_1")],
+        update: { ...update, stage: "waiting", leases: 1 },
+      });
+      await rollout.tick();
+      for (let minutes = 0; minutes < 90; minutes += 5) {
+        fleet.clock.advance(5 * MINUTE);
+        await rollout.tick();
+      }
+      expect(file.record.halted).toBeUndefined();
+      expect(rollout.status().skipped).toContainEqual({ workerId: "wrk_a", reason: "busy" });
+      if (connection === "connected") {
+        fleet.workers.refresh("wrk_b", { leases: [] });
+        await rollout.tick();
+        expect(next.updateInputs, "it still takes the one place there is").toEqual([]);
+      }
+
+      fleet.workers.refresh("wrk_a", { leases: [], update: { ...update, stage: "installing" } });
+      await rollout.tick();
+      expect(rollout.status().skipped, "it is on its way").not.toContainEqual({
+        workerId: "wrk_a",
+        reason: "busy",
+      });
+      fleet.clock.advance(30 * MINUTE - 1);
+      await rollout.tick();
+      expect(file.record.halted).toBeUndefined();
+      fleet.clock.advance(1);
+      await rollout.tick();
+      expect(file.record.halted).toMatchObject({ workerId: "wrk_a", reason: "worker-unhealthy" });
     },
   );
 });
@@ -327,6 +459,31 @@ describe("the fleet rollout's last skip", () => {
   });
 });
 
+describe("the gateway's own update and a newer version on its disk", () => {
+  it("starts nothing and asks npm nothing", async () => {
+    const fleet = buildFleet();
+    const own = ownUpdate();
+    const asked: string[] = [];
+    let newer = true;
+    const update = {
+      ...own.options.update,
+      newerOnDisk: async (to: string) => {
+        asked.push(to);
+        return newer;
+      },
+    };
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, { ...own.options, update });
+    await rollout.tick();
+    expect(asked).toEqual(["0.13.0"]);
+    expect(own.checks()).toBe(0);
+    expect(own.started).toEqual([]);
+
+    newer = false;
+    await rollout.tick();
+    expect(own.started).toEqual(["0.13.0"]);
+  });
+});
+
 describe("the gateway's own update and npm", () => {
   it("asks npm for a refused install once in a round, however many views change, and again in the next or after now", async () => {
     const fleet = buildFleet();
@@ -371,29 +528,5 @@ describe("a sent worker an operator removes", () => {
     fleet.workers.refresh("wrk_a", { health: "running", lastUpdateFailure: failureAt(failedAt) });
     await rollout.tick();
     expect(file.record.halted).toMatchObject({ workerId: "wrk_a", reason: "worker-failed" });
-  });
-});
-describe("the gateway's own update and a newer version on its disk", () => {
-  it("starts nothing and asks npm nothing", async () => {
-    const fleet = buildFleet();
-    const own = ownUpdate();
-    const asked: string[] = [];
-    let newer = true;
-    const update = {
-      ...own.options.update,
-      newerOnDisk: async (to: string) => {
-        asked.push(to);
-        return newer;
-      },
-    };
-    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, { ...own.options, update });
-    await rollout.tick();
-    expect(asked).toEqual(["0.13.0"]);
-    expect(own.checks()).toBe(0);
-    expect(own.started).toEqual([]);
-
-    newer = false;
-    await rollout.tick();
-    expect(own.started).toEqual(["0.13.0"]);
   });
 });

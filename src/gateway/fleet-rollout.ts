@@ -54,7 +54,10 @@ export interface GatewayOwnUpdate {
 
 export interface FleetRolloutOptions {
   readonly clock: Clock;
-  readonly coordinator: Pick<FleetLeaseCoordinator, "refuseQueuing" | "waitingRequests">;
+  readonly coordinator: Pick<
+    FleetLeaseCoordinator,
+    "refuseQueuing" | "waitingRequests" | "worksOn"
+  >;
   readonly directory: Pick<WorkerDirectory, "target">;
   readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
   readonly file: FleetRolloutFile;
@@ -104,7 +107,7 @@ function leaseCount(view: WorkerView): number {
 }
 
 /** why: idle is no lease and no lease request waiting (ADR 0125 §7), a device booting for one included. A view that was not read, or that says `starting`, lists neither, which is not the same as none. */
-function isIdle(view: WorkerView): boolean {
+function viewIsIdle(view: WorkerView): boolean {
   return (
     view.health !== undefined &&
     view.health !== "starting" &&
@@ -113,9 +116,16 @@ function isIdle(view: WorkerView): boolean {
   );
 }
 
-/** why: `lostAt` is when the uplink was lost under the update call: whether the worker took the update is not known until it is read again, so it keeps its slot and its health deadline meanwhile. */
+/** why: a worker that took its update and still waits for a lease to end has begun no restart; the last view of a disconnected one says nothing. */
+function waitsForLease(view: WorkerView | undefined): boolean {
+  return view?.connection !== "disconnected" && view?.update?.stage === "waiting";
+}
+
+/** why: `since` is when the worker's 30 minutes to come back began: the send, or the end of its wait for a lease. `lostAt` is when the uplink was lost under the update call: whether the worker took the update is not known until it is read again, so it keeps its slot and its health deadline meanwhile. */
 interface SentEntry {
   readonly at: number;
+  since: number;
+  waits?: boolean;
   backAt?: number;
   lostAt?: number;
 }
@@ -162,6 +172,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return changed;
   };
   let record: FleetRolloutRecord | undefined;
+  // why: one view change can hand the worker a queued request before this tick reads its view, so what the gateway itself has open there counts too.
+  const isIdle = (view: WorkerView): boolean =>
+    viewIsIdle(view) && !options.coordinator.worksOn(view.id);
   const held = new Map<string, number>();
   const skipped = new Map<string, SkipReason>();
   const sent = new Map<string, SentEntry>();
@@ -192,6 +205,20 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   const giveUpRestart = (id: string): void => {
     if (restartingSince.delete(id)) workers.setRestarting(id, undefined);
+  };
+  // why: how long a lease lasts is no health failure, so the 30 minutes start again until the wait ends; the worker refuses leases meanwhile, so it keeps its place and is shown as busy once it has waited as long as a held one may.
+  const observeWaits = (): void => {
+    const now = clock.now();
+    for (const [id, entry] of sent) {
+      const waits = waitsForLease(workers.view(id));
+      if (waits || entry.waits === true) {
+        entry.since = now;
+        if (restartingSince.has(id)) restartingSince.set(id, now);
+      }
+      if (waits && now - entry.at >= IDLE_WAIT_MS) skipped.set(id, "busy");
+      if (!waits && entry.waits === true) skipped.delete(id);
+      entry.waits = waits;
+    }
   };
   const expireRestarts = (): void => {
     for (const [id, since] of restartingSince) {
@@ -250,7 +277,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const client = directory.target(view.id)?.client();
     if (client === undefined) return;
     startedThisTick = true;
-    sent.set(view.id, { at: clock.now() });
+    sent.set(view.id, { at: clock.now(), since: clock.now() });
     removedSent.delete(view.id);
     everSent.add(view.id);
     expectRestart(view.id);
@@ -502,7 +529,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const observe = (id: string, entry: SentEntry): void => {
     const now = clock.now();
     const back = isBack(workers.view(id));
-    if (entry.backAt === undefined && back && now - entry.at < HEALTH_MS) entry.backAt = now;
+    if (entry.backAt === undefined && back && now - entry.since < HEALTH_MS) entry.backAt = now;
     if (back && entry.backAt !== undefined && now - entry.backAt >= SOAK_MS) sent.delete(id);
   };
   const observeSent = (): void => {
@@ -537,7 +564,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         ? undefined
         : { reason: "worker-unhealthy", message: soakMessage(id, view) };
     }
-    return now - entry.at >= HEALTH_MS
+    return now - entry.since >= HEALTH_MS
       ? {
           reason: "worker-unhealthy",
           message: `worker ${id} was not back on ${version} within 30 minutes`,
@@ -645,13 +672,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const releaseSettled = (behind: readonly WorkerView[]): void => {
     for (const [id, heldAt] of held) {
       const view = behind.find((candidate) => candidate.id === id);
-      // why: a sent worker lists no snapshot while it restarts, so only its leases say that it still waits.
-      const isBusy = view !== undefined && (sent.has(id) ? leaseCount(view) > 0 : !isIdle(view));
-      if (view !== undefined && !(isBusy && clock.now() - heldAt >= IDLE_WAIT_MS)) continue;
-      if (view !== undefined) {
-        skipped.set(id, "busy");
-        sent.delete(id);
-      }
+      // why: a sent worker refuses leases until its update ends, so it keeps its hold and its place however long that takes.
+      if (view !== undefined && sent.has(id)) continue;
+      if (view !== undefined && (isIdle(view) || clock.now() - heldAt < IDLE_WAIT_MS)) continue;
+      if (view !== undefined) skipped.set(id, "busy");
       held.delete(id);
       workers.setHeld(id, false);
     }
@@ -766,8 +790,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     async tick() {
       if (stopped) return;
       endRefusal();
-      expireRestarts();
       startRound();
+      observeWaits();
+      expireRestarts();
       observeBack();
       if (!(await readRecord())) {
         observeSent();
@@ -777,7 +802,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       await catchUpIncompatible();
       if (await checkHealth()) return;
       const counted = workers.views().filter(isCounted);
-      // why: until then a fleet still reconnecting can look complete, or show no canary, so nothing is held, announced or started for the gateway; a worker already back counts as back since the start.
+      // why: until then a fleet still reconnecting can look complete, or show no canary, so nothing is held, announced or started for the gateway; a worker already back counts as back since the start, but one this gateway updated only since its return.
       if (clock.now() - options.startedAt < SOAK_MS) {
         for (const { id } of counted.filter((view) => isBack(view) && !everSent.has(view.id))) {
           backSince.set(id, options.startedAt);
