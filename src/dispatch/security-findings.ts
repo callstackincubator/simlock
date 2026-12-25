@@ -11,6 +11,7 @@ type SecurityFinding = Extract<DoctorFinding, { readonly kind: SecurityFindingKi
 
 /** why: the running config's sections these findings read, so a worker's and a gateway's own config types both fit. */
 interface SecurityConfig {
+  readonly update: { readonly verify?: boolean | undefined };
   readonly http: {
     readonly enabled: boolean;
     readonly host: string;
@@ -54,6 +55,7 @@ export async function securityFindings(
   const run = commandsOf(role);
   return [
     ...nodeFindings(nodeVersion, role, run),
+    ...updateFindings(config.update.verify, role, run),
     ...(role === "worker" ? uplinkFindings(config.gateway.url, run) : []),
     ...httpFindings(config.http, role, run),
     ...tokenFindings(endless, role, run),
@@ -82,6 +84,22 @@ function nodeFindings(
       kind: "node-lacks-security-fixes",
       message: `The daemon runs Node ${node}, ${found.reason}.`,
       remedy: `On the ${role}'s machine install Node ${found.version} or a later release of that line. Then, with that Node, run ${run("daemon install")} if the daemon runs as a service, or else ${run("daemon stop")} and ${run("daemon start")}. See ${DOCS}/worker/daemon#move-the-daemon-to-a-newer-node`,
+    },
+  ];
+}
+
+function updateFindings(
+  verify: boolean | undefined,
+  role: SecurityFindingsInput["role"],
+  run: Commands,
+): SecurityFinding[] {
+  if (verify !== false) return [];
+  return [
+    {
+      kind: "update-unverified",
+      message:
+        "update.verify is false, so an update installs a release without checking who built it.",
+      remedy: `Keep it if this machine cannot reach registry.npmjs.org and tuf-repo-cdn.sigstore.dev. If it can, on the ${role}'s machine run ${run("config set update.verify true")} and ${run("daemon restart")}. See ${DOCS}/concepts/security-model#updates`,
     },
   ];
 }

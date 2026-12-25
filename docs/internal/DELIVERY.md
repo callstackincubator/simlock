@@ -365,10 +365,6 @@ The build installs both archives in a clean consumer and checks the CLI
 version and provider. After publication a read-only job downloads both exact
 versions, compares checksums and repeats the consumer exercise before the
 GitHub release. Retry a failed verification job independently of publication.
-Until #2854 adds `update.verify` to the settings page, a release of a commit
-that has `update.auto` and not `update.verify` stops in `plan`, in the step
-that runs `node scripts/release.mjs hold` (#2881; a dry run skips it, and
-`release-e2e` runs it first). #2854's last task removes the hold.
 `dry_run` stops after the build. The version and changelog arithmetic is
 `node scripts/release.mjs`, tested in `src/release-script.test.ts`. Agents
 cannot start the workflow (`gh workflow run` is denied in

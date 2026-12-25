@@ -83,6 +83,7 @@ export const configSchema = z.object({
     window: z.string().max(11).optional(),
     minAgeMs: z.number().int().min(0).optional(),
     maxUnavailable: z.number().int().min(1).optional(),
+    verify: z.boolean().optional(),
   }),
   warmPool: z.object({
     enabled: z.boolean(),

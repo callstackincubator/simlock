@@ -1,13 +1,29 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { freeLoopbackPort, REPO_ROOT, waitFor, withDaemon } from "../helpers/index.js";
+import {
+  freeLoopbackPort,
+  pidsHoldingSocket,
+  REPO_ROOT,
+  waitFor,
+  withDaemon,
+} from "../helpers/index.js";
 
 const execFileAsync = promisify(execFile);
 const BUILDS = [
@@ -17,6 +33,8 @@ const BUILDS = [
   { version: "0.0.1-0", tag: "old", databases: { "state.db": { registry: 1 } } },
   { version: "0.0.1-c", tag: "broken", daemon: 'throw new Error("this build does not start");' },
 ] as const;
+
+const PROXY_PASSWORD = "hunter2";
 
 let base: string;
 let registry: ChildProcess | undefined;
@@ -155,19 +173,20 @@ async function publishBuild({
     string,
     unknown
   >;
-  // why: a lifecycle script would rebuild the package from a folder that has no sources, and `devEngines` makes npm refuse to publish what pnpm builds.
+  // why: a lifecycle script would rebuild the package from a folder that has no sources, and `devEngines` makes npm refuse to publish what pnpm builds. The check of who built a release is a script of the installed package.
   const {
-    scripts: _scripts,
+    scripts,
     devEngines: _devEngines,
     devDependencies: _devDependencies,
     ...publishable
   } = manifest;
+  const installed = { "release-check": (scripts as Record<string, string>)["release-check"] };
   await writeFile(
     join(directory, "package.json"),
     JSON.stringify(
       databases === undefined
-        ? { ...publishable, version }
-        : { ...publishable, simlock: { databases }, version },
+        ? { ...publishable, scripts: installed, version }
+        : { ...publishable, scripts: installed, simlock: { databases }, version },
       null,
       2,
     ),
@@ -180,7 +199,15 @@ beforeAll(async () => {
   const { url, token } = await startRegistry(base);
   const host = url.replace("http:", "");
   const userConfig = join(base, "npmrc");
-  await writeFile(userConfig, `registry=${url}/\n${host}/:_authToken=${token}\nfetch-retries=0\n`);
+  // why: a proxy nobody serves stands between this machine and everything but the local registry, as on a machine that reaches only its mirror.
+  const settings = [
+    `registry=${url}/`,
+    `${host}/:_authToken=${token}`,
+    "fetch-retries=0",
+    `https-proxy=http://operator:${PROXY_PASSWORD}@127.0.0.1:1/`,
+    "noproxy=127.0.0.1",
+  ];
+  await writeFile(userConfig, `${settings.join("\n")}\n`);
   const prefix = join(base, "prefix");
   npmEnv = {
     ...process.env,
@@ -205,7 +232,7 @@ afterAll(async () => {
 });
 
 describe("simlock update against a local npm registry", () => {
-  it("takes a running 0.0.1-a to 0.0.1-b and prints that it is running, refuses a version npm does not have while 0.0.1-a keeps running, goes back only with --allow-downgrade and never to one that cannot read its databases, and finishes an update whose daemon was stopped during the install", async () => {
+  it("refuses an update it cannot check while the daemon runs on, and once update.verify is false takes a running 0.0.1-a to 0.0.1-b and prints that it is running, refuses a version npm does not have while 0.0.1-a keeps running, goes back only with --allow-downgrade and never to one that cannot read its databases, and finishes an update whose daemon was stopped during the install", async () => {
     const env = await withDaemon({ mode: "auto" });
     const run = (args: readonly string[]) =>
       env.cli(args, { entry: installedCli, env: npmEnv, timeout: 180_000 });
@@ -227,6 +254,23 @@ describe("simlock update against a local npm registry", () => {
     expect(missing.error?.message).toContain("could not resolve simlock@9.9.9");
     expect(missing.error?.message).toContain("No match found for version 9.9.9");
     expect(await versionRunning()).toBe("0.0.1-a");
+
+    const unchecked = await run(["update"]);
+    expect(unchecked.code).toBe(1);
+    expect(unchecked.error).toEqual({
+      code: "UPDATE_RESOLVE_FAILED",
+      message:
+        "could not check who built simlock 0.0.1-b: registry.npmjs.org did not answer (ECONNREFUSED). If that daemon's machine cannot reach it, run simlock config set update.verify false and simlock daemon restart there. Nothing changed.",
+    });
+    expect(await versionRunning()).toBe("0.0.1-a");
+    expect((await env.events()).filter(({ event }) => event.startsWith("daemon.update"))).toEqual(
+      [],
+    );
+    expect(await readFile(env.logPath, "utf8")).not.toContain(PROXY_PASSWORD);
+    expect((await run(["config", "set", "update.verify", "false"])).code).toBe(0);
+    expect((await run(["daemon", "restart"])).code).toBe(0);
+    const doctor = await run(["doctor"]);
+    expect(doctor.stderr).toContain("Warning [update-unverified] update.verify is false");
 
     const updated = await run(["update"]).catch((error: unknown) => ({
       code: null,
@@ -283,7 +327,11 @@ describe("simlock update against a local npm registry", () => {
     const hook = join(base, "stop-registry.cjs");
     await writeFile(hook, STOP_REGISTRY);
     await writeFile(join(base, "stop-registry-at"), "");
-    const env = await withDaemon({ mode: "auto" });
+    // why: nobody signed these packages.
+    const env = await withDaemon({
+      mode: "auto",
+      configOverrides: { update: { verify: false } },
+    });
     const run = (args: readonly string[]) =>
       env.cli(args, {
         entry: installedCli,
@@ -327,5 +375,59 @@ describe("simlock update against a local npm registry", () => {
     expect(broken.stdout).toContain("Rolled back to 0.0.1-b.");
     expect(await versionRunning()).toBe("0.0.1-b");
     expect(existsSync(downloadFolder)).toBe(false);
+  }, 480_000);
+
+  it("installs a download only when it has the hash that was signed, with the registry in npm's global npmrc alone: with another one the install and the running daemon stay as they were, with its own the update goes through", async () => {
+    await npm(["install", "--global", "simlock@0.0.1-a"]);
+    const env = await withDaemon({ mode: "auto" });
+    const run = (args: readonly string[]) =>
+      env.cli(args, { entry: installedCli, env: npmEnv, timeout: 180_000 });
+    const running = async () => ({
+      version: ((await run(["status", "--json"])).json as { daemon: { version: string } }).daemon
+        .version,
+      pid: (await pidsHoldingSocket(env.socketPath))[0],
+    });
+    expect((await run(["daemon", "start"])).code).toBe(0);
+    const { pid } = await running();
+    // why: npm finds the global npmrc under the prefix, and the updater gives some calls a prefix of their own. `location=global` is a user's setting that wins over `--global=false`.
+    const { npm_config_globalconfig: _named, ...unnamed } = npmEnv;
+    const prefix = join(base, "prefix");
+    await mkdir(join(prefix, "etc"), { recursive: true });
+    await copyFile(join(base, "npmrc"), join(prefix, "etc", "npmrc"));
+    const userConfig = join(base, "location-npmrc");
+    await writeFile(userConfig, "location=global\n");
+    const updaterEnv = { ...unnamed, npm_config_userconfig: userConfig };
+    const installed = await globalInstall();
+    // why: the updater is started as the daemon starts it, with the hash a check would have found signed.
+    const updateTo = async (sha512: string) => {
+      const updater = join(installedCli, "..", "..", "updater", "main.js");
+      const args = ["--from", "0.0.1-a", "--to", "0.0.1-b", "--sha512", sha512];
+      return execFileAsync(process.execPath, [updater, ...args, "--pid", String(pid)], {
+        env: { ...env.env, ...updaterEnv, SIMLOCK_HOME: env.home },
+      }).then(
+        ({ stdout }) => ({ code: 0, stdout }),
+        (error: { readonly code: number; readonly stdout: string }) => error,
+      );
+    };
+
+    const refused = await updateTo("ab".repeat(64));
+    expect(refused).toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining(
+        '{"failed":{"stage":"installing","message":"the downloaded package is not the one Simlock\'s release workflow built"}}',
+      ),
+    });
+    expect(await globalInstall()).toEqual(installed);
+    expect(await running()).toEqual({ version: "0.0.1-a", pid });
+
+    const packument = (await (await fetch(`http://127.0.0.1:${registryPort}/simlock`)).json()) as {
+      versions: Record<string, { dist: { tarball: string } }>;
+    };
+    const tarball = await fetch(packument.versions["0.0.1-b"]?.dist.tarball ?? "");
+    const sha512 = createHash("sha512")
+      .update(Buffer.from(await tarball.arrayBuffer()))
+      .digest("hex");
+    expect(await updateTo(sha512)).toMatchObject({ code: 0 });
+    expect(await running()).toMatchObject({ version: "0.0.1-b" });
   }, 480_000);
 });

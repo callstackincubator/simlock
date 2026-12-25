@@ -12,6 +12,7 @@ const autoUpdateSkipReasonSchema = z.enum([
   "shared-install",
   "resolve-failed",
   "database-newer",
+  "not-verified",
   "failed-before",
   "busy",
   "fleet-window",

@@ -33,6 +33,7 @@ import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import {
   FakeNpmCli,
   FakeUpdaterLauncher,
+  type ReleaseCheck,
   resolveDaemonSocketPath,
 } from "../ports/service/index.js";
 import { NoopLogger, type Logger } from "../ports/logging/index.js";
@@ -218,6 +219,8 @@ export async function createHarness(
       readonly npm: FakeNpmCli;
       readonly launcher: FakeUpdaterLauncher;
       readonly databases?: StoredDatabases;
+      // why: absent, the check is off, as with `update.verify` false.
+      readonly releaseCheck?: ReleaseCheck;
       readonly version: string;
       readonly packageRoot?: string;
       readonly otherRoleRunning?: boolean | (() => boolean);
@@ -500,6 +503,7 @@ export async function createHarness(
             npm: options.update.npm,
             latestVersion: () => versionCheck?.latest() ?? null,
             databases: options.update.databases ?? (async () => []),
+            releaseCheck: options.update.releaseCheck ?? null,
             launcher: options.update.launcher,
             settings: { fileProblem: async () => undefined },
             logger: options.update.logger ?? new NoopLogger(),
@@ -542,6 +546,7 @@ export async function createHarness(
       leasing: engine.leasing,
       coordinator: updateCoordinator,
       operatorWorkRunning: () => wiring.components.busy || engine.core.nuke.busy,
+      version: options.update?.version ?? "test",
     });
   }
   if (options.start ?? true) {

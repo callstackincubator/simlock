@@ -25,6 +25,22 @@ and before the install is checked, so before any lease is held (`databaseRefusal
 - An automatic update asks npm once per release. A lone worker and a gateway skip theirs as `database-newer`. A worker that answers it is skipped for the round with no
   halt: its files say nothing about the release or the other workers, and a halt would come back after each `resume`.
 
+Who built the release is checked last (ADR 0147 §1, §4, §6): after the version, the databases and the install, and before any lease is
+refused or event emitted (`src/daemon/update-coordinator.ts`):
+
+- `NodeReleaseCheck` (`src/ports/service/release-check.ts`) runs `npm run -g release-check` in Simlock's own package folder, so npm hands its proxy and
+  certificate settings over in the environment and reads no `package.json` or npmrc of the data folder. `src/ports/service/release-check/start.ts` renames them and starts `src/ports/service/release-check/main.ts`, since Node
+  reads certificates only at its start. That one alone loads `sigstore`. It asks npm's registry, then sigstore, and prints one JSON line, which is read as untrusted.
+- `src/ports/service/release-check/statement.ts` holds who counts as ours. Whatever is wrong with a statement, and a 404, is `UPDATE_NOT_VERIFIED`; whatever kept one from being read is
+  `UPDATE_RESOLVE_FAILED`, a crash included. Neither text holds words of a server or a proxy's address.
+- It has 20 s with its start, and a stop of the daemon ends it, so with npm's two calls a worker answers within its gateway's 90 s.
+- The signed hash is kept in the run over a wait for leases and handed to the updater as `--sha512`. A release that was proved is not asked about again while the daemon runs:
+  an automatic update that waits for leases looks at every tick.
+- With `update.verify` false no server is asked and the updater gets no hash. A worker that starts so also forgets the release it could not prove; a halted rollout still waits for `resume`. A joint update is checked once, under the gateway's setting.
+- **Automatic updates.** A lone worker keeps an `UPDATE_NOT_VERIFIED` release as `failed` with `notVerified` in `auto-update.json`, says `not-verified` once and leaves it until a newer release
+  or `resume`; after `UPDATE_RESOLVE_FAILED` it waits 15 minutes, a new window or `update now`. The rollout halts on the first, from a worker (`worker-failed`) or for the gateway's own update
+  (`gateway-failed`), and skips on the second for the round.
+
 A call that meets a running update follows it, whatever version it names. The rollout sends only newer versions; a worker that refuses one as older is skipped for the round, with no halt.
 
 - A view with `update` set, or held by the fleet rollout (`held`), is skipped by routing: the request waits, it does
@@ -42,11 +58,13 @@ A call that meets a running update follows it, whatever version it names. The ro
 The updater installs in two npm runs (ADR 0147 §2), both under the stage `installing`, while the old daemon still runs:
 
 1. `npm.download` puts the version into `update-download` in the role's data folder, with an npm prefix and cache of its own there; the prefix is removed at once, so the install has its room. The folder is emptied first, and what a killed updater of the other role left goes too: the lock makes this updater the only one.
-2. `npm.install` with `downloaded` runs `npm i -g --offline` from that cache. A check of the downloaded package belongs between the two (`installNew` in `src/updater/index.ts`).
+2. `npm.install` with `downloaded` runs `npm i -g --offline` from that cache. Before each such install `npm.downloadedHash` must name the hash that was signed (`differsFromSigned` in `src/updater/index.ts`).
+
+**Why that binds the bytes.** npm refuses a package that has not the hash its registry named for it. `downloadedHash` has npm write a lockfile offline from the same cache, which is the same resolution as the install's, and reads that hash from it. With it equal to the signed one, as one whole text, the install can use no other bytes. `npm view` and `npm pack` do not serve: they read the registry's full document, and an install reads the short one.
 
 - **Which install is which.** The new version always comes from the download, also when it is put back under a daemon that a command started on it (`reinstall`). The old version comes straight from the registry, unchecked, since a machine that is down must come back.
 - **The folder goes** before a failure is written, before the databases are copied (both may need the room), and in any case at the updater's end. For a joint update it stays until the worker has stopped, because until then the new version may have to be put back.
-- **npm's settings.** Every npm call is a global one (`-g`), so npm reads the user's and the global npmrc, and no project's: neither an `.npmrc` in the data folder nor one of a project around it. A download names the `globalconfig` of the user's own prefix, because npm otherwise looks for it under the download's.
+- **npm's settings.** Every npm call is a global one (`-g`), so npm reads the user's and the global npmrc, and no project's: neither an `.npmrc` in the data folder nor one of a project around it. A download and `downloadedHash` name the `globalconfig` of the user's own prefix, because npm otherwise looks for it under the one they give.
 - **Limits.** The download has 10 minutes and the offline install 4, so with a stop and a start an updated worker is still back within the rollout's 30 minutes, and `simlock update` waits 20 minutes for a daemon that does not answer.
 
 **Known gap: a registry that forbids caching.** npm keeps no package list that a registry sends with `Cache-Control: no-store`, so the offline install fails with `ENOTCACHED` and nothing changes. The same goes for a user who set npm's `offline`.

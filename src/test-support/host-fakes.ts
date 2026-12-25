@@ -7,6 +7,7 @@ import type {
   ProcessRunner,
   StreamingProcessHandle,
 } from "../ports/process/index.js";
+import { FakeReleaseCheck } from "../ports/service/index.js";
 import { fakeDirectoryAccess } from "./directory-access.js";
 
 /** why: the default process runner of a daemon a test starts: it starts nothing and says how to. */
@@ -36,6 +37,7 @@ export interface HostFakes {
   readonly hostInfo: FakeHostInfo;
   readonly hostLoadProbe: null;
   readonly processRunner: ProcessRunner;
+  readonly releaseCheck: FakeReleaseCheck;
 }
 
 // why: a daemon given none of these builds the production adapters, which read this machine at
@@ -50,5 +52,7 @@ export function hostFakes(): HostFakes {
     hostInfo: new FakeHostInfo({ arch: arch(), os: type(), osVersion: release() }),
     hostLoadProbe: null,
     processRunner: new NoProcessRunner(),
+    // why: the real one starts npm and asks two servers; this one finds every release to be ours.
+    releaseCheck: new FakeReleaseCheck(),
   };
 }

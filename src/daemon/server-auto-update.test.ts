@@ -4,7 +4,13 @@ import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { JsonLinesLogger, MemoryLogSink, type Logger } from "../ports/logging/index.js";
-import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
+import {
+  FakeNpmCli,
+  FakeReleaseCheck,
+  FakeUpdaterLauncher,
+  type NpmOutcome,
+  type ReleaseCheck,
+} from "../ports/service/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { eventPayload } from "../test-support/events.js";
@@ -84,6 +90,7 @@ interface RigExtra {
   readonly view?: NpmOutcome;
   readonly packageRoot?: string;
   readonly databases?: StoredDatabases;
+  readonly releaseCheck?: ReleaseCheck;
   readonly otherRoleRunning?: boolean | (() => boolean);
   readonly autoUpdateFile?: string | Error;
   readonly resultFile?: string;
@@ -114,6 +121,7 @@ function optionalUpdate(extra: RigExtra) {
     ...(extra.logger === undefined ? {} : { logger: extra.logger }),
     ...extra.updater,
     ...(extra.databases === undefined ? {} : { databases: extra.databases }),
+    ...(extra.releaseCheck === undefined ? {} : { releaseCheck: extra.releaseCheck }),
     ...(extra.resultFile === undefined ? {} : { resultFile: extra.resultFile }),
     ...(extra.otherRoleRunning === undefined ? {} : { otherRoleRunning: extra.otherRoleRunning }),
   };
@@ -811,6 +819,140 @@ describe("a worker with update.auto on", () => {
       stepMs: 5 * 60_000,
     });
     expect(worker.launcher.launches).toMatchObject([{ to: "0.13.0" }]);
+  });
+
+  const signed = { outcome: "verified", sha512: "12".repeat(64) } as const;
+  const releases = (later: readonly string[] = []) =>
+    new (class extends FakeNpmCli {
+      override async view(spec: string) {
+        const tag = await super.view(spec);
+        const version = spec === "simlock@latest" ? "0.13.0" : spec.slice("simlock@".length);
+        return tag.ok ? { ...tag, output: version } : tag;
+      }
+    })({
+      view: [{ ok: true, output: "" }],
+      globalRoot: [{ ok: true, output: "/opt" }],
+      versions: [
+        { ok: true, value: ["0.11.0", "0.12.0"] },
+        { ok: true, value: ["0.11.0", "0.12.0", ...later] },
+      ],
+      times: [
+        {
+          ok: true,
+          value: { "0.12.0": "2026-12-11T12:00:00.000Z", "0.13.0": "2026-12-12T12:00:00.000Z" },
+        },
+      ],
+      field: [{ ok: true, value: null }],
+    });
+
+  it("leaves a release alone that nobody can prove to be ours: says so once, checks it once, takes leases, and takes it after update resume or a newer one without", async () => {
+    const wrong = { outcome: "not-verified", message: "npm has none" } as const;
+    const check = new FakeReleaseCheck([wrong, wrong, signed]);
+    const worker = await rigFor({ npm: releases(), releaseCheck: check });
+    worker.clock.advance(60 * 60_000);
+    await flush();
+
+    const skip = {
+      to: "0.12.0",
+      reason: "not-verified",
+      message:
+        "simlock 0.12.0 is not proved to come from Simlock's own release workflow: npm has none. Nothing changed. It is left alone: waiting for a newer release or simlock update resume.",
+    };
+    expect(worker.skipped).toEqual([skip]);
+    expect(await worker.autoUpdate()).toMatchObject({ halted: null, lastSkip: skip });
+    expect(check.checked).toEqual(["0.12.0"]);
+    expect(await worker.stored()).toMatchObject({ failed: { to: "0.12.0", notVerified: true } });
+    const leaseId = leaseIdOf(await worker.lease("agent"));
+    await worker.client.request("lease.release", { leaseId });
+    await flush();
+    expect(check.checked, "a lease that ends asks for no second check").toEqual(["0.12.0"]);
+
+    await worker.client.request("update.resume", {});
+    expect(await worker.autoUpdate()).toMatchObject({ lastSkip: null });
+    worker.clock.advance(5 * 60_000);
+    await flush();
+    expect(worker.skipped, "still wrong after a resume is news again").toEqual([skip, skip]);
+    await worker.client.request("update.resume", {});
+    worker.clock.advance(5 * 60_000);
+    await flush();
+    expect(worker.launcher.launches).toMatchObject([{ to: "0.12.0", sha512: signed.sha512 }]);
+
+    const newer = await rigFor({
+      npm: releases(["0.13.0"]),
+      releaseCheck: new FakeReleaseCheck([wrong, signed]),
+    });
+    await advanceUntil(newer.clock, () => newer.launcher.launches.length > 0, {
+      withinMs: 2 * DAY_MS,
+      stepMs: 5 * 60_000,
+    });
+    expect(newer.launcher.launches).toMatchObject([{ to: "0.13.0" }]);
+    expect(newer.skipped).toEqual([skip]);
+  });
+
+  it("says after a restart why a release it could not prove is left alone, and does not check it again", async () => {
+    const check = new FakeReleaseCheck();
+    const failed = { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5, notVerified: true };
+    const worker = await rigFor({
+      npm: releases(),
+      releaseCheck: check,
+      autoUpdateFile: JSON.stringify({ failed }),
+    });
+    worker.clock.advance(60 * 60_000);
+    await flush();
+    expect(worker.skipped).toEqual([
+      {
+        to: "0.12.0",
+        reason: "not-verified",
+        message:
+          "0.12.0 is not proved to come from Simlock's own release workflow; waiting for a newer release or simlock update resume",
+      },
+    ]);
+    expect(check.checked).toEqual([]);
+  });
+
+  it("takes a release it could not prove once a start finds update.verify off", async () => {
+    const failed = { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5, notVerified: true };
+    const worker = await rigFor({
+      npm: releases(),
+      autoUpdateFile: JSON.stringify({ failed }),
+    });
+    worker.clock.advance(5 * 60_000);
+    await expect.poll(() => worker.launcher.launches).toMatchObject([{ to: "0.12.0" }]);
+    expect(worker.skipped).toEqual([]);
+  });
+
+  it("tries a release again that could not be checked, not at each tick or lease but a quarter of an hour later or at update now, and checks one it proved no second time while leases hold it back", async () => {
+    const down = { outcome: "unavailable", message: "registry.npmjs.org did not answer" } as const;
+    const check = new FakeReleaseCheck([down, down, down, signed]);
+    const worker = await rigFor({ npm: releases(), releaseCheck: check });
+    const checks = () => check.checked.length;
+    worker.clock.advance(5 * 60_000);
+    await flush();
+    expect(checks()).toBe(1);
+    worker.clock.advance(10 * 60_000);
+    await flush();
+    const leaseId = leaseIdOf(await worker.lease("agent"));
+    await worker.client.request("lease.release", { leaseId });
+    await flush();
+    expect(checks()).toBe(1);
+    worker.clock.advance(5 * 60_000);
+    await flush();
+    expect(checks()).toBe(2);
+    expect(worker.skipped).toMatchObject([{ to: "0.12.0", reason: "resolve-failed" }]);
+    expect(await worker.stored(), "it is not remembered as failed").toEqual({});
+
+    await worker.client.request("update.now", {});
+    worker.clock.advance(5 * 60_000);
+    await flush();
+    expect(checks()).toBe(3);
+
+    const holder = leaseIdOf(await worker.lease("holder"));
+    worker.clock.advance(60 * 60_000);
+    await flush();
+    expect(checks()).toBe(4);
+    await worker.client.request("lease.release", { leaseId: holder });
+    await expect.poll(() => worker.launcher.launches).toMatchObject([{ sha512: signed.sha512 }]);
+    expect(checks()).toBe(4);
   });
 
   it("shows what an automatic update finished when the daemon starts, and holds back a release that failed", async () => {

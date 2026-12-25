@@ -123,7 +123,7 @@ No event contains a token's secret. A worker's own tokens show `workerId` on the
 | --- | --- | --- | --- |
 | `daemon.started` | The daemon finished starting. | `version`, `configSnapshot` (secrets redacted) | Own |
 | `daemon.update-started` | A daemon update began. | `from`, `to`, `forced`, `automatic` | Relayed |
-| `daemon.update-skipped` | An automatic update was skipped, and the reason or target release changed since the last skip. | `to` (the release picked, or `null`), `reason` (`unsupported-install`, `shared-install`, `resolve-failed`, `database-newer`, `failed-before`, `busy`, `fleet-window`, `fleet-queue`, `workers-behind`), `message` | Own (a gateway's, for its own update and its rollout; a standalone worker's; a worker that joined a gateway emits none) |
+| `daemon.update-skipped` | An automatic update was skipped, and the reason or target release changed since the last skip. | `to` (the release picked, or `null`), `reason` (`unsupported-install`, `shared-install`, `resolve-failed`, `database-newer`, `not-verified`, `failed-before`, `busy`, `fleet-window`, `fleet-queue`, `workers-behind`), `message` | Own (a gateway's, for its own update and its rollout; a standalone worker's; a worker that joined a gateway emits none) |
 | `daemon.update-failed` | A daemon update failed and rolled back or resumed. | `stage` (`installing`, `restarting`), `from`, `to`, `message` | Relayed |
 | `config.changed` | Settings changed through the daemon (`config set` or `PATCH /v1/settings`). | `keys`, `applied` (`live`, `restart`), `requesterId` | Own and relayed |
 | `daemon.stopping` | The daemon began stopping. | `reason` | Own and relayed |

@@ -6,12 +6,15 @@ import type { Clock } from "../ports/clock/index.js";
 import {
   type DaemonRole,
   type NpmCli,
+  NodeReleaseCheck,
   NodeUpdaterLauncher,
+  type ReleaseCheck,
   daemonDataDirectory,
   resolveDaemonSocketPath,
   resolveSimlockHome,
 } from "../ports/service/index.js";
 import { type Filesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
 import { NodeSqliteOpener } from "../ports/storage/index.js";
 import type { HostInfo } from "../ports/host/index.js";
 import type { IpcConnector, IpcListenerFactory } from "../ports/link/index.js";
@@ -32,9 +35,13 @@ export interface UpdateOptionsParts {
   readonly ipc: IpcConnector & IpcListenerFactory;
   readonly logger: Logger;
   readonly npm: NpmCli;
+  /** why: test-only, in place of the check that asks npm and sigstore. */
+  readonly releaseCheck?: ReleaseCheck | undefined;
   readonly role: DaemonRole;
   readonly processSupervisor: ProcessSupervisor;
   readonly settings: Settings;
+  /** why: ADR 0147 §6: `update.verify` as it was at the start. */
+  readonly verify: boolean;
   readonly version: string;
   readonly versionCheck: VersionCheck;
 }
@@ -80,6 +87,7 @@ export function updateOptionsFor(
     }),
     logPath: join(dataDirectory, "daemon.log"),
     npm: parts.npm,
+    releaseCheck: parts.verify ? (parts.releaseCheck ?? productionReleaseCheck(parts)) : null,
     otherRoleRunning: () =>
       socketHeld(
         ipc,
@@ -95,6 +103,17 @@ export function updateOptionsFor(
     supervisor: parts.processSupervisor,
     version: parts.version,
   };
+}
+
+function productionReleaseCheck({ clock, dataDirectory, filesystem }: UpdateOptionsParts) {
+  return new NodeReleaseCheck({
+    clock,
+    dataDirectory,
+    filesystem,
+    packageRoot: PACKAGE_ROOT,
+    // why: the check has 20 seconds in all, so what does not end when asked is killed a second later.
+    runner: new NodeProcessRunner({ sigkillGraceMs: 1_000 }),
+  });
 }
 
 /** why: a history that refuses to start is one a newer simlock wrote or a migration could not fix; the daemon stops rather than run without the figures it promises. The answer never rejects and ends once the stop it asked for has begun, so a caller that reads `stopping` after it sees the refusal. */

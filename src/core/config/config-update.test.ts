@@ -39,6 +39,7 @@ describe("update.* (ADR 0125 §1 to §3)", () => {
     { minAgeMs: 2_592_000_000 },
     { maxUnavailable: 2 },
     { maxUnavailable: 100 },
+    { verify: false },
   ];
   const refused: readonly (readonly [Record<string, unknown>, string])[] = [
     [
@@ -71,6 +72,7 @@ describe("update.* (ADR 0125 §1 to §3)", () => {
       { maxUnavailable: 0 },
       'Invalid config value for "update.maxUnavailable": expected a whole number from 1 to 100',
     ],
+    [{ verify: "false" }, 'Invalid config value for "update.verify": expected a boolean'],
   ];
 
   it.each(["gateway", "worker"] as const)(
@@ -81,6 +83,7 @@ describe("update.* (ADR 0125 §1 to §3)", () => {
         auto: "off",
         minAgeMs: 259_200_000,
         maxUnavailable: 1,
+        verify: true,
       });
       for (const update of accepted) {
         expect((await load(update, role)).update).toMatchObject(update);

@@ -62,7 +62,7 @@ export const settingsPatchRoute = declareRoute({
   summary: "Change one or more settings in config.json, written at once or not at all",
   role: "admin",
   notes:
-    "The body maps dotted keys to values, 1 to 50 keys; a value replaces its key whole and `null` removes the key. Three keys apply at once (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`); every other waits for a restart. A key that names a program is changed only over the daemon's local socket. The answer is `GET /v1/settings`'s, plus `removed`: retired keys the write dropped.",
+    "The body maps dotted keys to values, 1 to 50 keys; a value replaces its key whole and `null` removes the key. Three keys apply at once (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`); every other waits for a restart. A key that names a program, and `update.verify`, is changed only over the daemon's local socket. The answer is `GET /v1/settings`'s, plus `removed`: retired keys the write dropped.",
   request: { json: settingsPatchBodySchema },
   reply: OPERATIONS["settings.set"].output,
 });
@@ -119,7 +119,7 @@ export const updateRoute = declareRoute({
   summary: "Update this daemon to a Simlock version",
   role: "admin",
   notes:
-    "The body is optional: without a version the newest release is installed. A version older than the running one is refused with 409 UPDATE_DOWNGRADE unless `allowDowngrade` is true. One that cannot read this daemon's `state.db` or `history.db` is refused with 409 UPDATE_DATABASE_NEWER, with or without it. The daemon takes no new leases while it waits for its leases to end, installs and restarts. 202 when this call began the update; 200 when it followed an update that was already running, or nothing needed updating (`upToDate`). On a gateway it updates the gateway itself, with no lease wait: a gateway holds none.",
+    "The body is optional: without a version the newest release is installed. A version older than the running one is refused with 409 UPDATE_DOWNGRADE unless `allowDowngrade` is true. One that cannot read this daemon's `state.db` or `history.db` is refused with 409 UPDATE_DATABASE_NEWER, with or without it. One that Simlock's own release workflow did not build is refused with 409 UPDATE_NOT_VERIFIED, and one that could not be checked with 502 UPDATE_RESOLVE_FAILED, unless `update.verify` is false. The daemon takes no new leases while it waits for its leases to end, installs and restarts. 202 when this call began the update; 200 when it followed an update that was already running, or nothing needed updating (`upToDate`). On a gateway it updates the gateway itself, with no lease wait: a gateway holds none.",
   request: { optionalJson: updateBodySchema },
   reply: OPERATIONS["daemon.update"].output,
   status: 202,
@@ -130,6 +130,7 @@ export const updateRoute = declareRoute({
       "UPDATE_SHARED_INSTALL",
       "UPDATE_DOWNGRADE",
       "UPDATE_DATABASE_NEWER",
+      "UPDATE_NOT_VERIFIED",
     ],
     502: ["UPDATE_RESOLVE_FAILED"],
   },
@@ -217,6 +218,7 @@ export const workerUpdateRoute = declareRoute({
       "UPDATE_SHARED_INSTALL",
       "UPDATE_DOWNGRADE",
       "UPDATE_DATABASE_NEWER",
+      "UPDATE_NOT_VERIFIED",
     ],
     502: ["UPDATE_RESOLVE_FAILED"],
     501: ["UNSUPPORTED_IN_WORKER_MODE"],

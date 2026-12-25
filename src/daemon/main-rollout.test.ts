@@ -115,6 +115,7 @@ async function startGateway(
   const clock = new TimersByDelay(1_000);
   const npm = options.npm ?? new ReleaseNpm();
   if (npm instanceof ReleaseNpm) npm.down = options.registryDown === true;
+  const fakes = hostFakes();
   const { port, started: daemon } = await startOnFreePort((port) =>
     startDaemon({
       clock,
@@ -127,7 +128,7 @@ async function startGateway(
       dataDirectory: directory,
       drivers: [],
       filesystem,
-      ...hostFakes(),
+      ...fakes,
       logger: new NoopLogger(),
       npm,
       role: "gateway",
@@ -140,7 +141,8 @@ async function startGateway(
     } as StartDaemonOptions),
   );
   runningDaemons.push(daemon);
-  return { clock, daemon, directory, filesystem, launcher, npm, port };
+  const { releaseCheck } = fakes;
+  return { clock, daemon, directory, filesystem, launcher, npm, port, releaseCheck };
 }
 
 type Gateway = Awaited<ReturnType<typeof startGateway>>;
@@ -266,7 +268,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
     { name: "names the package root itself", root: "/opt/simlock" },
     { name: "names a link to the package root", root: "/linked-simlock" },
   ])(
-    "updates a gateway and the worker on its install together when the worker $name: that worker is never counted, and the one launch names it",
+    "updates a gateway and the worker on its install together when the worker $name: that worker is never counted, the release is checked once, and the one launch names the worker and the hash",
     async ({ root }) => {
       // why: the registry is down at the start, so the launch comes from the daily check alone, which steps to 0.5.0 only when the 0.2.0 worker is left out of the count (0.4.0 otherwise); the gateway's shared-install check would refuse the update were the worker not on its install.
       const gateway = await startGateway({ otherRoleRunning: true, registryDown: true });
@@ -292,7 +294,8 @@ describe("a gateway's rollout composed by startDaemon", () => {
       gateway.clock.advance(TICK_MS);
       await expect
         .poll(() => gateway.launcher.launches, POLL)
-        .toMatchObject([{ to: "0.5.0", withWorker: true }]);
+        .toMatchObject([{ to: "0.5.0", withWorker: true, sha512: expect.any(String) }]);
+      expect(gateway.releaseCheck.checked).toEqual(["0.5.0"]);
     },
   );
 

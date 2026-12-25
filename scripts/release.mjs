@@ -15,9 +15,6 @@
 //                                    and `simlock.oldestWorker` into package.json: the oldest release the
 //                                    record names when it is open, else the version. The rest of
 //                                    `simlock` is kept: `databases` is edited by hand with the code.
-//   hold                             Exits 1 with a line, and prints nothing otherwise, while the settings
-//                                    page names `update.auto` and not `update.verify` (#2881): a release
-//                                    waits for #2854. A page that cannot be read holds it too.
 //   record-release <version>         Writes the release's record (src/contract/protocol/last-release.ts):
 //                                    the version, the oldest release with the current protocol range, and
 //                                    the range. The version must be package.json's.
@@ -196,46 +193,12 @@ function recordRelease([version]) {
   writeFileSync(RECORD_PATH, `${head}${marker} ${record};\n`);
 }
 
-const SETTINGS_PAGE = "website/src/content/docs/docs/reference/configuration.mdx";
-
-// why: a setting is named by the first cell of its own table row, as src/core/config/config-reference.test.ts
-// reads it; a sentence that mentions a key is not the setting.
-function documentedSettings() {
-  const page = readFileSync(SETTINGS_PAGE, "utf8");
-  return new Set(
-    page
-      .split("\n")
-      .filter((line) => line.startsWith("| "))
-      .flatMap((line) => [...(line.split("|")[1] ?? "").matchAll(/`([^`]+)`/gu)].map((m) => m[1])),
-  );
-}
-
-// why: #2881 holds a release back while automatic updates (#2430) are on this commit and the check of
-// who built a release (#2854) is not (ADR 0147); #2854's last task removes this command.
-function hold() {
-  let settings;
-  try {
-    settings = documentedSettings();
-  } catch {
-    console.log(
-      `release held: ${SETTINGS_PAGE} could not be read, so the settings of this commit are unknown.`,
-    );
-    process.exit(1);
-  }
-  if (settings.has("update.auto") && !settings.has("update.verify")) {
-    console.log(
-      "release held: automatic updates (update.auto) are on this commit and the check of who built a release (update.verify) is not. Merge #2854 first.",
-    );
-    process.exit(1);
-  }
-}
-
-const commands = { plan, bump, changelog, hold, "record-release": recordRelease };
+const commands = { plan, bump, changelog, "record-release": recordRelease };
 const [command, ...rest] = process.argv.slice(2);
 const run = commands[command];
 if (run === undefined) {
   console.error(
-    "usage: release.mjs plan --bump <bump> | bump <version> | hold | record-release <version> | changelog <version> <previous-tag> <notes-file>",
+    "usage: release.mjs plan --bump <bump> | bump <version> | record-release <version> | changelog <version> <previous-tag> <notes-file>",
   );
   process.exit(2);
 }

@@ -99,6 +99,8 @@ export interface Config {
     readonly window?: string;
     readonly minAgeMs: number;
     readonly maxUnavailable: number;
+    /** why: ADR 0147 §6: `false` installs a release without asking who built it, for a machine that cannot reach both servers. */
+    readonly verify: boolean;
   };
   readonly warmPool: WarmPoolConfig & {
     readonly quarantine: {

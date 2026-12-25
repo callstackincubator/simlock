@@ -505,7 +505,16 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   let installRefused = false;
   // why: the refusal is that of the update asked for, that release alone or with that joined worker, so a newer release is asked for, and one refused while the worker was away is asked again once it is back.
   let refusedFor: { readonly to: string; readonly joined: string | undefined } | undefined;
-  const skipFor = (to: string, error: unknown, joined: WorkerView | undefined): void => {
+  const skipFor = async (
+    to: string,
+    error: unknown,
+    joined: WorkerView | undefined,
+  ): Promise<void> => {
+    // why: ADR 0147 §4: a release nobody can prove to be ours is wrong for the whole fleet, so it halts the rollout as a worker's same answer does.
+    if (codeOf(error) === "UPDATE_NOT_VERIFIED") {
+      await halt("gateway-failed", null, errorMessage(error), to);
+      return;
+    }
     const reason = SKIPPING_CODES[codeOf(error) ?? ""];
     if (reason === undefined) return;
     installRefused = true;
@@ -590,6 +599,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       );
     launching = launch;
     void launch
+      // why: a halt the disk did not take rejects, and the refusal must end all the same.
+      .catch(() => undefined)
       .then(async () => {
         launching = undefined;
         endRefusal();
@@ -643,7 +654,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       installRefused = false;
       return true;
     } catch (error: unknown) {
-      skipFor(to, error, joined);
+      await skipFor(to, error, joined);
       return false;
     }
   };
@@ -964,7 +975,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   // why: the gateway's restart forgets who was sent, so its own update waits until the last worker has stayed healthy too: one that fails its 10 minutes must still halt.
   const updateOwn = async (soaking: boolean): Promise<void> => {
     const result = soaking ? ownStep() : await updateSelf();
-    if (result === "skipped" && launching === undefined) await dropNow();
+    // why: a resume goes on with what the operator asked for, so a halt keeps S1's `now`.
+    const halted = record?.halted !== undefined;
+    if (result === "skipped" && launching === undefined && !halted) await dropNow();
   };
   const warnStuck = (behind: readonly WorkerView[]): void => {
     const stuck = behind.find((view) => skipped.has(view.id));

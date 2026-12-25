@@ -343,6 +343,7 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
         releaseUpdateHold: async () => undefined,
       },
       operatorWorkRunning: () => false,
+      version: "0.11.0",
       coordinator: {
         requireInstall: async () => undefined,
         autoState: () => ({}),
@@ -403,6 +404,7 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
           releaseUpdateHold: async () => undefined,
         },
         operatorWorkRunning: () => false,
+        version: "0.11.0",
         coordinator: {
           requireInstall: async () => {
             if (now() === "a shared install") throw refusal("UPDATE_SHARED_INSTALL");
@@ -472,6 +474,7 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
         releaseUpdateHold: async () => undefined,
       },
       operatorWorkRunning: () => false,
+      version: "0.11.0",
       coordinator: {
         requireInstall: async () => undefined,
         autoState: () => ({}),

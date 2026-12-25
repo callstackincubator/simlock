@@ -50,6 +50,12 @@ export {
   type NpmReleaseOutcome,
 } from "./npm-cli.js";
 export {
+  FakeReleaseCheck,
+  NodeReleaseCheck,
+  type ReleaseCheck,
+  type ReleaseCheckOutcome,
+} from "./release-check.js";
+export {
   FakeUpdaterLauncher,
   type LaunchedUpdater,
   NodeUpdaterLauncher,

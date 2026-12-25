@@ -76,7 +76,7 @@ import { FetchPublishedListReader } from "../ports/http/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { IpcConnector, IpcListenerFactory, UplinkConnector } from "../ports/link/index.js";
 import type { Logger, LogLevel } from "../ports/logging/index.js";
-import type { NpmCli, UpdaterLauncher } from "../ports/service/index.js";
+import type { NpmCli, ReleaseCheck, UpdaterLauncher } from "../ports/service/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { TcpProbe } from "../ports/tcp/index.js";
@@ -131,6 +131,8 @@ export interface WorkerOptions {
   readonly protocolVersion?: number | ProtocolRange;
   readonly relayTargets?: RelayTargets;
   readonly relayTwoWayTargets?: TwoWayRelayTargets;
+  /** why: test-only, in place of the check of who built a release, for either role. */
+  readonly releaseCheck?: ReleaseCheck;
   readonly serviceCheck?: ServiceCheck;
   /** why: test-only, replaces the launcher, package root and shared-install check of either role's update coordinator. */
   readonly updater?: {
@@ -852,8 +854,10 @@ export async function composeWorker(
         logger: logger.child("update"),
         npm,
         processSupervisor,
+        releaseCheck: options.releaseCheck,
         role,
         settings,
+        verify: config.update.verify,
         version,
         versionCheck,
       }),
@@ -1043,6 +1047,7 @@ export async function composeWorker(
       leasing,
       coordinator: update,
       operatorWorkRunning,
+      version,
     });
   }
   const daemonStarted = daemon.start().finally(() => {

@@ -396,6 +396,7 @@ export interface EventMap {
       | "shared-install"
       | "resolve-failed"
       | "database-newer"
+      | "not-verified"
       | "failed-before"
       | "busy"
       | "fleet-window"

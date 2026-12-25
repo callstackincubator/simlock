@@ -355,6 +355,69 @@ npm error 404  The requested resource 'undefined@9.9.9' could not be found or yo
     expect((await run(2, null)).installed).toEqual(late(4));
   });
 
+  // why: what npm 10.9.9, 11.21.3 and 12.2.3 wrote for `--package-lock-only` with a folder under /tmp, which macOS knows by another path; the package's place then is relative to that one.
+  it("names the hash npm holds a download to from a lockfile npm makes offline from that download, and no hash when the lockfile has none or two", async () => {
+    const { npm, script, dataDirectory } = await stubNpm();
+    const folder = join(dataDirectory, "aside");
+    await mkdir(join(folder, "lock"), { recursive: true });
+    await writeFile(join(folder, "lock", "package.json"), "left by an earlier run");
+    const lockWith = async (packages: Record<string, unknown>, code = 0) => {
+      await writeFile(
+        script,
+        `const { readdirSync, writeFileSync } = require("node:fs");
+        const args = process.argv.slice(2);
+        if (args[0] === "config") {
+          console.log("/usr/local/etc/npmrc");
+          return;
+        }
+        const lock = args[args.indexOf("--prefix") + 1];
+        if (readdirSync(lock).length > 0) throw new Error("not empty");
+        writeFileSync(lock + "/package-lock.json", ${JSON.stringify(JSON.stringify({ packages }))});
+        writeFileSync(${JSON.stringify(join(dataDirectory, "args"))}, JSON.stringify(args));
+        process.stderr.write("npm error code ENOTCACHED\\n");
+        process.exit(${String(code)});`,
+      );
+      return npm.downloadedHash("simlock@0.4.0", folder);
+    };
+    const own = { version: "0.4.0", integrity: "sha512-own" };
+    const none = { ok: false, message: "npm gives no hash for the downloaded package" };
+
+    expect(await lockWith({ "": {}, "node_modules/simlock": own })).toEqual({
+      ok: true,
+      output: "sha512-own",
+    });
+    expect(
+      await lockWith({
+        "../../private/tmp/aside/lock/node_modules/simlock": own,
+        "../../private/tmp/aside/lock/node_modules/ws": { integrity: "sha512-ws" },
+        "node_modules/not-simlock": { integrity: "sha512-other" },
+      }),
+    ).toEqual({ ok: true, output: "sha512-own" });
+    expect(await lockWith({ "node_modules/simlock": { version: "0.4.0" } })).toEqual(none);
+    expect(await lockWith({ "": {} })).toEqual(none);
+    expect(
+      await lockWith({
+        "node_modules/simlock": own,
+        "node_modules/ws/node_modules/simlock": own,
+      }),
+    ).toEqual(none);
+    expect(await lockWith({ "node_modules/simlock": own }, 1)).toEqual({
+      ok: false,
+      message: "npm error code ENOTCACHED",
+    });
+    const args = JSON.parse(await readFile(join(dataDirectory, "args"), "utf8")) as string[];
+    expect(args).toEqual(
+      expect.arrayContaining([
+        "--offline",
+        "--package-lock-only",
+        "--global=false",
+        "--location=project",
+      ]),
+    );
+    expect(args[args.indexOf("--globalconfig") + 1]).toBe("/usr/local/etc/npmrc");
+    expect(args[args.indexOf("--cache") + 1]).toBe(join(folder, "cache"));
+  });
+
   it("keeps the last 2000 characters of npm's stderr when it fails", async () => {
     const { npm } = await stubNpm();
 

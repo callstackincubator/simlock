@@ -1,6 +1,6 @@
 # Upgrade from the last npm release
 
-Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `worker/change-a-setting.mdx`, `reference/cli.mdx`.
+Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `worker/change-a-setting.mdx`, `reference/cli.mdx`, `concepts/security-model.mdx`.
 
 ## Setup
 
@@ -44,6 +44,11 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
     `$SL --gateway daemon stop`.
 
 11. `$SL daemon start`, `$SL update --version 0.5.0`, `$SL status`.
+12. A real release from npm, with the check of who built it on. In one shell with `npm_config_prefix=$RUN/global`,
+    `SIMLOCK_HOME=$RUN/update-home` and `G=$RUN/global/bin/simlock`, from /tmp: `npm install -g --ignore-scripts <archive>`,
+    `$G --gateway config set http.port 4722`, `$G --gateway daemon start`, `$G update --gateway --version 0.4.0
+    --allow-downgrade`, `$G --gateway status`, then `$G update --gateway --version 0.12.0 --allow-downgrade` for at most
+    3 minutes, `npm ls -g simlock` and `cat $RUN/update-home/gateway/daemon.log`. End with `$G --gateway daemon stop`.
 
 ## Must see
 
@@ -68,6 +73,9 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
   and `diff` prints nothing; the worker's file has the same `shasum` as before; the second start writes nothing and
   logs no value.
 - Step 11: Exit 2 with `UPDATE_DOWNGRADE`, naming `--allow-downgrade`; `status` shows the new version and no update.
+- Step 12: 0.4.0 exits 2 with `UPDATE_NOT_VERIFIED`, and the gateway goes on running the new build. 0.12.0 prints
+  `Installing simlock@0.12.0`, and `npm ls` names it. It may refuse to start on a newer `state.db`, and an unpublished
+  build cannot be put back from npm then: the log says both, and neither is a failure.
 - A real older version reading the restored backup runs with the settings of step 2: stop the daemon, put the
   backup back, `$OLD daemon start`, `$OLD config get limits.maxRunning` (`capacity.config.limits.maxRunning` when
   `$PREVIOUS` has the new names) prints 3; then `$OLD daemon stop` and `$SL daemon start`.
@@ -75,6 +83,7 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
 ## Failure
 
 - A migration error, a new seed for a kind that had one, a lost history row, or a doctor check that fails on the new build.
+- In step 12 an `UPDATE_NOT_VERIFIED` or `UPDATE_RESOLVE_FAILED` for 0.12.0, or 0.4.0 installed.
 - `config.json` has an old name after step 3 or a new name is missing, the backup is missing, differs or is readable
   by others, the old file is rewritten in step 7, 8 or 9 in a way the step does not allow, a link is replaced by
   a file, or a value other than the dropped category name shows in `daemon.log`.

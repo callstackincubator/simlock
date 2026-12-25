@@ -77,6 +77,7 @@ Warning [http-exposed] The HTTP API and console listen on 0.0.0.0, not only on t
 | `proxy-signs-in-operators` | Both | `http.proxyAuth` is set, so every person the sign-in proxy lets in is an operator. The warning stays while proxy sign-in is on. | Let only operators past the proxy, in its own access policy. See the [deployment checklist](/simlock/docs/concepts/security-model#deployment-checklist). |
 | `alert-destination-private` | Gateway | An alert destination's URL holds a loopback, link-local or private address. Host names are not looked up. | None, if you run the receiver there. If not, [set the right URL](/simlock/docs/gateway/alerts#add-a-destination). |
 | `node-lacks-security-fixes` | Both | The daemon runs a Node without the security fixes of a newer release, or one of a line Node no longer supports. The list of fixed versions comes with each Simlock release, so update Simlock to hear of newer fixes. The daemon runs on. | [Move the daemon to a newer Node](/simlock/docs/worker/daemon#move-the-daemon-to-a-newer-node). |
+| `update-unverified` | Both | `update.verify` is `false`, so an update installs a release without checking who built it. | None, if the machine cannot reach the two servers. If it can, [turn the check on](/simlock/docs/concepts/security-model#updates). |
 
 - Each finding carries a `message` and a `remedy`. None changes the exit code, and `--fix` leaves them all.
 - Only an operator, or the user who runs the daemon, sees them. An agent's report leaves them out.

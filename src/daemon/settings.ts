@@ -13,7 +13,7 @@ import {
   isLiveChange,
   type LiveSettings,
   isPlain,
-  PROGRAM_SETTING_KEYS,
+  MACHINE_ONLY_SETTINGS,
   readConfigWithText,
   saveConfigFile,
   SECRET_SETTING_KEYS,
@@ -201,11 +201,12 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
             `${own} is this worker's own say over its gateway. Set it on the worker's machine with simlock config set.`,
           );
         }
-        const program = caller.via === "socket" ? undefined : changedOf(PROGRAM_SETTING_KEYS);
-        if (program !== undefined) {
+        const locked =
+          caller.via === "socket" ? undefined : changedOf(Object.keys(MACHINE_ONLY_SETTINGS));
+        if (locked !== undefined) {
           throw new DispatchError(
             "FORBIDDEN",
-            `${program} names a program the daemon runs. Set it on the daemon's machine with simlock ${options.role === "gateway" ? "--gateway " : ""}config set.`,
+            `${locked} ${MACHINE_ONLY_SETTINGS[locked]}. Set it on the daemon's machine with simlock ${options.role === "gateway" ? "--gateway " : ""}config set.`,
           );
         }
         return {

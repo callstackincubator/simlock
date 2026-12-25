@@ -903,6 +903,7 @@ describe("the update coordinator when the daemon stops", () => {
       },
       latestVersion: () => null,
       databases: async () => [],
+      releaseCheck: null,
       launcher,
       settings: { fileProblem: async () => undefined },
       logger: new NoopLogger(),

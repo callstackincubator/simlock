@@ -43,6 +43,12 @@ export interface ProcessRunOptions {
    */
   readonly killChildren?: boolean;
   /**
+   * why: `kill` on Windows ends the child alone. With this it ends every process below it, however
+   * deep, as it does off Windows through the process group: `npm run` starts a shell, which starts
+   * the program. Only for a child that starts nothing others use.
+   */
+  readonly killTree?: boolean;
+  /**
    * why: a long-lived child the daemon starts for others to use (the emulator, Simlock's adb
    * server) must outlive the daemon (ADR 0004, ADR 0019). Off Windows every child but a
    * `keepsTerminal` one is detached already; on Windows only a detached child leaves Node's kill-on-exit job, which would end it

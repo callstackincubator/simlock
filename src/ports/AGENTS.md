@@ -30,8 +30,8 @@ Lazy loading:
   load it statically, so they sit in the `ws-uplink` family, which the CLI and the MCP server never
   import; `src/cli/lazy-loading.test.ts` watches every family for that. The last loads it with `import()` on its first `connect`, so in the CLI and
   the MCP server only `simlock tunnel` and a remote typed client (`url` and `token`) load it.
-- `storage/sqlite.ts` is the only file that names `node:sqlite`, loaded with a dynamic `import()` on first
-  open. On a Node without it `open` throws `SqliteUnavailableError`.
+- Only `service/release-check/` names `sigstore`, in its own process.
+- Only `storage/sqlite.ts` names `node:sqlite`, loaded with `import()` on first open. On a Node without it `open` throws `SqliteUnavailableError`.
 - `filterSqliteExperimentalWarning` drops Node's one SQLite `ExperimentalWarning` and no other. A
   process calls it before its first open.
 
@@ -47,7 +47,7 @@ Files and modes:
 - `launcherFor` (`service/service-launcher.ts`) chooses the start for both: kickstart a
   loaded service, else spawn a daemon.
 - `service/launcher/main.swift` holds the contract with `simlock-daemon`.
-- `service/testing.ts` (`FakeLaunchd`) is a testing entry too.
+- `service/testing.ts` (`FakeLaunchd`) is a testing entry.
 - The loopback ports (`TcpProbe`, `TcpStreamConnector`, `TcpListenerFactory`) use `127.0.0.1`
   unless the caller names `::1`.
 
