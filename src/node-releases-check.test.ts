@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { fakeCommandEnv, writeFakeCommand } from "./test-support/fake-command.js";
+import { removeDirectory } from "./test-support/remove-directory.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(REPO_ROOT, "scripts", "node-releases-check.mjs");
@@ -74,7 +75,7 @@ if (args[0] === "api") {
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "node-releases-check-"));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  onTestFinished(() => removeDirectory(dir));
   const store = join(dir, "issues.json");
   const listFile = join(dir, "list.json");
   writeFakeCommand(dir, "gh", FAKE_GH);
