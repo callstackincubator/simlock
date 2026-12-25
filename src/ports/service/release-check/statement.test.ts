@@ -197,7 +197,7 @@ describe("checkStatement", () => {
       );
     }
     // why: a proxy that refuses the way to npm with 404 answers in npm's place.
-    for (const body of ["<html>No such host</html>", "", "{}", '{"error":{}}']) {
+    for (const body of ["<html>No such host</html>", "", "{}", '{"error":"no route"}']) {
       expect(await check(signed.version, body, { status: 404 }), body).toEqual(
         unavailable("answered 404"),
       );
