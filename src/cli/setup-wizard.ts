@@ -176,6 +176,11 @@ function refreshLabel({ busy, running }: WorkerPlan): string {
   return running ? "Restarting the worker" : "Starting the worker";
 }
 
+/** why: a Ctrl-C comes as a key here, and must end the waits for the worker as a signal does. */
+function until(context: CommandContext, stopped: AbortSignal): CommandContext {
+  return { ...context, environment: { ...context.environment, waitsEnd: stopped } };
+}
+
 async function refresh(visit: Visit, plan: WorkerPlan): Promise<void> {
   const { context, prompts } = visit;
   const writable = plan.changes.length > 0 && plan.busy === undefined;
@@ -184,8 +189,13 @@ async function refresh(visit: Visit, plan: WorkerPlan): Promise<void> {
     approval: approvalOf(prompts, "Changing this service needs an administrator, once."),
     writeFolders: writable && !visit.declined,
   };
-  const { reason } = await prompts.work(refreshLabel(plan), async () =>
-    refreshWorker(context, await readPlan(context), options),
+  const { reason } = await prompts.work(
+    refreshLabel(plan),
+    async (stopped) => {
+      const now = until(context, stopped);
+      return refreshWorker(now, await readPlan(now), options);
+    },
+    { yields: true },
   );
   if (reason !== undefined && reason !== RESTARTED) prompts.info([esc(withStop(reason))]);
 }
@@ -329,8 +339,8 @@ async function applyStart(visit: Visit, plan: WorkerPlan, start: Start): Promise
       : "Taking away a start before login needs an administrator, once.";
   await prompts.work(
     start === "never" ? "Removing the service" : "Installing the service",
-    () => changeStart(context, plan, start, approvalOf(prompts, reason)),
-    { result: () => (start === "never" ? "" : `starts ${STARTS[start]}`) },
+    (stopped) => changeStart(until(context, stopped), plan, start, approvalOf(prompts, reason)),
+    { yields: true, result: () => (start === "never" ? "" : `starts ${STARTS[start]}`) },
   );
   if (start === "boot") {
     prompts.info(["With FileVault on, nothing starts until the disk is unlocked."], prompts.dim);

@@ -239,6 +239,43 @@ describe.skipIf(process.platform === "win32")("simlock setup --join", () => {
     }
   });
 
+  it("ends in time when the worker answers nothing from the restart for the join on, with the old settings back in the file and the state of the worker as not known", async () => {
+    for (const silentFrom of ["stop", "end", "start"] as const) {
+      for (const how of ["SIGTERM", "Ctrl-C"]) {
+        const label = `${how}, silent from ${silentFrom}`;
+        const mac = await running(OLD, TOKEN_B);
+        const terminal =
+          how === "Ctrl-C"
+            ? new FakeTerminal([[USE, "enter"], typed(ADDRESS, B), typed(TOKEN, TOKEN_B)])
+            : undefined;
+        // why: the restart before the join is not the one meant here.
+        mac.onSettings = () => void (mac.silentFrom = silentFrom);
+        let silences = 0;
+        mac.onSilence = () => {
+          silences += 1;
+          if (silences > 1) return;
+          setImmediate(() => {
+            if (terminal === undefined) mac.signals.emit(how);
+            else terminal.interrupt();
+          });
+        };
+        const { code, stderr } = await inTime(
+          mac,
+          mac.run(terminal === undefined ? JOIN_B : ["setup"], terminal),
+          120_000,
+        );
+        const said = `${stderr}${terminal?.screen ?? ""}`;
+        expect(silences, `${label}: ${said}`).toBeGreaterThan(0);
+        expect(code, `${label}: ${said}`).toBe(1);
+        expect(said, label).toContain("Its old settings are back. The worker ");
+        expect(said, label).toContain("To check: simlock daemon status");
+        expect(said, label).not.toContain("does not run with them");
+        expect(await mac.config(), label).toEqual(OLD);
+        expect(mac.unanswered, label).toBe(0);
+      }
+    }
+  });
+
   it("puts the old settings back when the worker does not start with the new ones, and when it closes the connection after it wrote them", async () => {
     const failures: Record<string, (mac: TestMac) => void> = {
       "a start that fails": (mac) => {

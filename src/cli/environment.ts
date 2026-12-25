@@ -136,6 +136,8 @@ class AutoLaunchAdminConnector {
         await new Promise<void>((resolve) => this.clock.setTimer(50, resolve));
       }
     }
+    // why: an abort in the last of these waits is no daemon that failed to start.
+    await endIfAborted(options?.signal);
     const output = await launched.readOutput().catch(() => "");
     const { SimlockError } = await import("../contract/errors/index.js");
     const { startTimeoutMessage } = await import("../ports/service/index.js");

@@ -200,8 +200,11 @@ async function startAgain(
   before: GatewayAddress | undefined,
 ): Promise<void> {
   try {
-    await startDaemon(gateway);
+    await startDaemon(gateway, () =>
+      before === undefined ? "" : `The gateway that answered at ${before.url} was stopped. `,
+    );
   } catch (error: unknown) {
+    if (error instanceof InterruptedError) throw error;
     const other = await asOtherRelease(gateway, error);
     if (before === undefined || other !== undefined) throw other ?? error;
     throw new ServiceFailedError(
@@ -222,9 +225,9 @@ export async function runGateway(
   const moves = settle && present !== undefined && present.url !== present.next;
   if (moves) await refuseTakenPort(gateway, present);
   if (present === undefined || moves) {
-    await holdingSignals(environment, async () => {
-      if (moves) await stopRunningDaemon(environment, token, { onWait: noticeTo(environment) });
-      await startAgain(gateway, before);
+    await holdingSignals(environment, async ({ waits }) => {
+      if (moves) await stopRunningDaemon(waits(), token, { onWait: noticeTo(environment) });
+      await startAgain({ ...gateway, environment: waits() }, before);
     });
   }
   const now = await lookAtGateway(gateway);
@@ -363,8 +366,9 @@ export async function changeGatewayStart(
   if (running !== undefined) await refuseTakenPort(gateway, running);
   let without: unknown;
   // why: no agent starts a gateway, so one that ran keeps running without its service, or keeps the service.
-  const after = async (): Promise<void> => {
-    await startDaemon(gateway).catch((error: unknown) => {
+  const after = async (now: CommandContext): Promise<void> => {
+    await startDaemon(now).catch((error: unknown) => {
+      if (error instanceof InterruptedError) throw error;
       without = new ServiceFailedError(
         `The gateway did not start without its login service: ${withoutFinalStop(errorMessage(error))}`,
         { cause: error },
@@ -376,7 +380,7 @@ export async function changeGatewayStart(
     await manager.prepare(definition, start === "never" ? "uninstall" : "install");
     if (start === "login") await installService(gateway, { manager, definition, onStopped });
     else {
-      const check = (): Promise<void> => refuseWhileUpdating(gateway);
+      const check = refuseWhileUpdating;
       await uninstallService(gateway, {
         manager,
         definition,

@@ -12,6 +12,7 @@ import {
   answeredSoon,
   askDaemon,
   HELD_SIGNALS,
+  type Held,
   holdingSignals,
   noticeTo,
   startDaemon,
@@ -21,6 +22,7 @@ import { followUp } from "./follow-up.js";
 import { InterruptedError } from "./interrupted.js";
 import { asOtherRelease, OtherReleaseError, restartByHand } from "./other-release.js";
 import type { CommandContext } from "./tree.js";
+import type { CliEnvironment } from "./types.js";
 
 const JOIN_LIMIT_MS = 60_000;
 /** why: the old gateway answers a worker that comes back at once, and one that is down must not hold the command up. */
@@ -394,7 +396,8 @@ function goOn(stop: AbortSignal): void {
 interface JoinAttempt {
   /** why: what the worker was doing when the person agreed to a restart; anything else is asked about again. */
   readonly busy?: string | undefined;
-  readonly readBusy: () => Promise<string | undefined>;
+  /** why: the environment's waits end when the join is stopped. */
+  readonly readBusy: (environment: CliEnvironment) => Promise<string | undefined>;
   readonly stopped?: AbortSignal;
   /** why: whether the gateway meant is the one the worker is connected to, asked before the join counts. */
   readonly isIn?: (stop: AbortSignal) => Promise<boolean>;
@@ -411,10 +414,12 @@ export class JoinChange {
     private readonly context: CommandContext,
     private readonly present: PresentJoin,
     private readonly signalled: AbortSignal,
+    private readonly held: Held,
   ) {}
 
   async join(answer: JoinAnswer, attempt: JoinAttempt): Promise<JoinOutcome> {
     const stop = AbortSignal.any([this.signalled, attempt.stopped ?? this.signalled]);
+    stop.addEventListener("abort", this.held.stop, { once: true });
     try {
       return await this.#try(answer, attempt, stop);
     } catch (error: unknown) {
@@ -422,6 +427,8 @@ export class JoinChange {
       const known = (await asOtherRelease(this.context, error)) ?? error;
       const reason = withoutFinalStop(errorMessage(known));
       return { joined: false, reason: withoutToken(reason, answer) };
+    } finally {
+      stop.removeEventListener("abort", this.held.stop);
     }
   }
 
@@ -450,7 +457,7 @@ export class JoinChange {
   ): Promise<Look | undefined> {
     let seen = first;
     for (let round = 0; seen === "old-settings" && round < START_ROUNDS; round += 1) {
-      const now = await readBusy();
+      const now = await readBusy({ ...this.context.environment, waitsEnd: stop });
       if (now !== undefined && now !== busy) throw new ServiceFailedError(busyJoin(now));
       await this.#restart(stop);
       seen = await this.#wait(stop);
@@ -493,9 +500,9 @@ export class JoinChange {
     const { environment, token } = this.context;
     goOn(stop);
     this.#restarted = true;
-    await stopRunningDaemon(environment, token, { onWait: noticeTo(environment) });
+    await stopRunningDaemon(this.held.waits(), token, { onWait: noticeTo(environment) });
     goOn(stop);
-    await startDaemon(this.context);
+    await startDaemon({ ...this.context, environment: this.held.waits() });
   }
 
   /** why: a worker that has these settings already is only waited for, never restarted. */
@@ -529,11 +536,11 @@ export class JoinChange {
   async #startAsBefore(): Promise<void> {
     const { environment, token } = this.context;
     for (let round = 0; round < START_ROUNDS; round += 1) {
-      await stopRunningDaemon(environment, token, { onWait: noticeTo(environment) });
+      await stopRunningDaemon(this.held.waits(), token, { onWait: noticeTo(environment) });
       // why: a daemon that did not answer may have written until it ended.
       const failure = await this.#writeBack();
       if (failure !== undefined) throw failure.error;
-      await startDaemon(this.context);
+      await startDaemon({ ...this.context, environment: this.held.waits() });
       const watch = new WorkerWatch(this.context, new AbortController().signal);
       const seen = await answeredSoon(environment, watch.look(), REJOIN_LIMIT_MS);
       watch.close();
@@ -566,6 +573,9 @@ export class JoinChange {
     const other = await asOtherRelease(this.context, error);
     if (back && other !== undefined) {
       return `The worker did not join. Its old settings are back. ${other.message}`;
+    }
+    if (back && error instanceof InterruptedError) {
+      return `The worker did not join. Its old settings are back. ${errorMessage(error)}`;
     }
     const why = withoutFinalStop(errorMessage(other ?? error));
     return back
@@ -605,8 +615,8 @@ export async function joining<T>(
   };
   for (const signal of HELD_SIGNALS) environment.signals.on(signal, stop);
   try {
-    return await holdingSignals(environment, async () => {
-      const change = new JoinChange(context, present, signalled.signal);
+    return await holdingSignals(environment, async (held) => {
+      const change = new JoinChange(context, present, signalled.signal, held);
       let hurry = false;
       try {
         return await work(change);

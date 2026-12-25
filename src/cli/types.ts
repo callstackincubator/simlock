@@ -165,6 +165,8 @@ export interface CliEnvironment {
   readonly githubRunFromEnv?: string;
   readonly readAdminTokenFile: () => Promise<string | undefined>;
   readonly sleep: (milliseconds: number) => Promise<void>;
+  /** why: when it aborts, the command was stopped and waits no longer for a daemon: every connection made here closes. It ends no write. */
+  readonly waitsEnd?: AbortSignal | undefined;
   readonly readConfigFile: () => Promise<unknown>;
   /** why: ADR 0132: the file goes through the one writer; `carried` keeps the text `readConfigFile` last read in a backup first, and the answer says where. */
   readonly writeConfigFile: (

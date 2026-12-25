@@ -22,6 +22,7 @@ import {
   serviceAccess,
   startDaemon,
   stopRunningDaemon,
+  untilWaitsEnd,
   uninstallService,
   waitForRestartEnd,
   type ServiceAccess,
@@ -106,9 +107,20 @@ function busyReason(status: StatusGetOutput): string | undefined {
   return outlivesDaemon(daemon.update) ? `it updates to ${daemon.update.to}` : undefined;
 }
 
-async function readWorker(
-  context: CommandContext,
-): Promise<{ readonly running: boolean; readonly busy?: string | undefined }> {
+interface WorkerNow {
+  readonly running: boolean;
+  readonly busy?: string | undefined;
+}
+
+function readWorker(context: CommandContext): Promise<WorkerNow> {
+  return untilWaitsEnd(
+    context.environment,
+    () => "The worker had not answered when the wait for it ended, and was not restarted.",
+    () => askWorker(context),
+  );
+}
+
+async function askWorker(context: CommandContext): Promise<WorkerNow> {
   const { environment, token } = context;
   try {
     const client = await connectDaemonClient(environment, token, { launch: false });
@@ -118,6 +130,7 @@ async function readWorker(
       await client.close();
     }
   } catch (error: unknown) {
+    if (environment.waitsEnd?.aborted === true) throw error;
     const other = await asOtherRelease(context, error);
     if (other !== undefined) throw other;
     const refusal = (await asDaemonRefusal(error)) as { readonly code: string } | undefined;
@@ -269,9 +282,9 @@ export async function changeStart(
   const options = await installOptions(context, plan, start, approval);
   await refuseWhileBusy(context);
   await prepareStart(context, plan, start, approval);
-  const check = async (): Promise<void> => {
-    if (start === "never") await refuseWhileUpdating(context);
-    await refuseWhileBusy(context);
+  const check = async (now: CommandContext): Promise<void> => {
+    if (start === "never") await refuseWhileUpdating(now);
+    await refuseWhileBusy(now);
   };
   const change = { manager, definition, options, check };
   try {
@@ -316,7 +329,11 @@ function leftAlone(plan: WorkerPlan, busy: string): StepResult {
 export async function lookAtWorker(context: CommandContext): Promise<StepResult> {
   const plan = await readPlan(context);
   if (plan.busy !== undefined) return leftAlone(plan, plan.busy);
-  if (!plan.running) await holdingSignals(context.environment, () => startDaemon(context));
+  if (!plan.running) {
+    await holdingSignals(context.environment, ({ waits }) =>
+      startDaemon({ ...context, environment: waits() }),
+    );
+  }
   if (plan.changes.length === 0) return { outcome: "done" };
   return { outcome: "skipped", reason: `The worker runs, but ${oldFolders(plan.changes)}` };
 }
@@ -338,12 +355,12 @@ export async function refreshWorker(
   await waitForRestartEnd(context.environment);
   const late = await readBusy(context);
   if (late !== undefined) return leftAlone(plan, late);
-  await holdingSignals(context.environment, async () => {
-    if (running) {
-      const onWait = noticeTo(context.environment);
-      await stopRunningDaemon(context.environment, context.token, { onWait });
-    }
-    await startDaemon(context);
+  await holdingSignals(context.environment, async ({ waits }) => {
+    const onWait = noticeTo(context.environment);
+    const stopped = running && (await stopRunningDaemon(waits(), context.token, { onWait }));
+    await startDaemon({ ...context, environment: waits() }, () =>
+      stopped ? "The worker was stopped to restart it. " : "",
+    );
   });
   if (changes.length === 0) return { outcome: running ? "unchanged" : "done", ...restarted };
   const first = running ? `${RESTARTED}, but ` : "The worker was started, but ";

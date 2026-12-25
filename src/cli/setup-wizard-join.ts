@@ -123,7 +123,12 @@ async function tryOnce(
   if (busy !== undefined && !(await mayRestart(step, busy))) return "not-now";
   return prompts.work(
     "Joining the gateway",
-    (stopped) => change.join(answer, { busy, readBusy: () => readBusy(context), stopped }),
+    (stopped) =>
+      change.join(answer, {
+        busy,
+        readBusy: (environment) => readBusy({ ...context, environment }),
+        stopped,
+      }),
     {
       yields: true,
       result: ({ joined }) => (joined ? "connected" : ""),
