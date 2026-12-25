@@ -342,10 +342,12 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
         holdForUpdateIfIdle: async () => answers.shift() ?? false,
         releaseUpdateHold: async () => undefined,
       },
+      operatorWorkRunning: () => false,
       coordinator: {
         requireInstall: async () => undefined,
         autoState: () => ({}),
         automaticReady: () => true,
+        newerOnDisk: async () => false,
         startAutomatic: async (to) => {
           started.push(to);
           return "started";
@@ -395,6 +397,7 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
             now() === "a shared install found after the hold" || now() === "an update that started",
           releaseUpdateHold: async () => undefined,
         },
+        operatorWorkRunning: () => false,
         coordinator: {
           requireInstall: async () => {
             if (now() === "a shared install") throw refusal("UPDATE_SHARED_INSTALL");
@@ -407,6 +410,7 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
               ? { failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5 } }
               : {},
           automaticReady: () => true,
+          newerOnDisk: async () => false,
           startAutomatic: async () => {
             if (now() === "an update that started") return "started";
             throw refusal("UPDATE_SHARED_INSTALL");
@@ -457,10 +461,12 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
         holdForUpdateIfIdle: () => holds.shift() ?? Promise.resolve(false),
         releaseUpdateHold: async () => undefined,
       },
+      operatorWorkRunning: () => false,
       coordinator: {
         requireInstall: async () => undefined,
         autoState: () => ({}),
         automaticReady: () => true,
+        newerOnDisk: async () => false,
         startAutomatic: async (to) => {
           started.push(to);
           return "started";

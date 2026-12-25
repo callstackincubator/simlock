@@ -84,6 +84,7 @@ async function scenario(
     step: () => controls.step,
     coordinator: {
       refuseQueuing: (refuse) => fleet.coordinator.refuseQueuing(refuse),
+      worksOn: (id) => fleet.coordinator.worksOn(id),
       waitingRequests: () => (controls.queued ? [{} as never] : []),
     },
     update: {

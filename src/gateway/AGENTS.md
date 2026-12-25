@@ -30,12 +30,11 @@ Leases:
 - A worker's failure before its first progress push sends the request to another worker or the queue; after one it ends `worker-failed`.
 - A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.
 - `lease.maxPerRequester` counts the index plus a pending request, not a lease past its last reported deadline on a disconnected worker.
-- `gateway.execTimeoutMs` is a backstop over the worker's `exec.timeoutMs`, not the limit.
 
 Fleet rollout:
 
 - State is S1 (`auto-update.json`), written only via `update.autoFile()`; a halt lasts until `resume`.
-- A tick starts nothing after a halt, pause or stop; a disconnected sent worker stays in flight until back or 30 minutes.
+- A tick starts nothing after a halt, pause or stop; a sent worker stays in flight until back or 30 minutes, counted once it no longer waits for a lease.
 - During its own update, a queuing request fails `DAEMON_UPDATING`.
 
 State and reads:

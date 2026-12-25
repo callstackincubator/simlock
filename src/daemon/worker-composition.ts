@@ -1034,6 +1034,7 @@ export async function composeWorker(
       pick: () => versionCheck.pick(),
       leasing,
       coordinator: update,
+      operatorWorkRunning: () => components.busy || core.nuke.busy,
     });
   }
   const daemonStarted = daemon.start().finally(() => {
