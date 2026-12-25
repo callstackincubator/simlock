@@ -377,19 +377,26 @@ class Coordinator implements UpdateCoordinator {
     if (run !== undefined) await this.#forceIfAsked(run, input);
     if (run !== undefined || this.#shared !== undefined) return this.#outcome(false, null);
     const { version } = this.options;
-    const namesOlder = input.version !== undefined && isNewerVersion(version, input.version);
-    if (refuseOlder && namesOlder) throw this.#older(input.version, WORKER_REMEDY);
-    const to = await this.#resolve(input.version ?? "latest");
+    const to = await this.#target(input.version, refuseOlder);
     if (to === version || (input.version === undefined && !isNewerVersion(to, version))) {
       return { ...this.#outcome(false, to), upToDate: true };
-    }
-    // why: every caller compared the version it named, so an older one that npm gave for it was not asked for.
-    if (!namesOlder && isNewerVersion(version, to)) {
-      throw this.#older(to, `npm gave it for ${input.version}. Name the exact version.`);
     }
     await this.#requireNpmInstall(false);
     await this.#begin(to, input.force === true);
     return this.#outcome(true, to);
+  }
+
+  async #target(named: string | undefined, refuseOlder: boolean): Promise<string> {
+    if (named === undefined) return this.#resolve("latest");
+    const { version } = this.options;
+    const namesOlder = isNewerVersion(version, named);
+    if (refuseOlder && namesOlder) throw this.#older(named, WORKER_REMEDY);
+    const to = await this.#resolve(named);
+    // why: every caller compared the version it named, so an older one that npm gave for it was not asked for.
+    if (!namesOlder && isNewerVersion(version, to)) {
+      throw this.#older(to, `npm gave it for ${named}. Name the exact version.`);
+    }
+    return to;
   }
 
   #older(version: string, remedy: string): DispatchError {

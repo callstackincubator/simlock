@@ -67,6 +67,13 @@ describe("simlock update and simlock status", () => {
     const after = [...(script.after ?? [])];
     let pollCount = 0;
     let updates = 0;
+    const before = script.before ?? answer();
+    const nextOf = <Item>(steps: Item[]) => (steps.length > 1 ? steps.shift() : steps[0]);
+    const played = (step: Step | undefined) => {
+      if (step === undefined) throw new Error("no scripted answer");
+      if (step instanceof Error) throw step;
+      return step;
+    };
     const signals = new EventEmitter();
     let opened = 0;
     const closedClients = new Set<number>();
@@ -78,14 +85,12 @@ describe("simlock update and simlock status", () => {
         },
         updateDaemon: async (input) => {
           calls.push(input);
-          if (input?.query === true && updates === 0) return script.before ?? answer();
+          const isQuery = input?.query === true;
+          if (isQuery && updates === 0) return before;
           const isFirst = first !== undefined && updates === 0;
-          if (input?.query !== true) updates += 1;
+          if (!isQuery) updates += 1;
           if (!isFirst) script.onPoll?.(pollCount++, () => signals.emit("SIGINT"));
-          const step = isFirst ? first : steps.length > 1 ? steps.shift() : steps[0];
-          if (step === undefined) throw new Error("no scripted answer");
-          if (step instanceof Error) throw step;
-          return step;
+          return played(isFirst ? first : nextOf(steps));
         },
       });
     };
@@ -103,7 +108,7 @@ describe("simlock update and simlock status", () => {
       connectAdmin: async () => clientOver(polls, script.first),
       connectExistingAdmin: async () => {
         script.onReconnect?.(() => signals.emit("SIGINT"));
-        const step = after.length > 1 ? after.shift() : after[0];
+        const step = nextOf(after);
         if (step === undefined || step instanceof Error) throw step ?? new Error("refused");
         return clientOver([step]);
       },
