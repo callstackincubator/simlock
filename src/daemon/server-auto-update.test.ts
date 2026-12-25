@@ -520,6 +520,27 @@ describe("a worker with update.auto on", () => {
     expect(again.skipped).toMatchObject([{ to: "0.12.0", reason: "failed-before" }]);
   });
 
+  it("remembers a release that was rolled back at restarting when its updater still runs as the old version starts again", async () => {
+    const updater = liveUpdaterOf("worker");
+    const back = await rigFor({
+      autoUpdateFile: JSON.stringify({ pending: { from: "0.11.0", to: "0.12.0", at: 5 } }),
+      resultFile: JSON.stringify({
+        stage: "restarting",
+        from: "0.11.0",
+        to: "0.12.0",
+        message: "0.12.0 did not start: health failed",
+        at: 9,
+      }),
+      updater,
+    });
+    updater.supervisor.markDead(555);
+    back.clock.advance(2_000);
+    await flush();
+    expect(await back.stored()).toEqual({
+      failed: { from: "0.11.0", to: "0.12.0", stage: "restarting", at: back.clock.now() },
+    });
+  });
+
   it("does not call an update done before its updater accepts the new version: rolled back, the old version remembers the failure and launches the release no more", async () => {
     const pending = { from: "0.11.0", to: "0.12.0", at: 5 };
     const updater = liveUpdaterOf("worker");
