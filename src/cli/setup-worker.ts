@@ -115,7 +115,8 @@ interface WorkerNow {
 function readWorker(context: CommandContext): Promise<WorkerNow> {
   return untilWaitsEnd(
     context.environment,
-    () => "The worker had not answered when the wait for it ended, and was not restarted.",
+    () =>
+      "The worker had not answered when the wait for it ended, and was not restarted after that.",
     () => askWorker(context),
   );
 }

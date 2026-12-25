@@ -18,6 +18,7 @@ import {
   startDaemon,
   stopRunningDaemon,
   uninstallService,
+  untilWaitsEnd,
   type ServiceAccess,
 } from "./daemon-service.js";
 import { followUp } from "./follow-up.js";
@@ -91,7 +92,19 @@ export interface GatewayAddress {
   readonly host: string | undefined;
 }
 
-export async function lookAtGateway(gateway: CommandContext): Promise<GatewayAddress | undefined> {
+/** why: `before` is what the caller did to the gateway, for a look that a stop ends. */
+export function lookAtGateway(
+  gateway: CommandContext,
+  before = "",
+): Promise<GatewayAddress | undefined> {
+  return untilWaitsEnd(
+    gateway.environment,
+    () => `${before}The gateway had not answered when the wait for it ended.`,
+    () => askAddress(gateway),
+  );
+}
+
+async function askAddress(gateway: CommandContext): Promise<GatewayAddress | undefined> {
   const plain = (url: string): string => url.replace(/\/+$/, "");
   return askRunning(gateway, async (client) => {
     const { consoleUrl } = (await client.getStatus()).daemon;
@@ -229,8 +242,14 @@ export async function runGateway(
       if (moves) await stopRunningDaemon(waits(), token, { onWait: noticeTo(environment) });
       await startAgain({ ...gateway, environment: waits() }, before);
     });
+    // why: the change was made, and after a Ctrl-C that came as a key nothing more is asked.
+    if (environment.waitsEnd?.aborted === true) throw new InterruptedError({ changed: true });
   }
-  const now = await lookAtGateway(gateway);
+  const did = moves ? "restarted" : "started";
+  const now = await lookAtGateway(
+    gateway,
+    present === undefined || moves ? `The gateway was ${did}. ` : "",
+  );
   if (now === undefined) {
     throw new Error(`The gateway did not stay up. See ${followUp(gateway, "daemon logs")}`);
   }

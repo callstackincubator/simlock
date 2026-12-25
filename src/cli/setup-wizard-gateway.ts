@@ -2,7 +2,7 @@
 // `setup-gateway-join.ts`, which the flags use too.
 import { ServiceFailedError } from "../ports/service/index.js";
 import { errorMessage, withStop } from "../shared/error-message/index.js";
-import { userForHint } from "./daemon-service.js";
+import { userForHint, waitingUntil } from "./daemon-service.js";
 import { escapeControl as esc } from "./escape.js";
 import { InterruptedError } from "./interrupted.js";
 import { OtherReleaseError } from "./other-release.js";
@@ -56,8 +56,18 @@ const STARTS: Readonly<Record<GatewayStart, string>> = {
 };
 
 /** why: read before anything starts, because the gateway may move and the worker starts again. */
-export async function readOwn(worker: CommandContext, gateway: CommandContext): Promise<OwnJoin> {
-  return readOwnJoin(worker, gateway, await lookAtGateway(gateway), undefined);
+export async function readOwn(
+  prompts: Prompts,
+  worker: CommandContext,
+  gateway: CommandContext,
+): Promise<OwnJoin> {
+  const own = await prompts.look(async (stopped) => {
+    const looking = waitingUntil(gateway, stopped);
+    const before = await lookAtGateway(looking);
+    return readOwnJoin(waitingUntil(worker, stopped), looking, before, undefined);
+  });
+  // why: the steps after this one have stops of their own.
+  return { ...own, worker, gateway };
 }
 
 /** why: the start comes before the addresses, because a change of the service starts the gateway again and it may then answer elsewhere. */
@@ -68,10 +78,11 @@ export async function setUpGateway(
 ): Promise<OwnGateway> {
   const { prompts, summary } = part;
   const used = gateway.environment.daemonHome.gatewayPresent;
-  const before = await lookAtGateway(gateway);
+  const before = await prompts.look((stopped) => lookAtGateway(waitingUntil(gateway, stopped)));
   const first = await prompts.work(
     before === undefined ? "Starting the gateway" : "Looking at the gateway",
-    () => runGateway(gateway, before, { settle: withWorker }),
+    (stopped) => runGateway(waitingUntil(gateway, stopped), before, { settle: withWorker }),
+    { yields: true },
   );
   if (first.result.reason !== undefined) prompts.info([esc(withStop(first.result.reason))]);
   prompts.gap();
@@ -83,7 +94,9 @@ export async function setUpGateway(
   const { url } = running;
   summary.push(["Gateway", `runs at ${esc(url)}`]);
   const publicUrl = await askPublicUrl(part, gateway, url, !withWorker);
-  const { tokens } = await askGateway(gateway, (client) => client.listTokens());
+  const { tokens } = await prompts.look((stopped) =>
+    askGateway(waitingUntil(gateway, stopped), (client) => client.listTokens()),
+  );
   await askToken(part, gateway, {
     role: "operator",
     question: "Make an operator token, for the console and for you on other machines?",
@@ -124,8 +137,10 @@ async function askPublicUrl(
     },
   });
   const publicUrl = plainPublicUrl(typed);
-  const { outcome, reason = "" } = await prompts.work("Checking the public address", () =>
-    checkPublicUrl(gateway, publicUrl),
+  const { outcome, reason = "" } = await prompts.work(
+    "Checking the public address",
+    () => checkPublicUrl(gateway, publicUrl),
+    { stoppable: true },
   );
   const answers = outcome !== "failed";
   if (!answers) {
@@ -184,10 +199,12 @@ async function joinOwn(
   running: OwnGateway,
 ): Promise<OwnOutcome | "not-now"> {
   const { present, worker } = own;
-  const plan = await planOwnJoin(own, running);
+  const plan = await prompts.look((stopped) => planOwnJoin(own, running, stopped));
   const told = firstNotes(own, plan, running.url);
   if (told.length > 0) prompts.info(told.map(esc));
-  const busy = plan.restarts ? await readBusy(worker) : undefined;
+  const busy = plan.restarts
+    ? await prompts.look((stopped) => readBusy(waitingUntil(worker, stopped)))
+    : undefined;
   if (busy !== undefined && !(await mayRestart({ prompts }, busy))) return "not-now";
   const said = new Set<string>();
   const say = (notes: readonly string[]): void => notes.forEach((note) => said.add(note));
@@ -200,7 +217,8 @@ async function joinOwn(
         (stopped) => joinOwnGateway(own, change, running.url, plan, { busy, stopped, say }),
         { yields: true, result: ({ outcome }) => (outcome.joined ? "connected" : "") },
       ),
-    (putBack) => prompts.work("Putting the old settings back", putBack, { undoes: true }),
+    (putBack) =>
+      prompts.work("Putting the old settings back", putBack, { undoes: true, yields: true }),
   );
   if (done.outcome.joined) {
     const more = [...said].filter((note) => !told.includes(note));
@@ -245,11 +263,11 @@ async function changedStart(
   try {
     await prompts.work(
       start === "never" ? "Removing the gateway's service" : "Installing the gateway's service",
-      () =>
-        changeGatewayStart(gateway, plan, start, () => {
+      (stopped) =>
+        changeGatewayStart(waitingUntil(gateway, stopped), plan, start, () => {
           restarted = true;
         }),
-      { result: () => (start === "never" ? "" : `starts ${STARTS[start]}`) },
+      { yields: true, result: () => (start === "never" ? "" : `starts ${STARTS[start]}`) },
     );
     return { restarted };
   } catch (error: unknown) {
@@ -267,20 +285,24 @@ async function tookGatewayStart(
   { plan, running, start }: StartChange,
 ): Promise<RunningGateway | undefined> {
   const { prompts } = part;
-  const before = await lookAtGateway(gateway);
+  const before = await prompts.look((stopped) => lookAtGateway(waitingUntil(gateway, stopped)));
   if (start === plan.start && plan.sound) {
     // why: an answer before this one may have failed and left the gateway down.
     if (before !== undefined) return running;
-    return prompts.work("Starting the gateway", () =>
-      runGateway(gateway, before, { settle: false }),
+    return prompts.work(
+      "Starting the gateway",
+      (stopped) => runGateway(waitingUntil(gateway, stopped), before, { settle: false }),
+      { yields: true },
     );
   }
   prompts.info(["This restarts the gateway. Workers join again by themselves."]);
   const changed = await changedStart(part, gateway, { plan, start });
   if (changed === undefined) return undefined;
   if (start === "login") lingerHint(prompts, gateway);
-  const now = await prompts.work("Looking at the gateway", () =>
-    runGateway(gateway, before, { ...changed, settle: false }),
+  const now = await prompts.work(
+    "Looking at the gateway",
+    (stopped) => runGateway(waitingUntil(gateway, stopped), before, { ...changed, settle: false }),
+    { yields: true },
   );
   prompts.info([esc(withStop(now.result.reason ?? ""))]);
   return now;

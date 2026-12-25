@@ -45,6 +45,9 @@ export class TestOwnGateway implements SecondDaemon {
   #port = 0;
   #host = "";
   starts = 0;
+  /** why: as `hangsFrom` and `dials` of the worker. */
+  hangsFrom: number | undefined;
+  dials = 0;
   /** why: whether the worker's last dial ended at this gateway, whatever address it used. */
   #reached = false;
   /** why: false is a gateway that turns this machine's worker away whatever its token. */
@@ -140,6 +143,11 @@ export class TestOwnGateway implements SecondDaemon {
     return { state: "connected" };
   }
 
+  #hangs(): boolean {
+    this.dials += 1;
+    return this.hangsFrom !== undefined && this.dials >= this.hangsFrom;
+  }
+
   #client(): SimlockAdminClient {
     const answer =
       <In extends unknown[], Out>(name: string, call: (...input: In) => Promise<Out>) =>
@@ -230,14 +238,18 @@ export class TestOwnGateway implements SecondDaemon {
       configPath: GATEWAY_CONFIG,
       readConfigFile: async () => ({}),
       daemonHome: { ...base.daemonHome, role: "gateway", dataDirectory: FOLDER },
-      connectExistingAdmin: async (resolveCredential) => {
+      connectExistingAdmin: async (resolveCredential, { signal } = {}) => {
         await resolveCredential();
+        if (signal?.aborted === true) throw new Error("Aborted");
         if (!(await this.running()))
           throw new IpcError("endpoint-not-found", "No daemon", undefined);
+        if (this.#hangs()) return this.mac.silence(signal);
         return this.#client();
       },
-      connectAdmin: async (resolveCredential) => {
+      connectAdmin: async (resolveCredential, { signal } = {}) => {
         await resolveCredential();
+        if (signal?.aborted === true) throw new Error("Aborted");
+        if (this.#hangs()) return this.mac.silence(signal);
         if (this.startFails !== undefined) throw this.startFails;
         if (!(await this.running())) {
           if ((await this.#manager.state(definition())).state === "installed") {

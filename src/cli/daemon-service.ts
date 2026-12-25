@@ -94,6 +94,11 @@ export function userForHint(lookupUser: () => string): string {
   }
 }
 
+/** why: a Ctrl-C comes to the wizard as a key, and must end the waits for a daemon as a signal does. */
+export function waitingUntil(context: CommandContext, stopped: AbortSignal): CommandContext {
+  return { ...context, environment: { ...context.environment, waitsEnd: stopped } };
+}
+
 /** why: a wait that a stop ended says what was reached, and nothing about the daemon that is not known. */
 export async function untilWaitsEnd<T>(
   { daemonHome, waitsEnd }: CliEnvironment,
@@ -108,7 +113,7 @@ export async function untilWaitsEnd<T>(
     const { role } = daemonHome;
     throw new InterruptedError({
       cause: new Error(
-        `${known(role)} To check: ${daemonCommand(role, "status")}. If that does not answer either: ${daemonCommand(role, "logs")}`,
+        `${known(role)} To check: ${daemonCommand(role, "status")}. If it does not run, start it: ${daemonCommand(role, "start")}. If it does not answer: ${daemonCommand(role, "logs")}`,
       ),
     });
   }
@@ -356,7 +361,8 @@ async function changingService<T>(
   const told = { ...options, onWait };
   let begun = false;
   let stopped = false;
-  return holdingSignals(environment, async ({ waits }) => {
+  let undone: unknown;
+  const changed = holdingSignals(environment, async ({ waits }) => {
     const waiting = (): CommandContext => ({ ...context, environment: waits() });
     try {
       const steps = async () => {
@@ -369,6 +375,7 @@ async function changingService<T>(
       return await restoring(manager, definition, told, steps, check && (() => check(waiting())));
     } catch (error: unknown) {
       if (stopped) await startAgain(waiting(), error);
+      if (begun) undone = error;
       if (!begun || !(error instanceof InterruptedError)) throw error;
       const { role } = environment.daemonHome;
       throw new InterruptedError({
@@ -379,6 +386,14 @@ async function changingService<T>(
         ),
       });
     }
+  });
+  return changed.catch(async (error: unknown) => {
+    const { ServiceLostError } = await import("../ports/service/index.js");
+    if (!(error instanceof InterruptedError) || error.cause !== undone) throw error;
+    if (undone === undefined || undone instanceof ServiceLostError) throw error;
+    // why: the failure alone does not say what became of the service, and after a stop nothing else does.
+    const cause = new Error(`${withStop(errorMessage(undone))} ${AS_IT_WAS}.`, { cause: undone });
+    throw new InterruptedError({ cause });
   });
 }
 

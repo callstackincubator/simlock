@@ -7,8 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
 import { FakeServiceManager } from "../ports/service/index.js";
-import { advanceUntil } from "../test-support/advance-until.js";
-import { BOOT_PLIST, HOME, LOGIN_PLIST, TestMac, USE } from "./test-setup.js";
+import { BOOT_PLIST, HOME, LOGIN_PLIST, stopAtSilence, TestMac, USE } from "./test-setup.js";
 
 type Step =
   | "approval"
@@ -732,16 +731,6 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
     expect(stderr).toContain("The service that was here is gone");
   });
 
-  const wordsOf = (text: string): string => text.replaceAll(/\n│?/g, " ").replaceAll(/\s+/g, " ");
-  /** why: one stop, sent when the worker has first gone silent. */
-  const stopAtSilence = (mac: TestMac, how: string, terminal: FakeTerminal | undefined): void => {
-    let silent = false;
-    mac.onSilence = () => {
-      if (silent) return;
-      silent = true;
-      setImmediate(() => (terminal ? terminal.interrupt() : mac.signals.emit(how)));
-    };
-  };
   const NOT_KNOWN = "it is not known whether it does";
   const CHECK = "To check: simlock daemon status";
   /** why: the service has the old folder, and `plain` leaves it there, so the worker is only restarted. */
@@ -759,18 +748,19 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
   type Silence = (typeof SILENCES)[number];
 
   /** why: a stop while the worker is silent, by a signal to the command with flags or by the key in the wizard, which has looked at the worker once more by then. */
-  async function stoppedInSilence({ from, plain }: Silence, how: string) {
+  async function stoppedInSilence({ from, plain }: Silence, how: string, argv = AS_WORKER) {
     const mac = await macFrom("login");
     if (plain) mac.shell = OLD;
     const before = await mac.files();
-    const terminal = how === "Ctrl-C" ? new FakeTerminal([[USE, "enter"]]) : undefined;
+    const isKey = how === "Ctrl-C";
     mac.looks = 0;
-    mac.silentFrom = from === 3 && terminal !== undefined ? 4 : from;
-    stopAtSilence(mac, how, terminal);
-    const visit = mac.run(terminal === undefined ? AS_WORKER : ["setup"], terminal);
-    await advanceUntil(mac.clock, visit, { withinMs: 30_000, stepMs: 500 });
-    const { code, stderr } = await visit;
-    return { before, code, mac, said: wordsOf(terminal?.screen ?? stderr) };
+    mac.silentFrom = from === 3 && isKey ? 4 : from;
+    const ended = await stopAtSilence(mac, how, {
+      argv: isKey ? ["setup"] : argv,
+      ...(isKey ? { answers: [[USE, "enter"]] } : {}),
+      withinMs: 30_000,
+    });
+    return { before, mac, ...ended };
   }
 
   it.each(
@@ -792,6 +782,48 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
       expect(listeners(mac)).toEqual([0, 0, 0]);
     },
   );
+
+  it("ends daemon install and daemon uninstall in time too, with the service as it was", async () => {
+    for (const command of ["install", "uninstall"]) {
+      for (const silence of SILENCES.filter(({ from, plain }) => !plain && from !== 3)) {
+        // why: an uninstall starts no worker.
+        if (command === "uninstall" && silence.from === "start") continue;
+        for (const how of ["SIGINT", "SIGTERM"]) {
+          const { before, code, mac, said } = await stoppedInSilence(silence, how, [
+            "daemon",
+            command,
+          ]);
+          const label = `${command}, ${how}, ${silence.from}: ${said}`;
+          expect(code, label).toBe(130);
+          for (const words of silence.says) expect(said, label).toContain(words);
+          expect(said, label).toContain("If it does not run, start it: simlock daemon start");
+          expect(await mac.files(), label).toEqual(before);
+          expect([mac.unanswered, ...listeners(mac)], label).toEqual([0, 0, 0, 0]);
+        }
+      }
+    }
+  });
+
+  it("says that the worker runs again when it was silent only on the new service", async () => {
+    const mac = await macFrom("login");
+    mac.silentAt = mac.connections + 1;
+    const argv = ["daemon", "install"];
+    const { code, said } = await stopAtSilence(mac, "SIGTERM", { argv, withinMs: 30_000 });
+    expect(code, said).toBe(130);
+    expect(said).toContain("The service is as it was, and the worker runs again.");
+    expect(await serviceOf(mac, "login")).toBe(BACK);
+  });
+
+  it("ends in time when the worker is silent at the start that follows a service that failed", async () => {
+    const mac = await TestMac.create({ shell: OLD });
+    mac.launchd.refusesLoads = true;
+    mac.silentFrom = "start";
+    const argv = [...AS_WORKER, "--start-at-login"];
+    const { code, said } = await stopAtSilence(mac, "SIGTERM", { argv, withinMs: 30_000 });
+    expect(code, said).toBe(130);
+    expect(said).toContain(NOT_KNOWN);
+    expect(mac.unanswered).toBe(0);
+  });
 
   it("lets a slow write of the service end after a stop, and gives the worker time to start with it", async () => {
     const mac = await macFrom("login");
@@ -847,7 +879,8 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
     };
     const { code, terminal } = await mac.visit([START, "2", "enter"]);
     expect(code).toBe(130);
-    expect(terminal.screen).toContain(" ERR  The service was not changed");
+    expect(terminal.screen).toContain(" ERR  Setup was stopped");
+    expect(terminal.screen.replaceAll(/\n│?/g, "")).toContain("The service is as it was.");
     expect(terminal.screen).toContain("Stopped. Nothing more was changed.");
     expect(await serviceOf(mac, "login")).toBe(BACK);
   });

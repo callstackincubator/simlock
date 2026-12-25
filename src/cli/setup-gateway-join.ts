@@ -3,7 +3,7 @@
 import type { SimlockAdminClient } from "../admin/index.js";
 import { ServiceFailedError } from "../ports/service/index.js";
 import { withStop } from "../shared/error-message/index.js";
-import { askDaemon, noticeTo } from "./daemon-service.js";
+import { askDaemon, noticeTo, waitingUntil } from "./daemon-service.js";
 import { followUp } from "./follow-up.js";
 import { InterruptedError } from "./interrupted.js";
 import {
@@ -144,12 +144,23 @@ async function movedAnswer(
   return { url: uplinkOf(url), token, label, oldGateway: "same" };
 }
 
+/** why: for looks only, whose connections a stop closes. */
+function lookingUntil(own: OwnJoin, stopped: AbortSignal): OwnJoin {
+  return {
+    ...own,
+    worker: waitingUntil(own.worker, stopped),
+    gateway: waitingUntil(own.gateway, stopped),
+  };
+}
+
 /** why: asked when both run, because a gateway that was stopped cannot say which tokens are its worker's. */
 export async function planOwnJoin(
   own: OwnJoin,
   { left, url }: Pick<RunningGateway, "left" | "url">,
+  stopped?: AbortSignal,
 ): Promise<OwnPlan> {
-  const { gateway, label, present, worker } = own;
+  const looking = stopped === undefined ? own : lookingUntil(own, stopped);
+  const { gateway, label, present, worker } = looking;
   const seen = await askRunning(worker, async (client) => ({
     self: (await client.listWorkers()).workers[0],
     pending: awaitsRestart(await client.getSettings()),
@@ -166,7 +177,7 @@ export async function planOwnJoin(
   const { token, url: address } = present;
   if (token === undefined || address === undefined) return { held, unused, restarts: true };
   if (left !== undefined && reaches(address, left)) {
-    const move = await movedAnswer(own, url);
+    const move = await movedAnswer(looking, url);
     return { held, unused, oldGateway: "same", restarts: true, ...(move && { move }) };
   }
   const stay: JoinAnswer = { url: address, token, label };
@@ -280,8 +291,8 @@ async function tryJoin(
   try {
     const outcome = await change.join(answer, {
       ...attempt,
-      readBusy: () => readBusy(own.worker),
-      isIn: (stop) => listsWorker(own, stop),
+      readBusy: (environment) => readBusy({ ...own.worker, environment }),
+      isIn: (stop) => listsWorker(lookingUntil(own, stop), stop),
     });
     return { outcome, answer };
   } finally {
@@ -290,7 +301,7 @@ async function tryJoin(
 }
 
 /** why: before anything is written or revoked: a revoked token ends the connection that uses it. */
-async function refuseBusy({ worker }: OwnJoin, { busy }: Attempt): Promise<void> {
+async function refuseBusy(worker: CommandContext, { busy }: Attempt): Promise<void> {
   const now = await readBusy(worker);
   if (now !== undefined && now !== busy) throw new ServiceFailedError(busyJoin(now));
 }
@@ -393,7 +404,7 @@ export async function joinOwnGateway(
     }
     if (move !== undefined && keepsAddress(own.present, move)) return withWayOut(own, held, first);
   }
-  await refuseBusy(own, attempt);
+  await refuseBusy(change.waitingUntil(attempt.stopped), attempt);
   if (move === undefined)
     return joinWithNewToken(
       own,
