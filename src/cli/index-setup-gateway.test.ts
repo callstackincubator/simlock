@@ -888,6 +888,15 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
     expect(reasonOf(visit, "join")).toContain("daemon restart, then simlock setup again");
   });
 
+  it("keeps its token and its settings, and setup fails, when it has another connection each time until the wait ends", async () => {
+    const visit = await whileLookedFor(({ gateway }, ms) => {
+      gateway.lists = () => false;
+      return { state: "connected", since: ms - (ms % 4_000) };
+    });
+    expect(visit.code).toBe(1);
+    expect(reasonOf(visit, "join")).toContain("this machine's gateway does not list it");
+  });
+
   it("is not restarted onto other settings while it holds a lease, and nothing changes", async () => {
     const { gateway, mac } = await joinedAt(OWN);
     const other = { gateway: { url: ELSEWHERE, token: "slk_other" } };

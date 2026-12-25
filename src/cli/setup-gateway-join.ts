@@ -266,7 +266,7 @@ function cannotTell({ worker }: OwnJoin, last: Sighting["at"]): Error {
   }
   if (last === "missing") {
     return new Error(
-      `The worker says that it is connected and this machine's gateway does not list it. Its connection changed or the machine slept meanwhile, so setup cannot tell where it is connected. See ${followUp(worker, "daemon logs")}`,
+      `The worker says that it is connected and this machine's gateway does not list it. Its connection changed, or the machine slept or is slow, so setup cannot tell where it is connected. See ${followUp(worker, "daemon logs")}`,
     );
   }
   return new Error(

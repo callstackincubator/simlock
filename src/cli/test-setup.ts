@@ -47,8 +47,7 @@ export const NODE = "/opt/node/bin/node";
 export const MAIN = "/opt/simlock/dist/daemon/main.js";
 
 type GatewayStatus = NonNullable<StatusGetOutput["gateway"]>;
-/** why: what a gateway makes of a worker with this token, so many ms after the worker started. `undefined` is a worker too old to say. */
-/** why: without a `since`, the worker has had this state since it started. */
+/** why: what a gateway makes of a worker with this token, so many ms after the worker started. `undefined` is a worker too old to say. Without a `since`, the worker has had this state since it started. */
 export type TestGateway = (
   token: string,
   upMs: number,
