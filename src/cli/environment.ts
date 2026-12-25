@@ -136,12 +136,20 @@ class AutoLaunchAdminConnector {
         await new Promise<void>((resolve) => this.clock.setTimer(50, resolve));
       }
     }
-    // why: an abort in the last of these waits is no daemon that failed to start.
+    throw await this.startTimedOut(launched, lastError, options);
+  }
+
+  private async startTimedOut(
+    launched: LaunchedDaemon,
+    lastError: unknown,
+    options: LaunchOptions | undefined,
+  ): Promise<Error> {
+    // why: an abort in the last wait before the limit is no daemon that failed to start.
     await endIfAborted(options?.signal);
     const output = await launched.readOutput().catch(() => "");
     const { SimlockError } = await import("../contract/errors/index.js");
     const { startTimeoutMessage } = await import("../ports/service/index.js");
-    throw new SimlockError(
+    return new SimlockError(
       "DAEMON_STARTUP_FAILED",
       "transport",
       startTimeoutMessage(errorMessage(lastError), output),

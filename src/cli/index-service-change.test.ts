@@ -732,6 +732,16 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
     expect(stderr).toContain("The service that was here is gone");
   });
 
+  const wordsOf = (text: string): string => text.replaceAll(/\n│?/g, " ").replaceAll(/\s+/g, " ");
+  /** why: one stop, sent when the worker has first gone silent. */
+  const stopAtSilence = (mac: TestMac, how: string, terminal: FakeTerminal | undefined): void => {
+    let silent = false;
+    mac.onSilence = () => {
+      if (silent) return;
+      silent = true;
+      setImmediate(() => (terminal ? terminal.interrupt() : mac.signals.emit(how)));
+    };
+  };
   const NOT_KNOWN = "it is not known whether it does";
   const CHECK = "To check: simlock daemon status";
   /** why: the service has the old folder, and `plain` leaves it there, so the worker is only restarted. */
@@ -757,19 +767,11 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
         mac.looks = 0;
         // why: a wizard has looked at the worker once before it restarts it.
         mac.silentFrom = from === 3 && terminal !== undefined ? 4 : from;
-        let silences = 0;
-        mac.onSilence = () => {
-          silences += 1;
-          if (silences > 1) return;
-          setImmediate(() => {
-            if (terminal === undefined) mac.signals.emit(how);
-            else terminal.interrupt();
-          });
-        };
+        stopAtSilence(mac, how, terminal);
         const visit = mac.run(terminal === undefined ? AS_WORKER : ["setup"], terminal);
         await advanceUntil(mac.clock, visit, { withinMs: 30_000, stepMs: 500 });
         const { code, stderr } = await visit;
-        const said = terminal?.screen.replaceAll(/\n│?/g, " ").replaceAll(/\s+/g, " ") ?? stderr;
+        const said = wordsOf(terminal?.screen ?? stderr);
         expect(code, `${label}: ${said}`).toBe(130);
         for (const words of says) expect(said, label).toContain(words);
         expect(await mac.files(), label).toEqual(before);

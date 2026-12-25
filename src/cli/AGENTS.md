@@ -57,6 +57,5 @@ Output:
 - `ledgerCsv` puts a `'` before a leading `=`, `+`, `-` or `@`.
 - `setup`: a missing platform never changes the exit code; without `--as` a check that cannot run is `not checked`.
 - `setup` joins only through `joining`, which undoes a failure.
-- A wait for a daemon inside `holdingSignals` runs on an environment from `held.waits()`, one per wait: a stop ends it through `waitsEnd`, and never ends a write.
 - An npx run starts and writes through `withoutNpm`.
 - `setup` with a flag older than `--as`, or no terminal, keeps its output: agents read it.
