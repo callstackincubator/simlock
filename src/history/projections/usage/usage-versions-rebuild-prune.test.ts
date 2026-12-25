@@ -427,6 +427,35 @@ describe("usage projection: prune", () => {
     expect(left).toBe(8);
   });
 
+  it.each([
+    [
+      "waiting request",
+      (r: Rig, name: string) => r.emit("lease.requested", requested(name)),
+      { column: "waitingLast", worker: "" },
+    ],
+    [
+      "held lease",
+      (r: Rig, name: string) => r.relay("w1", "lease.granted", granted(`L-${name}`, `X-${name}`)),
+      { column: "leasesHeldLast", worker: "w1" },
+    ],
+  ])(
+    "a %s whose row the hourly prune deleted is not in the next count",
+    async (_what, add, { column, worker }) => {
+      const rigged = await rig({ fleet: true, metricsRetention: DAY });
+      add(rigged, "OLD");
+      rigged.clock.advance(DAY + 2 * HOUR);
+      // why: a level that does not change writes no row, so two come after the one that went.
+      add(rigged, "A");
+      add(rigged, "B");
+      const last = await count(
+        rigged,
+        `SELECT ${column} AS n FROM minute_rows WHERE workerId = '${worker}' AND platform = 'ios' ORDER BY minute DESC LIMIT 1`,
+      );
+      await rigged.history.stop();
+      expect(last).toBe(2);
+    },
+  );
+
   it("prune deletes request, minute, device fact and held lease rows older than metrics.retention and keeps one at the cutoff, at start and one hour later", async () => {
     const retention = 10 * DAY;
     const cutoff = T0;

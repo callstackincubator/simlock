@@ -125,9 +125,12 @@ class Projector implements ProjectionHandle {
         )
         .run(cutoff, left);
       left -= Number(changes);
+      // why: the counts come from these two tables, and reading them again reads both whole.
+      if (changes > 0 && (table === "request_rows" || table === "held_leases")) {
+        this.#loaded = false;
+      }
     }
     left -= this.#minutes.prune(cutoff, left);
-    if (left < maxRows) this.#loaded = false;
     return left === 0;
   }
 

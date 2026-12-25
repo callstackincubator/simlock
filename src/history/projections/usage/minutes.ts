@@ -45,8 +45,10 @@ const CLOSE_KEY_SQL = `UPDATE minute_rows SET carryUntil = minute + ${MINUTE_MS}
 const OPEN_KEYS_SQL =
   "SELECT DISTINCT workerId, platform FROM minute_rows WHERE carryUntil IS NULL";
 
-const NEXT_KEY_SQL = `SELECT workerId, platform FROM minute_rows
-  WHERE (workerId, platform) > (?, ?) ORDER BY workerId, platform LIMIT 1`;
+const NEXT_PLATFORM_SQL =
+  "SELECT workerId, platform FROM minute_rows WHERE workerId = ? AND platform > ? ORDER BY platform LIMIT 1";
+const NEXT_WORKER_SQL =
+  "SELECT workerId, platform FROM minute_rows WHERE workerId > ? ORDER BY workerId, platform LIMIT 1";
 const PRUNE_KEY_SQL = `DELETE FROM minute_rows WHERE workerId = ? AND platform = ? AND minute IN (
   SELECT minute FROM minute_rows WHERE workerId = ? AND platform = ? AND minute < ?
   ORDER BY minute LIMIT ?)`;
@@ -169,7 +171,7 @@ export class MinuteRecorder {
   // why: goes key by key, as the primary key starts with the key; `minute < ?` alone reads the whole table.
   prune(before: number, maxRows: number): number {
     let removed = 0;
-    let key = this.#statements.get(NEXT_KEY_SQL).get("", "");
+    let key = this.#keyAfter("", "");
     while (key !== undefined && removed < maxRows) {
       const worker = String(key.workerId);
       const platform = String(key.platform);
@@ -177,9 +179,17 @@ export class MinuteRecorder {
         .get(PRUNE_KEY_SQL)
         .run(worker, platform, worker, platform, before, maxRows - removed);
       removed += Number(changes);
-      key = this.#statements.get(NEXT_KEY_SQL).get(worker, platform);
+      key = this.#keyAfter(worker, platform);
     }
     return removed;
+  }
+
+  // why: two queries, because `(workerId, platform) > (?, ?)` in one reads every row left of the key it starts from.
+  #keyAfter(worker: string, platform: string) {
+    return (
+      this.#statements.get(NEXT_PLATFORM_SQL).get(worker, platform) ??
+      this.#statements.get(NEXT_WORKER_SQL).get(worker)
+    );
   }
 
   forget(): void {
