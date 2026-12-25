@@ -205,6 +205,15 @@ type ItemOf<C extends InboxItem["condition"]> = InboxItem extends infer I
 
 type Say = { readonly [C in InboxItem["condition"]]: (item: ItemOf<C>, now: number) => string };
 
+// why: a failed update can leave the worker on either version, or stopped, so only what a connected worker reports is said.
+function runsNow(
+  worker: { readonly connection: string; readonly version?: string | undefined },
+  from: string,
+): string {
+  if (worker.connection === "disconnected" || worker.version === undefined) return "";
+  return ` It runs ${worker.version}${worker.version === from ? " again" : ""}.`;
+}
+
 const SAY: Say = {
   absent: (item, now) => `${inboxSubject(item, now)}: the phone cannot be reached.`,
   disconnected: (item) => `${workerName(item.worker)} has lost its connection to the gateway.`,
@@ -222,7 +231,7 @@ const SAY: Say = {
   "update failed": (item) => {
     const failure = item.worker.lastUpdateFailure;
     if (failure === undefined || failure === null) return "";
-    return `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${withStop(failure.message)} It runs ${failure.from} again.`;
+    return `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${withStop(failure.message)}${runsNow(item.worker, failure.from)}`;
   },
   "update halted": (item) =>
     `The automatic update to ${item.halt.to} halted on ${haltSubject(item)}: ${item.halt.message}. No worker is sent it until it is resumed.`,
