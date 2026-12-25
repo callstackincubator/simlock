@@ -642,6 +642,23 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     await expect(hold(true)).resolves.toEqual({ held: false });
   });
 
+  it("update.hold answers not held while the worker installs a component, so its gateway's update does not cut that short", async () => {
+    const { dispatcher, driver } = await buildDispatcher();
+    const uplink = session({ isGatewayUplink: true, principal: "tok_gateway", role: "admin" });
+    const hold = () => dispatcher.dispatch("update.hold", { held: true }, uplink);
+    driver.holdInstalls();
+    const installing = dispatcher.dispatch(
+      "component.install",
+      { platform: "ios", version: "27.0" },
+      admin,
+    );
+    await expect(hold()).resolves.toEqual({ held: false });
+
+    driver.releaseInstalls();
+    await installing;
+    await expect(hold()).resolves.toEqual({ held: true });
+  });
+
   it("update.hold takes the lease hold again after a failed manual update gave it back, and answers not held when a lease came in between", async () => {
     const built = await buildDispatcher();
     const { dispatcher, engine } = built;

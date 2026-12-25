@@ -24,6 +24,7 @@ import type { FleetLeaseIndex } from "./lease-index.js";
 import { lineOf, type FleetQueue, type FleetWaiter } from "./queue.js";
 import type { RoutableRequest, RoutingDecision, RoutingPolicy } from "./routing.js";
 import { awaitsRestart, type Rejection, type WorkerReason } from "./routing/index.js";
+import { WorkerCounts } from "./worker-counts.js";
 import type { RoutingWorkerView, WorkerView } from "./worker-registry.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
@@ -95,7 +96,8 @@ export class FleetDispatch {
   /** why: A `WeakMap` so a waiter that never dispatches (rejected, cancelled, timed out) leaks no entry. */
   readonly #createdAt = new WeakMap<FleetWaiter, number>();
   readonly #workerReasons = new WeakMap<FleetWaiter, readonly WorkerEntry[]>();
-  readonly #unansweredBoots = new Map<string, number>();
+  readonly #unansweredBoots = new WorkerCounts();
+  readonly #openWork = new WorkerCounts();
   readonly #refusals: FleetRefusals;
   readonly #installs: FleetInstalls;
   #dispatchDepth = 0;
@@ -112,6 +114,7 @@ export class FleetDispatch {
       directory: options.directory,
       onSettled: () => this.dispatch(),
       outcomes: options.outcomes,
+      openWork: this.#openWork,
       queue: options.queue,
       requesterPrefix: options.leaseIndex.requesterPrefix,
       views: options.views,
@@ -186,6 +189,14 @@ export class FleetDispatch {
       this.#dispatchDepth -= 1;
       this.#passRequested = false;
     }
+  }
+
+  /** why: true while a `lease.request` or an install this gateway asked for is open on the worker, or it holds a lease this gateway granted: the worker's view shows each of these only after its next read. */
+  worksOn(workerId: string): boolean {
+    return (
+      this.#openWork.of(workerId) > 0 ||
+      this.options.leaseIndex.all().some((entry) => entry.workerId === workerId)
+    );
   }
 
   noteCreated(waiter: FleetWaiter): void {
@@ -272,7 +283,7 @@ export class FleetDispatch {
       request,
       eligibleWorkers.map((worker) => ({
         ...worker,
-        unansweredBoots: this.#unansweredBoots.get(worker.id) ?? 0,
+        unansweredBoots: this.#unansweredBoots.of(worker.id),
       })),
     );
     if (decision === undefined) {
@@ -417,13 +428,7 @@ export class FleetDispatch {
   // why: the one place the gateway's own count of boots goes up, and the function that lowers it, once. A request sent for a warm device or a phone boots nothing, so it is not counted.
   #countAsBoot(waiter: FleetWaiter, decision: RoutingDecision): () => void {
     if (decision.reason === "warm-hit" || lineOf(waiter.request) === "physical") return () => {};
-    const { workerId } = decision;
-    this.#unansweredBoots.set(workerId, (this.#unansweredBoots.get(workerId) ?? 0) + 1);
-    return () => {
-      const left = (this.#unansweredBoots.get(workerId) ?? 1) - 1;
-      if (left > 0) this.#unansweredBoots.set(workerId, left);
-      else this.#unansweredBoots.delete(workerId);
-    };
+    return this.#unansweredBoots.begin(decision.workerId);
   }
 
   /**
@@ -436,7 +441,8 @@ export class FleetDispatch {
    */
   #beginAttempt(waiter: FleetWaiter, decision: RoutingDecision, rename: ModelName): void {
     if (!this.options.queue.markProcessing(waiter)) return;
-    void this.#attempt(waiter, decision, rename);
+    // why: open until a grant is in the lease index, which `worksOn` reads next.
+    void this.#openWork.during(decision.workerId, this.#attempt(waiter, decision, rename));
   }
 
   /**
@@ -518,47 +524,53 @@ export class FleetDispatch {
       // why: the count ends as the wait settles, before any branch below runs, so a walk that follows never sees an ended request still counted.
       try {
         grant = await this.options.forwarding.withLeaseRequestTimeout(
-          client.requestLease(
-            {
-              ...requestedDevice({ ...waiter.request, ...rename }),
-              requesterId: namespacedRequesterId,
-              // why: ADR §27a (narrowed, round 3 review, H3): only the worker's own gateway-uplink
-              // session may set `owner` -- and this RPC always travels over exactly that
-              // connection (`WorkerLink#connect`, via `acceptUplink` on the worker's own end, see
-              // `session.isGatewayUplink`'s doc). The worker stores this verbatim as the lease's
-              // `ownerId` instead of deriving it from the connection -- see
-              // `daemon/dispatcher-leases.ts`'s `leaseRequest`.
-              owner: waiter.options.ownerId,
-              // why: ADR 0009 §3: a download is never triggered through a gateway.
-              allowDownload: false,
-              // why: ADR §12: worker queues never hold gateway traffic. Every dispatch is `noWait`
-              // regardless of what the original caller asked the gateway for -- the *gateway's
-              // own* queue is where a "wait" request actually waits.
-              noWait: true,
-              ...(waiter.options.ttlMs === undefined ? {} : { ttlMs: waiter.options.ttlMs }),
-              // why: ADR 0020: sent as the requester sent it. The worker grants exactly this id, and
-              // its refusal (`LEASE_ID_TAKEN`) is the caller's answer: no other worker is tried.
-              ...(waiter.options.leaseId === undefined ? {} : { leaseId: waiter.options.leaseId }),
-              ...(waiter.options.runId === undefined ? {} : { runId: waiter.options.runId }),
-              ...(waiter.options.label === undefined ? {} : { label: waiter.options.label }),
-              // why: ADR 0021: this gateway's id for the request marks the dispatch a probe. The worker
-              // declines a probe it refuses (`lease.declined`) rather than rejecting it, and names
-              // the id on the lease events of the dispatch.
-              fleetRequestId: waiter.id,
-              ...(waiter.options.requires === undefined
-                ? {}
-                : { requires: [...waiter.options.requires] }),
-            },
-            {
-              onProgress: (progress) => {
-                if (detached) return;
-                // why: ADR §11: "the first `progress` push" is one of the two signals a request is
-                // this worker's now -- device work having started means it is committed here even
-                // before the grant itself arrives.
-                announceDispatched();
-                this.options.queue.notifyProgress(waiter, progress);
+          // why: past the gateway's own timeout the worker still works on the request, and may yet grant it.
+          this.#openWork.during(
+            workerId,
+            client.requestLease(
+              {
+                ...requestedDevice({ ...waiter.request, ...rename }),
+                requesterId: namespacedRequesterId,
+                // why: ADR §27a (narrowed, round 3 review, H3): only the worker's own gateway-uplink
+                // session may set `owner` -- and this RPC always travels over exactly that
+                // connection (`WorkerLink#connect`, via `acceptUplink` on the worker's own end, see
+                // `session.isGatewayUplink`'s doc). The worker stores this verbatim as the lease's
+                // `ownerId` instead of deriving it from the connection -- see
+                // `daemon/dispatcher-leases.ts`'s `leaseRequest`.
+                owner: waiter.options.ownerId,
+                // why: ADR 0009 §3: a download is never triggered through a gateway.
+                allowDownload: false,
+                // why: ADR §12: worker queues never hold gateway traffic. Every dispatch is `noWait`
+                // regardless of what the original caller asked the gateway for -- the *gateway's
+                // own* queue is where a "wait" request actually waits.
+                noWait: true,
+                ...(waiter.options.ttlMs === undefined ? {} : { ttlMs: waiter.options.ttlMs }),
+                // why: ADR 0020: sent as the requester sent it. The worker grants exactly this id, and
+                // its refusal (`LEASE_ID_TAKEN`) is the caller's answer: no other worker is tried.
+                ...(waiter.options.leaseId === undefined
+                  ? {}
+                  : { leaseId: waiter.options.leaseId }),
+                ...(waiter.options.runId === undefined ? {} : { runId: waiter.options.runId }),
+                ...(waiter.options.label === undefined ? {} : { label: waiter.options.label }),
+                // why: ADR 0021: this gateway's id for the request marks the dispatch a probe. The worker
+                // declines a probe it refuses (`lease.declined`) rather than rejecting it, and names
+                // the id on the lease events of the dispatch.
+                fleetRequestId: waiter.id,
+                ...(waiter.options.requires === undefined
+                  ? {}
+                  : { requires: [...waiter.options.requires] }),
               },
-            },
+              {
+                onProgress: (progress) => {
+                  if (detached) return;
+                  // why: ADR §11: "the first `progress` push" is one of the two signals a request is
+                  // this worker's now -- device work having started means it is committed here even
+                  // before the grant itself arrives.
+                  announceDispatched();
+                  this.options.queue.notifyProgress(waiter, progress);
+                },
+              },
+            ),
           ),
           workerId,
           () => {

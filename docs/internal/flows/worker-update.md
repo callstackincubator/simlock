@@ -28,13 +28,15 @@ then asked over its uplink (`update.hold`, `src/daemon/gateway-update-hold.ts`) 
 lock it answers whether it is idle, and from then on a new lease request gets `DAEMON_UPDATING` until the updater stops it,
 the gateway gives the hold back (a cancelled or failed update) or the uplink closes; a worker that reconnects while the updater installs is asked again. Then the rollout starts one updater with
 `withWorker`, which installs once, stops the worker then the gateway, starts the worker then the
-gateway, and rolls both back, with a result file in each folder, if either does not start. One
+gateway, and rolls both back, with a result file in each folder, if either does not start. The worker it starts reads `updater.json` before its first request and refuses new leases until that updater has ended (`readResultFile` in `src/daemon/update-coordinator.ts`), as the rollback puts its old database back; it shows the update as `restarting` meanwhile. One
 `updater.json` names it for both roles (`withWorker`), so `daemon stop` and `daemon uninstall` of the worker know of it.
 When another command has started the gateway on the new version meanwhile, that gateway and the install stay: a worker
 that does not start is reported in both folders and stays down.
-A worker that does not stop within 10 minutes leaves the gateway running, and the old version goes back on disk.
+A worker that does not stop within 10 minutes leaves the gateway running, and the old version goes back on disk, unless a command has started either daemon on the new one.
 
 The launch needs a worker that runs in the gateway's own `SIMLOCK_HOME` (`otherRoleRunning` in `src/daemon/update-coordinator.ts`); with none, the install check refuses with `UPDATE_SHARED_INSTALL` and the rollout skips `shared-install` before it holds the worker. The window and S1's `now` are read again, through `canStart`, after the install check and the pending write; a start that finds it closed is cancelled and releases the hold.
+
+**Known gap: two Macs of one host name and npm path report one install id.** With both connected neither is taken for the gateway's own worker, and the gateway skips its own update as `shared-install`.
 
 **Known gap: the install id is a claim.** A worker with a valid token that reports the gateway's install id is taken for the local worker. It is then not updated automatically, it can hold off the gateway's own automatic update, and a local worker in the gateway's home is restarted without its idle hold.
 

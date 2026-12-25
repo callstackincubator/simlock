@@ -210,6 +210,10 @@ export class FleetLeaseCoordinator {
     });
   }
 
+  worksOn(workerId: string): boolean {
+    return this.#dispatch.worksOn(workerId);
+  }
+
   refuseQueuing(refuse: boolean): void {
     this.#refusingQueuing = refuse;
   }

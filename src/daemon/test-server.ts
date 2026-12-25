@@ -538,6 +538,7 @@ export async function createHarness(
       pick: () => versionCheck.pick(),
       leasing: engine.leasing,
       coordinator: updateCoordinator,
+      operatorWorkRunning: () => wiring.components.busy || engine.core.nuke.busy,
     });
   }
   if (options.start ?? true) {

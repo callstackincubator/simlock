@@ -17,8 +17,8 @@ Does: the process a daemon starts to install a Simlock version with npm and rest
 - The daemon reads the updater's stdout, one JSON line per stage or failure, and `update-result.json` (`src/daemon/update-coordinator.ts`): change both ends together. A failed install goes to both; the daemon that reads the line removes the file.
 - Restart mode (`--restart`) takes no lock: from before the stop `restart.json` in the role's folder names it, and keeps a failure's reason.
 - A worker's `daemon start` passes `--local`: `SIMLOCK_URL` must not make it remote.
-- A rollback exits 1. A failed one is logged to `daemon.log`.
-- `--with-worker`: one rollback covers both roles; beside a gateway another command started, nothing goes back.
+- A rollback exits 1.
+- `--with-worker`: one rollback covers both roles; beside a daemon another command started on the new version, nothing goes back.
 
 ## Known gaps
 

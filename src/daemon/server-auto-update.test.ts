@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { workerUpdateControl } from "./update-control.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { JsonLinesLogger, MemoryLogSink, type Logger } from "../ports/logging/index.js";
@@ -90,6 +91,7 @@ interface RigExtra {
   readonly version?: string;
   readonly settle?: () => Promise<void>;
   readonly updater?: LiveUpdaterRig;
+  readonly driver?: FakeDriver;
 }
 
 interface LiveUpdaterRig {
@@ -132,6 +134,8 @@ describe("a worker with update.auto on", () => {
     const harness = await createHarness({
       clock,
       iosMaxDevices: 1,
+      includeNuke: true,
+      ...(extra.driver === undefined ? {} : { driver: extra.driver }),
       ...(extra.settle === undefined ? {} : { settle: extra.settle }),
       ...(leaseConfig === undefined ? {} : { lease: leaseConfig }),
       config: { update: config, ...(gateway === undefined ? {} : { gateway }) },
@@ -885,6 +889,93 @@ describe("a worker with update.auto on", () => {
     expect(again.launcher.launches).toEqual([]);
     expect(again.skipped).toMatchObject([{ to: "0.12.0", reason: "failed-before" }]);
   });
+
+  it("remembers a release that was rolled back at restarting when its updater still runs as the old version starts again", async () => {
+    const updater = liveUpdaterOf("worker");
+    const back = await rigFor({
+      autoUpdateFile: JSON.stringify({ pending: { from: "0.11.0", to: "0.12.0", at: 5 } }),
+      resultFile: JSON.stringify({
+        stage: "restarting",
+        from: "0.11.0",
+        to: "0.12.0",
+        message: "0.12.0 did not start: health failed",
+        at: 9,
+      }),
+      updater,
+    });
+    updater.supervisor.markDead(555);
+    back.clock.advance(2_000);
+    await flush();
+    expect(await back.stored()).toEqual({
+      failed: { from: "0.11.0", to: "0.12.0", stage: "restarting", at: back.clock.now() },
+    });
+  });
+
+  it("starts no update over a newer version that was installed by hand, and logs that once", async () => {
+    const sink = new MemoryLogSink();
+    const byHand = await rigFor({
+      logger: new JsonLinesLogger({ clock: new FakeClock(NOW), level: "info", sink }),
+    });
+    const packageFile = "/opt/simlock/package.json";
+    const holds = vi.spyOn(byHand.engine.leasing, "holdForUpdateIfIdle");
+    await byHand.updateFilesystem.writeFileAtomic(packageFile, '{"version":"0.13.0"}');
+    byHand.clock.advance(11 * 60_000);
+    await flush();
+    byHand.clock.advance(60 * 60_000);
+    await flush();
+    expect(byHand.launcher.launches).toEqual([]);
+    expect(holds, "no request is refused for it").not.toHaveBeenCalled();
+    expect(sink.records.filter((record) => record.message.includes("0.13.0"))).toHaveLength(1);
+
+    await byHand.updateFilesystem.writeFileAtomic(packageFile, "{ not json");
+    await advanceUntil(byHand.clock, () => byHand.launcher.launches.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    expect(byHand.launcher.launches, "a file that says nothing holds nothing back").toMatchObject([
+      { to: "0.12.0" },
+    ]);
+  });
+
+  it.each(["component install", "nuke"] as const)(
+    "waits while an operator's %s runs, then starts at the next tick",
+    async (work) => {
+      const driver = new FakeDriver({
+        availableOsVersions: ["26.5"],
+        clock: new FakeClock(NOW),
+        platform: "ios",
+      });
+      const worker = await rigFor({ driver });
+      const operator = await createClient(worker.socketPath);
+      await hello(operator);
+      const gate = deferred<void>();
+      const begun = deferred<void>();
+      let running: Promise<unknown>;
+      if (work === "nuke") {
+        vi.spyOn(worker.engine.core.seedSettler, "holdWhile").mockImplementationOnce(
+          async (run) => {
+            begun.resolve();
+            await gate.promise;
+            return run();
+          },
+        );
+        running = operator.request("nuke.run", {});
+      } else {
+        driver.holdInstalls();
+        worker.eventBus.subscribe("component.install-started", () => begun.resolve());
+        void gate.promise.then(() => driver.releaseInstalls());
+        running = operator.request("component.install", { platform: "ios", version: "27.0" });
+      }
+      await begun.promise;
+      worker.clock.advance(6 * 60_000);
+      await flush();
+      expect(worker.launcher.launches, `the ${work} still runs`).toEqual([]);
+      gate.resolve();
+      await expect(running).resolves.toMatchObject({ ok: true });
+      worker.clock.advance(5 * 60_000);
+      await expect.poll(() => worker.launcher.launches.length).toBe(1);
+    },
+  );
 
   it("does not call an update done before its updater accepts the new version: rolled back, the old version remembers the failure and launches the release no more", async () => {
     const pending = { from: "0.11.0", to: "0.12.0", at: 5 };

@@ -515,13 +515,14 @@ async function expectResultFile(
     return;
   }
   const written = JSON.parse(await filesystem.readFile(resultPath)) as { at: number };
+  const rollbackFailed = expected.stderr?.filter((line) => line.startsWith("rollback to")) ?? [];
   expect(written).toEqual({
     from: "0.3.0",
     to: "0.4.0",
     stage: expected.resultFile.stage ?? "restarting",
-    message: expected.resultFile.message,
+    message: [expected.resultFile.message, ...rollbackFailed].join("; "),
     at: expect.any(Number),
-    rolledBack: expected.resultFile.stage === undefined,
+    rolledBack: expected.resultFile.stage === undefined && rollbackFailed.length === 0,
   });
   expect(written.at).toBeGreaterThanOrEqual(EPOCH);
   expect(written.at).toBeLessThanOrEqual(clock.now());

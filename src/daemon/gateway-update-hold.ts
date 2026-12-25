@@ -4,6 +4,8 @@ export interface GatewayUpdateHoldOptions {
   readonly leasing: Pick<UpdateHold, "holdForUpdateIfIdle" | "releaseUpdateHold">;
   /** why: an update of the worker's own keeps the same lease hold, so while one runs this neither takes nor gives back anything. */
   readonly updating: () => boolean;
+  /** why: a component install or removal and a nuke hold no lease, and the updater's stop would end one halfway. */
+  readonly operatorWorkRunning: () => boolean;
 }
 
 /** why: ADR 0125 §10: the gateway of this worker's install is about to stop it. The gateway's own hold keeps only its routing away; agents on this machine still ask the worker itself, so the worker takes no new lease from the moment it answers that it is idle. */
@@ -26,8 +28,9 @@ export class GatewayUpdateHold {
   }
 
   async #take(closed: AbortSignal | undefined): Promise<boolean> {
-    const { leasing, updating } = this.options;
+    const { leasing, operatorWorkRunning, updating } = this.options;
     if (updating()) return false;
+    if (operatorWorkRunning()) return this.#release();
     // why: asked each time, since a manual update that failed has given back the one lease hold both keep, and a hold only remembered would let leases in. One that is not idle now has lost it, so nothing stays taken.
     if (!(await leasing.holdForUpdateIfIdle())) return this.#release();
     const hold = {};

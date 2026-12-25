@@ -212,8 +212,15 @@ export interface AutoUpdateOptions {
   readonly leasing: Pick<UpdateHold, "holdForUpdateIfIdle" | "releaseUpdateHold">;
   readonly coordinator: Pick<
     UpdateCoordinator,
-    "requireInstall" | "startAutomatic" | "autoState" | "autoFile" | "automaticReady"
+    | "requireInstall"
+    | "newerOnDisk"
+    | "startAutomatic"
+    | "autoState"
+    | "autoFile"
+    | "automaticReady"
   >;
+  /** why: a component install or removal and a nuke hold no lease, and the update's restart would end one halfway. */
+  readonly operatorWorkRunning: () => boolean;
 }
 
 export interface AutoUpdate {
@@ -322,7 +329,8 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   };
   const halted = (): boolean => disposed || coordinator.autoState().paused === true;
   // why: asked again by `startAutomatic` after each await before the launch, so a pause or a closed window landing in any of them stops the attempt.
-  const canStart = (): boolean => startable(windowOpen(minuteNow()));
+  const canStart = (): boolean =>
+    startable(windowOpen(minuteNow())) && !options.operatorWorkRunning();
   const launch = async (to: string): Promise<Stop> => {
     try {
       await coordinator.requireInstall();
@@ -331,7 +339,11 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       await dropNow();
       return "other";
     }
-    if (!canStart()) return undefined;
+    if (await coordinator.newerOnDisk(to)) {
+      await dropNow();
+      return "other";
+    }
+    if (!canStart()) return options.operatorWorkRunning() ? "other" : undefined;
     if (!(await leasing.holdForUpdateIfIdle())) return { heldFor: to };
     let cancelled: boolean;
     try {
