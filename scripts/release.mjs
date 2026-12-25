@@ -13,7 +13,8 @@
 //                                    `chore(release): record` commit does not count as a message.
 //   bump <version>                   Writes the version into package.json and every packages/*/package.json,
 //                                    and `simlock.oldestWorker` into package.json: the oldest release the
-//                                    record names when it is open, else the version.
+//                                    record names when it is open, else the version. The rest of
+//                                    `simlock` is kept: `databases` is edited by hand with the code.
 //   hold                             Exits 1 with a line, and prints nothing otherwise, while the settings
 //                                    page names `update.auto` and not `update.verify` (#2881): a release
 //                                    waits for #2854. A page that cannot be read holds it too.

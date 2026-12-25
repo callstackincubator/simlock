@@ -189,6 +189,8 @@ export interface ErrorDetailsMap {
   UPDATE_SHARED_INSTALL: Record<string, never>;
   /** why: ADR 0147 §7: an older version was named without saying so, or by a gateway its worker does not let go back. */
   UPDATE_DOWNGRADE: Record<string, never>;
+  /** why: ADR 0147 §8: the release says it reads a part of `state.db` or `history.db` only up to a lower version than the file holds. */
+  UPDATE_DATABASE_NEWER: Record<string, never>;
   INTERNAL: Record<string, never>;
   GATEWAY_NOT_PRESENT: Record<string, never>;
   SERVICE_FAILED: Record<string, never>;
@@ -647,6 +649,12 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
   },
   UPDATE_DOWNGRADE: {
     code: "UPDATE_DOWNGRADE",
+    kind: "domain",
+    cliExitCode: 2,
+    httpStatus: 409,
+  },
+  UPDATE_DATABASE_NEWER: {
+    code: "UPDATE_DATABASE_NEWER",
     kind: "domain",
     cliExitCode: 2,
     httpStatus: 409,

@@ -14,6 +14,7 @@ import {
   type AutoUpdateRecord,
 } from "./auto-update-state.js";
 import type { Settings } from "./settings.js";
+import { databaseRefusal, type StoredDatabases } from "./stored-databases.js";
 import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
@@ -61,7 +62,8 @@ export interface UpdateCoordinator {
   request(input: UpdateInput, rule?: UpdateRule): Promise<UpdateOutcome>;
   state(): UpdateProgress;
   restart(): Promise<void>;
-  requireInstall(options?: { readonly withWorker?: boolean }): Promise<void>;
+  /** why: every refusal an automatic update of `to` can meet, asked before any lease is held for it. */
+  requireInstall(to: string, options?: { readonly withWorker?: boolean }): Promise<void>;
   newerOnDisk(to: string): Promise<boolean>;
   autoState(): AutoUpdateRecord;
   autoFile(): CoordinatedAutoFile;
@@ -79,6 +81,7 @@ export interface UpdateCoordinator {
 export interface UpdateCoordinatorOptions {
   readonly npm: Pick<NpmCli, "view" | "globalRoot">;
   readonly latestVersion: () => string | null;
+  readonly databases: StoredDatabases;
   readonly launcher: UpdaterLauncher;
   readonly settings: Pick<Settings, "fileProblem">;
   readonly leasing: UpdateHold;
@@ -129,6 +132,11 @@ function parseUpdaterLine(line: string): z.infer<typeof updaterLineSchema> | und
   }
 }
 
+interface Release {
+  readonly version: string;
+  readonly databases: unknown;
+}
+
 interface Run {
   readonly from: string;
   readonly to: string;
@@ -167,6 +175,8 @@ class Coordinator implements UpdateCoordinator {
   #shared: Extract<UpdateState, { stage: "restarting" }> | undefined;
   #poll: TimerHandle | undefined;
   #installing: Promise<void> | undefined;
+  // why: a published release never changes, and an automatic update asks about the same one at every tick, so npm is asked once.
+  #release: Release | undefined;
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
     this.#autoFile = createAutoUpdateFile(
@@ -206,8 +216,21 @@ class Coordinator implements UpdateCoordinator {
     return result;
   }
 
-  requireInstall(options: { readonly withWorker?: boolean } = {}): Promise<void> {
-    return this.#requireNpmInstall(options.withWorker === true);
+  requireInstall(to: string, options: { readonly withWorker?: boolean } = {}): Promise<void> {
+    return this.#requireAutomatic(to, options.withWorker === true);
+  }
+
+  async #requireAutomatic(to: string, withWorker: boolean): Promise<void> {
+    const release = this.#release?.version === to ? this.#release : await this.#resolve(to);
+    await this.#requireReadable({ ...release, version: to }, withWorker);
+    await this.#requireNpmInstall(withWorker);
+  }
+
+  // why: ADR 0147 §8: a release refuses to start on a part that is newer than it reads, so it is refused here, while this daemon still runs.
+  async #requireReadable({ version, databases }: Release, withWorker: boolean): Promise<void> {
+    if (databases === undefined) return;
+    const refusal = databaseRefusal(version, databases, await this.options.databases(withWorker));
+    if (refusal !== undefined) throw new DispatchError("UPDATE_DATABASE_NEWER", refusal);
   }
 
   // why: a version put on disk by hand while this daemon ran is the operator's choice, and an automatic update would install an older release over it. It waits for a restart, so it is logged once and not at every tick. A file that cannot be read says nothing.
@@ -288,7 +311,7 @@ class Coordinator implements UpdateCoordinator {
     if (this.#run !== undefined) return "superseded";
     if (!canStart()) return "cancelled";
     const startedAt = clock.now();
-    await this.#requireNpmInstall(withWorker);
+    await this.#requireAutomatic(to, withWorker);
     // why: the other role's updater holds the install too. A second one would end on its lock, and that would be remembered as this release failing.
     if ((await liveUpdater(this.options)) !== undefined) return "cancelled";
     if (!canStart()) return "cancelled";
@@ -377,26 +400,29 @@ class Coordinator implements UpdateCoordinator {
     if (run !== undefined) await this.#forceIfAsked(run, input);
     if (run !== undefined || this.#shared !== undefined) return this.#outcome(false, null);
     const { version } = this.options;
-    const to = await this.#target(input.version, refuseOlder);
+    const release = await this.#target(input.version, refuseOlder);
+    const to = release.version;
     if (to === version || (input.version === undefined && !isNewerVersion(to, version))) {
       return { ...this.#outcome(false, to), upToDate: true };
     }
+    await this.#requireReadable(release, false);
     await this.#requireNpmInstall(false);
     await this.#begin(to, input.force === true);
     return this.#outcome(true, to);
   }
 
-  async #target(named: string | undefined, refuseOlder: boolean): Promise<string> {
+  async #target(named: string | undefined, refuseOlder: boolean): Promise<Release> {
     if (named === undefined) return this.#resolve("latest");
     const { version } = this.options;
     const namesOlder = isNewerVersion(version, named);
     if (refuseOlder && namesOlder) throw this.#older(named, WORKER_REMEDY);
-    const to = await this.#resolve(named);
+    const release = await this.#resolve(named);
+    const to = release.version;
     // why: every caller compared the version it named, so an older one that npm gave for it was not asked for.
     if (!namesOlder && isNewerVersion(version, to)) {
       throw this.#older(to, `npm gave it for ${named}. Name the exact version.`);
     }
-    return to;
+    return release;
   }
 
   #older(version: string, remedy: string): DispatchError {
@@ -412,7 +438,7 @@ class Coordinator implements UpdateCoordinator {
     await this.#install(run);
   }
 
-  async #resolve(spec: string): Promise<string> {
+  async #resolve(spec: string): Promise<Release> {
     const viewed = await this.options.npm.view(`simlock@${spec}`);
     if (!viewed.ok) {
       throw new DispatchError(
@@ -420,7 +446,8 @@ class Coordinator implements UpdateCoordinator {
         `could not resolve simlock@${spec}: ${viewed.message}`,
       );
     }
-    return viewed.output;
+    this.#release = { version: viewed.output, databases: viewed.databases };
+    return this.#release;
   }
 
   // why: ADR 0125 §10: the updater of a gateway that takes its worker with it is the one updater of the install, so the other role running is no refusal.

@@ -396,7 +396,7 @@ describe("startDaemon version check", () => {
       const { daemon } = await startChecked(npm, { role });
       await expect
         .poll(() => views.map((view) => view.args.slice(1)))
-        .toEqual([["view", "simlock@latest", "version"]]);
+        .toEqual([["view", "simlock@latest", "version", "simlock.databases", "--json"]]);
       expect(views[0]?.ended).toBe(false);
 
       await daemon.stop("test");

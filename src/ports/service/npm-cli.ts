@@ -11,8 +11,13 @@ export type NpmJsonOutcome =
   | { readonly ok: true; readonly value: unknown }
   | { readonly ok: false; readonly message: string };
 
+/** why: `output` is the release's exact version. `databases` is `simlock.databases` of its `package.json` as npm printed it, absent when the release has none or a mirror left it out; what it says is the caller's to check. */
+export type NpmReleaseOutcome =
+  | { readonly ok: true; readonly output: string; readonly databases?: unknown }
+  | { readonly ok: false; readonly message: string };
+
 export interface NpmCli {
-  view(spec: string, signal?: AbortSignal): Promise<NpmOutcome>;
+  view(spec: string, signal?: AbortSignal): Promise<NpmReleaseOutcome>;
   /** why: `stop` asks npm to end, and the answer comes when it has: npm then takes back what it had put there, unless it was done. */
   install(spec: string, stop?: AbortSignal): Promise<NpmOutcome>;
   globalRoot(): Promise<NpmOutcome>;
@@ -28,7 +33,7 @@ export interface NpmCall {
 }
 
 interface FakeScript {
-  readonly view: NpmOutcome[];
+  readonly view: NpmReleaseOutcome[];
   readonly install: NpmOutcome[];
   readonly globalRoot: NpmOutcome[];
   readonly versions: NpmJsonOutcome[];
@@ -55,7 +60,7 @@ export class FakeNpmCli implements NpmCli {
     };
   }
 
-  async view(spec: string, _signal?: AbortSignal): Promise<NpmOutcome> {
+  async view(spec: string, _signal?: AbortSignal): Promise<NpmReleaseOutcome> {
     return this.#answer("view", spec);
   }
 
@@ -106,12 +111,15 @@ export interface NodeNpmCliOptions {
 const SHORT_LIMIT_MS = 30_000;
 const INSTALL_LIMIT_MS = 10 * 60_000;
 const MESSAGE_CHARACTERS = 2000;
+const DATABASES_FIELD = "simlock.databases";
 
 export class NodeNpmCli implements NpmCli {
   constructor(private readonly options: NodeNpmCliOptions) {}
 
-  async view(spec: string, signal?: AbortSignal): Promise<NpmOutcome> {
-    return this.#run(["view", spec, "version"], SHORT_LIMIT_MS, "30 seconds", { signal });
+  async view(spec: string, signal?: AbortSignal): Promise<NpmReleaseOutcome> {
+    const args = ["view", spec, "version", DATABASES_FIELD, "--json"];
+    const outcome = await this.#json(args, signal);
+    return outcome.ok ? releaseOf(outcome.value) : outcome;
   }
 
   async install(spec: string, stop?: AbortSignal): Promise<NpmOutcome> {
@@ -132,12 +140,11 @@ export class NodeNpmCli implements NpmCli {
     return this.#json(["view", "simlock", "time", "--json"], signal);
   }
 
-  // why: npm 12 prints one field as a one-element array, npm 10 and 11 print it bare; a deprecation that was lifted is an empty string, which says as little as no answer.
+  // why: a deprecation that was lifted is an empty string, which says as little as no answer.
   async field(spec: string, path: string, signal?: AbortSignal): Promise<NpmJsonOutcome> {
     const outcome = await this.#json(["view", spec, path, "--json"], signal);
     if (!outcome.ok) return outcome;
-    const printed: unknown = outcome.value;
-    const value: unknown = Array.isArray(printed) && printed.length === 1 ? printed[0] : printed;
+    const value = unwrapped(outcome.value);
     return { ok: true, value: value === "" ? null : value };
   }
 
@@ -180,6 +187,24 @@ export class NodeNpmCli implements NpmCli {
     if (stop?.aborted === true && result.code !== 0) return { ok: false, message: "npm was ended" };
     return outcomeOf(result, limit);
   }
+}
+
+// why: npm 12 prints what a view found as a one-element array, npm 10 and 11 print it bare.
+function unwrapped(printed: unknown): unknown {
+  return Array.isArray(printed) && printed.length === 1 ? (printed[0] as unknown) : printed;
+}
+
+// why: npm leaves out a field the release does not have, and prints the only one left bare instead of in an object.
+function releaseOf(printed: unknown): NpmReleaseOutcome {
+  const value = unwrapped(printed);
+  if (typeof value === "string") return { ok: true, output: value };
+  const fields = (typeof value === "object" && value !== null ? value : {}) as Record<
+    string,
+    unknown
+  >;
+  if (typeof fields.version !== "string") return { ok: false, message: "npm named no version" };
+  const databases = fields[DATABASES_FIELD];
+  return { ok: true, output: fields.version, ...(databases === undefined ? {} : { databases }) };
 }
 
 function outcomeOf({ code, stderr, stdout }: ProcessResult, limit: string): NpmOutcome {

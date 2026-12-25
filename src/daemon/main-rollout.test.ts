@@ -2,7 +2,7 @@ import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock, SystemClock } from "../ports/clock/index.js";
@@ -37,6 +37,7 @@ class ReleaseNpm extends FakeNpmCli {
   gateFrom = 1;
   installChecks = 0;
   down = false;
+  databases: unknown;
 
   constructor() {
     super({
@@ -61,9 +62,9 @@ class ReleaseNpm extends FakeNpmCli {
   }
 
   override async view(spec: string, signal?: AbortSignal) {
-    return this.down
-      ? ({ ok: false, message: "registry down" } as const)
-      : super.view(spec, signal);
+    if (this.down) return { ok: false, message: "registry down" } as const;
+    const release = await super.view(spec, signal);
+    return release.ok ? { ...release, databases: this.databases } : release;
   }
 
   override async globalRoot() {
@@ -294,6 +295,42 @@ describe("a gateway's rollout composed by startDaemon", () => {
         .toMatchObject([{ to: "0.5.0", withWorker: true }]);
     },
   );
+
+  it("skips its own update, with no halt, when the release cannot read a database of the worker it would restart with it, whose folder is the one in its own home", async () => {
+    const home = await mkdtemp(join(tmpdir(), "simlock-main-rollout-home-"));
+    temporaryDirectories.push(home);
+    vi.stubEnv("SIMLOCK_HOME", home);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const npm = new ReleaseNpm();
+    // why: a gateway's own state.db has no registry, so only the worker's file can refuse this.
+    npm.databases = { "state.db": { registry: 13 } };
+    const gateway = await startGateway({ npm, otherRoleRunning: true });
+    const workerFilesystem = new MemoryFilesystem();
+    await workerFilesystem.mkdirp("/opt/simlock");
+    await joinWorker(gateway, "0.2.0", {
+      dataDirectory: home,
+      filesystem: workerFilesystem,
+      updater: {
+        launcher: new FakeUpdaterLauncher(),
+        otherRoleRunning: async () => true,
+        packageRoot: "/opt/simlock",
+      },
+    });
+
+    // why: as for the shared install below, one advance and then a clock that stands still.
+    gateway.clock.advance(DAY_MS);
+    await expect
+      .poll(async () => (await autoUpdateOf(gateway.daemon)).lastSkip, POLL)
+      .toMatchObject({
+        reason: "database-newer",
+        message: expect.stringMatching(
+          /^simlock 0\.\d\.0 cannot read the state\.db of the worker that shares this install \(registry is at version 14, it reads up to 13\)\. Nothing changed\.$/,
+        ),
+      });
+    expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ halted: null });
+    expect(gateway.launcher.launches).toEqual([]);
+    expect((await workersOf(gateway.daemon))[0]?.held).toBe(false);
+  });
 
   it("launches no update for a worker on its install while no worker runs in the gateway's own home (B27)", async () => {
     const gateway = await startGateway({ otherRoleRunning: false });

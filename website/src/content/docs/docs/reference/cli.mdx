@@ -416,7 +416,7 @@ Install a Simlock release from npm and restart the daemon once active leases fin
 simlock update [--version <version>] [--allow-downgrade] [--force] [--json]
 ```
 
-Requires a global `npm i -g simlock` install. A `--version` older than the running one is refused with `UPDATE_DOWNGRADE` unless you add `--allow-downgrade`. `--force` restarts immediately while keeping leases alive. A `daemon stop` during the install does not end the update.
+Requires a global `npm i -g simlock` install. A `--version` older than the running one is refused with `UPDATE_DOWNGRADE` unless you add `--allow-downgrade`, and one that cannot read the daemon's databases with `UPDATE_DATABASE_NEWER`. `--force` restarts immediately while keeping leases alive. A `daemon stop` during the install does not end the update.
 
 ### Automatic updates
 

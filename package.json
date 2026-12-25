@@ -140,6 +140,25 @@
     "node": ">=22.13"
   },
   "simlock": {
-    "oldestWorker": "0.12.0"
+    "oldestWorker": "0.12.0",
+    "databases": {
+      "state.db": {
+        "android-device-data": 3,
+        "android-source-data": 4,
+        "baselines": 3,
+        "drained-workers": 1,
+        "ended-lease-ids": 1,
+        "ios-device-data": 2,
+        "ios-source-data": 7,
+        "lease_handovers": 1,
+        "registry": 14,
+        "relay-cursors": 1,
+        "tokens": 4,
+        "warm-pool": 3
+      },
+      "history.db": {
+        "usage": 1
+      }
+    }
   }
 }

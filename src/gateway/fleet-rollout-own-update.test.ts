@@ -502,6 +502,7 @@ describe("the gateway's own update, refused (ADR 0125 §6)", () => {
     { at: "requireInstall", code: "UPDATE_UNSUPPORTED_INSTALL", skip: "unsupported-install" },
     { at: "requireInstall", code: "UPDATE_SHARED_INSTALL", skip: "shared-install" },
     { at: "start", code: "UPDATE_RESOLVE_FAILED", skip: "resolve-failed" },
+    { at: "requireInstall", code: "UPDATE_DATABASE_NEWER", skip: "database-newer" },
     { at: "start", code: "DAEMON_STOPPING", skip: undefined },
   ] as const)(
     "$code from $at: skip $skip, and the refusal ends so a request queues again",

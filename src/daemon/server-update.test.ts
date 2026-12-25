@@ -13,6 +13,7 @@ import { createDaemonProbe } from "../updater/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
 import { eventPayload } from "../test-support/events.js";
 import { promiseState } from "../test-support/promise-state.js";
+import type { StoredDatabases } from "./stored-databases.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import {
@@ -31,7 +32,8 @@ afterEach(stopTestDaemons);
 describe("daemon.update", () => {
   interface RigSetup {
     readonly version?: string;
-    readonly view?: NpmOutcome;
+    readonly view?: NpmOutcome & { readonly databases?: unknown };
+    readonly databases?: StoredDatabases;
     readonly launcher?: FakeUpdaterLauncher;
     readonly packageRoot?: string;
     readonly otherRoleRunning?: boolean;
@@ -53,6 +55,7 @@ describe("daemon.update", () => {
         npm,
         launcher,
         version: setup.version ?? "0.3.0",
+        ...(setup.databases === undefined ? {} : { databases: setup.databases }),
         ...(setup.packageRoot === undefined ? {} : { packageRoot: setup.packageRoot }),
         ...(setup.otherRoleRunning === undefined
           ? {}
@@ -620,6 +623,12 @@ describe("daemon.update", () => {
 
   it("refuses an update that cannot resolve, change or install anything, and answers upToDate when nothing is needed", async () => {
     const newerThanLatest = { version: "0.5.0-rc.1" };
+    const newerDatabase = (output: string): RigSetup => ({
+      databases: async () => [
+        { file: "state.db", ofWorker: false, parts: new Map([["registry", 14]]) },
+      ],
+      view: { ok: true, output, databases: { "state.db": { registry: 13 } } },
+    });
     const cases: readonly {
       readonly name: string;
       readonly setup: RigSetup;
@@ -656,6 +665,17 @@ describe("daemon.update", () => {
           ok: true,
           payload: { started: false, upToDate: true, resolved: "0.4.0", version: "0.5.0-rc.1" },
         },
+      },
+      {
+        name: "the running version, whatever its list says",
+        setup: newerDatabase("0.3.0"),
+        input: { version: "0.3.0" },
+        reply: { ok: true, payload: { started: false, upToDate: true, resolved: "0.3.0" } },
+      },
+      {
+        name: "a database is newer than the release reads, and simlock was not installed with npm",
+        setup: { ...newerDatabase("0.4.0"), packageRoot: "/src/simlock" },
+        reply: { ok: false, error: { code: "UPDATE_DATABASE_NEWER" } },
       },
       {
         name: "simlock was not installed with npm",
@@ -886,6 +906,7 @@ describe("the update coordinator when the daemon stops", () => {
         },
       },
       latestVersion: () => null,
+      databases: async () => [],
       launcher,
       settings: { fileProblem: async () => undefined },
       logger: new NoopLogger(),

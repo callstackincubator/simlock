@@ -15,6 +15,16 @@ An older version is refused with `UPDATE_DOWNGRADE` in two places (ADR 0147 §7,
 - The worker refuses one that comes over its gateway's link, unless its own `gateway.allowDowngrade` is on (`src/daemon/dispatcher-admin.ts`).
   `settings.set` over that link cannot change the key.
 
+A release that cannot read this daemon's databases is refused with `UPDATE_DATABASE_NEWER` (ADR 0147 §8), after the version is known
+and before the install is checked, so before any lease is held (`databaseRefusal`, `src/daemon/stored-databases.ts`):
+
+- One `npm view` gives the version and `simlock.databases`, and the daily check reads the same call. A release without the list, one whose
+  list cannot be read or that lacks a part refuses nothing, and the rollback stays the net.
+- It is compared with the versions in the files, every part in them. A file that cannot be read is logged and not compared.
+- An update with `withWorker` compares the worker's files in the gateway's own home too, and the text says whose file it is. The files of a role that is stopped are not looked at.
+- An automatic update asks npm once per release. A lone worker and a gateway skip theirs as `database-newer`. A worker that answers it is skipped for the round with no
+  halt: its files say nothing about the release or the other workers, and a halt would come back after each `resume`.
+
 A call that meets a running update follows it, whatever version it names. The rollout sends only newer versions; a worker that refuses one as older is skipped for the round, with no halt.
 
 - A view with `update` set, or held by the fleet rollout (`held`), is skipped by routing: the request waits, it does
