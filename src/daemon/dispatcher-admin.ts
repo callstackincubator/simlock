@@ -28,13 +28,17 @@ export class AdminHandlers {
     this.#credentialEvents = new CredentialEvents(options.eventBus, "daemon");
   }
 
-  readonly daemonUpdate: Handler<"daemon.update"> = async (input) => {
+  readonly daemonUpdate: Handler<"daemon.update"> = async (input, session) => {
     const update = this.options.update;
     if (update === undefined) {
       throw new DispatchError("UNKNOWN_REQUEST", "This daemon does not update itself");
     }
     return {
-      ...(await update.request(input)),
+      ...(await update.request(input, {
+        // why: ADR 0142 §8: from the link and never from what the gateway says, so an older or a changed gateway cannot go around it.
+        refuseOlder:
+          session.isGatewayUplink === true && !this.options.config.gateway.allowDowngrade,
+      })),
       version: this.options.version,
       health: this.options.health(),
     };

@@ -20,6 +20,7 @@ describe("isNewerVersion", () => {
       ["0.4.0-rc.9", "0.4.0-rc.10", false],
       ["0.4.0-rc.1", "0.4.0-rc.1", false],
       ["0.4.0", "0.4.0", false],
+      ["0.4.0-rc-2", "0.4.0-rc-1", true],
     ];
     for (const [candidate, running, newer] of cases) {
       expect({ candidate, running, newer: isNewerVersion(candidate, running) }).toEqual({

@@ -215,6 +215,7 @@ export function configValidators(
       token: stringValue,
       label: stringValue,
       localLeases: stringUnion(LOCAL_LEASES_POLICIES),
+      allowDowngrade: booleanValue,
       headers: headersValidator,
       disconnectedRetentionMs: positiveNumber,
       execTimeoutMs: positiveNumber,

@@ -183,6 +183,8 @@ const SKIPPING_CODES: Readonly<Record<string, SkipReason>> = {
   UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
   UPDATE_SHARED_INSTALL: "shared-install",
   UPDATE_RESOLVE_FAILED: "resolve-failed",
+  // why: ADR 0142 §8: the worker already runs a newer release than its view says, so nothing failed and its next read shows it ahead.
+  UPDATE_DOWNGRADE: "workers-behind",
 };
 
 function codeOf(error: unknown): string | undefined {

@@ -51,6 +51,8 @@ describe("simlock update and simlock status", () => {
   async function runUpdate(
     argv: readonly string[],
     script: {
+      /** why: what the daemon says before the update is asked for, which a command that names a version reads. */
+      readonly before?: UpdateAnswer;
       readonly first: UpdateAnswer | SimlockError;
       readonly polls?: readonly Step[];
       readonly after?: readonly (Step | Error)[];
@@ -64,6 +66,7 @@ describe("simlock update and simlock status", () => {
     const polls = [...(script.polls ?? [])];
     const after = [...(script.after ?? [])];
     let pollCount = 0;
+    let updates = 0;
     const signals = new EventEmitter();
     let opened = 0;
     const closedClients = new Set<number>();
@@ -75,7 +78,9 @@ describe("simlock update and simlock status", () => {
         },
         updateDaemon: async (input) => {
           calls.push(input);
-          const isFirst = first !== undefined && calls.length === 1;
+          if (input?.query === true && updates === 0) return script.before ?? answer();
+          const isFirst = first !== undefined && updates === 0;
+          if (input?.query !== true) updates += 1;
           if (!isFirst) script.onPoll?.(pollCount++, () => signals.emit("SIGINT"));
           const step = isFirst ? first : steps.length > 1 ? steps.shift() : steps[0];
           if (step === undefined) throw new Error("no scripted answer");
@@ -184,8 +189,9 @@ describe("simlock update and simlock status", () => {
       },
       {
         name: "follows an update that already runs, whatever version it names",
-        argv: ["update", "--version", "0.9.9"],
+        argv: ["update", "--version", "0.2.0"],
         script: {
+          before: answer({ update: state("installing") }),
           first: answer({ update: state("installing") }),
           polls: [lost()],
           after: [running()],
@@ -299,7 +305,8 @@ describe("simlock update and simlock status", () => {
         argv: ["update", "--help"],
         script: { first: answer() },
         code: 0,
-        stdout: "Usage: simlock update [--version <version>] [--force] [--json]\n",
+        stdout:
+          "Usage: simlock update [--version <version>] [--allow-downgrade] [--force] [--json]\n",
         calls: [],
       },
       {
@@ -316,7 +323,7 @@ describe("simlock update and simlock status", () => {
         script: { first: answer({ upToDate: true, resolved: "0.3.0" }) },
         code: 0,
         stdout: "simlock 0.3.0 is already running\n",
-        calls: [{ version: "0.3.0" }],
+        calls: [{ query: true }, { version: "0.3.0" }],
       },
       {
         name: "the running version is newer than the latest",
@@ -324,7 +331,7 @@ describe("simlock update and simlock status", () => {
         script: { first: answer({ upToDate: true, resolved: "0.4.0", version: "0.5.0-rc.1" }) },
         code: 0,
         stdout:
-          "simlock 0.5.0-rc.1 is newer than the latest (0.4.0). Use --version to install another version.\n",
+          "simlock 0.5.0-rc.1 is newer than the latest (0.4.0). Use --version with --allow-downgrade to go back.\n",
       },
       {
         name: "sends force and the version",
@@ -332,7 +339,7 @@ describe("simlock update and simlock status", () => {
         script: { first: answer({ upToDate: true, resolved: "0.3.0" }) },
         code: 0,
         stdout: "simlock 0.3.0 is already running\n",
-        calls: [{ force: true, version: "0.4.0-rc.1" }],
+        calls: [{ query: true }, { force: true, version: "0.4.0-rc.1" }],
       },
       {
         name: "--json prints the final answer only",

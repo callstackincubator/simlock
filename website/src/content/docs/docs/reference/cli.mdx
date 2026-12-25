@@ -413,10 +413,10 @@ simlock cleanup [--dry-run] [--rule <name>]
 Install a Simlock release from npm and restart the daemon once active leases finish (admin). See [Daemon](/simlock/docs/worker/daemon).
 
 ```text
-simlock update [--version <version>] [--force] [--json]
+simlock update [--version <version>] [--allow-downgrade] [--force] [--json]
 ```
 
-Requires a global `npm i -g simlock` install. `--force` restarts immediately while keeping leases alive. A `daemon stop` during the install does not end the update.
+Requires a global `npm i -g simlock` install. A `--version` older than the running one is refused with `UPDATE_DOWNGRADE` unless you add `--allow-downgrade`. `--force` restarts immediately while keeping leases alive. A `daemon stop` during the install does not end the update.
 
 ### Automatic updates
 
@@ -528,10 +528,10 @@ simlock worker list [--json]
 simlock worker drain <worker-id>
 simlock worker undrain <worker-id>
 simlock worker remove <worker-id>
-simlock worker update <worker-id> [--version <version>] [--force] [--detach]
+simlock worker update <worker-id> [--version <version>] [--allow-downgrade] [--force] [--detach]
 ```
 
-`remove` requires the worker to be disconnected first.
+`remove` requires the worker to be disconnected first. `update` to an older version needs `--allow-downgrade`, and `gateway.allowDowngrade` in the worker's own settings.
 
 ## simlock alerts
 

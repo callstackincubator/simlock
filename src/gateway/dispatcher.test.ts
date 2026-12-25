@@ -341,7 +341,7 @@ describe("GatewayDispatcher", () => {
       session(),
     );
 
-    expect(client.updateInputs).toEqual([{ version: "0.4.0" }]);
+    expect(client.updateInputs).toEqual([{ query: true }, { version: "0.4.0" }]);
     expect(answer).toMatchObject({ started: true, update, workerId: "wrk_1" });
     expect(workers.view("wrk_1")).toMatchObject({ latestVersion: "0.4.0", update });
     expect(directory.refreshCalls).toEqual(["wrk_1"]);

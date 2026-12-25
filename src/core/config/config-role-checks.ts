@@ -136,6 +136,7 @@ export const WORKER_ONLY_GATEWAY_KEYS: readonly string[] = [
   "label",
   "headers",
   "localLeases",
+  "allowDowngrade",
 ];
 
 /**

@@ -12,4 +12,4 @@ export { compareVersions, parseOsConstraint, satisfies, zeroMinorSpelling } from
 export type { OsConstraint, OsRange } from "./os-range.js";
 export { usageWindow } from "./usage-window.js";
 export type { UsageWindowRefusal } from "./usage-window.js";
-export { isNewerVersion } from "./version-order.js";
+export { downgradeRefusal, isNewerVersion, olderVersionMessage } from "./version-order.js";

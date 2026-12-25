@@ -804,7 +804,15 @@ describe("simlock worker update", () => {
     }[] = [
       {
         name: "follows to running",
-        argv: ["worker", "update", "3f81a2c4", "--version", "0.4.0", "--force"],
+        argv: [
+          "worker",
+          "update",
+          "3f81a2c4",
+          "--version",
+          "0.4.0",
+          "--force",
+          "--allow-downgrade",
+        ],
         answer: answer(),
         lists: [
           view({ update: { ...run, leases: 2, stage: "waiting" } }),
@@ -854,7 +862,7 @@ describe("simlock worker update", () => {
         }),
         code: 0,
         stdout:
-          "mac-studio-2 (3f81a2c4) is newer than the latest (0.3.0). Use --version to install another version.\n",
+          "mac-studio-2 (3f81a2c4) is newer than the latest (0.3.0). Use --version with --allow-downgrade to go back.\n",
         polls: 1,
       },
       {
@@ -941,6 +949,7 @@ describe("simlock worker update", () => {
           workerId: "3f81a2c4",
           ...(spec.argv.includes("--version") ? { version: "0.4.0" } : {}),
           ...(spec.argv.includes("--force") ? { force: true } : {}),
+          ...(spec.argv.includes("--allow-downgrade") ? { allowDowngrade: true } : {}),
         },
       ]);
     }

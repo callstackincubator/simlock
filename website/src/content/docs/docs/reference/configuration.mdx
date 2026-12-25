@@ -201,6 +201,7 @@ These settings belong in a worker's configuration.
 | `gateway.token` | Not set | Worker join token created on the gateway. Set with `gateway.url`. |
 | `gateway.label` | Worker ID | Display name in gateway lists and console. |
 | `gateway.localLeases` | `allow` | Set `deny` to require local lease requests to go through the gateway. |
+| `gateway.allowDowngrade` | `false` | Set `true` to let the gateway install a Simlock older than the one this worker runs. The gateway cannot change it. Restart the daemon to apply it. |
 | `gateway.headers` | Not set | Extra request headers sent when the worker connects to the gateway; values are redacted in config output. |
 
 Joining gives the gateway admin rights on the worker. Use `wss://`, or `ws://` only on loopback or through your own tunnel. See [Add a worker to a gateway](/simlock/docs/gateway/add-a-worker).

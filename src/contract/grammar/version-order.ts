@@ -1,6 +1,10 @@
 function split(version: string): { core: number[]; prerelease: string[] } {
-  const [core = "", prerelease] = version.split("-", 2) as [string, string | undefined];
-  return { core: core.split(".").map(Number), prerelease: prerelease?.split(".") ?? [] };
+  // why: a prerelease may hold hyphens itself, so only the first one splits.
+  const [core = "", ...rest] = version.split("-");
+  return {
+    core: core.split(".").map(Number),
+    prerelease: rest.length === 0 ? [] : rest.join("-").split("."),
+  };
 }
 
 function compareIdentifiers(left: string, right: string): number {
@@ -27,4 +31,28 @@ export function isNewerVersion(candidate: string, running: string): boolean {
     if (order !== 0) return order > 0;
   }
   return left.prerelease.length > right.prerelease.length;
+}
+
+/** why: ADR 0147 §7: the one text of a refused older version; `remedy` is what its caller can do about it. */
+export function olderVersionMessage(version: string, running: string, remedy: string): string {
+  return `simlock ${version} is older than the running ${running}. ${remedy}`;
+}
+
+/**
+ * why: ADR 0147 §7: `daemon.update` keeps its frozen input, so whoever sends it asks the daemon first and
+ * refuses an older version itself. A call that meets a running update follows it, whatever it names.
+ */
+export async function downgradeRefusal(
+  request: {
+    readonly version?: string | undefined;
+    readonly allowDowngrade?: boolean | undefined;
+  },
+  query: () => Promise<{ readonly version: string; readonly update: object | null }>,
+  remedy: string,
+): Promise<string | undefined> {
+  if (request.version === undefined || request.allowDowngrade === true) return undefined;
+  const { update, version: running } = await query();
+  return update === null && isNewerVersion(running, request.version)
+    ? olderVersionMessage(request.version, running, remedy)
+    : undefined;
 }

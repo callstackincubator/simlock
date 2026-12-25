@@ -41,7 +41,7 @@ import { createUsageReader, type UsageReader } from "../core/usage/index.js";
 import { redactConfig } from "../core/config/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
-import { consoleUrlField } from "../contract/grammar/index.js";
+import { consoleUrlField, downgradeRefusal } from "../contract/grammar/index.js";
 import { inboxItems } from "../contract/inbox/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { EVENTS_PAGE_DEFAULT } from "../contract/events-page/index.js";
@@ -237,6 +237,8 @@ function alertTestError(
 }
 
 const UPDATE_UPLINK_BOUND_MS = 90_000;
+const WORKER_DOWNGRADE_REMEDY =
+  "To go back, add --allow-downgrade (allowDowngrade over HTTP). The worker must allow it too: gateway.allowDowngrade is true in its own settings, and its daemon was restarted since.";
 /** why: ADR 0122 §3: below the console's 10 s give-up on a request, so a hung worker costs the operator a few seconds. */
 const DRAIN_TELL_BOUND_MS = 5_000;
 
@@ -617,9 +619,18 @@ export class GatewayDispatcher {
 
   #workerUpdate: Handler<"worker.update"> = async (input) => {
     const { client, target } = this.#connectedWorker(input.workerId);
-    const { workerId, ...request } = input;
+    const { allowDowngrade, workerId, ...request } = input;
+    const updated = async () => {
+      const refusal = await downgradeRefusal(
+        { allowDowngrade, version: request.version },
+        () => client.updateDaemon({ query: true }),
+        WORKER_DOWNGRADE_REMEDY,
+      );
+      if (refusal !== undefined) throw new DispatchError("UPDATE_DOWNGRADE", refusal);
+      return client.updateDaemon(request);
+    };
     const answer = await this.#withinUplinkBound(
-      client.updateDaemon(request).catch((error: unknown) => {
+      updated().catch((error: unknown) => {
         throw relayedUpdateError(error, workerId);
       }),
       workerId,

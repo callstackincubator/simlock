@@ -63,6 +63,9 @@ export interface ConfigSettingsOptions {
   readonly version: string;
 }
 
+// why: ADR 0142 §8: a worker's own say over its gateway, so the gateway's link cannot change it.
+const GATEWAY_LOCKED_SETTING_KEYS: readonly string[] = ["gateway.allowDowngrade"];
+
 // why: the contract holds `removed` to this many names; the log has them all.
 const REMOVED_MAX = 10;
 
@@ -185,14 +188,20 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
         } = applyConfigChange(original, input, options.layerOptions);
         const before = migrated.file;
         // why: ADR 0099 §5: the file before and after is compared, so a parent key and a removal are refused as the key itself is.
-        const program =
-          caller.via === "socket"
-            ? undefined
-            : PROGRAM_SETTING_KEYS.find(
-                (key) =>
-                  JSON.stringify(valueAt(before, key.split("."))) !==
-                  JSON.stringify(valueAt(changed, key.split("."))),
-              );
+        const changedOf = (locked: readonly string[]): string | undefined =>
+          locked.find(
+            (key) =>
+              JSON.stringify(valueAt(before, key.split("."))) !==
+              JSON.stringify(valueAt(changed, key.split("."))),
+          );
+        const own = caller.via === "uplink" ? changedOf(GATEWAY_LOCKED_SETTING_KEYS) : undefined;
+        if (own !== undefined) {
+          throw new DispatchError(
+            "FORBIDDEN",
+            `${own} is this worker's own say over its gateway. Set it on the worker's machine with simlock config set.`,
+          );
+        }
+        const program = caller.via === "socket" ? undefined : changedOf(PROGRAM_SETTING_KEYS);
         if (program !== undefined) {
           throw new DispatchError(
             "FORBIDDEN",

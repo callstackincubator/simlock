@@ -239,6 +239,8 @@ export interface Config {
      * request is refused with `LOCAL_LEASES_DENIED`. Worker-only, and `deny` needs `gateway.url`.
      */
     readonly localLeases: (typeof LOCAL_LEASES_POLICIES)[number];
+    /** why: ADR 0142 §8: whether this worker lets its gateway put an older Simlock on it. Worker-only, and never changed over the gateway's link. */
+    readonly allowDowngrade: boolean;
     readonly headers?: Readonly<Record<string, string>>;
     /**
      * why: How long a gateway keeps a disconnected worker's view before forgetting it (§6).

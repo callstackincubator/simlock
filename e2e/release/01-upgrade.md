@@ -43,6 +43,8 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
     that it starts a daemon and does not reach the one that ran, and read the log and `shasum` the file once more.
     `$SL --gateway daemon stop`.
 
+11. `$SL daemon start`, `$SL update --version $PREVIOUS`, `$SL status`.
+
 ## Must see
 
 - Step 1: Exit 0, says no daemon runs.
@@ -65,6 +67,7 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
 - Step 10: The gateway's file has `eventLog` with no `rotateBytes` and `log.level` `info`; its backup is mode 600
   and `diff` prints nothing; the worker's file has the same `shasum` as before; the second start writes nothing and
   logs no value.
+- Step 11: Exit 2 with `UPDATE_DOWNGRADE`, naming `--allow-downgrade`; `status` shows the new version and no update.
 - A real older version reading the restored backup runs with the settings of step 2: stop the daemon, put the
   backup back, `$OLD daemon start`, `$OLD config get limits.maxRunning` (`capacity.config.limits.maxRunning` when
   `$PREVIOUS` has the new names) prints 3; then `$OLD daemon stop` and `$SL daemon start`.
