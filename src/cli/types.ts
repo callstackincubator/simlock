@@ -90,7 +90,7 @@ export interface CopyAccess {
   readonly packageRoot: string;
   readonly version: () => Promise<string>;
   /** why: the npm of the Node that runs this command, the one `simlock update` checks an install against. */
-  readonly npm: () => Promise<NpmCli>;
+  readonly npm: () => Promise<Pick<NpmCli, "view" | "globalRoot" | "install">>;
   /** why: npm was asked to run `simlock`, whichever copy it chose. */
   readonly viaNpx: boolean;
   /** why: this setup goes on from one in another copy, which has asked and shown what comes first; the value is how it got this copy. */

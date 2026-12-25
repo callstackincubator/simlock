@@ -8,9 +8,15 @@ import { updateFailureSchema, type UpdateFailure, type UpdateState } from "../co
 import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall, liveUpdater, type LiveUpdater } from "../updater/index.js";
 import { DispatchError } from "../dispatch/index.js";
+import {
+  createAutoUpdateFile,
+  type AutoUpdateFile,
+  type AutoUpdateRecord,
+} from "./auto-update-state.js";
 import type { Settings } from "./settings.js";
 import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type {
   DaemonRole,
   LaunchedUpdater,
@@ -38,21 +44,29 @@ export interface UpdateOutcome extends UpdateProgress {
   readonly resolved: string | null;
 }
 
+type AutomaticStart = "started" | "superseded" | "cancelled";
+
 export interface UpdateCoordinator {
   request(input: UpdateInput): Promise<UpdateOutcome>;
   state(): UpdateProgress;
   restart(): Promise<void>;
+  requireInstall(): Promise<void>;
+  newerOnDisk(to: string): Promise<boolean>;
+  autoState(): AutoUpdateRecord;
+  automaticReady(): boolean;
+  startAutomatic(to: string, canStart: () => boolean): Promise<AutomaticStart>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
   stop(): Promise<void>;
 }
 
 export interface UpdateCoordinatorOptions {
-  readonly npm: NpmCli;
+  readonly npm: Pick<NpmCli, "view" | "globalRoot">;
   readonly latestVersion: () => string | null;
   readonly launcher: UpdaterLauncher;
   readonly settings: Pick<Settings, "fileProblem">;
   readonly leasing: UpdateHold;
+  readonly logger: Logger;
   readonly registry: { readonly snapshot: { readonly leases: readonly unknown[] } };
   readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
   readonly clock: Clock;
@@ -80,6 +94,8 @@ const updaterLineSchema = z.union([
   }),
 ]);
 
+const packageSchema = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+/) });
+
 function describe(error: unknown): string {
   return errorMessage(error);
 }
@@ -97,6 +113,7 @@ interface Run {
   readonly from: string;
   readonly to: string;
   readonly startedAt: number;
+  readonly automatic: boolean;
   forced: boolean;
   stage: UpdateState["stage"];
   leases: number;
@@ -116,12 +133,22 @@ class Coordinator implements UpdateCoordinator {
   #unannounced: UpdateFailure | undefined;
   #calls: Promise<unknown> = Promise.resolve();
   #restarting = false;
+  #loggedOnDisk: string | undefined;
+  #auto: AutoUpdateRecord = {};
+  #autoLoaded = false;
+  #committing: Promise<void> = Promise.resolve();
+  readonly #autoFile: AutoUpdateFile;
   #stopped = false;
   #earlierUpdater: LiveUpdater | undefined;
   #poll: TimerHandle | undefined;
   #installing: Promise<void> | undefined;
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
+    this.#autoFile = createAutoUpdateFile(
+      options.filesystem,
+      options.dataDirectory,
+      options.logger,
+    );
     const leaseEnded = (): void => {
       void this.#leaseEnded();
     };
@@ -150,6 +177,105 @@ class Coordinator implements UpdateCoordinator {
     const result = this.#calls.then(() => this.#restart());
     this.#calls = result.catch(() => undefined);
     return result;
+  }
+
+  requireInstall(): Promise<void> {
+    return this.#requireNpmInstall();
+  }
+
+  // why: a version put on disk by hand while this daemon ran is the operator's choice, and an automatic update would install an older release over it. It waits for a restart, so it is logged once and not at every tick. A file that cannot be read says nothing.
+  async newerOnDisk(to: string): Promise<boolean> {
+    const version = await this.#versionOnDisk();
+    if (version === undefined || !isNewerVersion(version, to)) return false;
+    if (this.#loggedOnDisk !== version) {
+      this.#loggedOnDisk = version;
+      this.options.logger.info(
+        `simlock ${version} is installed and waits for a daemon restart, so the automatic update to ${to} does not start`,
+      );
+    }
+    return true;
+  }
+
+  async #versionOnDisk(): Promise<string | undefined> {
+    const { filesystem, packageRoot } = this.options;
+    try {
+      const contents = await filesystem.readFile(join(packageRoot, "package.json"));
+      return packageSchema.safeParse(JSON.parse(contents)).data?.version;
+    } catch {
+      return undefined;
+    }
+  }
+
+  autoState(): AutoUpdateRecord {
+    return this.#auto;
+  }
+
+  // why: S1 is read once at start; before that `autoState()` is empty, so a failed release would read as never tried. A run, a restart or an earlier daemon's updater in progress is an update already, and a second updater would replace its run.
+  automaticReady(): boolean {
+    return (
+      this.#autoLoaded &&
+      this.#run === undefined &&
+      !this.#restarting &&
+      this.#earlierUpdater === undefined
+    );
+  }
+
+  // why: the caller already holds lease admission. A superseding run owns that hold, so only a cancelled attempt gives it back. The caller's policy can change while the install check or disk write is in flight.
+  startAutomatic(to: string, canStart: () => boolean): Promise<AutomaticStart> {
+    const result = this.#calls.then(() => this.#automatic(to, canStart));
+    this.#calls = result.catch(() => undefined);
+    return result;
+  }
+
+  async #automatic(to: string, stillWanted: () => boolean): Promise<AutomaticStart> {
+    const { clock, eventBus, version: from } = this.options;
+    const canStart = (): boolean => !this.#stopped && stillWanted();
+    if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
+    if (this.#run !== undefined) return "superseded";
+    if (!canStart()) return "cancelled";
+    const startedAt = clock.now();
+    await this.#requireNpmInstall();
+    // why: the other role's updater holds the install too. A second one would end on its lock, and that would be remembered as this release failing.
+    if ((await liveUpdater(this.options)) !== undefined) return "cancelled";
+    if (!canStart()) return "cancelled";
+    // why: a later start reads pending as a crash. Shutdown waits for the write and any cleanup, without waiting for the updater.
+    let finishCommit!: () => void;
+    this.#committing = new Promise<void>((resolve) => {
+      finishCommit = resolve;
+    });
+    try {
+      try {
+        await this.#storeAuto({ ...this.#auto, pending: { from, to, at: startedAt } });
+      } catch (error: unknown) {
+        // why: nothing was launched, and a `pending` left in memory would reach the file with the next write of another key and read as a crash at the next start.
+        await this.#dropPending().catch(() => undefined);
+        throw error;
+      }
+      if (!canStart()) {
+        await this.#dropPending();
+        return "cancelled";
+      }
+    } finally {
+      finishCommit();
+    }
+    const run: Run = {
+      from,
+      to,
+      startedAt,
+      automatic: true,
+      forced: false,
+      stage: "waiting",
+      leases: 0,
+    };
+    this.#run = run;
+    this.#lastFailure = null;
+    eventBus.emit(
+      "daemon.update-started",
+      { from, to, forced: false, automatic: true },
+      "update-coordinator",
+    );
+    await this.#install(run);
+    return "started";
   }
 
   async #restart(): Promise<void> {
@@ -243,13 +369,25 @@ class Coordinator implements UpdateCoordinator {
   async #begin(to: string, forced: boolean): Promise<void> {
     const { clock, eventBus, version: from } = this.options;
     const leases = this.#leaseCount();
-    const run: Run = { from, to, startedAt: clock.now(), forced, stage: "waiting", leases };
+    const run: Run = {
+      from,
+      to,
+      startedAt: clock.now(),
+      automatic: false,
+      forced,
+      stage: "waiting",
+      leases,
+    };
     this.#run = run;
     this.#lastFailure = null;
     await this.options.leasing.holdForUpdate();
     // why: the last await before the updater may start, so it answers for a stop during any of them.
     this.#refuseWhenStopped();
-    eventBus.emit("daemon.update-started", { from, to, forced }, "update-coordinator");
+    eventBus.emit(
+      "daemon.update-started",
+      { from, to, forced, automatic: false },
+      "update-coordinator",
+    );
     if (forced || leases === 0) await this.#install(run);
   }
 
@@ -336,7 +474,7 @@ class Coordinator implements UpdateCoordinator {
     }
   }
 
-  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure. A stopping daemon reports none: its status is gone in a moment, and the next daemon reads the result file.
+  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure. A failed write of `auto-update.json` is logged and keeps neither the hold nor the event back. A stopping daemon reports none: its status is gone in a moment, and the next daemon reads the result file.
   async #fail(run: Run, stage: UpdateFailure["stage"], message: string): Promise<void> {
     if (this.#run !== run || this.#stopped) return;
     const { from, to } = run;
@@ -348,6 +486,14 @@ class Coordinator implements UpdateCoordinator {
       message: message.slice(0, MESSAGE_MAX),
       at: this.options.clock.now(),
     };
+    if (run.automatic) {
+      const { pending: _dropped, ...kept } = this.#auto;
+      try {
+        await this.#storeAuto({ ...kept, failed: { from, to, stage, at: this.#lastFailure.at } });
+      } catch (error: unknown) {
+        this.options.logger.warn("Could not write auto-update.json", { message: describe(error) });
+      }
+    }
     await this.options.leasing.releaseUpdateHold();
     this.options.eventBus.emit(
       "daemon.update-failed",
@@ -356,17 +502,18 @@ class Coordinator implements UpdateCoordinator {
     );
   }
 
-  // why: an updater an earlier daemon started may still install; it is looked for before the file is read, so a failure it writes in between is not missed.
+  // why: an updater an earlier daemon started may still install; it is looked for before the files are read, so a failure it writes in between is not missed.
   async readResultFile(): Promise<void> {
     const updater = await liveUpdater(this.options);
     if (updater?.role === this.options.role) this.#earlierUpdater = updater;
-    await this.#takeResultFile();
+    await this.#settleEarlierUpdate();
   }
 
-  // why: a stop before `installing` ends the update; from there on the update outlives the daemon, so the stop waits for a launch under way.
+  // why: a stop before `installing` ends the update; from there on the update outlives the daemon, so the stop waits for a launch under way. An automatic attempt's write of `pending` ends first, or the next start would read it as a crash.
   async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#poll !== undefined) this.options.clock.cancel(this.#poll);
+    await this.#committing;
     await this.#installing?.catch(() => undefined);
   }
 
@@ -384,8 +531,31 @@ class Coordinator implements UpdateCoordinator {
       return;
     }
     if (this.#stopped) return;
-    await this.#takeResultFile();
+    this.#earlierUpdater = undefined;
+    await this.#settleEarlierUpdate();
     this.#announceFailure();
+  }
+
+  // why: S1 is read even when the result file cannot be, so a failed release is still remembered; the result file's problem is thrown after.
+  async #settleEarlierUpdate(): Promise<void> {
+    let problem: unknown;
+    try {
+      await this.#takeResultFile();
+    } catch (error: unknown) {
+      problem = error;
+    }
+    await this.#reconcileAutoFile();
+    if (problem !== undefined) throw problem;
+  }
+
+  async #storeAuto(record: AutoUpdateRecord): Promise<void> {
+    this.#auto = record;
+    await this.#autoFile.write(record);
+  }
+
+  async #dropPending(): Promise<void> {
+    const { pending: _dropped, ...kept } = this.#auto;
+    await this.#storeAuto(kept);
   }
 
   async #takeResultFile(): Promise<void> {
@@ -403,6 +573,39 @@ class Coordinator implements UpdateCoordinator {
     if (failure === undefined) return;
     this.#lastFailure = failure;
     this.#unannounced = failure;
+  }
+
+  // why: S1's `pending` was written just before the launch, so a start finds the update done (`to` runs) or lost (`from` runs).
+  async #reconcileAutoFile(): Promise<void> {
+    try {
+      await this.#reconcileAutoRecord();
+    } finally {
+      // why: an attempt's `pending` must not be overwritten by this write, so the automatic update waits for it, and still starts when it throws.
+      this.#autoLoaded = true;
+    }
+  }
+
+  async #reconcileAutoRecord(): Promise<void> {
+    const { pending, ...record } = this.#autoLoaded ? this.#auto : await this.#autoFile.read();
+    // why: S1: a start on a version other than `failed.from` is a later update by hand or a rollback, so the release that failed gets another try.
+    const stale = record.failed !== undefined && record.failed.from !== this.options.version;
+    const kept = stale ? omitFailed(record) : record;
+    this.#auto = this.#settlePending(kept, pending);
+    if (stale || pending !== undefined) await this.#autoFile.write(this.#auto);
+  }
+
+  #settlePending(kept: AutoUpdateRecord, pending: AutoUpdateRecord["pending"]): AutoUpdateRecord {
+    if (pending === undefined) return kept;
+    const { from, to } = pending;
+    const at = this.options.clock.now();
+    if (to !== this.options.version && from !== this.options.version) return kept;
+    // why: until its updater ends the update is neither done nor lost: `from` may run again during the install, and a `to` the updater does not accept is rolled back, whose start of `from` must still find `pending` and remember the failure, or it would launch the same release again and again.
+    if (this.#earlierUpdater !== undefined) return { ...kept, pending };
+    if (to === this.options.version) return { ...kept, lastUpdate: { from, to, at } };
+    // why: a rollback's updater still runs when `from` starts and takes the result file, so by the time the update settles only the recorded failure names the stage.
+    const known = this.#lastFailure;
+    const stage = known?.from === from && known.to === to ? known.stage : "installing";
+    return { ...kept, failed: { from, to, stage, at } };
   }
 
   // why: the failure is set while the daemon converges but announced only once the daemon serves, because a subscriber's `events.subscribe` is parked until then and would miss it.
@@ -426,6 +629,11 @@ class Coordinator implements UpdateCoordinator {
   #outcome(started: boolean, resolved: string | null): UpdateOutcome {
     return { ...this.state(), started, upToDate: false, resolved };
   }
+}
+
+function omitFailed(record: AutoUpdateRecord): AutoUpdateRecord {
+  const { failed: _dropped, ...kept } = record;
+  return kept;
 }
 
 // why: the file is on disk and the updater wrote it, but a stale or damaged one must not stop the daemon from starting, so it is read as untrusted and the message cut to the bound.

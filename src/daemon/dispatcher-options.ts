@@ -36,6 +36,7 @@ import type { DispatchSession } from "../dispatch/index.js";
 import type { ExecRuns } from "./exec-runs.js";
 import type { SeedMaking } from "./dispatcher-seed.js";
 import type { Settings } from "./settings.js";
+import type { AutoUpdateStatus } from "../contract/index.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
 
 export interface CapabilitySource {
@@ -130,6 +131,7 @@ export interface DispatcherOptions {
   readonly version: string;
   readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
   readonly update?: UpdateCoordinator;
+  readonly autoUpdateStatus?: () => AutoUpdateStatus | undefined;
   // why: ADR 0099 §2; optional so a test that reads no settings builds none, and `settings.get` then answers `INTERNAL`.
   readonly settings?: Settings;
 }

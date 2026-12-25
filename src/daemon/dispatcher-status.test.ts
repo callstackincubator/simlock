@@ -15,6 +15,17 @@ import {
   session,
 } from "./test-dispatcher.js";
 
+const OFF_AUTO_UPDATE = {
+  policy: "off",
+  window: null,
+  minAgeMs: 259_200_000,
+  managedBy: null,
+  lastUpdate: null,
+  lastSkip: null,
+  paused: false,
+  halted: null,
+};
+
 describe("Dispatcher: status.get history", () => {
   it.each([
     {
@@ -345,6 +356,7 @@ describe("Dispatcher: status.get console address", () => {
       update: null,
       lastUpdateFailure: null,
       latestVersion: null,
+      autoUpdate: OFF_AUTO_UPDATE,
     });
     expect(off.daemon).toEqual({
       health: "running",
@@ -353,6 +365,7 @@ describe("Dispatcher: status.get console address", () => {
       update: null,
       lastUpdateFailure: null,
       latestVersion: null,
+      autoUpdate: OFF_AUTO_UPDATE,
     });
     expect("consoleUrl" in off.daemon).toBe(false);
   });
@@ -541,6 +554,7 @@ describe("Dispatcher: status.get while the daemon is starting", () => {
       update: null,
       lastUpdateFailure: null,
       latestVersion: null,
+      autoUpdate: OFF_AUTO_UPDATE,
     });
     expect(status.host).toEqual({ ...HOST_SYSTEM, tools: [] });
   });

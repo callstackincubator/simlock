@@ -90,6 +90,23 @@ describe("JsonLinesLogger", () => {
 
     expect(sink.records.map((record) => record.message)).toEqual(["kept"]);
   });
+
+  it("does not throw to its caller when the sink's write throws, and writes the next record", () => {
+    const sink = new MemoryLogSink();
+    const write = sink.write.bind(sink);
+    let full = true;
+    sink.write = (line) => {
+      if (full) throw new Error("no space left on device");
+      write(line);
+    };
+    const logger = new JsonLinesLogger({ clock: new FakeClock(), sink });
+
+    expect(() => logger.child("server").warn("lost")).not.toThrow();
+    full = false;
+    logger.warn("kept");
+
+    expect(sink.records.map((record) => record.message)).toEqual(["kept"]);
+  });
 });
 
 describe("NoopLogger", () => {

@@ -76,7 +76,14 @@ export const configSchema = z.object({
     shutdownAfterMs: z.number(),
     deleteAfterMs: z.number(),
   }),
-  update: z.object({ check: z.boolean() }),
+  // why: a gateway parses a worker one release older, whose `config.get` lacks the automatic update keys, so they are optional here.
+  update: z.object({
+    check: z.boolean(),
+    auto: z.enum(["off", "latest", "patch"]).optional(),
+    window: z.string().max(11).optional(),
+    minAgeMs: z.number().int().min(0).optional(),
+    maxUnavailable: z.number().int().min(1).optional(),
+  }),
   warmPool: z.object({
     enabled: z.boolean(),
     learn: z.boolean().optional(),

@@ -55,7 +55,7 @@ describe("loadConfig", () => {
         maxConcurrentRecoveries: 1,
       },
       idle: { deleteAfterMs: 60 * 60_000, shutdownAfterMs: 10 * 60_000 },
-      update: { check: true },
+      update: { check: true, auto: "off", minAgeMs: 259_200_000, maxUnavailable: 1 },
       devices: { autoEnroll: false, deletedRetentionMs: 60 * 60_000 },
       lease: {
         defaultTtlMs: 15 * 60_000,

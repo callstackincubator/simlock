@@ -95,6 +95,10 @@ export interface Config {
   };
   readonly update: {
     readonly check: boolean;
+    readonly auto: "off" | "latest" | "patch";
+    readonly window?: string;
+    readonly minAgeMs: number;
+    readonly maxUnavailable: number;
   };
   readonly warmPool: WarmPoolConfig & {
     readonly quarantine: {

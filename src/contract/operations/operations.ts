@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { autoUpdateStatusSchema } from "../auto-update-schemas.js";
 import { CONSOLE_URL_MAX_LENGTH } from "../grammar/index.js";
 import { defineOperation } from "../operation-definition.js";
 import {
@@ -108,6 +109,7 @@ export const statusGet = defineOperation({
       mode: daemonModeSchema,
       consoleUrl: z.string().max(CONSOLE_URL_MAX_LENGTH).optional(),
       ...daemonUpdateFields,
+      autoUpdate: autoUpdateStatusSchema.optional(),
     }),
     /** why: present on every answer of a worker that has a gateway, a starting one's too, so its absence means an older daemon or no gateway. */
     gateway: statusGatewaySchema.optional(),

@@ -75,6 +75,7 @@ export interface LeasingOptions {
 
 export interface UpdateHold {
   holdForUpdate(): Promise<void>;
+  holdForUpdateIfIdle(): Promise<boolean>;
   releaseUpdateHold(): Promise<void>;
 }
 
@@ -312,6 +313,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
       await releaseCoordinator.expire(leaseId);
     },
     holdForUpdate: async () => acquisition.holdForUpdate(),
+    holdForUpdateIfIdle: async () => acquisition.holdForUpdateIfIdle(),
     releaseUpdateHold: async () => acquisition.releaseUpdateHold(),
     settleRequests: async () => startup.settleRequests(),
     reconcile: async (read: StartupRead) => {

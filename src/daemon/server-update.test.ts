@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
 import { EventBus } from "../bus/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeIpcTransport } from "../ports/link/index.js";
@@ -115,7 +116,7 @@ describe("daemon.update", () => {
         logPath: "/data/daemon.log",
       },
     ]);
-    expect(idle.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: false }]);
+    expect(idle.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: false, automatic: false }]);
 
     const held = await updateRig(2);
     await expect(held.client.request("daemon.update", {})).resolves.toMatchObject({
@@ -142,7 +143,9 @@ describe("daemon.update", () => {
       payload: { started: true, update: run("installing", true) },
     });
     expect(forced.launcher.launches).toHaveLength(1);
-    expect(forced.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: true }]);
+    expect(forced.started).toEqual([
+      { from: "0.3.0", to: "0.4.0", forced: true, automatic: false },
+    ]);
     expect(forced.registry.snapshot.leases).toHaveLength(2);
 
     const waiting = await updateRig(2);
@@ -152,7 +155,9 @@ describe("daemon.update", () => {
       payload: { started: false, update: run("installing", true) },
     });
     expect(waiting.launcher.launches).toHaveLength(1);
-    expect(waiting.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: false }]);
+    expect(waiting.started).toEqual([
+      { from: "0.3.0", to: "0.4.0", forced: false, automatic: false },
+    ]);
 
     const converge = deferred<void>();
     const npm = new FakeNpmCli({
@@ -802,13 +807,14 @@ describe("the update coordinator when the daemon stops", () => {
           await pass("install check");
           return { ok: true, output: "/opt" };
         },
-        install: () => Promise.reject(new Error("the daemon installs nothing")),
       },
       latestVersion: () => null,
       launcher,
       settings: { fileProblem: async () => undefined },
+      logger: new NoopLogger(),
       leasing: {
         holdForUpdate: () => pass("lease hold"),
+        holdForUpdateIfIdle: async () => true,
         releaseUpdateHold: async () => undefined,
       },
       registry: { snapshot: { leases } },
@@ -847,6 +853,19 @@ describe("the update coordinator when the daemon stops", () => {
       expect(rig.launcher.launches).toEqual([]);
     },
   );
+
+  it("a stop during an automatic update's install check starts no updater and stores nothing, whatever its caller still wants", async () => {
+    const rig = gatedRig("install check");
+    await rig.ready;
+    await rig.coordinator.readResultFile();
+    const asked = rig.coordinator.startAutomatic("0.4.0", () => true);
+    await rig.atGate;
+    await rig.coordinator.stop();
+    rig.open();
+    expect(await asked).toBe("cancelled");
+    expect(rig.launcher.launches).toEqual([]);
+    expect(await rig.filesystem.exists("/data/auto-update.json")).toBe(false);
+  });
 
   it("a last lease that ends, or a forced call that waited its turn, starts no updater once the daemon stops", async () => {
     for (const stops of [false, true]) {

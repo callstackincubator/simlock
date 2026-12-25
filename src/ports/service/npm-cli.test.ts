@@ -129,6 +129,49 @@ describe("NodeNpmCli", () => {
     );
   });
 
+  it("reads the versions, the publish times and one field of a release as JSON", async () => {
+    const { npm, dataDirectory, script } = await stubNpm();
+
+    const answers = [
+      await npm.versions(),
+      await npm.times(),
+      await npm.field("simlock@0.11.0", "simlock.oldestWorker"),
+    ];
+
+    expect(answers).toEqual(
+      [
+        ["view", "simlock", "versions", "--json"],
+        ["view", "simlock", "time", "--json"],
+        ["view", "simlock@0.11.0", "simlock.oldestWorker", "--json"],
+      ].map((argv) => ({ ok: true, value: { argv, script, cwd: dataDirectory } })),
+    );
+  });
+
+  it("answers an empty npm reply as null and a reply that is not JSON as a failure, each bounded to 30 seconds and given the caller's abort signal", async () => {
+    const reply = (args: readonly string[], stdout: string) => ({
+      match: { command: /node(\.exe)?$/, args: [/npm-cli\.js$/, ...args] },
+      result: { code: 0, stdout, stderr: "" },
+    });
+    const runner = new ScriptedProcessRunner([
+      reply(["view", "simlock@0.11.0", "deprecated", "--json"], ""),
+      reply(["view", "simlock", "versions", "--json"], "not json"),
+    ]);
+    const { npm } = await stubNpm(runner);
+
+    const { signal } = new AbortController();
+    const outcomes = [
+      await npm.field("simlock@0.11.0", "deprecated", signal),
+      await npm.versions(signal),
+    ];
+
+    expect(outcomes).toEqual([
+      { ok: true, value: null },
+      { ok: false, message: "npm printed an answer that is not JSON" },
+    ]);
+    expect(runner.calls.map((call) => call.options.timeoutMs)).toEqual([30_000, 30_000]);
+    expect(runner.calls.map((call) => call.options.signal)).toEqual([signal, signal]);
+  });
+
   it("gives npm the environment it is told, in place of this process's own", async () => {
     const { dataDirectory, script } = await stubNpm();
     await writeFile(script, "process.stdout.write(JSON.stringify(process.env.npm_config_prefix))");

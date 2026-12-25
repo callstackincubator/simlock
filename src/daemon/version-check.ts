@@ -2,12 +2,14 @@ import { updateRequestedVersionSchema } from "../contract/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { NpmCli } from "../ports/service/index.js";
+import { pickAutoUpdate, type AutoPick, type AutoPolicy } from "./auto-update.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export interface VersionCheck {
   latest(): string | null;
+  pick(): AutoPick | null;
   dispose(): void;
 }
 
@@ -16,12 +18,18 @@ export interface VersionCheckOptions {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly enabled: boolean;
+  readonly auto?: {
+    readonly policy: AutoPolicy;
+    readonly minAgeMs: number;
+    readonly running: string;
+  };
 }
 
 export function startVersionCheck(options: VersionCheckOptions): VersionCheck {
   const { npm, clock, logger, enabled } = options;
-  if (!enabled) return { latest: () => null, dispose: () => undefined };
+  if (!enabled) return { latest: () => null, pick: () => null, dispose: () => undefined };
   let latest: string | null = null;
+  let picked: AutoPick | null = null;
   let timer: TimerHandle | undefined;
   let disposed = false;
   const controller = new AbortController();
@@ -35,6 +43,19 @@ export function startVersionCheck(options: VersionCheckOptions): VersionCheck {
       }),
     );
     if (disposed) return;
+    if (options.auto !== undefined) {
+      const { policy, minAgeMs, running } = options.auto;
+      const pick = await pickAutoUpdate(
+        policy,
+        running,
+        minAgeMs,
+        clock.now(),
+        npm,
+        controller.signal,
+      );
+      if (disposed) return;
+      picked = pick;
+    }
     const parsed = viewed.ok ? updateRequestedVersionSchema.safeParse(viewed.output.trim()) : null;
     if (parsed?.success === true) latest = parsed.data;
     else
@@ -47,6 +68,7 @@ export function startVersionCheck(options: VersionCheckOptions): VersionCheck {
 
   return {
     latest: () => latest,
+    pick: () => picked,
     dispose: () => {
       disposed = true;
       controller.abort();

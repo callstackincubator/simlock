@@ -268,6 +268,11 @@ export class ComponentInstaller {
     });
   }
 
+  /** why: true until the driver has returned, so an install whose callers all timed out still counts. */
+  get busy(): boolean {
+    return this.#removals.size > 0 || [...this.#queues.values()].some((queue) => queue.length > 0);
+  }
+
   inProgress(): readonly ComponentInstallInProgress[] {
     const listed: ComponentInstallInProgress[] = [];
     for (const queue of this.#queues.values()) {
