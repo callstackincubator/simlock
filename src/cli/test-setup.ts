@@ -47,8 +47,11 @@ export const NODE = "/opt/node/bin/node";
 export const MAIN = "/opt/simlock/dist/daemon/main.js";
 
 type GatewayStatus = NonNullable<StatusGetOutput["gateway"]>;
-/** why: what a gateway makes of a worker with this token, so many ms after the worker started. `undefined` is a worker too old to say. */
-export type TestGateway = (token: string, upMs: number) => Omit<GatewayStatus, "since"> | undefined;
+/** why: what a gateway makes of a worker with this token, so many ms after the worker started. `undefined` is a worker too old to say. Without a `since`, the worker has had this state since it started. */
+export type TestGateway = (
+  token: string,
+  upMs: number,
+) => (Omit<GatewayStatus, "since"> & { readonly since?: number }) | undefined;
 
 export interface MacOptions {
   /** why: false is a checkout with no launcher built, whose plist holds the variables itself, so a changed folder changes a file of root. */
@@ -274,7 +277,7 @@ export class TestMac {
     const answer = this.gateways.get(url) ?? (() => ({ state: "unreachable" as const }));
     const status = answer(token, this.clock.now() - this.#startedAt);
     this.told.push(`${url} ${token} ${status?.state ?? "nothing"}`);
-    return status === undefined ? undefined : { ...status, since: this.#startedAt };
+    return status === undefined ? undefined : { since: this.#startedAt, ...status };
   }
 
   /** why: the settings file as a person would read it, `undefined` when there is none. */
