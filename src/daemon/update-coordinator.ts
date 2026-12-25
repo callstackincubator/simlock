@@ -367,7 +367,7 @@ class Coordinator implements UpdateCoordinator {
     this.#refuseWhenStopped();
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     const run = this.#run;
-    if (run !== undefined && input.force === true) await this.#forceNow(run);
+    if (run !== undefined) await this.#forceIfAsked(run, input);
     if (run !== undefined || this.#shared !== undefined) return this.#outcome(false, null);
     const to = await this.#resolve(input.version ?? "latest");
     const { version } = this.options;
@@ -379,8 +379,8 @@ class Coordinator implements UpdateCoordinator {
     return this.#outcome(true, to);
   }
 
-  async #forceNow(run: Run): Promise<void> {
-    if (run.stage !== "waiting") return;
+  async #forceIfAsked(run: Run, { force }: UpdateInput): Promise<void> {
+    if (force !== true || run.stage !== "waiting") return;
     run.forced = true;
     await this.#install(run);
   }
