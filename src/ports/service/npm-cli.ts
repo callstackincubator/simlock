@@ -150,9 +150,13 @@ export class NodeNpmCli implements NpmCli {
     // why: npm looks for the global npmrc under the prefix it is given, and a registry set there must count for the download too.
     const found = await this.#run(["config", "get", "-g", "globalconfig"], SHORT_LIMIT_MS, SHORT);
     if (!found.ok) return found;
-    const flags = ["--prefix", join(folder, "prefix"), "--globalconfig", found.output];
+    const prefix = join(folder, "prefix");
+    const flags = ["--prefix", prefix, "--globalconfig", found.output];
     const args = [...INSTALL, ...flags, ...cacheIn(folder), spec];
-    return withoutLog(await this.#run(args, INSTALL_LIMIT_MS, "10 minutes"));
+    const outcome = await this.#run(args, INSTALL_LIMIT_MS, "10 minutes");
+    // why: only the cache is installed from. npm leaves a broken global install behind when the disk fills, so this copy, as large as the install itself, must not take the room that one needs.
+    await this.options.filesystem.rm(prefix);
+    return withoutLog(outcome);
   }
 
   async install(spec: string, options: NpmInstallOptions = {}): Promise<NpmOutcome> {
@@ -253,8 +257,14 @@ function releaseOf(printed: unknown): NpmReleaseOutcome {
   return { ok: true, output: fields.version, ...(databases === undefined ? {} : { databases }) };
 }
 
+// why: on a full disk npm prints a warning for each file it could not write, which would push its reason out of the text.
+function reasonIn(stderr: string): string {
+  const errors = stderr.split(/\r?\n/).filter((line) => /^npm (error|ERR!)/.test(line));
+  return errors.length === 0 ? stderr.trim() : errors.join("\n").trim();
+}
+
 function outcomeOf({ code, stderr, stdout }: ProcessResult, limit: string): NpmOutcome {
   if (code === null) return { ok: false, message: `npm did not finish within ${limit}` };
-  if (code !== 0) return { ok: false, message: stderr.trim().slice(-MESSAGE_CHARACTERS) };
+  if (code !== 0) return { ok: false, message: reasonIn(stderr).slice(-MESSAGE_CHARACTERS) };
   return { ok: true, output: stdout.trim() };
 }

@@ -113,7 +113,7 @@ Service problems (`Service: not loaded`, `Service: broken`, `SERVICE_FAILED`): s
 
 | npm's message says | Cause | Fix |
 | --- | --- | --- |
-| `ENOSPC` | The disk is full. An update needs about 80 MB in Simlock's data folder, besides the install itself. | [Free some space](#the-disk-is-full), then update again. |
+| `ENOSPC` | The disk is full. An update needs about 110 MB in Simlock's data folder, besides the install itself. | [Free some space](#the-disk-is-full), then update again. If the disk filled during the install, the `simlock` command can be gone: run `npm i -g simlock`. |
 | `E401`, `E404` or a registry you do not use | npm's settings are not where it reads them. It does not read an `.npmrc` in Simlock's data folder. | Move the settings to the `.npmrc` in your home folder. |
 | `ENOTCACHED` | npm's `offline` setting is on, or your registry forbids npm to keep what it downloads (`Cache-Control: no-store`). | Turn `offline` off, or [upgrade by hand](/simlock/docs/worker/daemon#upgrade-by-hand). |
 

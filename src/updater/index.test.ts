@@ -1022,6 +1022,23 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     });
   });
 
+  // why: `writtenBeside` lists what was written while the role's own download still took room.
+  const withLeftDownloads = async (folders: readonly string[], own: string) => {
+    const writtenBeside: string[] = [];
+    const filesystem = new (class extends MemoryFilesystem {
+      override async writeFileAtomic(path: string, contents: string): Promise<void> {
+        const watched = /update-(result|backup)/.test(path);
+        if (watched && (await this.exists(own))) writtenBeside.push(slashed(path));
+        await super.writeFileAtomic(path, contents);
+      }
+    })();
+    for (const folder of folders) {
+      await filesystem.mkdirp(`${folder}/cache`);
+      await filesystem.writeFileAtomic(`${folder}/cache/left`, "left");
+    }
+    return { filesystem, writtenBeside };
+  };
+
   it("downloads a new version into an owner-only folder emptied of what a killed updater of either role left, installs it from there, takes the old one from the registry, and removes the folder however it ends, before it writes to a disk that may be full", async () => {
     const folders = ["/home/.simlock", "/home/.simlock/gateway"].map(
       (directory) => `${directory}/update-download`,
@@ -1055,31 +1072,22 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
         sources: ["simlock@0.4.0"],
       },
     ];
-    for (const { name, sources, message, ...spec } of cases) {
-      for (const role of ["worker", "gateway"] as const) {
-        const own = folders[role === "worker" ? 0 : 1] ?? "";
-        const writtenBeside: string[] = [];
-        const filesystem = new (class extends MemoryFilesystem {
-          override async writeFileAtomic(path: string, contents: string): Promise<void> {
-            const watched = /update-(result|backup)/.test(path);
-            if (watched && (await this.exists(own))) writtenBeside.push(slashed(path));
-            await super.writeFileAtomic(path, contents);
-          }
-        })();
-        for (const folder of folders) {
-          await filesystem.mkdirp(`${folder}/cache`);
-          await filesystem.writeFileAtomic(`${folder}/cache/left`, "left");
-        }
-        const seen = await orphan({ ...spec, role, filesystem });
-        const what = `${name}, ${role}`;
-        expect(seen.downloads, what).toEqual([{ what: "simlock@0.4.0", mode: 0o700, found: [] }]);
-        expect(seen.sources, what).toEqual(sources);
-        expect(seen.result, what).toEqual(
-          message === undefined ? undefined : expect.objectContaining({ message }),
-        );
-        expect(writtenBeside, what).toEqual([]);
-        for (const folder of folders) expect(await filesystem.exists(folder), what).toBe(false);
-      }
+    const rows = cases.flatMap((spec) => [
+      { ...spec, role: "worker" as const, own: folders[0] ?? "" },
+      { ...spec, role: "gateway" as const, own: folders[1] ?? "" },
+    ]);
+    for (const { name, sources, message, own, ...spec } of rows) {
+      const { filesystem, writtenBeside } = await withLeftDownloads(folders, own);
+      const seen = await orphan({ ...spec, filesystem });
+      const what = `${name}, ${spec.role}`;
+      expect(seen.downloads, what).toEqual([{ what: "simlock@0.4.0", mode: 0o700, found: [] }]);
+      expect(seen.sources, what).toEqual(sources);
+      expect(seen.result, what).toEqual(
+        message === undefined ? undefined : expect.objectContaining({ message }),
+      );
+      expect(writtenBeside, what).toEqual([]);
+      const left = await Promise.all(folders.map((folder) => filesystem.exists(folder)));
+      expect(left, what).toEqual([false, false]);
     }
   });
 

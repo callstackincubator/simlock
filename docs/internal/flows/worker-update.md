@@ -41,7 +41,7 @@ A call that meets a running update follows it, whatever version it names. The ro
 
 The updater installs in two npm runs (ADR 0147 §2), both under the stage `installing`, while the old daemon still runs:
 
-1. `npm.download` puts the version into `update-download` in the role's data folder, with an npm prefix and cache of its own there. The folder is emptied first, and what a killed updater of the other role left goes too: the lock makes this updater the only one.
+1. `npm.download` puts the version into `update-download` in the role's data folder, with an npm prefix and cache of its own there; the prefix is removed at once, so the install has its room. The folder is emptied first, and what a killed updater of the other role left goes too: the lock makes this updater the only one.
 2. `npm.install` with `downloaded` runs `npm i -g --offline` from that cache. A check of the downloaded package belongs between the two (`installNew` in `src/updater/index.ts`).
 
 - **Which install is which.** The new version always comes from the download, also when it is put back under a daemon that a command started on it (`reinstall`). The old version comes straight from the registry, unchecked, since a machine that is down must come back.

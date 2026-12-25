@@ -89,7 +89,7 @@ as a security release, so a person keeps the list, and a weekly check reminds th
 
 | Who | What changes | Migrated by itself |
 | --- | --- | --- |
-| Who updates from npm, or a mirror with internet access | A few seconds more, about 50 MB for a moment. `registry.npmjs.org` and sigstore's server must both answer | Yes |
+| Who updates from npm, or a mirror with internet access | A few seconds more, about 110 MB for a moment. `registry.npmjs.org` and sigstore's server must both answer | Yes |
 | Machines that reach only a mirror | Updates are refused, with the setting in the message. The daemon runs on | No: `update.verify: false` on each |
 | Who has an `.npmrc` in Simlock's data folder | It is no longer read | No: move it to the user's own |
 | Who runs a fork or a rebuilt package | Its updates are refused | No: the same setting |

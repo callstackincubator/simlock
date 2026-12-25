@@ -2,6 +2,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -251,6 +252,59 @@ npm error 404  The requested resource 'undefined@9.9.9' could not be found or yo
       expect(await readFile(state, "utf8")).toBe("taken back");
     },
   );
+
+  it("leaves only npm's cache of a download, since the installed copy beside it would take the room the install from there needs", async () => {
+    const command = /node(\.exe)?$/;
+    const runner = new ScriptedProcessRunner([
+      {
+        match: { command, args: [/npm-cli\.js$/, "config", "get", "-g", "globalconfig"] },
+        result: { code: 0, stdout: "/etc/npmrc\n", stderr: "" },
+      },
+      {
+        match: {
+          command,
+          args: [
+            /npm-cli\.js$/,
+            "i",
+            "-g",
+            "--ignore-scripts",
+            "--prefix",
+            /prefix$/,
+            "--globalconfig",
+            "/etc/npmrc",
+            "--cache",
+            /cache$/,
+            "simlock@0.4.0",
+          ],
+        },
+        result: { code: 0, stdout: "", stderr: "" },
+      },
+    ]);
+    const { npm, dataDirectory } = await stubNpm(runner);
+    const folder = join(dataDirectory, "aside");
+    for (const part of ["prefix", "cache"]) {
+      await mkdir(join(folder, part), { recursive: true });
+      await writeFile(join(folder, part, "file"), "x");
+    }
+
+    expect(await npm.download("simlock@0.4.0", folder)).toEqual({ ok: true, output: "" });
+
+    expect(await readdir(folder)).toEqual(["cache"]);
+  });
+
+  it("gives npm's own error lines when it printed any, however many warnings come after them", async () => {
+    const { npm, script } = await stubNpm();
+    const warning = "npm warn tar TAR_ENTRY_ERROR ENOSPC: no space left on device, write\n";
+    await writeFile(
+      script,
+      `process.stderr.write("npm error code ENOSPC\\nnpm error nospc There is no room\\n" + ${JSON.stringify(warning)}.repeat(100), () => process.exit(1))`,
+    );
+
+    expect(await npm.install("simlock@0.4.0")).toEqual({
+      ok: false,
+      message: "npm error code ENOSPC\nnpm error nospc There is no room",
+    });
+  });
 
   // why: what npm 11.21.3 printed for a full disk, with the log it names in the folder that is removed.
   it("downloads into the folder it is given, with the global npmrc of the user's own prefix, installs from there offline, and gives npm's reason without the log that goes with the folder", async () => {
