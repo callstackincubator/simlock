@@ -206,6 +206,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const giveUpRestart = (id: string): void => {
     if (restartingSince.delete(id)) workers.setRestarting(id, undefined);
   };
+  const showWait = (id: string, entry: SentEntry, waits: boolean): void => {
+    if (waits && clock.now() - entry.at >= IDLE_WAIT_MS) skipped.set(id, "busy");
+    if (!waits && entry.waits === true) skipped.delete(id);
+  };
   // why: how long a lease lasts is no health failure, so the 30 minutes start again until the wait ends; the worker refuses leases meanwhile, so it keeps its place and is shown as busy once it has waited as long as a held one may.
   const observeWaits = (): void => {
     const now = clock.now();
@@ -215,8 +219,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         entry.since = now;
         if (restartingSince.has(id)) restartingSince.set(id, now);
       }
-      if (waits && now - entry.at >= IDLE_WAIT_MS) skipped.set(id, "busy");
-      if (!waits && entry.waits === true) skipped.delete(id);
+      showWait(id, entry, waits);
       entry.waits = waits;
     }
   };
@@ -440,18 +443,22 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const picked = stepFor(kept);
     return ownUpdateHeld(picked) || picked.to === null ? "skipped" : { to: picked.to };
   };
+  const installAllowed = async (to: string): Promise<boolean> => {
+    if (refusedThisRound || (await options.update.newerOnDisk(to))) return false;
+    try {
+      await options.update.requireInstall();
+      installRefused = false;
+      return true;
+    } catch (error: unknown) {
+      skipFor(to, error);
+      return false;
+    }
+  };
   const updateSelf = async (): Promise<OwnUpdate> => {
     const step = ownStep();
     if (typeof step === "string") return step;
     if (requestWaiting(step.to)) return "waiting";
-    if (refusedThisRound || (await options.update.newerOnDisk(step.to))) return "skipped";
-    try {
-      await options.update.requireInstall();
-      installRefused = false;
-    } catch (error: unknown) {
-      skipFor(step.to, error);
-      return "skipped";
-    }
+    if (!(await installAllowed(step.to))) return "skipped";
     // why: the install check awaited a worker-side call, so the window, the fleet, the updater and the step (a worker may have joined that the chosen release serves no more) are read again before the launch.
     if (!live() || !isOpen() || anyBehind()) return "waiting";
     const again = ownStep();
@@ -669,12 +676,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         ? [view]
         : [];
     });
+  // why: a sent worker refuses leases until its update ends, so it keeps its hold and its place however long that takes.
+  const staysHeld = (view: WorkerView, heldAt: number): boolean =>
+    sent.has(view.id) || isIdle(view) || clock.now() - heldAt < IDLE_WAIT_MS;
   const releaseSettled = (behind: readonly WorkerView[]): void => {
     for (const [id, heldAt] of held) {
       const view = behind.find((candidate) => candidate.id === id);
-      // why: a sent worker refuses leases until its update ends, so it keeps its hold and its place however long that takes.
-      if (view !== undefined && sent.has(id)) continue;
-      if (view !== undefined && (isIdle(view) || clock.now() - heldAt < IDLE_WAIT_MS)) continue;
+      if (view !== undefined && staysHeld(view, heldAt)) continue;
       if (view !== undefined) skipped.set(id, "busy");
       held.delete(id);
       workers.setHeld(id, false);
