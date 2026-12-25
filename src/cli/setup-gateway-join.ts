@@ -274,6 +274,22 @@ function cannotTell({ worker }: OwnJoin, last: Sighting["at"]): Error {
   );
 }
 
+/** why: one connection that this gateway did not have at any look since `from`. */
+interface Missing {
+  readonly since: number;
+  readonly from: number;
+  readonly lastLook: number;
+}
+
+/** why: starts again for another connection, and when the time since the last look was no wait. */
+function missingAt(now: number, seen: Sighting, before: Missing | undefined): Missing | undefined {
+  if (seen.at !== "missing") return undefined;
+  const { since } = seen;
+  const goesOn =
+    before?.since === since && now >= before.lastLook && now - before.lastLook <= LOOK_GAP_MS;
+  return { since, from: goesOn ? before.from : now, lastLook: now };
+}
+
 /** why: false means that the worker is in another gateway, and its tokens here may then go. So it takes one connection that this gateway did not have for the whole limit; a worker nobody can look for is an error and not a no. */
 async function listsWorker(own: OwnJoin, stop: AbortSignal): Promise<boolean> {
   const { clock } = own.gateway.environment;
@@ -282,18 +298,14 @@ async function listsWorker(own: OwnJoin, stop: AbortSignal): Promise<boolean> {
   const limit = clock.setTimer(LIST_LIMIT_MS, () => {
     over = true;
   });
-  let missing: { readonly since: number; readonly from: number } | undefined;
-  let lastLook = clock.now();
+  let missing: Missing | undefined;
   try {
     for (;;) {
       const seen = await lookForWorker(own);
       if (seen.at === "here") return true;
       if (seen.at === "elsewhere" || stop.aborted) return false;
       const now = clock.now();
-      const slept = now < lastLook || now - lastLook > LOOK_GAP_MS;
-      lastLook = now;
-      if (seen.at !== "missing") missing = undefined;
-      else if (slept || missing?.since !== seen.since) missing = { since: seen.since, from: now };
+      missing = missingAt(now, seen, missing);
       if (missing !== undefined && now - missing.from >= MISSING_LIMIT_MS) return false;
       if (over) throw cannotTell(own, seen.at);
       await new Promise<void>((resolve) => clock.setTimer(LIST_EVERY_MS, resolve));
