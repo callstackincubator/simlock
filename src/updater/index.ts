@@ -2,7 +2,13 @@ import { join } from "node:path";
 
 import { isMissingPathError } from "../ports/filesystem/index.js";
 import type { Clock } from "../ports/clock/index.js";
-import type { DaemonRole, NpmCli } from "../ports/service/index.js";
+import {
+  DATA_DIRECTORY_MODE,
+  daemonDataDirectory,
+  type DaemonRole,
+  type NpmCli,
+  type NpmOutcome,
+} from "../ports/service/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
@@ -70,6 +76,7 @@ const START_LIMIT_MS = 2 * 60_000;
 const CALL_LIMIT_MS = 30_000;
 const RESULT_FILE = "update-result.json";
 const BACKUP_DIRECTORY = "update-backup";
+const DOWNLOAD_DIRECTORY = "update-download";
 const DATABASE_FILES = ["state.db", "history.db"].flatMap((name) => [
   name,
   `${name}-wal`,
@@ -297,13 +304,66 @@ function workerOf(options: UpdateRun): RunCommon | undefined {
 }
 
 // why: a spawn that fails rejects, and past the stop that must not end the updater before it has started the daemons again.
-async function install(options: UpdateRun, version: string): Promise<string | undefined> {
+async function failureOf(npm: Promise<NpmOutcome>): Promise<string | undefined> {
   try {
-    const installed = await options.npm.install(`simlock@${version}`);
-    return installed.ok ? undefined : installed.message;
+    const outcome = await npm;
+    return outcome.ok ? undefined : outcome.message;
   } catch (error: unknown) {
     return errorMessage(error);
   }
+}
+
+// why: ADR 0147 §9: only the version this install came from is taken straight from the registry, unchecked, since a machine that is down must come back.
+function installOld({ from, npm }: UpdateRun): Promise<string | undefined> {
+  return failureOf(npm.install(`simlock@${from}`));
+}
+
+// why: ADR 0147 §2: the new version goes into the global install only from its download, also when it is put back under a daemon that runs it: those are the bytes that daemon started from, and no registry can answer something else.
+function installDownloaded(options: UpdateRun): Promise<string | undefined> {
+  const { npm, to } = options;
+  return failureOf(npm.install(`simlock@${to}`, { downloaded: downloadFolder(options) }));
+}
+
+function downloadFolder({ dataDirectory }: RunCommon): string {
+  return join(dataDirectory, DOWNLOAD_DIRECTORY);
+}
+
+async function removeDownload(options: UpdateRun): Promise<string | undefined> {
+  try {
+    await options.filesystem.rm(downloadFolder(options));
+    return undefined;
+  } catch (error: unknown) {
+    return errorMessage(error);
+  }
+}
+
+// why: both roles update one install under one lock, so what a killed updater of the other role left is nobody's by now. It is not used here, so one that stays is no failure.
+async function removeLeftDownloads({ filesystem, simlockHome }: UpdateRun): Promise<void> {
+  for (const role of ["worker", "gateway"] as const) {
+    const folder = join(daemonDataDirectory(simlockHome, role), DOWNLOAD_DIRECTORY);
+    await filesystem.rm(folder).catch(() => undefined);
+  }
+}
+
+async function download(options: UpdateRun): Promise<string | undefined> {
+  const { filesystem, npm, to } = options;
+  await removeLeftDownloads(options);
+  const folder = downloadFolder(options);
+  try {
+    await filesystem.rm(folder);
+    // why: `mkdir` fails on anything still there, so npm never writes through a link somebody put in its place.
+    await filesystem.mkdir(folder, { mode: DATA_DIRECTORY_MODE });
+  } catch (error: unknown) {
+    return `the download folder could not be emptied: ${errorMessage(error)}`;
+  }
+  return failureOf(npm.download(`simlock@${to}`, folder));
+}
+
+// why: a failed download is removed before its failure is written, which on a full disk needs the room.
+async function installNew(options: UpdateRun): Promise<string | undefined> {
+  const failure = (await download(options)) ?? (await installDownloaded(options));
+  if (failure !== undefined) await removeDownload(options);
+  return failure;
 }
 
 async function startAll(roles: readonly RunCommon[], version: string): Promise<string | undefined> {
@@ -386,6 +446,8 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   try {
     return await installAndReplace(options);
   } finally {
+    const kept = await removeDownload(options);
+    if (kept !== undefined) options.stderr.write(`the download was not removed: ${kept}\n`);
     // why: a lock left behind is stale once this process has ended, so it changes nothing about the update.
     await releaseUpdaterLock(options, pid).catch(() => undefined);
   }
@@ -416,8 +478,7 @@ async function failInstall(options: UpdateRun, message: string): Promise<number>
 }
 
 async function installAndReplace(options: UpdateRun): Promise<number> {
-  const { to } = options;
-  const notInstalled = await install(options, to);
+  const notInstalled = await installNew(options);
   if (notInstalled !== undefined) return failInstall(options, notInstalled);
   writeLine(options, { stage: "restarting" });
   const worker = workerOf(options);
@@ -425,6 +486,8 @@ async function installAndReplace(options: UpdateRun): Promise<number> {
     await worker.probe.stop();
     if (!(await waitUntilStopped(worker))) return giveUpOnWorker(options, worker);
   }
+  // why: from here on only the old version is installed again, and the databases' copies need the room.
+  await removeDownload(options);
   const roles = worker === undefined ? [options] : [worker, options];
   const { copied, kept, reason } = await replaceDaemons(options, worker, await copyWorker(worker));
   if (reason === undefined) {
@@ -466,9 +529,9 @@ async function reinstall(
   const newRuns = async (): Promise<boolean> =>
     (await options.probe.state())?.version === to || (await worker.probe.state())?.version === to;
   if (await newRuns()) return { version: to, failure: undefined };
-  const failure = await install(options, from);
+  const failure = await installOld(options);
   if (failure !== undefined || !(await newRuns())) return { version: from, failure };
-  return { version: to, failure: await install(options, to) };
+  return { version: to, failure: await installDownloaded(options) };
 }
 
 // why: the gateway still runs, so nothing is restored: the old version goes back on disk.
@@ -476,6 +539,7 @@ async function giveUpOnWorker(options: UpdateRun, worker: RunCommon): Promise<nu
   const { from, to } = options;
   if (await uninstalled(options)) return 1;
   const { failure, version } = await reinstall(options, worker);
+  await removeDownload(options);
   if (failure !== undefined) {
     options.stderr.write(`rollback to ${from} failed: ${failure}\n`);
   } else {
@@ -537,7 +601,7 @@ async function rollBack(
     const { dataDirectory } = role;
     await isolated(role, () => writeResult(options, "restarting", notStarted, { dataDirectory }));
   }
-  const notReinstalled = await install(options, from);
+  const notReinstalled = await installOld(options);
   if (notReinstalled !== undefined) failures.push(notReinstalled);
   else {
     for (const role of roles) {

@@ -291,6 +291,7 @@ describe("startDaemon version check", () => {
     const pending: ((outcome: NpmOutcome) => void)[] = [];
     const npm: NpmCli = {
       view: () => new Promise<NpmOutcome>((resolve) => pending.push(resolve)),
+      download: () => Promise.reject(new Error("unused")),
       install: () => Promise.reject(new Error("unused")),
       globalRoot: () => Promise.reject(new Error("unused")),
       versions: () => Promise.reject(new Error("unused")),
@@ -396,7 +397,7 @@ describe("startDaemon version check", () => {
       const { daemon } = await startChecked(npm, { role });
       await expect
         .poll(() => views.map((view) => view.args.slice(1)))
-        .toEqual([["view", "simlock@latest", "version", "simlock.databases", "--json"]]);
+        .toEqual([["view", "-g", "simlock@latest", "version", "simlock.databases", "--json"]]);
       expect(views[0]?.ended).toBe(false);
 
       await daemon.stop("test");

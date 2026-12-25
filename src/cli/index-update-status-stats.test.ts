@@ -160,8 +160,8 @@ describe("simlock update and simlock status", () => {
 
   it("follows an update to simlock <v> is running, reports a failure and a rollback, says when nothing is needed, stops following on Ctrl-C only, prints --json, refuses bad input, and shows the version, the update and the last failure in simlock status", async () => {
     let reconnects = 0;
-    // why: the follower reconnects every second and gives up when 15 minutes have passed since the last answer, so the last attempt is at 14:59 on the fake clock.
-    const RECONNECTS_IN_15_MINUTES = 899;
+    // why: the follower reconnects every second and gives up when 20 minutes have passed since the last answer, so the last attempt is at 19:59 on the fake clock.
+    const RECONNECTS_IN_20_MINUTES = 1199;
     const header = "Updating simlock 0.3.0 → 0.4.0\n";
     const wait =
       "Waiting for 2 leases to end. Ctrl-C stops following; simlock update --force stops waiting.\n";
@@ -270,7 +270,7 @@ describe("simlock update and simlock status", () => {
         stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nUpdate failed (restarting): 0.4.0 did not start: health failed. Rolled back to 0.3.0.\n`,
       },
       {
-        name: "gives up when the daemon does not come back in 15 minutes",
+        name: "gives up when the daemon does not come back in 20 minutes",
         argv: ["update"],
         script: {
           first: started(),
@@ -282,7 +282,7 @@ describe("simlock update and simlock status", () => {
         },
         code: 1,
         stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nThe daemon did not come back; run simlock status.\n`,
-        reconnects: RECONNECTS_IN_15_MINUTES,
+        reconnects: RECONNECTS_IN_20_MINUTES,
       },
       {
         name: "gives up on a gateway's daemon and names the gateway's status",

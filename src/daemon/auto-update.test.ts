@@ -176,7 +176,7 @@ function printingNpm(npm12: boolean, fields: Readonly<Record<string, string>>): 
     return field === undefined ? "" : printed(field);
   };
   const runner: Pick<ProcessRunner, "run"> = {
-    run: async (_command, [, , ...args]) => ({ code: 0, stdout: answer(args), stderr: "" }),
+    run: async (_command, [, , , ...args]) => ({ code: 0, stdout: answer(args), stderr: "" }),
   };
   return new NodeNpmCli({
     runner: runner as ProcessRunner,

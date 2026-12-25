@@ -2,6 +2,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -32,7 +33,7 @@ process.stdout.write(JSON.stringify(isRelease ? { version: "0.4.0", "simlock.dat
 // why: Windows runs a program only by a name that ends in `.exe`.
 const NODE = process.platform === "win32" ? "node.exe" : "node";
 
-const VIEW_ARGS = ["view", "simlock@0.4.0", "version", "simlock.databases", "--json"];
+const VIEW_ARGS = ["view", "-g", "simlock@0.4.0", "version", "simlock.databases", "--json"];
 
 const trees: string[] = [];
 
@@ -146,9 +147,9 @@ describe("NodeNpmCli", () => {
 
     expect(answers).toEqual(
       [
-        ["view", "simlock", "versions", "--json"],
-        ["view", "simlock", "time", "--json"],
-        ["view", "simlock@0.11.0", "simlock.oldestWorker", "--json"],
+        ["view", "-g", "simlock", "versions", "--json"],
+        ["view", "-g", "simlock", "time", "--json"],
+        ["view", "-g", "simlock@0.11.0", "simlock.oldestWorker", "--json"],
       ].map((argv) => ({ ok: true, value: { argv, script, cwd: dataDirectory } })),
     );
   });
@@ -197,8 +198,8 @@ npm error 404  The requested resource 'undefined@9.9.9' could not be found or yo
       result: { code: 0, stdout, stderr: "" },
     });
     const runner = new ScriptedProcessRunner([
-      reply(["view", "simlock@0.11.0", "deprecated", "--json"], ""),
-      reply(["view", "simlock", "versions", "--json"], "not json"),
+      reply(["view", "-g", "simlock@0.11.0", "deprecated", "--json"], ""),
+      reply(["view", "-g", "simlock", "versions", "--json"], "not json"),
     ]);
     const { npm } = await stubNpm(runner);
 
@@ -244,13 +245,115 @@ npm error 404  The requested resource 'undefined@9.9.9' could not be found or yo
         setInterval(() => {}, 1000);`,
       );
       const stop = new AbortController();
-      const installing = npm.install("simlock@0.4.0", stop.signal);
+      const installing = npm.install("simlock@0.4.0", { stop: stop.signal });
       await expect.poll(() => readFile(state, "utf8").catch(() => "")).toBe("half");
       stop.abort();
       expect(await installing).toEqual({ ok: false, message: "npm was ended" });
       expect(await readFile(state, "utf8")).toBe("taken back");
     },
   );
+
+  it("leaves only npm's cache of a download, since the installed copy beside it would take the room the install from there needs", async () => {
+    const command = /node(\.exe)?$/;
+    const runner = new ScriptedProcessRunner([
+      {
+        match: { command, args: [/npm-cli\.js$/, "config", "get", "-g", "globalconfig"] },
+        result: { code: 0, stdout: "/etc/npmrc\n", stderr: "" },
+      },
+      {
+        match: {
+          command,
+          args: [
+            /npm-cli\.js$/,
+            "i",
+            "-g",
+            "--ignore-scripts",
+            "--prefix",
+            /prefix$/,
+            "--globalconfig",
+            "/etc/npmrc",
+            "--cache",
+            /cache$/,
+            "simlock@0.4.0",
+          ],
+        },
+        result: { code: 0, stdout: "", stderr: "" },
+      },
+    ]);
+    const { npm, dataDirectory } = await stubNpm(runner);
+    const folder = join(dataDirectory, "aside");
+    for (const part of ["prefix", "cache"]) {
+      await mkdir(join(folder, part), { recursive: true });
+      await writeFile(join(folder, part, "file"), "x");
+    }
+
+    expect(await npm.download("simlock@0.4.0", folder)).toEqual({ ok: true, output: "" });
+
+    expect(await readdir(folder)).toEqual(["cache"]);
+  });
+
+  it("gives npm's own error lines when it printed any, however many warnings come after them", async () => {
+    const { npm, script } = await stubNpm();
+    const warning = "npm warn tar TAR_ENTRY_ERROR ENOSPC: no space left on device, write\n";
+    await writeFile(
+      script,
+      `process.stderr.write("npm error code ENOSPC\\nnpm error nospc There is no room\\n" + ${JSON.stringify(warning)}.repeat(100), () => process.exit(1))`,
+    );
+
+    expect(await npm.install("simlock@0.4.0")).toEqual({
+      ok: false,
+      message: "npm error code ENOSPC\nnpm error nospc There is no room",
+    });
+  });
+
+  // why: what npm 11.21.3 printed for a full disk, with the log it names in the folder that is removed.
+  it("downloads into the folder it is given, with the global npmrc of the user's own prefix, installs from there offline, and gives npm's reason without the log that goes with the folder", async () => {
+    const reason = "npm error code ENOSPC\nnpm error nospc ENOSPC: no space left on device, write";
+    const stderr = `${reason}\nnpm error A complete log of this run can be found in: /data/aside/cache/_logs/1-debug-0.log\n`;
+    const folder = join("/data", "aside");
+    const cache = ["--cache", join(folder, "cache")];
+    const install = ["i", "-g", "--ignore-scripts"];
+    const aside = ["--prefix", join(folder, "prefix"), "--globalconfig", "/usr/local/etc/npmrc"];
+    const asked = [
+      ["config", "get", "-g", "globalconfig"],
+      [...install, ...aside, ...cache, "simlock@0.4.0"],
+      [...install, "--offline", ...cache, "simlock@0.4.0"],
+    ];
+    const run = async (failing?: number, code: number | null = 1) => {
+      const runner = new ScriptedProcessRunner(
+        asked.map((args, index) => ({
+          match: { command: /node(\.exe)?$/, args: [/npm-cli\.js$/, ...args] },
+          result:
+            index === failing
+              ? { code, stdout: "", stderr }
+              : { code: 0, stdout: index === 0 ? "/usr/local/etc/npmrc\n" : "", stderr: "" },
+        })),
+      );
+      const { npm } = await stubNpm(runner);
+      const downloaded = await npm.download("simlock@0.4.0", folder);
+      const installed = downloaded.ok
+        ? await npm.install("simlock@0.4.0", { downloaded: folder })
+        : undefined;
+      return { downloaded, installed, limits: runner.calls.map((call) => call.options.timeoutMs) };
+    };
+
+    const ok = { ok: true, output: "" };
+    const failed = { ok: false, message: reason };
+    const late = (minutes: number) => ({
+      ok: false,
+      message: `npm did not finish within ${String(minutes)} minutes`,
+    });
+    expect(await run()).toEqual({
+      downloaded: ok,
+      installed: ok,
+      limits: [30_000, 600_000, 240_000],
+    });
+    expect((await run(0)).downloaded.ok).toBe(false);
+    expect((await run(1)).downloaded).toEqual(failed);
+    expect(await run(2)).toMatchObject({ downloaded: ok, installed: failed });
+    expect((await run(1, null)).downloaded).toEqual(late(10));
+    expect((await run(2, null)).installed).toEqual(late(4));
+  });
 
   it("keeps the last 2000 characters of npm's stderr when it fails", async () => {
     const { npm } = await stubNpm();
