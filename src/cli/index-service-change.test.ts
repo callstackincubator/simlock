@@ -756,31 +756,42 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
     { plain: false, from: "start", says: ["The service is as it was", NOT_KNOWN, CHECK] },
   ] as const;
 
-  it("ends setup in time when the worker answers nothing at any point of the restart or the change, says what is known, and leaves the service as it was", async () => {
-    for (const { from, plain, says } of SILENCES) {
-      for (const how of ["SIGINT", "SIGTERM", "Ctrl-C"]) {
-        const label = `${how}, ${plain ? "restart" : "change"}, silent from ${String(from)}`;
-        const mac = await macFrom("login");
-        if (plain) mac.shell = OLD;
-        const before = await mac.files();
-        const terminal = how === "Ctrl-C" ? new FakeTerminal([[USE, "enter"]]) : undefined;
-        mac.looks = 0;
-        // why: a wizard has looked at the worker once before it restarts it.
-        mac.silentFrom = from === 3 && terminal !== undefined ? 4 : from;
-        stopAtSilence(mac, how, terminal);
-        const visit = mac.run(terminal === undefined ? AS_WORKER : ["setup"], terminal);
-        await advanceUntil(mac.clock, visit, { withinMs: 30_000, stepMs: 500 });
-        const { code, stderr } = await visit;
-        const said = wordsOf(terminal?.screen ?? stderr);
-        expect(code, `${label}: ${said}`).toBe(130);
-        for (const words of says) expect(said, label).toContain(words);
-        expect(await mac.files(), label).toEqual(before);
-        expect(mac.unanswered, label).toBe(0);
-        expect(mac.clock.pendingTimerCount, label).toBe(0);
-        expect(listeners(mac), label).toEqual([0, 0, 0]);
-      }
-    }
-  });
+  type Silence = (typeof SILENCES)[number];
+
+  /** why: a stop while the worker is silent, by a signal to the command with flags or by the key in the wizard, which has looked at the worker once more by then. */
+  async function stoppedInSilence({ from, plain }: Silence, how: string) {
+    const mac = await macFrom("login");
+    if (plain) mac.shell = OLD;
+    const before = await mac.files();
+    const terminal = how === "Ctrl-C" ? new FakeTerminal([[USE, "enter"]]) : undefined;
+    mac.looks = 0;
+    mac.silentFrom = from === 3 && terminal !== undefined ? 4 : from;
+    stopAtSilence(mac, how, terminal);
+    const visit = mac.run(terminal === undefined ? AS_WORKER : ["setup"], terminal);
+    await advanceUntil(mac.clock, visit, { withinMs: 30_000, stepMs: 500 });
+    const { code, stderr } = await visit;
+    return { before, code, mac, said: wordsOf(terminal?.screen ?? stderr) };
+  }
+
+  it.each(
+    SILENCES.flatMap((silence) =>
+      ["SIGINT", "SIGTERM", "Ctrl-C"].map(
+        (how) =>
+          [how, silence.plain ? "restart" : "change", String(silence.from), silence] as const,
+      ),
+    ),
+  )(
+    "%s ends setup in time when the worker answers nothing in a %s from %s on, says what is known, and leaves the service as it was",
+    async (how, _what, _from, silence) => {
+      const { before, code, mac, said } = await stoppedInSilence(silence, how);
+      expect(code, said).toBe(130);
+      for (const words of silence.says) expect(said).toContain(words);
+      expect(await mac.files()).toEqual(before);
+      expect(mac.unanswered).toBe(0);
+      expect(mac.clock.pendingTimerCount).toBe(0);
+      expect(listeners(mac)).toEqual([0, 0, 0]);
+    },
+  );
 
   it("lets a slow write of the service end after a stop, and gives the worker time to start with it", async () => {
     const mac = await macFrom("login");
