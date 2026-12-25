@@ -17,7 +17,7 @@ import {
 import type { Terminal } from "../ports/host/index.js";
 import { errorMessage, withStop } from "../shared/error-message/index.js";
 import { writeDoctorFindings } from "./commands/doctor.js";
-import { userForHint } from "./daemon-service.js";
+import { userForHint, waitingUntil } from "./daemon-service.js";
 import { escapeControl as esc } from "./escape.js";
 import { mcpCommand, sharedMcpNotice } from "./installed-command.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "./interrupted.js";
@@ -176,6 +176,14 @@ function refreshLabel({ busy, running }: WorkerPlan): string {
   return running ? "Restarting the worker" : "Starting the worker";
 }
 
+/** why: a worker that answers nothing must not hold a person who presses Ctrl-C between two steps. */
+function lookForPlan(
+  { context, prompts }: Pick<Visit, "context" | "prompts">,
+  options?: Parameters<typeof readPlan>[1],
+): Promise<WorkerPlan> {
+  return prompts.look((stopped) => readPlan(waitingUntil(context, stopped), options));
+}
+
 async function refresh(visit: Visit, plan: WorkerPlan): Promise<void> {
   const { context, prompts } = visit;
   const writable = plan.changes.length > 0 && plan.busy === undefined;
@@ -184,8 +192,13 @@ async function refresh(visit: Visit, plan: WorkerPlan): Promise<void> {
     approval: approvalOf(prompts, "Changing this service needs an administrator, once."),
     writeFolders: writable && !visit.declined,
   };
-  const { reason } = await prompts.work(refreshLabel(plan), async () =>
-    refreshWorker(context, await readPlan(context), options),
+  const { reason } = await prompts.work(
+    refreshLabel(plan),
+    async (stopped) => {
+      const now = waitingUntil(context, stopped);
+      return refreshWorker(now, await readPlan(now), options);
+    },
+    { yields: true },
   );
   if (reason !== undefined && reason !== RESTARTED) prompts.info([esc(withStop(reason))]);
 }
@@ -329,8 +342,9 @@ async function applyStart(visit: Visit, plan: WorkerPlan, start: Start): Promise
       : "Taking away a start before login needs an administrator, once.";
   await prompts.work(
     start === "never" ? "Removing the service" : "Installing the service",
-    () => changeStart(context, plan, start, approvalOf(prompts, reason)),
-    { result: () => (start === "never" ? "" : `starts ${STARTS[start]}`) },
+    (stopped) =>
+      changeStart(waitingUntil(context, stopped), plan, start, approvalOf(prompts, reason)),
+    { yields: true, result: () => (start === "never" ? "" : `starts ${STARTS[start]}`) },
   );
   if (start === "boot") {
     prompts.info(["With FileVault on, nothing starts until the disk is unlocked."], prompts.dim);
@@ -383,7 +397,7 @@ async function startStep(visit: Visit, used: boolean): Promise<void> {
   const { context, flags, prompts, summary } = visit;
   for (;;) {
     const { declined, lost } = visit;
-    const plan = await readPlan(context, { lost: lost?.saved, keepFolders: declined });
+    const plan = await lookForPlan(visit, { lost: lost?.saved, keepFolders: declined });
     const present = lost?.start ?? (plan.start === "never" && !used ? "login" : plan.start);
     const start = await prompts.select(
       "When should Simlock start?",
@@ -662,7 +676,7 @@ async function workerSteps(
   present: PresentJoin,
   picture: JoinPicture | undefined,
 ): Promise<void> {
-  const plan = await readPlan(visit.context);
+  const plan = await lookForPlan(visit);
   await machineStep(visit, plan);
   if (use === "gateway") await joinStep(visit, picture);
   else if (present.url !== undefined) await leaveJoin(visit, present.url);
@@ -670,18 +684,18 @@ async function workerSteps(
 }
 
 /** why: a joined worker is one of its own machine's gateway when it joined over loopback. */
-async function presentUse(context: CommandContext, { url }: PresentJoin): Promise<Use> {
-  const { daemonHome } = context.environment;
+async function presentUse(visit: Visit, { url }: PresentJoin): Promise<Use> {
+  const { daemonHome } = visit.context.environment;
   if (url !== undefined) {
     return daemonHome.gatewayPresent && isLoopback(url) ? "own-gateway-and-worker" : "gateway";
   }
-  return daemonHome.gatewayPresent && !(await isUsed(context)) ? "own-gateway" : "agents";
+  return daemonHome.gatewayPresent && !(await isUsed(visit)) ? "own-gateway" : "agents";
 }
 
 /** why: this only chooses the answer that is marked, and a gateway alone does not need the worker, so one that setup cannot talk to is reported by the use that needs it. */
-async function isUsed(context: CommandContext): Promise<boolean> {
+async function isUsed(visit: Visit): Promise<boolean> {
   try {
-    return (await readPlan(context)).used;
+    return (await lookForPlan(visit)).used;
   } catch (error: unknown) {
     if (error instanceof OtherReleaseError) return true;
     throw error;
@@ -698,11 +712,11 @@ async function gatewaySteps(visit: Visit, use: Use): Promise<void> {
   const gateway = await contextOf(worker, "gateway");
   await gatewayAccess(gateway).checkConfig();
   const withWorker = use === "own-gateway-and-worker";
-  const own = withWorker ? await readOwn(worker, gateway) : undefined;
+  const own = withWorker ? await readOwn(visit.prompts, worker, gateway) : undefined;
   const running = await setUpGateway(visit, gateway, { withWorker });
   showNotices(visit);
   if (own !== undefined) {
-    await machineStep(visit, await readPlan(worker));
+    await machineStep(visit, await lookForPlan(visit));
     await ownJoinStep(visit, own, running);
   }
   let { start } = running;
@@ -726,8 +740,8 @@ async function ownJoinStep(
 
 /** why: the one answer about the start is for the gateway and this worker. A worker in use, or one that starts before login, keeps what it has. */
 async function tookWorkerStart(visit: Visit, start: "login" | "never"): Promise<boolean> {
-  const { context, declined, lost, prompts } = visit;
-  const plan = await readPlan(context, { lost: lost?.saved, keepFolders: declined });
+  const { declined, lost, prompts } = visit;
+  const plan = await lookForPlan(visit, { lost: lost?.saved, keepFolders: declined });
   if (plan.start === "boot" || (plan.busy !== undefined && start !== plan.start)) {
     const why = plan.start === "boot" ? "it starts before login" : plan.busy;
     prompts.info([esc(`This worker keeps the start it has: ${String(why)}.`)]);
@@ -752,7 +766,7 @@ function endedBy(visit: Visit, error: unknown): number {
   if (!(error instanceof InterruptedError)) throw error;
   const { lost } = visit;
   if (error.cause !== undefined) {
-    prompts.failure("The service was not changed", esc(withStop(errorMessage(error.cause))));
+    prompts.failure("Setup was stopped", esc(withStop(errorMessage(error.cause))));
   }
   const last = lost === undefined ? lastWords(visit) : "The service is not as it was.";
   prompts.say("", `Stopped. ${last}`, "");
@@ -782,7 +796,7 @@ export async function runWizard(
   try {
     const joinPicture = await openSetup(prompts, terminal, options);
     const present = await readJoin(context);
-    const use = await askUse(visit, await presentUse(context, present));
+    const use = await askUse(visit, await presentUse(visit, present));
     if (use === "agents" || use === "gateway") await workerSteps(visit, use, present, joinPicture);
     else await gatewaySteps(visit, use);
     const agents = await wantsAgents(visit, use);

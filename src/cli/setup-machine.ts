@@ -49,7 +49,11 @@ export async function checkMachine(
   { environment, token }: CommandContext,
   options: { readonly listVersions: boolean; readonly stopped?: AbortSignal },
 ): Promise<MachineCheck> {
-  const client = await connectDaemonClient(environment, token);
+  const client = await connectDaemonClient(
+    environment,
+    token,
+    options.stopped && { signal: options.stopped },
+  );
   const letGo = (): void => void client.close().catch(() => undefined);
   try {
     // why: a check nobody waits for any more must not keep the process until the daemon answers.

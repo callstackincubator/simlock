@@ -131,18 +131,20 @@ describe("CLI: a connection its command stops", () => {
     expect([gone.connects(), gone.launcher.launches]).toEqual([1, 0]);
   });
 
-  it("does not wait on for a daemon it launched", async () => {
-    const { clock, connects, environment, launcher, stop } = rig(async () => {
-      throw absent();
-    });
-    const connecting = environment.connectAdmin(noCredential, { signal: stop.signal });
-    const ended = expect(connecting).rejects.toMatchObject(lost);
-    await vi.waitFor(() => expect(clock.pendingTimerCount).toBe(1));
-    const before = connects();
-    stop.abort();
-    clock.advance(50);
-    await ended;
-    expect([connects(), launcher.launches]).toEqual([before, 1]);
+  it("does not wait on for a daemon it launched, and calls none a failed start that it stopped waiting for in the last wait before the limit", async () => {
+    for (const waitMs of [50, 20_000]) {
+      const { clock, connects, environment, launcher, stop } = rig(async () => {
+        throw absent();
+      });
+      const connecting = environment.connectAdmin(noCredential, { signal: stop.signal });
+      const ended = expect(connecting, String(waitMs)).rejects.toMatchObject(lost);
+      await vi.waitFor(() => expect(clock.pendingTimerCount).toBe(1));
+      const before = connects();
+      stop.abort();
+      clock.advance(waitMs);
+      await ended;
+      expect([connects(), launcher.launches]).toEqual([before, 1]);
+    }
   });
 
   it("does not try again as an agent when the stop meets a refused credential", async () => {

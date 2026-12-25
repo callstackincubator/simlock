@@ -7,6 +7,7 @@ import { advanceUntil } from "../test-support/advance-until.js";
 import {
   CONFIG,
   type MacOptions,
+  stopAtSilence,
   type TestGateway,
   TestMac,
   USE,
@@ -237,6 +238,92 @@ describe.skipIf(process.platform === "win32")("simlock setup --join", () => {
         expect(mac.gatewayNow(), point).toBe("connected");
       }
     }
+  });
+
+  it("ends in time when the worker answers nothing from the restart for the join on, with the old settings back in the file and the state of the worker as not known", async () => {
+    for (const silentFrom of ["stop", "end", "start"] as const) {
+      for (const how of ["SIGTERM", "Ctrl-C"]) {
+        const label = `${how}, silent from ${silentFrom}`;
+        const mac = await running(OLD, TOKEN_B);
+        // why: the restart before the join is not the one meant here.
+        mac.onSettings = () => void (mac.silentFrom = silentFrom);
+        const { code, said, silences } = await stopAtSilence(mac, how, {
+          ...(how === "Ctrl-C"
+            ? {
+                argv: ["setup"],
+                answers: [[USE, "enter"], typed(ADDRESS, B), typed(TOKEN, TOKEN_B)] as const,
+              }
+            : { argv: JOIN_B }),
+          withinMs: 120_000,
+        });
+        expect(silences, `${label}: ${said}`).toBeGreaterThan(0);
+        expect(code, `${label}: ${said}`).toBe(1);
+        expect(said, label).toContain("Its old settings are back. The worker ");
+        expect(said, label).toContain("To check: simlock daemon status");
+        expect(said, label).not.toContain("does not run with them");
+        expect(await mac.config(), label).toEqual(OLD);
+        expect(mac.unanswered, label).toBe(0);
+      }
+    }
+  });
+
+  it("does not tell what a stop found of the worker once the old settings are back and it runs again", async () => {
+    // why: the look before the restart, and the request to stop.
+    for (const look of [1, 2]) {
+      const mac = await running(OLD, TOKEN_B);
+      mac.onSettings = () => void (mac.silentFrom ??= mac.looks + look);
+      const { code, said, silences } = await stopAtSilence(mac, "SIGTERM", {
+        argv: JOIN_B,
+        withinMs: 30_000,
+      });
+      expect({ code, silences }, said).toEqual({ code: 130, silences: 1 });
+      expect(said).toContain('"Stopped."');
+      expect(await mac.config()).toEqual(OLD);
+      expect(mac.gatewayNow()).toBe("connected");
+    }
+  });
+
+  it("leaves no worker down without a word when it is stopped during the restart for a join that writes nothing", async () => {
+    const C = "slk_already-in-the-file";
+    const JOIN_A = JOIN_B.map((word) => (word === B ? A : word));
+    /** why: the file has the join that is asked for, and another command started the worker on the one before it. */
+    const behind = async (atJoin: (mac: TestMac) => void) => {
+      const mac = await running(OLD, C);
+      mac.gateways.set(A, () => ({ state: "connected" }));
+      const file = { ...OLD, gateway: { ...OLD.gateway, token: C } };
+      await mac.put(CONFIG, JSON.stringify(file));
+      mac.racers = 1;
+      mac.onDoctor = async () => atJoin(mac);
+      const visit = await inTime(mac, mac.run(JOIN_A), 30_000);
+      expect(visit.code, visit.stderr).toBe(130);
+      expect(await mac.config()).toEqual(file);
+      return { mac, stderr: visit.stderr };
+    };
+    const silent = await behind((mac) => {
+      mac.silentFrom = "start";
+      mac.onSilence = () => setImmediate(() => mac.signals.emit("SIGTERM"));
+    });
+    expect(silent.stderr).toContain(
+      "The worker was stopped to restart it. The worker had not said",
+    );
+    expect(silent.stderr).toContain("start it: simlock daemon start");
+    expect(silent.stderr).not.toContain("did not start again");
+
+    const healthy = await behind((mac) => {
+      mac.onStop = () => void mac.signals.emit("SIGTERM");
+    });
+    expect(healthy.stderr).toContain('"Stopped."');
+    expect(await healthy.mac.running()).toBe(true);
+
+    const failing = await behind((mac) => {
+      mac.onStop = () => {
+        mac.startFails = new Error("no room");
+        mac.signals.emit("SIGTERM");
+      };
+    });
+    expect(failing.stderr).toContain(
+      "The worker was stopped to restart it, and did not start again: no room",
+    );
   });
 
   it("puts the old settings back when the worker does not start with the new ones, and when it closes the connection after it wrote them", async () => {
@@ -627,6 +714,26 @@ describe.skipIf(process.platform === "win32")("simlock setup for a gateway in a 
       expect(await other.config(), question).toEqual(OLD);
       expect(other.gatewayNow(), question).toBe("connected");
     }
+  });
+
+  it("puts the old settings back in time for Ctrl-C at the question after a failed join when the worker hangs from then on", async () => {
+    const mac = await running(OLD);
+    const terminal = new FakeTerminal([
+      [USE, "enter"],
+      typed(ADDRESS, B),
+      typed(TOKEN, BAD),
+      [NEXT, "ctrl-c"],
+    ]);
+    let writes = 0;
+    mac.onSettings = () => {
+      writes += 1;
+      if (writes === 2) mac.silentFrom = "start";
+    };
+    const { code, stderr } = await inTime(mac, mac.run(["setup"], terminal), 30_000);
+    expect({ code, writes }).toEqual({ code: 1, writes: 2 });
+    expect(stderr).toContain("Its old settings are back. The worker had not said that it runs");
+    expect(await mac.config()).toEqual(OLD);
+    expect(mac.unanswered).toBe(0);
   });
 
   it("restarts a worker that holds a lease only after a yes, and names the lease", async () => {

@@ -28,6 +28,7 @@ import {
   type ServiceManager,
 } from "../ports/service/index.js";
 import { FakeLaunchd, SkippingClock } from "../ports/service/testing.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { runCli, type CliEnvironment } from "./index.js";
 import { EMPTY_STATUS, fakeClient, gibibyte, outputCapture } from "./test-index.js";
 
@@ -133,6 +134,13 @@ export class TestMac {
   /** why: such connections that are still open, each of which keeps a real process. */
   unanswered = 0;
   onSilence: () => void = () => undefined;
+  /** why: from here on the worker takes what is sent and answers nothing: a connection of a command that only looks (counted from 1), the request to stop, its own end after that request, and the start of the next one. */
+  silentFrom: number | "stop" | "end" | "start" | undefined;
+  looks = 0;
+  /** why: the connection, counted from 1, from which on the worker takes every one and answers none, as a process that hangs does. */
+  hangsFrom: number | undefined;
+  dials = 0;
+  #stays = false;
   /** why: how many connections to the worker were closed. */
   closed = 0;
   /** why: runs when setup starts a coding agent's own command. */
@@ -315,7 +323,25 @@ export class TestMac {
     };
   }
 
-  #client() {
+  /** why: as a peer that never answers: only the command's own end of the connection ends this. */
+  async silence(signal: AbortSignal | undefined): Promise<never> {
+    this.unanswered += 1;
+    try {
+      return await new Promise<never>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
+        this.onSilence();
+      });
+    } finally {
+      this.unanswered -= 1;
+    }
+  }
+
+  #hangs(): boolean {
+    this.dials += 1;
+    return this.hangsFrom !== undefined && this.dials >= this.hangsFrom;
+  }
+
+  #client(signal?: AbortSignal) {
     // why: a test that starts no worker of its own talks to one on the defaults.
     const config = this.#config;
     if (config === undefined) throw new Error("No worker has started");
@@ -391,6 +417,12 @@ export class TestMac {
       updateDaemon: async () => ({ update: null }) as never,
       stopDaemon: async () => {
         this.onStop();
+        if (this.silentFrom === "stop") return this.silence(signal);
+        if (this.silentFrom === "end") {
+          this.#stays = true;
+          this.onSilence();
+          return { stopping: true };
+        }
         this.#spawned = false;
         for (const job of this.#jobs) await this.launchd.stopJob(job);
         return { stopping: true };
@@ -425,26 +457,30 @@ export class TestMac {
         ? { role: "gateway", dataDirectory: join(ROOT, "gateway"), gatewayPresent: true }
         : { role: "worker", dataDirectory: ROOT, gatewayPresent: false },
       adminTokenFromEnv: this.adminToken,
-      connectExistingAdmin: async (resolveCredential) => {
+      sleep: (ms) =>
+        this.#stays
+          ? new Promise((resolve) => void this.clock.setTimer(ms, () => resolve()))
+          : Promise.resolve(),
+      connectExistingAdmin: async (resolveCredential, { signal } = {}) => {
         await resolveCredential();
+        if (signal?.aborted === true) throw new Error("Aborted");
         if (!(await this.running()))
           throw new IpcError("endpoint-not-found", "No daemon", undefined);
-        return this.#client();
+        this.looks += 1;
+        if (this.#hangs() || this.looks === this.silentFrom) return this.silence(signal);
+        return this.#client(signal);
       },
       connectAdmin: async (resolveCredential, { signal } = {}) => {
         await resolveCredential();
+        if (signal?.aborted === true) throw new Error("Aborted");
         this.connections += 1;
-        if (this.connections === this.silentAt) {
-          this.unanswered += 1;
-          await new Promise((_resolve, reject) => {
-            signal?.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
-            this.onSilence();
-          }).finally(() => (this.unanswered -= 1));
+        if (this.#hangs() || this.connections === this.silentAt || this.silentFrom === "start") {
+          await this.silence(signal);
         }
         // why: a service that was just loaded has started the worker by itself.
         if (!(await this.running())) await this.#start();
         if (this.startFails !== undefined) throw this.startFails;
-        return this.#client();
+        return this.#client(signal);
       },
       daemonEndpointPresent: async () => this.running(),
       confirm: async (question) => {
@@ -527,4 +563,45 @@ export class TestMac {
   async savedVariables(): Promise<Readonly<Record<string, string>> | undefined> {
     return (await this.manager.saved(this.definition()))?.environment;
   }
+}
+
+/** why: one stop, sent when a worker or gateway has first gone silent. `withinMs` of fake time is the bound of the claim; "killed" is a signal nobody held, which ends a real process at once. */
+export async function stopAtSilence(
+  mac: TestMac,
+  how: string,
+  {
+    answers,
+    argv,
+    withinMs,
+  }: {
+    readonly argv: readonly string[];
+    /** why: absent for a command with no terminal. */
+    readonly answers?: readonly ScriptedAnswer[] | undefined;
+    readonly withinMs: number;
+  },
+): Promise<{
+  readonly code: number | "killed";
+  readonly said: string;
+  readonly silences: number;
+}> {
+  const terminal = answers === undefined ? undefined : new FakeTerminal(answers);
+  let silences = 0;
+  const killed = new Promise<"killed">((resolve) => {
+    mac.onSilence = () => {
+      silences += 1;
+      if (silences > 1) return;
+      setImmediate(() => {
+        if (how === "Ctrl-C") terminal?.interrupt();
+        else if (!mac.signals.emit(how)) resolve("killed");
+      });
+    };
+  });
+  const ended = Promise.race([mac.run(argv, terminal), killed]);
+  await advanceUntil(mac.clock, ended, { withinMs, stepMs: 500 });
+  const visit = await ended;
+  const [code, stderr] = visit === "killed" ? [visit, ""] : [visit.code, visit.stderr];
+  const said = `${stderr}${terminal?.screen ?? ""}`
+    .replaceAll(/\n│?/g, " ")
+    .replaceAll(/\s+/g, " ");
+  return { code, said, silences };
 }

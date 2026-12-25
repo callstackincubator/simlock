@@ -119,11 +119,18 @@ async function tryOnce(
   answer: JoinAnswer,
 ): Promise<JoinOutcome | "not-now"> {
   const { context, picture, prompts } = step;
-  const busy = change.changes(answer) ? await readBusy(context) : undefined;
+  const busy = change.changes(answer)
+    ? await prompts.look((stopped) => readBusy(change.waitingUntil(stopped)))
+    : undefined;
   if (busy !== undefined && !(await mayRestart(step, busy))) return "not-now";
   return prompts.work(
     "Joining the gateway",
-    (stopped) => change.join(answer, { busy, readBusy: () => readBusy(context), stopped }),
+    (stopped) =>
+      change.join(answer, {
+        busy,
+        readBusy: (environment) => readBusy({ ...context, environment }),
+        stopped,
+      }),
     {
       yields: true,
       result: ({ joined }) => (joined ? "connected" : ""),
@@ -169,6 +176,7 @@ export async function askJoin(
     context,
     present,
     (change) => untilJoined(step, change, answer),
-    (putBack) => prompts.work("Putting the old settings back", putBack, { undoes: true }),
+    (putBack) =>
+      prompts.work("Putting the old settings back", putBack, { undoes: true, yields: true }),
   );
 }

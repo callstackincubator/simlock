@@ -404,7 +404,9 @@ async function joinStep(
     connected: () => `Connected to ${answer.url}.`,
     work: (change, say) => {
       say(joinNotes(present, answer));
-      return change.join(answer, { readBusy: () => readBusy(context) });
+      return change.join(answer, {
+        readBusy: (environment) => readBusy({ ...context, environment }),
+      });
     },
   });
 }

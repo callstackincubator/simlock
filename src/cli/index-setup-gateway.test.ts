@@ -3,7 +3,15 @@ import { describe, expect, it } from "vitest";
 import { SimlockError } from "../contract/errors/index.js";
 import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
-import { CONFIG, LOGIN_PLIST, TestMac, USE, type Visit, WORKER_ID } from "./test-setup.js";
+import {
+  CONFIG,
+  LOGIN_PLIST,
+  stopAtSilence,
+  TestMac,
+  USE,
+  type Visit,
+  WORKER_ID,
+} from "./test-setup.js";
 import { GATEWAY_CONFIG, GATEWAY_PLIST, TestOwnGateway } from "./test-setup-gateway.js";
 
 const GATEWAY = ["setup", "--as", "gateway"];
@@ -1309,4 +1317,129 @@ describe.skipIf(process.platform === "win32")("the wizard with a gateway", () =>
     expect((await visit(only.mac, [USE, "enter"], ...alone)).code).toBe(0);
     expect(await only.mac.running()).toBe(false);
   });
+});
+
+describe.skipIf(process.platform === "win32")("a stop while a worker or a gateway hangs", () => {
+  const REST: readonly ScriptedAnswer[] = [
+    [REACH, "n"],
+    [OPERATOR, "n"],
+    [JOIN, "n"],
+    [AGENTS, "n"],
+  ];
+  const JOINED = { gateway: { url: ELSEWHERE, token: "slk_other" } };
+  /** why: beside a worker, a gateway that has another address at its next start, so setup restarts both. */
+  const bothThere = async () => {
+    const made = await withWorker(OLD);
+    expect((await made.mac.run(GATEWAY)).code).toBe(0);
+    await made.mac.put(GATEWAY_CONFIG, JSON.stringify({ http: { port: 4999 } }));
+    return made;
+  };
+  interface Scenario {
+    readonly make: () => ReturnType<typeof machine>;
+    readonly answers?: readonly ScriptedAnswer[];
+    readonly hows: readonly string[];
+    readonly hangs: "worker" | "gateway";
+  }
+  const joinAndUndo: Omit<Scenario, "hows"> = {
+    make: async () => {
+      const made = await withWorker(JOINED);
+      made.mac.gateways.set("wss://refuses.example.com", () => ({ state: "refused" }));
+      return made;
+    },
+    answers: [
+      [USE, "2", "enter"],
+      typed("Gateway address", "wss://refuses.example.com"),
+      typed("Join token", "slk_new"),
+      ["What should setup do now?", "enter"],
+      [START, "1", "enter"],
+      [AGENTS, "n"],
+    ],
+    hangs: "worker",
+  };
+  const useBoth: Omit<Scenario, "hangs"> = {
+    make: bothThere,
+    answers: [[USE, "4", "enter"], [START, "enter"], ...REST],
+    hows: ["Ctrl-C"],
+  };
+  const refused: Pick<Scenario, "hangs" | "make"> = {
+    make: async () => {
+      const made = await bothThere();
+      made.gateway.takes = false;
+      return made;
+    },
+    hangs: "worker",
+  };
+  const serviceGoes: Scenario = {
+    make: async () => {
+      const made = await machine();
+      expect((await made.mac.run([...GATEWAY, "--start-at-login"])).code).toBe(0);
+      return made;
+    },
+    answers: [[USE, "3", "enter"], [START, "2", "enter"], ...REST],
+    hows: ["Ctrl-C", "SIGINT"],
+    hangs: "gateway",
+  };
+
+  it("lets a restart of a healthy gateway end after Ctrl-C, and does not say that it had not answered", async () => {
+    const { gateway, mac } = await bothThere();
+    const terminal = new FakeTerminal([[USE, "4", "enter"]]);
+    const stop = gateway.stop.bind(gateway);
+    gateway.stop = async () => {
+      terminal.interrupt();
+      await stop();
+    };
+    expect((await mac.run(["setup"], terminal)).code, terminal.screen).toBe(130);
+    expect(terminal.screen).toContain("Stopped. Nothing more was changed.");
+    expect(terminal.screen).not.toContain("had not");
+    expect(await gateway.running()).toBe(true);
+    expect(gateway.url).toBe("http://127.0.0.1:4999");
+  });
+
+  async function stopWhenHung({ answers, hangs, make }: Scenario, how: string, from: number) {
+    const { gateway, mac } = await make();
+    const hung = hangs === "worker" ? mac : gateway;
+    hung.dials = 0;
+    hung.hangsFrom = from;
+    const argv = answers === undefined ? BOTH : ["setup"];
+    const { code, said, silences } = await stopAtSilence(mac, how, {
+      argv,
+      answers,
+      withinMs: 60_000,
+    });
+    if (silences === 0) return "never silent";
+    if (code === "killed") return "killed";
+    const at = `${how}, connection ${String(from)}: ${said}`;
+    expect([1, 130], at).toContain(code);
+    expect(said, at).toMatch(code === 130 ? /Stopped\./ : /The worker did not join/);
+    // why: any of these left over keeps a real process from ending.
+    expect([mac.unanswered, mac.clock.pendingTimerCount], at).toEqual([0, 0]);
+    expect(mac.signals.listenerCount("SIGTERM"), at).toBe(0);
+    const start = `simlock ${hangs === "worker" ? "" : "--gateway "}daemon start`;
+    expect((await hung.running()) || said.includes(start), at).toBe(true);
+    return "ended";
+  }
+
+  // why: a hang can begin at any connection, and each is a wait of its own, so every one is tried; that is what takes longer than a usual test here.
+  it.each<[string, Scenario]>([
+    ["a worker, at a key in a join and its undoing", { ...joinAndUndo, hows: ["Ctrl-C"] }],
+    ["a worker, at a signal in a join and its undoing", { ...joinAndUndo, hows: ["SIGTERM"] }],
+    ["a worker, at a key in use 4 with a join that fails", { ...useBoth, ...refused }],
+    ["a gateway, at a key in use 4", { ...useBoth, hangs: "gateway" }],
+    ["a gateway whose service is taken away", serviceGoes],
+    ["a worker, at a signal with flags", { make: bothThere, hows: ["SIGTERM"], hangs: "worker" }],
+    ["a gateway, at a signal with flags", { make: bothThere, hows: ["SIGTERM"], hangs: "gateway" }],
+  ])(
+    "ends setup within 60 s from whichever connection on %s hangs, closes every connection, and names the command that starts what is down",
+    async (_what, scenario) => {
+      for (const how of scenario.hows) {
+        const ends: string[] = [];
+        for (let from = 1; ; from += 1) {
+          const end = await stopWhenHung(scenario, how, from);
+          if (end === "never silent") break;
+          if (end !== "killed") ends.push(end);
+        }
+        expect(ends.length, how).toBeGreaterThan(2);
+      }
+    },
+  );
 });

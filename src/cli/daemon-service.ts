@@ -9,7 +9,7 @@ import type {
   ServiceManager,
 } from "../ports/service/index.js";
 import { InterruptedError } from "./interrupted.js";
-import { errorMessage, withoutFinalStop } from "../shared/error-message/index.js";
+import { errorMessage, withoutFinalStop, withStop } from "../shared/error-message/index.js";
 import type { CommandContext } from "./tree.js";
 import type { CliEnvironment, CliServiceAccess } from "./types.js";
 
@@ -26,6 +26,9 @@ const FREED_LIMIT_MS = 1_000;
 const STOP_ROUNDS = 5;
 /** why: past the restart helper's own limits, so this ends only a wait for one that is stuck. */
 const RESTART_END_LIMIT_MS = 15 * 60_000;
+
+/** why: after a stop a worker that answers mostly ends or starts within this, and one that answers nothing must not hold the command. */
+const STOPPED_WAIT_MS = 10_000;
 
 type Client = Awaited<ReturnType<typeof connectDaemonClient>>;
 export type RunningUpdate = Awaited<ReturnType<Client["updateDaemon"]>>["update"];
@@ -91,17 +94,55 @@ export function userForHint(lookupUser: () => string): string {
   }
 }
 
-export async function startDaemon(context: CommandContext): Promise<StatusGetOutput> {
-  const { environment, token } = context;
-  const client = await connectDaemonClient(environment, token, {
-    launch: true,
-    untilStarted: true,
-  });
+/** why: a Ctrl-C comes to the wizard as a key, and must end the waits for a daemon as a signal does. */
+export function waitingUntil(context: CommandContext, stopped: AbortSignal): CommandContext {
+  return { ...context, environment: { ...context.environment, waitsEnd: stopped } };
+}
+
+/** why: a wait that a stop ended says what was reached, and nothing about the daemon that is not known. */
+export async function untilWaitsEnd<T>(
+  { daemonHome, waitsEnd }: CliEnvironment,
+  known: (role: string) => string,
+  wait: () => Promise<T>,
+): Promise<T> {
   try {
-    return await client.getStatus();
-  } finally {
-    await client.close();
+    return await wait();
+  } catch (error: unknown) {
+    if (waitsEnd?.aborted !== true || error instanceof InterruptedError) throw error;
+    const { daemonCommand } = await import("../ports/service/index.js");
+    const { role } = daemonHome;
+    throw new InterruptedError({
+      cause: new Error(
+        `${known(role)} To check: ${daemonCommand(role, "status")}. If it does not run, start it: ${daemonCommand(role, "start")}. If it does not answer: ${daemonCommand(role, "logs")}`,
+      ),
+    });
   }
+}
+
+/** why: for a loop that polls, which no closed connection ends. `untilWaitsEnd` around it says what was reached. */
+function goOnWaiting({ waitsEnd }: CliEnvironment): void {
+  if (waitsEnd?.aborted === true) throw new Error("The wait was ended");
+}
+
+/** why: `before` is what the caller did to the daemon that ran, for a start whose end is not known. */
+export async function startDaemon(
+  context: CommandContext,
+  before: (role: string) => string = () => "",
+): Promise<StatusGetOutput> {
+  const { environment, token } = context;
+  const known = (role: string): string =>
+    `${before(role)}The ${role} had not said that it runs when the wait for it ended, so it is not known whether it does.`;
+  return untilWaitsEnd(environment, known, async () => {
+    const client = await connectDaemonClient(environment, token, {
+      launch: true,
+      untilStarted: true,
+    });
+    try {
+      return await client.getStatus();
+    } finally {
+      await client.close();
+    }
+  });
 }
 
 /** why: install and uninstall change the service under a daemon that would otherwise keep the old
@@ -124,7 +165,7 @@ export async function stopRunningDaemon(
   let stopped = false;
   for (let round = 0; round < STOP_ROUNDS; round += 1) {
     await waitForRestartEnd(environment, onRestart);
-    const outcome = await stopOnce(environment, token, onUpdate, onWait);
+    const outcome = await stopOnce(environment, token, { onUpdate, onWait, stopped });
     stopped ||= outcome !== "absent";
     // why: a restart asked for just before this stop names itself only once its helper runs, and starts a daemon if its own stop was accepted beside this one.
     if (outcome !== "replaced" && !(await restartRuns(environment))) return stopped;
@@ -140,30 +181,50 @@ async function notStopped(message: string): Promise<never> {
 async function stopOnce(
   environment: CliEnvironment,
   token: string | undefined,
-  onUpdate: ((update: RunningUpdate) => void) | undefined,
-  onWait: ((notice: string) => void) | undefined,
+  {
+    onUpdate,
+    onWait,
+    stopped,
+  }: {
+    readonly onUpdate: ((update: RunningUpdate) => void) | undefined;
+    readonly onWait: ((notice: string) => void) | undefined;
+    /** why: whether an earlier round has stopped one. */
+    readonly stopped: boolean;
+  },
 ): Promise<"absent" | "gone" | "replaced"> {
-  let client;
-  try {
-    client = await connectDaemonClient(environment, token, { launch: false });
-  } catch (error: unknown) {
-    if (await environment.isDaemonAbsent(error)) return "absent";
-    throw error;
-  }
-  let endedAt: number | undefined;
-  client.onConnectionLost(() => {
-    endedAt ??= environment.clock.now();
-  });
-  try {
-    // why: asked beside the stop and not before it, so a daemon that answers late or not at all never holds the stop up.
-    const asked = onUpdate === undefined ? undefined : readUpdate(client);
-    await client.stopDaemon();
-    if (asked !== undefined) onUpdate?.(await answeredSoon(environment, asked));
-    // why: a stopping daemon keeps its connections to its end, so this one says when that daemon, and not another, is gone.
-    return await waitForDaemonGone(environment, token, () => endedAt, onWait);
-  } finally {
-    await client.close();
-  }
+  let reached = stopped
+    ? "was stopped, and another one that has started since had not answered when the wait for it ended."
+    : "had not answered when the wait for it ended, and was not asked to stop.";
+  return untilWaitsEnd(
+    environment,
+    (role) => `The ${role} ${reached}`,
+    async () => {
+      let client;
+      try {
+        client = await connectDaemonClient(environment, token, { launch: false });
+      } catch (error: unknown) {
+        if (await environment.isDaemonAbsent(error)) return "absent";
+        throw error;
+      }
+      let endedAt: number | undefined;
+      client.onConnectionLost(() => {
+        endedAt ??= environment.clock.now();
+      });
+      try {
+        // why: asked beside the stop and not before it, so a daemon that answers late or not at all never holds the stop up.
+        const asked = onUpdate === undefined ? undefined : readUpdate(client);
+        reached =
+          "was asked to stop and had not answered when the wait for it ended, so it is not known whether it stops.";
+        await client.stopDaemon();
+        reached = "was asked to stop, and had not ended when the wait for it ended.";
+        if (asked !== undefined) onUpdate?.(await answeredSoon(environment, asked));
+        // why: a stopping daemon keeps its connections to its end, so this one says when that daemon, and not another, is gone.
+        return await waitForDaemonGone(environment, token, () => endedAt, onWait);
+      } finally {
+        await client.close();
+      }
+    },
+  );
 }
 
 /** why: a restart's helper starts a daemon after the stop it asked for, so a stop beside it would be undone. */
@@ -174,11 +235,18 @@ export async function waitForRestartEnd(
   const { clock, sleep } = environment;
   const deadline = clock.now() + RESTART_END_LIMIT_MS;
   let told = false;
-  while ((await restartRuns(environment)) && clock.now() < deadline) {
-    if (!told) onRestart?.();
-    told = true;
-    await sleep(RESTART_POLL_MS);
-  }
+  await untilWaitsEnd(
+    environment,
+    (role) => `Another restart of the ${role} still ran when the wait for it ended.`,
+    async () => {
+      while ((await restartRuns(environment)) && clock.now() < deadline) {
+        goOnWaiting(environment);
+        if (!told) onRestart?.();
+        told = true;
+        await sleep(RESTART_POLL_MS);
+      }
+    },
+  );
 }
 
 async function restartRuns({ service }: CliEnvironment): Promise<boolean> {
@@ -189,12 +257,46 @@ export function noticeTo({ stderr }: CliEnvironment): (notice: string) => void {
   return (notice) => stderr.write(`${JSON.stringify({ notice })}\n`);
 }
 
-/** why: a service that is half changed is worse than a late stop, so a signal waits for the change or its undoing to end. A service that could not be put back is the more important answer. */
+/** why: the waits of work that holds the signals. They corrupt nothing, so a stop bounds them, and them alone. */
+export interface Held {
+  /** why: an environment for one wait on a daemon. After a stop it lasts at most `STOPPED_WAIT_MS` more, counted from its own begin where that is later, so a slow write takes no time from it and the undoing has some of its own. */
+  readonly waits: () => CliEnvironment;
+  /** why: for a Ctrl-C that comes as a key and not as a signal. */
+  readonly stop: () => void;
+}
+
+function heldWaits(environment: CliEnvironment): Held & { readonly dispose: () => void } {
+  const { clock } = environment;
+  const timers: ReturnType<typeof clock.setTimer>[] = [];
+  const open: AbortController[] = [];
+  let stopped = false;
+  const limit = (wait: AbortController): void => {
+    timers.push(clock.setTimer(STOPPED_WAIT_MS, () => wait.abort()));
+  };
+  return {
+    waits: () => {
+      const wait = new AbortController();
+      if (stopped) limit(wait);
+      else open.push(wait);
+      return { ...environment, waitsEnd: wait.signal };
+    },
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      open.forEach(limit);
+    },
+    dispose: () => timers.forEach((timer) => clock.cancel(timer)),
+  };
+}
+
+/** why: a service that is half changed is worse than a late stop, so a signal waits for the change or its undoing to end, and bounds only the waits for a daemon in it. A service that could not be put back is the more important answer. An environment whose waits have a stop of their own passes it on. */
 export async function holdingSignals<T>(
   environment: CliEnvironment,
-  work: () => Promise<T>,
+  work: (held: Held) => Promise<T>,
 ): Promise<T> {
-  const { signals, stderr, stdout } = environment;
+  const { signals, stderr, stdout, waitsEnd: asked } = environment;
+  if (asked?.aborted === true) throw new InterruptedError();
+  const held = heldWaits(environment);
   let stopped = false;
   const stop = (): void => {
     noticeTo(environment)(
@@ -203,12 +305,14 @@ export async function holdingSignals<T>(
         : "Stopping when the change under way has ended.",
     );
     stopped = true;
+    held.stop();
   };
+  asked?.addEventListener("abort", held.stop, { once: true });
   // why: after a SIGHUP the terminal is gone, and no line that cannot be written may end the change. They stay, because the result is written after it.
   for (const output of [stdout, stderr]) output.on?.("error", () => undefined);
   for (const signal of HELD_SIGNALS) signals.on(signal, stop);
   try {
-    const value = await work();
+    const value = await work(held);
     if (stopped) throw new InterruptedError({ changed: true });
     return value;
   } catch (cause: unknown) {
@@ -218,6 +322,8 @@ export async function holdingSignals<T>(
     }
     throw new InterruptedError({ cause });
   } finally {
+    held.dispose();
+    asked?.removeEventListener("abort", held.stop);
     for (const signal of HELD_SIGNALS) signals.off(signal, stop);
   }
 }
@@ -227,13 +333,15 @@ export interface ServiceChange {
   readonly definition: ServiceDefinition;
   readonly options?: ServiceInstallOptions;
   /** why: the last refusal, asked when the service is known and nothing is written yet. */
-  readonly check?: () => Promise<void>;
+  readonly check?: (context: CommandContext) => Promise<void>;
   readonly onRestart?: (() => void) | undefined;
   /** why: the running daemon was stopped for the change, which a change that fails afterwards does not say. */
   readonly onStopped?: (() => void) | undefined;
   /** why: what must work without the service before its removal counts, so a failure of it, or a signal, does not leave neither. */
-  readonly after?: (() => Promise<void>) | undefined;
+  readonly after?: ((context: CommandContext) => Promise<void>) | undefined;
 }
+
+const AS_IT_WAS = "The service is as it was";
 
 interface Changed {
   readonly stopped: boolean;
@@ -243,7 +351,7 @@ interface Changed {
 async function changingService<T>(
   context: CommandContext,
   { check, definition, manager, onRestart, onStopped, options }: ServiceChange,
-  change: (options: ServiceInstallOptions) => Promise<T>,
+  change: (options: ServiceInstallOptions, waiting: () => CommandContext) => Promise<T>,
 ): Promise<T & Changed> {
   const { environment, token } = context;
   const { restoring } = await import("../ports/service/index.js");
@@ -251,20 +359,41 @@ async function changingService<T>(
   await waitForRestartEnd(environment, onRestart);
   const onWait = noticeTo(environment);
   const told = { ...options, onWait };
+  let begun = false;
   let stopped = false;
-  return holdingSignals(environment, async () => {
+  let undone: unknown;
+  const changed = holdingSignals(environment, async ({ waits }) => {
+    const waiting = (): CommandContext => ({ ...context, environment: waits() });
     try {
       const steps = async () => {
+        begun = true;
         await manager.stage(definition, told);
-        stopped = await stopRunningDaemon(environment, token, { onRestart, onWait });
+        stopped = await stopRunningDaemon(waits(), token, { onRestart, onWait });
         if (stopped) onStopped?.();
-        return { ...(await change(told)), stopped };
+        return { ...(await change(told, waiting)), stopped };
       };
-      return await restoring(manager, definition, told, steps, check);
+      return await restoring(manager, definition, told, steps, check && (() => check(waiting())));
     } catch (error: unknown) {
-      if (stopped) await startAgain(context, error);
-      throw error;
+      if (stopped) await startAgain(waiting(), error);
+      if (begun) undone = error;
+      if (!begun || !(error instanceof InterruptedError)) throw error;
+      const { role } = environment.daemonHome;
+      throw new InterruptedError({
+        cause: new Error(
+          stopped
+            ? `The ${role} had not said that it runs after the change when the wait for it ended. ${AS_IT_WAS}, and the ${role} runs again.`
+            : `${AS_IT_WAS}. ${errorMessage(error)}`,
+        ),
+      });
     }
+  });
+  return changed.catch(async (error: unknown) => {
+    const { ServiceLostError } = await import("../ports/service/index.js");
+    if (!(error instanceof InterruptedError) || error.cause !== undone) throw error;
+    if (undone === undefined || undone instanceof ServiceLostError) throw error;
+    // why: the failure alone does not say what became of the service, and after a stop nothing else does.
+    const cause = new Error(`${withStop(errorMessage(undone))} ${AS_IT_WAS}.`, { cause: undone });
+    throw new InterruptedError({ cause });
   });
 }
 
@@ -276,8 +405,14 @@ async function startAgain(context: CommandContext, change: unknown): Promise<voi
   } catch (error: unknown) {
     const { ServiceFailedError, ServiceLostError } = await import("../ports/service/index.js");
     if (change instanceof ServiceLostError) return;
+    if (error instanceof InterruptedError) {
+      const failed = change instanceof InterruptedError ? "" : `${withStop(errorMessage(change))} `;
+      throw new InterruptedError({
+        cause: new Error(`${failed}${AS_IT_WAS}. ${errorMessage(error)}`),
+      });
+    }
     throw new ServiceFailedError(
-      `${withoutFinalStop(errorMessage(change))}. The service is as it was, but its daemon did not start again: ${errorMessage(error)}`,
+      `${withoutFinalStop(errorMessage(change))}. ${AS_IT_WAS}, but its daemon did not start again: ${errorMessage(error)}`,
       { cause: change },
     );
   }
@@ -288,14 +423,14 @@ export function installService(
   change: ServiceChange,
 ): Promise<Changed & { readonly installed: InstalledService; readonly status: StatusGetOutput }> {
   const { definition, manager } = change;
-  return changingService(context, change, async (options) => {
+  return changingService(context, change, async (options, waiting) => {
     const installed = await manager.install(definition, options);
     try {
-      return { installed, status: await startDaemon(context) };
+      return { installed, status: await startDaemon(waiting()) };
     } catch (error: unknown) {
       // why: on Windows a daemon outlives its task (ADR 0086 §4), so only its own stop ends one that is slow to start; one that answers nothing cannot be ended here.
       if (manager.manager === "task-scheduler") {
-        await stopRunningDaemon(context.environment, context.token).catch(() => undefined);
+        await stopRunningDaemon(waiting().environment, context.token).catch(() => undefined);
       }
       throw error;
     }
@@ -304,9 +439,9 @@ export function installService(
 
 export function uninstallService(context: CommandContext, change: ServiceChange): Promise<Changed> {
   const { after, definition, manager } = change;
-  return changingService(context, change, async (options) => {
+  return changingService(context, change, async (options, waiting) => {
     await manager.uninstall(definition, options);
-    await after?.();
+    await after?.(waiting());
     return {};
   });
 }
@@ -389,6 +524,7 @@ async function waitForDaemonGone(
   const deadline = environment.clock.now() + STOP_LIMIT_MS;
   let told = false;
   while (await environment.daemonEndpointPresent()) {
+    goOnWaiting(environment);
     const now = environment.clock.now();
     if (!told && now >= deadline - STOP_LIMIT_MS + QUIET_STOP_MS) {
       told = true;

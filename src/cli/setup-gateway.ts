@@ -18,6 +18,7 @@ import {
   startDaemon,
   stopRunningDaemon,
   uninstallService,
+  untilWaitsEnd,
   type ServiceAccess,
 } from "./daemon-service.js";
 import { followUp } from "./follow-up.js";
@@ -91,7 +92,19 @@ export interface GatewayAddress {
   readonly host: string | undefined;
 }
 
-export async function lookAtGateway(gateway: CommandContext): Promise<GatewayAddress | undefined> {
+/** why: `before` is what the caller did to the gateway, for a look that a stop ends. */
+export function lookAtGateway(
+  gateway: CommandContext,
+  before = "",
+): Promise<GatewayAddress | undefined> {
+  return untilWaitsEnd(
+    gateway.environment,
+    () => `${before}The gateway had not answered when the wait for it ended.`,
+    () => askAddress(gateway),
+  );
+}
+
+async function askAddress(gateway: CommandContext): Promise<GatewayAddress | undefined> {
   const plain = (url: string): string => url.replace(/\/+$/, "");
   return askRunning(gateway, async (client) => {
     const { consoleUrl } = (await client.getStatus()).daemon;
@@ -200,8 +213,11 @@ async function startAgain(
   before: GatewayAddress | undefined,
 ): Promise<void> {
   try {
-    await startDaemon(gateway);
+    await startDaemon(gateway, () =>
+      before === undefined ? "" : `The gateway that answered at ${before.url} was stopped. `,
+    );
   } catch (error: unknown) {
+    if (error instanceof InterruptedError) throw error;
     const other = await asOtherRelease(gateway, error);
     if (before === undefined || other !== undefined) throw other ?? error;
     throw new ServiceFailedError(
@@ -211,23 +227,33 @@ async function startAgain(
   }
 }
 
+async function startNow(
+  gateway: CommandContext,
+  before: GatewayAddress | undefined,
+  isRunning: boolean,
+): Promise<void> {
+  const { environment, token } = gateway;
+  await holdingSignals(environment, async ({ waits }) => {
+    if (isRunning) await stopRunningDaemon(waits(), token, { onWait: noticeTo(environment) });
+    await startAgain({ ...gateway, environment: waits() }, before);
+  });
+  // why: the change was made, and after a Ctrl-C that came as a key nothing more is asked.
+  if (environment.waitsEnd?.aborted === true) throw new InterruptedError({ changed: true });
+}
+
 /** why: `restarted` says that a change of the service has stopped and started it already. `before` is what ran when setup began. With `settle` a gateway whose address will change at its next start starts again first, because a worker that joins keeps the address it joined at. */
 export async function runGateway(
   gateway: CommandContext,
   before: GatewayAddress | undefined,
   { restarted = false, settle }: { readonly settle: boolean; readonly restarted?: boolean },
 ): Promise<RunningGateway> {
-  const { environment, token } = gateway;
   const present = await lookAtGateway(gateway);
   const moves = settle && present !== undefined && present.url !== present.next;
   if (moves) await refuseTakenPort(gateway, present);
-  if (present === undefined || moves) {
-    await holdingSignals(environment, async () => {
-      if (moves) await stopRunningDaemon(environment, token, { onWait: noticeTo(environment) });
-      await startAgain(gateway, before);
-    });
-  }
-  const now = await lookAtGateway(gateway);
+  const starts = present === undefined || moves;
+  if (starts) await startNow(gateway, before, moves);
+  const did = starts ? `The gateway was ${moves ? "restarted" : "started"}. ` : "";
+  const now = await lookAtGateway(gateway, did);
   if (now === undefined) {
     throw new Error(`The gateway did not stay up. See ${followUp(gateway, "daemon logs")}`);
   }
@@ -235,7 +261,7 @@ export async function runGateway(
   if (problem !== undefined) {
     throw new Error(`The gateway runs, but does not answer at ${now.url}: ${problem}`);
   }
-  const stopped = before !== undefined && (moves || restarted || present === undefined);
+  const stopped = before !== undefined && (starts || restarted);
   return {
     url: now.url,
     left: before === undefined || before.url === now.url ? undefined : before.url,
@@ -363,8 +389,9 @@ export async function changeGatewayStart(
   if (running !== undefined) await refuseTakenPort(gateway, running);
   let without: unknown;
   // why: no agent starts a gateway, so one that ran keeps running without its service, or keeps the service.
-  const after = async (): Promise<void> => {
-    await startDaemon(gateway).catch((error: unknown) => {
+  const after = async (now: CommandContext): Promise<void> => {
+    await startDaemon(now).catch((error: unknown) => {
+      if (error instanceof InterruptedError) throw error;
       without = new ServiceFailedError(
         `The gateway did not start without its login service: ${withoutFinalStop(errorMessage(error))}`,
         { cause: error },
@@ -376,7 +403,7 @@ export async function changeGatewayStart(
     await manager.prepare(definition, start === "never" ? "uninstall" : "install");
     if (start === "login") await installService(gateway, { manager, definition, onStopped });
     else {
-      const check = (): Promise<void> => refuseWhileUpdating(gateway);
+      const check = refuseWhileUpdating;
       await uninstallService(gateway, {
         manager,
         definition,

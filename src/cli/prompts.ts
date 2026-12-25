@@ -587,6 +587,13 @@ export class Prompts {
     }
   }
 
+  /** why: a look between two steps, which draws nothing. It changes nothing either, so Ctrl-C ends it as it ends `stoppable` work. */
+  async look<T>(task: (stopped: AbortSignal) => Promise<T>): Promise<T> {
+    this.stopIfInterrupted();
+    const stop = new AbortController();
+    return this.#untilStopped(task(stop.signal), stop);
+  }
+
   #pictured(head: string, rows: readonly string[] | undefined): readonly string[] {
     if (rows === undefined) return [head];
     return [head, this.#rail, ...rows.map((row) => `${this.#rail} ${row}`)];
