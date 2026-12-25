@@ -346,7 +346,7 @@ describe("createEventHistory", () => {
           check: () => false,
           create: () => ({
             apply: () => undefined,
-            prune: () => undefined,
+            prune: () => false,
             rebuild: () => {
               rebuilt += 1;
             },
@@ -374,7 +374,7 @@ describe("createEventHistory", () => {
         check: () => true,
         create: () => ({
           apply: () => undefined,
-          prune: () => undefined,
+          prune: () => false,
           rebuild: () => undefined,
         }),
         migrations: [migration],

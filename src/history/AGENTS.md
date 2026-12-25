@@ -7,10 +7,10 @@ Flows: [startup](../../docs/internal/flows/startup.md). Catalog: [EVENTS.md](../
 
 The file:
 
-- The history deletes rows, never files. A damaged file is renamed aside, never deleted: `-wal` and `-shm` first, the main file last; then a fresh one opens.
+- The history deletes rows, never files. A damaged file is renamed aside: `-wal` and `-shm` first, the main file last; then a fresh one opens.
 - A lock held past the busy timeout is never damage: nothing is set aside and events are not written.
 - Only the socket-claim holder starts it: a second daemon never opens, checks or renames it.
-- The file lives on the real disk: the daemon builds the history with its own `NodeFilesystem`.
+- The file is on the real disk: the daemon gives the history its own `NodeFilesystem`.
 - Never imports core, leasing, drivers or gateway.
 
 Start and stop:
@@ -23,9 +23,10 @@ Start and stop:
 Writes:
 
 - Each event is one transaction: the row, then every projection's `apply`, run only when the row is new.
-- A failing write never reaches the emitter (events rule 5): it rolls back, logs one `error`, sets `writing` false until restart. A storage failure sends `replay` back to the ring; a projection failure leaves the file readable.
-- An event `JSON.stringify` cannot serialize is dropped with one `error` and writing goes on; the gateway's `WorkerLink` already refuses such a relayed event, so this is a second guard.
-- Prune order: events older than `eventLog.retention`, the oldest while the stored size exceeds `eventLog.maxBytes`, each projection's `prune` (`metrics.retention`), then vacuum and checkpoint.
+- A failing write never reaches the emitter (events rule 5): it rolls back, logs one `error`, stops `writing` until restart. A storage failure sends `replay` back to the ring; a projection failure leaves the file readable.
+- An event `JSON.stringify` cannot serialize is dropped with one `error`; writing goes on. `WorkerLink` refuses a relayed one.
+- Prune order: events older than `eventLog.retention`, the oldest while the size exceeds `eventLog.maxBytes`, each projection's `prune` (`metrics.retention`), vacuum, checkpoint.
+- The hourly prune pauses between small transactions, so events land meanwhile; the start prune never pauses.
 
 Reads:
 
@@ -57,4 +58,4 @@ The usage projection (`projections/usage/`):
 ## Known gaps
 
 - **Power loss.** The last few commits can be lost (`synchronous=NORMAL`).
-- **Old `events.jsonl`.** Left untouched and never read.
+- **Old `events.jsonl`.** Never touched or read.

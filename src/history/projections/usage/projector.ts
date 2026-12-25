@@ -110,18 +110,28 @@ class Projector implements ProjectionHandle {
     this.#routes.get(event)?.(payload, origin, at);
   }
 
-  prune(now: number): void {
+  prune(now: number, maxRows: number): boolean {
     const cutoff = now - this.#options.metricsRetentionMs;
+    let left = maxRows;
     for (const [table, column] of [
       ["request_rows", "requestedAt"],
-      ["minute_rows", "minute"],
       ["gaps", "at"],
       ["device_fact_rows", "at"],
       ["held_leases", "at"],
     ] as const) {
-      this.#statements.get(`DELETE FROM ${table} WHERE ${column} < ?`).run(cutoff);
+      const { changes } = this.#statements
+        .get(
+          `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${column} < ? ORDER BY ${column} LIMIT ?)`,
+        )
+        .run(cutoff, left);
+      left -= Number(changes);
+      // why: the counts come from these two tables, and reading them again reads both whole.
+      if (changes > 0 && (table === "request_rows" || table === "held_leases")) {
+        this.#loaded = false;
+      }
     }
-    this.#loaded = false;
+    left -= this.#minutes.prune(cutoff, left);
+    return left === 0;
   }
 
   #newRun(): void {
