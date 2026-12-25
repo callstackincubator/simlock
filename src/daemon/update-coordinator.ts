@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { EventBus } from "../bus/index.js";
-import { isNewerVersion } from "../contract/grammar/index.js";
+import { isNewerVersion, olderVersionMessage } from "../contract/grammar/index.js";
 import { updateFailureSchema, type UpdateFailure, type UpdateState } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall, liveUpdater, type LiveUpdater } from "../updater/index.js";
@@ -32,6 +32,11 @@ export interface UpdateInput {
   readonly query?: boolean | undefined;
 }
 
+export interface UpdateRule {
+  /** why: ADR 0142 §8: the call came over the gateway's link of a worker that does not let its gateway go back. */
+  readonly refuseOlder: boolean;
+}
+
 export interface UpdateProgress {
   readonly update: UpdateState | null;
   readonly lastUpdateFailure: UpdateFailure | null;
@@ -53,7 +58,7 @@ export interface CoordinatedAutoFile extends Pick<AutoUpdateFile, "read"> {
 type AutomaticStart = "started" | "superseded" | "cancelled";
 
 export interface UpdateCoordinator {
-  request(input: UpdateInput): Promise<UpdateOutcome>;
+  request(input: UpdateInput, rule?: UpdateRule): Promise<UpdateOutcome>;
   state(): UpdateProgress;
   restart(): Promise<void>;
   requireInstall(options?: { readonly withWorker?: boolean }): Promise<void>;
@@ -94,6 +99,8 @@ export interface UpdateCoordinatorOptions {
 }
 
 const MESSAGE_MAX = 2000;
+const WORKER_REMEDY =
+  "This worker does not let its gateway install an older version. To allow it, run simlock config set gateway.allowDowngrade true and simlock daemon restart on the worker's machine.";
 const RESULT_FILE = "update-result.json";
 const UPDATER_POLL_MS = 2_000;
 // why: above every wait of an updater that has started this worker, its rollback included, so past it only one that hangs, or cannot be told from another program, still counts; the worker serves again then.
@@ -185,9 +192,9 @@ class Coordinator implements UpdateCoordinator {
   }
 
   // why: a call that arrives while another resolves the version waits for it, so two calls never start two updates; a query never waits.
-  request(input: UpdateInput): Promise<UpdateOutcome> {
+  request(input: UpdateInput, rule?: UpdateRule): Promise<UpdateOutcome> {
     if (input.query === true) return Promise.resolve(this.#outcome(false, null));
-    const result = this.#calls.then(() => this.#update(input));
+    const result = this.#calls.then(() => this.#update(input, rule?.refuseOlder === true));
     this.#calls = result.catch(() => undefined);
     return result;
   }
@@ -363,20 +370,40 @@ class Coordinator implements UpdateCoordinator {
     if (this.#stopped) throw new DispatchError("DAEMON_STOPPING", "Daemon is stopping");
   }
 
-  async #update(input: UpdateInput): Promise<UpdateOutcome> {
+  async #update(input: UpdateInput, refuseOlder: boolean): Promise<UpdateOutcome> {
     this.#refuseWhenStopped();
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     const run = this.#run;
     if (run !== undefined) await this.#forceIfAsked(run, input);
     if (run !== undefined || this.#shared !== undefined) return this.#outcome(false, null);
-    const to = await this.#resolve(input.version ?? "latest");
     const { version } = this.options;
+    const to = await this.#target(input.version, refuseOlder);
     if (to === version || (input.version === undefined && !isNewerVersion(to, version))) {
       return { ...this.#outcome(false, to), upToDate: true };
     }
     await this.#requireNpmInstall(false);
     await this.#begin(to, input.force === true);
     return this.#outcome(true, to);
+  }
+
+  async #target(named: string | undefined, refuseOlder: boolean): Promise<string> {
+    if (named === undefined) return this.#resolve("latest");
+    const { version } = this.options;
+    const namesOlder = isNewerVersion(version, named);
+    if (refuseOlder && namesOlder) throw this.#older(named, WORKER_REMEDY);
+    const to = await this.#resolve(named);
+    // why: every caller compared the version it named, so an older one that npm gave for it was not asked for.
+    if (!namesOlder && isNewerVersion(version, to)) {
+      throw this.#older(to, `npm gave it for ${named}. Name the exact version.`);
+    }
+    return to;
+  }
+
+  #older(version: string, remedy: string): DispatchError {
+    return new DispatchError(
+      "UPDATE_DOWNGRADE",
+      olderVersionMessage(version, this.options.version, remedy),
+    );
   }
 
   async #forceIfAsked(run: Run, { force }: UpdateInput): Promise<void> {

@@ -185,6 +185,8 @@ export const configSchema = z.object({
     label: z.string().optional(),
     // why: optional, since a worker from before ADR 0097 sends none.
     localLeases: z.enum(["allow", "deny"]).optional(),
+    // why: optional, since a worker from before ADR 0147 sends none.
+    allowDowngrade: z.boolean().optional(),
     // why: names and values carry the load bounds through `.max()`; the 16-entry cap is the refinement, which the wire-bound lint does not see as a bound.
     headers: z
       .record(z.string().max(100), z.string().max(4096))

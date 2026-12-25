@@ -91,11 +91,13 @@ config.json now has the new setting names. The old file is /Users/dana/.simlock/
 - **A write that fails leaves the file as it was.** The copy made just before stays. For the rewrite after a start the log says where it is.
 - **A start that fails, or stops, changes nothing.** The file is rewritten only once the daemon runs.
 
-To go back to an older version, stop the daemon, put the copy back, and install the older version:
+To go back to an older version by hand, stop the daemon, put the copy back, and install the older version:
 
 ```sh
 simlock daemon stop
 cp ~/.simlock/config.json.before-0.9.0 ~/.simlock/config.json
+npm i -g simlock@0.8.0
+simlock daemon start
 ```
 
 An older version may not know a new name. Started on the rewritten file, it ignores that key and logs `Unknown config key`.
@@ -148,7 +150,7 @@ curl -X PATCH -H "Authorization: Bearer $SIMLOCK_OPERATOR_TOKEN" -H "Content-Typ
   -d '{"idle.shutdownAfterMs": 1800000, "log.level": null}' http://127.0.0.1:4701/v1/settings
 ```
 
-The answer is the settings answer above, plus `removed`: old setting names the write dropped from the file (for example `eventLog.rotateBytes`), up to ten. A write on a file that still has old names also carries them over to the new names and keeps the old file beside it as `config.json.before-<version>`; an old name itself cannot be set or cleared, and is refused as an unknown key. The keys are checked together and written at once, or none is: a refusal is `400 BAD_REQUEST` and `config.json` stays as it was. A key that names a program (`gateway.admission.command`, `capabilities.agent-device.command`) is refused with `403 FORBIDDEN` over HTTP, over a remote session and from a gateway: set it on the daemon's machine with `simlock config set`. Each change emits [`config.changed`](/simlock/docs/reference/events), which names the keys and never a value. The same call is `setSettings({ set, unset })` in the [Node client](/simlock/docs/reference/node-client).
+The answer is the settings answer above, plus `removed`: old setting names the write dropped from the file (for example `eventLog.rotateBytes`), up to ten. A write on a file that still has old names also carries them over to the new names and keeps the old file beside it as `config.json.before-<version>`; an old name itself cannot be set or cleared, and is refused as an unknown key. The keys are checked together and written at once, or none is: a refusal is `400 BAD_REQUEST` and `config.json` stays as it was. A key that names a program (`gateway.admission.command`, `capabilities.agent-device.command`) is refused with `403 FORBIDDEN` over HTTP, over a remote session and from a gateway: set it on the daemon's machine with `simlock config set`. So is `gateway.allowDowngrade` from a gateway. Each change emits [`config.changed`](/simlock/docs/reference/events), which names the keys and never a value. The same call is `setSettings({ set, unset })` in the [Node client](/simlock/docs/reference/node-client).
 
 ## Go back to a default
 

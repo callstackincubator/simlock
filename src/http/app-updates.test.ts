@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DispatchError, runDispatch } from "../dispatch/index.js";
+import { buildOpenApiDocument } from "./openapi.js";
 import {
   agentAuth,
   type App,
@@ -100,7 +101,7 @@ describe("POST /v1/update", () => {
     let reply: Record<string, unknown> = answer({ started: true, resolved: "0.4.0" });
     dispatcher.handlers["daemon.update"] = (input, session) =>
       runDispatch("daemon.update", input, session, {
-        handlers: { "daemon.update": () => reply },
+        handlers: { "daemon.update": ({ query }) => (query === true ? answer() : reply) },
       });
 
     const started = await post(app, { version: "0.4.0", force: true });
@@ -109,6 +110,7 @@ describe("POST /v1/update", () => {
       body: reply,
     });
     expect(dispatcher.calls.map(({ operation, input }) => ({ operation, input }))).toEqual([
+      { operation: "daemon.update", input: { query: true } },
       { operation: "daemon.update", input: { version: "0.4.0", force: true } },
     ]);
 
@@ -141,11 +143,31 @@ describe("POST /v1/update", () => {
     expect(((await asAgent.json()) as { error: { code: string } }).error.code).toBe("FORBIDDEN");
 
     const callsBefore = dispatcher.calls.length;
-    for (const body of [{ version: "latest" }, { query: true }, { force: "yes" }]) {
+    for (const body of [
+      { version: "latest" },
+      { query: true },
+      { force: "yes" },
+      { allowDowngrade: "yes" },
+    ]) {
       const refused = await post(app, body);
       expect({ body, status: refused.status }).toEqual({ body, status: 400 });
     }
     expect(dispatcher.calls).toHaveLength(callsBefore);
+  });
+});
+
+describe("the update routes in the OpenAPI document", () => {
+  it("POST /v1/update and POST /v1/workers/{id}/update take allowDowngrade as a boolean", () => {
+    const { paths } = buildOpenApiDocument([]);
+    for (const path of ["/v1/update", "/v1/workers/{id}/update"]) {
+      expect(paths?.[path]?.post?.requestBody, path).toMatchObject({
+        content: {
+          "application/json": {
+            schema: { properties: { allowDowngrade: { type: "boolean" } } },
+          },
+        },
+      });
+    }
   });
 });
 
@@ -224,11 +246,14 @@ describe("POST /v1/workers/{id}/update", () => {
         }),
       );
 
-    const started = await post({ version: "0.4.0", force: true });
+    const started = await post({ version: "0.4.0", force: true, allowDowngrade: true });
     expect(started.status).toBe(202);
     expect(await started.json()).toEqual(reply);
     expect(dispatcher.calls.map(({ operation, input }) => ({ operation, input }))).toEqual([
-      { operation: "worker.update", input: { force: true, version: "0.4.0", workerId: "wrk_1" } },
+      {
+        operation: "worker.update",
+        input: { allowDowngrade: true, force: true, version: "0.4.0", workerId: "wrk_1" },
+      },
     ]);
 
     reply = answer({ upToDate: true, resolved: "0.3.0" });

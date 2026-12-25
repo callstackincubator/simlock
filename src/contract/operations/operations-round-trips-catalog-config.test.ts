@@ -579,6 +579,13 @@ describe("operation input/output round trips", () => {
     expect(localLeases.safeParse("via-gateway").success).toBe(false);
   });
 
+  it("config.get: carries gateway.allowDowngrade, and parses an older worker's answer that has none", () => {
+    const { allowDowngrade } = OPERATIONS["config.get"].output.shape.gateway.shape;
+
+    expect(allowDowngrade.safeParse(true)).toMatchObject({ success: true, data: true });
+    expect(allowDowngrade.safeParse(undefined)).toMatchObject({ success: true, data: undefined });
+  });
+
   it("config.get: carries update.auto, window, minAgeMs and maxUnavailable, and parses an older worker's answer that has none", () => {
     const output = OPERATIONS["config.get"].output;
     const config = testConfig();

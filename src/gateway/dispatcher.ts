@@ -41,7 +41,7 @@ import { createUsageReader, type UsageReader } from "../core/usage/index.js";
 import { redactConfig } from "../core/config/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
-import { consoleUrlField } from "../contract/grammar/index.js";
+import { checkDowngrade, consoleUrlField } from "../contract/grammar/index.js";
 import { inboxItems } from "../contract/inbox/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { EVENTS_PAGE_DEFAULT } from "../contract/events-page/index.js";
@@ -237,6 +237,8 @@ function alertTestError(
 }
 
 const UPDATE_UPLINK_BOUND_MS = 90_000;
+const WORKER_DOWNGRADE_REMEDY =
+  "To go back, add --allow-downgrade (allowDowngrade over HTTP). A worker that has the setting gateway.allowDowngrade must have it on too, and its daemon restarted since.";
 /** why: ADR 0122 §3: below the console's 10 s give-up on a request, so a hung worker costs the operator a few seconds. */
 const DRAIN_TELL_BOUND_MS = 5_000;
 
@@ -617,13 +619,26 @@ export class GatewayDispatcher {
 
   #workerUpdate: Handler<"worker.update"> = async (input) => {
     const { client, target } = this.#connectedWorker(input.workerId);
-    const { workerId, ...request } = input;
+    const { allowDowngrade, workerId, ...request } = input;
+    let waiting = true;
+    const updated = async () => {
+      const checked = await checkDowngrade(
+        request,
+        allowDowngrade,
+        () => client.updateDaemon({ query: true }),
+        WORKER_DOWNGRADE_REMEDY,
+      );
+      if ("refusal" in checked) throw new DispatchError("UPDATE_DOWNGRADE", checked.refusal);
+      // why: the caller was told that the worker did not answer, so no update may start after that.
+      if (!waiting) throw new DispatchError("WORKER_NOT_CONNECTED", "The caller gave up");
+      return client.updateDaemon(checked.request);
+    };
     const answer = await this.#withinUplinkBound(
-      client.updateDaemon(request).catch((error: unknown) => {
+      updated().catch((error: unknown) => {
         throw relayedUpdateError(error, workerId);
       }),
       workerId,
-    );
+    ).finally(() => (waiting = false));
     this.options.workers.refreshUpdate(workerId, answer);
     await target.refresh();
     return { ...answer, workerId };

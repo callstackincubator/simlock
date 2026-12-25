@@ -377,7 +377,7 @@ If you run `simlock daemon stop` before the install begins, for example while th
 
 A release that renames a setting makes the new daemon rewrite `config.json` once it runs, and keep the old file beside it. To go back to an older version, put that file back first: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
 
-`--version 0.7.0` installs that exact version, older ones included. Admins can also update over HTTP with `POST /v1/update`. To update workers behind a gateway, see [Maintain workers](/simlock/docs/gateway/maintain-workers).
+`--version 0.7.0` installs that exact version. To install one older than the running one, add `--allow-downgrade`; without it the command stops with `UPDATE_DOWNGRADE`. Admins can also update over HTTP with `POST /v1/update`. To update workers behind a gateway, see [Maintain workers](/simlock/docs/gateway/maintain-workers).
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
@@ -385,6 +385,7 @@ A release that renames a setting makes the new daemon rewrite `config.json` once
 | `Last update failed (installing): the update to 0.7.0 is still running` or `… was running` | You stopped and started the daemon during an update, then ran a second one. | Wait for the first update to end. |
 | `Last update failed (restarting): …` | The new version did not start within two minutes. Simlock put the old version back and started it, unless the message ends with why that failed. | Read `simlock daemon logs`. |
 | `UPDATE_UNSUPPORTED_INSTALL` | Simlock was not installed with `npm i -g simlock`, for example a source checkout or a pnpm global install. Nothing changed. | [Upgrade by hand](#upgrade-by-hand). |
+| `UPDATE_DOWNGRADE` | The version you named is older than the running one. Nothing changed. | To go back, add `--allow-downgrade`. |
 | `UPDATE_SHARED_INSTALL` | A worker and a gateway of the same user share one install, and the other one runs. | Stop it, update, then start it again. |
 | `PROTOCOL_VERSION_UNSUPPORTED` | The running daemon is too old to update itself. | [Upgrade by hand](#upgrade-by-hand). |
 

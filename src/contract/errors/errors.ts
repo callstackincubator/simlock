@@ -187,6 +187,8 @@ export interface ErrorDetailsMap {
   UPDATE_UNSUPPORTED_INSTALL: Record<string, never>;
   UPDATE_RESOLVE_FAILED: Record<string, never>;
   UPDATE_SHARED_INSTALL: Record<string, never>;
+  /** why: ADR 0147 §7: an older version was named without saying so, or by a gateway its worker does not let go back. */
+  UPDATE_DOWNGRADE: Record<string, never>;
   INTERNAL: Record<string, never>;
   GATEWAY_NOT_PRESENT: Record<string, never>;
   SERVICE_FAILED: Record<string, never>;
@@ -639,6 +641,12 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
   },
   UPDATE_SHARED_INSTALL: {
     code: "UPDATE_SHARED_INSTALL",
+    kind: "domain",
+    cliExitCode: 2,
+    httpStatus: 409,
+  },
+  UPDATE_DOWNGRADE: {
+    code: "UPDATE_DOWNGRADE",
     kind: "domain",
     cliExitCode: 2,
     httpStatus: 409,

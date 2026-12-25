@@ -163,6 +163,7 @@ export function defaultConfig(
     },
     gateway: {
       localLeases: "allow",
+      allowDowngrade: false,
       disconnectedRetentionMs: DEFAULT_DISCONNECTED_RETENTION_MS,
       execTimeoutMs: DEFAULT_GATEWAY_EXEC_TIMEOUT_MS,
       leaseRequestTimeoutMs: DEFAULT_LEASE_REQUEST_TIMEOUT_MS,

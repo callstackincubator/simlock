@@ -18,7 +18,7 @@ const WORKER_USAGE =
   "       simlock worker drain <worker-id>\n" +
   "       simlock worker undrain <worker-id>\n" +
   "       simlock worker remove <worker-id>\n" +
-  "       simlock worker update <worker-id> [--version <version>] [--force] [--detach]\n";
+  "       simlock worker update <worker-id> [--version <version>] [--allow-downgrade] [--force] [--detach]\n";
 
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
   const { environment, token } = context;
@@ -123,6 +123,7 @@ async function runWorkerUpdate(
 ): Promise<number> {
   const { environment } = context;
   const values = commandArgs(argv, {
+    "allow-downgrade": { type: "boolean" },
     detach: { type: "boolean" },
     force: { type: "boolean" },
     help: { type: "boolean", short: "h" },
@@ -130,7 +131,7 @@ async function runWorkerUpdate(
   });
   if (values.help) {
     environment.stdout.write(
-      "Usage: simlock worker update <worker-id> [--version <version>] [--force] [--detach]\n",
+      "Usage: simlock worker update <worker-id> [--version <version>] [--allow-downgrade] [--force] [--detach]\n",
     );
     return 0;
   }
@@ -139,6 +140,7 @@ async function runWorkerUpdate(
     workerId,
     ...(typeof values.version === "string" ? { version: values.version } : {}),
     ...(values.force === true ? { force: true } : {}),
+    ...(values["allow-downgrade"] === true ? { allowDowngrade: true } : {}),
   });
   const find = async (): Promise<WorkerView | undefined> =>
     (await client.listWorkers()).workers.find((worker) => worker.id === workerId);
@@ -170,7 +172,7 @@ function upToDateMessage(
   if (answer.resolved === answer.version) {
     return `${name} is already on the latest (${esc(answer.version)})`;
   }
-  return `${name} is newer than the latest (${esc(String(answer.resolved))}). Use --version to install another version.`;
+  return `${name} is newer than the latest (${esc(String(answer.resolved))}). Use --version with --allow-downgrade to go back.`;
 }
 
 async function follow(options: {

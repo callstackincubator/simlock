@@ -1099,6 +1099,7 @@ const SKIPPING = {
   UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
   UPDATE_SHARED_INSTALL: "shared-install",
   UPDATE_RESOLVE_FAILED: "resolve-failed",
+  UPDATE_DOWNGRADE: "workers-behind",
 } as const;
 const JOINED_AUTO = {
   policy: "latest",
@@ -1116,6 +1117,7 @@ describe("the fleet rollout's refusals", () => {
     "UPDATE_UNSUPPORTED_INSTALL",
     "UPDATE_SHARED_INSTALL",
     "UPDATE_RESOLVE_FAILED",
+    "UPDATE_DOWNGRADE",
   ] as const)(
     "skips a worker that refuses its update with %s, shows the skip on its view until the round ends, halts nothing and takes the next",
     async (code) => {

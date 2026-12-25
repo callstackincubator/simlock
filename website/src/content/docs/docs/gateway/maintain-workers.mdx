@@ -101,6 +101,7 @@ The worker waits for its leases to end, installs the update and restarts, as `si
 | Flag | Does |
 | --- | --- |
 | `--version <version>` | Installs that exact version. |
+| `--allow-downgrade` | Lets `--version` name an older version than the worker runs. The worker must [allow it too](#put-a-worker-back-to-an-older-version). |
 | `--force` | Doesn't wait for the leases. They survive the restart. |
 | `--detach` | Returns at once: `Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with simlock --gateway worker list.` |
 
@@ -112,6 +113,23 @@ The worker waits for its leases to end, installs the update and restarts, as `si
 - In the console, the worker's **⋯** menu offers **Update…**, and **Update now** while it waits for leases. See [Web console](/simlock/docs/reference/console#update-a-worker).
 
 To update the gateway itself, run `simlock update --gateway` on its machine. It installs and restarts at once, with no wait; requests waiting in the fleet queue are lost, as in any gateway restart.
+
+### Put a worker back to an older version
+
+A worker decides whether its gateway may install an older version. It refuses until you allow it on the worker's own machine:
+
+```sh
+simlock config set gateway.allowDowngrade true
+simlock daemon restart
+```
+
+Then, on the gateway:
+
+```sh
+simlock --gateway worker update 3f81a2c4 --version 0.3.0 --allow-downgrade
+```
+
+The gateway can't change this setting. `simlock update --version 0.3.0 --allow-downgrade` on the worker's machine works without it.
 
 ## Update the fleet automatically
 
@@ -209,6 +227,7 @@ A worker that keeps trying with a revoked token raises `worker.rejected` on the 
 | `UNKNOWN_WORKER` | 12 | The gateway has no worker with that id. | Check the id in `simlock --gateway worker list`. |
 | `WORKER_CONNECTED` | 2 | `worker remove` of a connected worker: `Worker <id> is still connected; drain it and wait for it to disconnect, or stop it first`. | Stop the worker's daemon first. |
 | `WORKER_NOT_CONNECTED` | 2 | `worker update` of a worker that isn't connected, or doesn't answer within 90 seconds. The gateway doesn't save the update for later. | Run it again once `simlock --gateway worker list` shows it `connected`. After a timeout the update may have started: check that list first. |
+| `UPDATE_DOWNGRADE` | 2 | `worker update` named a version older than the worker runs. The message says what is missing. | [Put a worker back to an older version](#put-a-worker-back-to-an-older-version). |
 | `Update failed (<stage>): <message>` | 1 | The worker's install or restart failed. It runs its old version and takes leases again. | Read the message. The console's Inbox lists it with **Update…** to try again. |
 | `UNSUPPORTED_IN_WORKER_MODE` | 2 | The command reached a worker, not the gateway. | Add `--gateway`. |
 

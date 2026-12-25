@@ -131,7 +131,7 @@ afterAll(async () => {
 });
 
 describe("simlock update against a local npm registry", () => {
-  it("takes a running 0.0.1-a to 0.0.1-b and prints that it is running, refuses a version npm does not have while 0.0.1-a keeps running, and finishes an update whose daemon was stopped during the install", async () => {
+  it("takes a running 0.0.1-a to 0.0.1-b and prints that it is running, refuses a version npm does not have while 0.0.1-a keeps running, goes back only with --allow-downgrade, and finishes an update whose daemon was stopped during the install", async () => {
     const env = await withDaemon({ mode: "auto" });
     const run = (args: readonly string[]) =>
       env.cli(args, { entry: installedCli, env: npmEnv, timeout: 180_000 });
@@ -159,7 +159,16 @@ describe("simlock update against a local npm registry", () => {
       label: "the new daemon runs 0.0.1-b",
     });
 
-    const stoppedDuring = run(["update", "--version", "0.0.1-a"]);
+    const refused = await run(["update", "--version", "0.0.1-a"]);
+    expect(refused.code).toBe(2);
+    expect(refused.error).toEqual({
+      code: "UPDATE_DOWNGRADE",
+      message:
+        "simlock 0.0.1-a is older than the running 0.0.1-b. To go back, add --allow-downgrade.",
+    });
+    expect(await versionRunning()).toBe("0.0.1-b");
+
+    const stoppedDuring = run(["update", "--version", "0.0.1-a", "--allow-downgrade"]);
     await waitFor(
       async () => {
         const status = (await run(["status", "--json"])).json as {

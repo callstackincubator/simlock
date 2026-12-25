@@ -7,6 +7,16 @@ Modules: [gateway](../../../src/gateway/AGENTS.md).
 refreshes the view. An unknown id → `UNKNOWN_WORKER`; a disconnected one →
 `WORKER_NOT_CONNECTED`. An `incompatible` worker gets the same frozen call.
 
+An older version is refused with `UPDATE_DOWNGRADE` in two places (ADR 0147 §7, ADR 0142 §8), before npm is asked:
+
+- Without `allowDowngrade`, whoever sends `daemon.update` refuses it: the CLI, `POST /v1/update` and the gateway's `worker.update` first ask
+  the daemon with `query` which version it runs (`checkDowngrade`, `src/contract/grammar/version-order.ts`). The frozen call
+  carries no flag, so `updateDaemon()` and an older CLI go back unasked.
+- The worker refuses one that comes over its gateway's link, unless its own `gateway.allowDowngrade` is on (`src/daemon/dispatcher-admin.ts`).
+  `settings.set` over that link cannot change the key.
+
+A call that meets a running update follows it, whatever version it names. The rollout sends only newer versions; a worker that refuses one as older is skipped for the round, with no halt.
+
 - A view with `update` set, or held by the fleet rollout (`held`), is skipped by routing: the request waits, it does
   not end `NO_CAPACITY`.
 - The update and the drain set are separate: an update never calls `setDrained`, and

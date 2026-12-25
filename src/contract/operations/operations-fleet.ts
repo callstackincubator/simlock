@@ -94,6 +94,7 @@ export const workerUpdate = defineOperation({
     workerId: z.string().min(1),
     version: updateRequestedVersionSchema.optional(),
     force: z.boolean().optional(),
+    allowDowngrade: z.boolean().optional(),
   }),
   output: daemonUpdate.output.extend({ workerId: z.string() }),
 });

@@ -414,6 +414,7 @@ describe("settings.get on a gateway", () => {
       "gateway.token",
       "gateway.headers",
       "gateway.localLeases",
+      "gateway.allowDowngrade",
       "capabilities.agent-device.command",
     ]) {
       expect(keys).not.toContain(absent);
@@ -774,6 +775,44 @@ describe("settings.set on a worker", () => {
       message:
         "gateway.admission.command names a program the daemon runs. Set it on the daemon's machine with simlock --gateway config set.",
     });
+  });
+
+  it("gateway.allowDowngrade cannot be changed over the gateway's link, named itself, inside gateway or by a removal, and can be on the worker's machine", async () => {
+    const { configPath, daemon, filesystem } = await worker({});
+    const uplink = linkPair();
+    daemon.acceptUplink(uplink.worker);
+    const gateway = driveConnection(uplink.gateway);
+    await gateway.request("hello", {
+      clientVersion: "test",
+      protocolVersion: DAEMON_PROTOCOL_VERSION,
+      principal: "gw",
+    });
+    const set = async (values: Record<string, unknown>, unset: string[] = []) =>
+      gateway.request("settings.set", { set: values, unset });
+    const refused = {
+      ok: false,
+      error: {
+        code: "FORBIDDEN",
+        message:
+          "gateway.allowDowngrade is this worker's own say over its gateway. Set it on the worker's machine with simlock config set.",
+      },
+    };
+
+    expect(await set({ "gateway.allowDowngrade": true })).toMatchObject(refused);
+    expect(await set({ gateway: { label: "mini", allowDowngrade: true } })).toMatchObject(refused);
+    expect(await set({ "gateway.label": "mini" })).toMatchObject({ ok: true });
+
+    await daemon.dispatch(
+      "settings.set",
+      { set: { "gateway.allowDowngrade": true }, unset: [] },
+      operator,
+    );
+    const allowed = await filesystem.readFile(configPath);
+    expect(allowed).toContain('"allowDowngrade": true');
+    expect(await set({ gateway: { label: "other" } })).toMatchObject(refused);
+    expect(await set({}, ["gateway.allowDowngrade"])).toMatchObject(refused);
+    expect(await set({}, ["gateway"])).toMatchObject(refused);
+    expect(await filesystem.readFile(configPath)).toBe(allowed);
   });
 
   it("a change emits config.changed with the keys, how they applied and the caller, and a refusal emits none", async () => {
