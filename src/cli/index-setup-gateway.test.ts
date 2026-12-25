@@ -1395,6 +1395,30 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
     expect(gateway.url).toBe("http://127.0.0.1:4999");
   });
 
+  async function stopWhenHung({ answers, hangs, make }: Scenario, how: string, from: number) {
+    const { gateway, mac } = await make();
+    const hung = hangs === "worker" ? mac : gateway;
+    hung.dials = 0;
+    hung.hangsFrom = from;
+    const argv = answers === undefined ? BOTH : ["setup"];
+    const { code, said, silences } = await stopAtSilence(mac, how, {
+      argv,
+      answers,
+      withinMs: 60_000,
+    });
+    if (silences === 0) return "never silent";
+    if (code === "killed") return "killed";
+    const at = `${how}, connection ${String(from)}: ${said}`;
+    expect([1, 130], at).toContain(code);
+    expect(said, at).toMatch(code === 130 ? /Stopped\./ : /The worker did not join/);
+    // why: any of these left over keeps a real process from ending.
+    expect([mac.unanswered, mac.clock.pendingTimerCount], at).toEqual([0, 0]);
+    expect(mac.signals.listenerCount("SIGTERM"), at).toBe(0);
+    const start = `simlock ${hangs === "worker" ? "" : "--gateway "}daemon start`;
+    expect((await hung.running()) || said.includes(start), at).toBe(true);
+    return "ended";
+  }
+
   // why: a hang can begin at any connection, and each is a wait of its own, so every one is tried; that is what takes longer than a usual test here.
   it.each<[string, Scenario]>([
     ["a worker, at a key in a join and its undoing", { ...joinAndUndo, hows: ["Ctrl-C"] }],
@@ -1406,36 +1430,15 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
     ["a gateway, at a signal with flags", { make: bothThere, hows: ["SIGTERM"], hangs: "gateway" }],
   ])(
     "ends setup within 60 s from whichever connection on %s hangs, closes every connection, and names the command that starts what is down",
-    async (_what, { answers, hangs, hows, make }) => {
-      for (const how of hows) {
-        let held = 0;
+    async (_what, scenario) => {
+      for (const how of scenario.hows) {
+        const ends: string[] = [];
         for (let from = 1; ; from += 1) {
-          const { gateway, mac } = await make();
-          const hung = hangs === "worker" ? mac : gateway;
-          hung.dials = 0;
-          hung.hangsFrom = from;
-          const argv = answers === undefined ? BOTH : ["setup"];
-          const { code, said, silences } = await stopAtSilence(mac, how, {
-            argv,
-            answers,
-            withinMs: 60_000,
-          });
-          if (silences === 0) break;
-          if (code === "killed") continue;
-          held += 1;
-          const at = `${how}, connection ${String(from)}: ${said}`;
-          expect(said, at).toMatch(code === 130 ? /Stopped\./ : /The worker did not join/);
-          expect([1, 130], at).toContain(code);
-          // why: any of these left over keeps a real process from ending.
-          expect([mac.unanswered, mac.clock.pendingTimerCount], at).toEqual([0, 0]);
-          expect(mac.signals.listenerCount("SIGTERM"), at).toBe(0);
-          if (!(await hung.running())) {
-            expect(said, at).toContain(
-              `simlock ${hangs === "worker" ? "" : "--gateway "}daemon start`,
-            );
-          }
+          const end = await stopWhenHung(scenario, how, from);
+          if (end === "never silent") break;
+          if (end !== "killed") ends.push(end);
         }
-        expect(held, how).toBeGreaterThan(2);
+        expect(ends.length, how).toBeGreaterThan(2);
       }
     },
   );
