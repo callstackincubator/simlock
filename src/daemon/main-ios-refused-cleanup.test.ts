@@ -93,7 +93,7 @@ class SimctlRunner extends ScriptedProcessRunner {
 }
 
 describe("a worker whose iOS driver refused the device set", () => {
-  it("deletes the simulators left in Simlock's own iOS set with nuke even when Xcode’s set also has a marked simulator, then starts iOS in Xcode’s set", async () => {
+  it("says in component list --available why iOS can install nothing, deletes the simulators left in Simlock's own iOS set with nuke even when Xcode’s set also has a marked simulator, then starts iOS in Xcode’s set", async () => {
     const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-refused-cleanup-"));
     temporaryDirectories.push(dataDirectory);
     // why: the endpoint is chosen for the real host before `process.platform` is faked, since a Windows host can listen on a pipe only.
@@ -139,6 +139,17 @@ describe("a worker whose iOS driver refused the device set", () => {
 
       expect(await daemon.dispatch("catalog.get", { platform: "ios" }, ADMIN)).toMatchObject({
         platforms: [],
+      });
+      expect(await daemon.dispatch("component.available", {}, ADMIN)).toMatchObject({
+        platforms: expect.arrayContaining([
+          expect.objectContaining({
+            platform: "ios",
+            unavailable: {
+              code: "failed",
+              reason: expect.stringContaining("Refusing the ios device set"),
+            },
+          }),
+        ]),
       });
       await daemon.dispatch("nuke.run", { deleteDevices: true, platform: "ios" }, ADMIN);
 

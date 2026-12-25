@@ -46,11 +46,36 @@ import {
   type Validator,
   type Warn,
 } from "../../shared/validation/index.js";
+import { UPDATE_WINDOW_PATTERN } from "./update-window.js";
 import { warmPoolConfigValidator } from "../warm-pool/index.js";
 
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 const DOWNLOAD_POLICIES: readonly DownloadPolicy[] = ["never", "on-request", "always"];
+const UPDATE_POLICIES = ["off", "latest", "patch"] as const;
+const MAX_UPDATE_MIN_AGE_MS = 2_592_000_000;
 const LEASE_IDENTITIES: readonly LeaseIdentity[] = ["reusable", "fresh"];
+
+function wholeNumberFrom(minimum: number, maximum: number): Validator {
+  return (value, path) => {
+    if (
+      typeof value !== "number" ||
+      !Number.isInteger(value) ||
+      value < minimum ||
+      value > maximum
+    ) {
+      throw invalidValue(path, `a whole number from ${minimum} to ${maximum}`);
+    }
+    return value;
+  };
+}
+
+const updateWindowValue: Validator = (value, path) => {
+  const match = typeof value === "string" ? UPDATE_WINDOW_PATTERN.exec(value) : null;
+  if (match === null || (match[1] === match[3] && match[2] === match[4])) {
+    throw invalidValue(path, "HH:MM-HH:MM in 24-hour local time, two different times");
+  }
+  return value;
+};
 
 const ALLOWED_OS_MAX_LENGTH = 64;
 const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}$/;
@@ -190,6 +215,7 @@ export function configValidators(
       token: stringValue,
       label: stringValue,
       localLeases: stringUnion(LOCAL_LEASES_POLICIES),
+      allowDowngrade: booleanValue,
       headers: headersValidator,
       disconnectedRetentionMs: positiveNumber,
       execTimeoutMs: positiveNumber,
@@ -216,7 +242,14 @@ export function configValidators(
       timeoutMs: positiveNumber,
     }),
     idle: objectValidator({ shutdownAfterMs: nonNegativeNumber, deleteAfterMs: nonNegativeNumber }),
-    update: objectValidator({ check: booleanValue }),
+    update: objectValidator({
+      check: booleanValue,
+      auto: stringUnion(UPDATE_POLICIES),
+      window: updateWindowValue,
+      minAgeMs: wholeNumberFrom(0, MAX_UPDATE_MIN_AGE_MS),
+      maxUnavailable: wholeNumberFrom(1, 100),
+      verify: booleanValue,
+    }),
     warmPool: objectValidator({
       ...warmPoolConfigValidator,
       quarantine: objectValidator({

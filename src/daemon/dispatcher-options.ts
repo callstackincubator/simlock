@@ -11,6 +11,7 @@ import type {
   ComponentInstaller,
   Doctor,
   HostFacts,
+  IosModes,
   Nuke,
   PassthroughResolver,
   PhysicalEnrollment,
@@ -24,6 +25,7 @@ import type { DeviceCpuFigures } from "../core/device-cpu/index.js";
 import type { LatestPresence } from "../core/presence/index.js";
 import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { DeviceModeReader, LeaseCommands, QueueControl } from "../leasing/index.js";
+import type { GatewayUpdateHold } from "./gateway-update-hold.js";
 import type { LeaseFiles } from "../lease-files/index.js";
 import type { ModuleInputs } from "../modules/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -35,6 +37,7 @@ import type { DispatchSession } from "../dispatch/index.js";
 import type { ExecRuns } from "./exec-runs.js";
 import type { SeedMaking } from "./dispatcher-seed.js";
 import type { Settings } from "./settings.js";
+import type { UpdateControl } from "../dispatch/index.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
 
 export interface CapabilitySource {
@@ -51,11 +54,15 @@ export interface DispatcherOptions {
   /** why: the ids of every backend the registry defines, running or not, so a configured tag equal to one names that backend (ADR 0102 §5). */
   readonly backendIds?: readonly string[];
   readonly clock: Clock;
-  readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
+  readonly components: Pick<
+    ComponentInstaller,
+    "available" | "install" | "inProgress" | "list" | "remove"
+  >;
   readonly config: Config;
   readonly doctor?: Doctor;
   readonly eventHistory: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
   readonly deviceModes: DeviceModeReader;
+  readonly iosModes?: IosModes | undefined;
   readonly leases: LeaseCommands;
   readonly logger?: Logger;
   /** why: Classifies a thrown error for the `operation` log line (`classifyError` in production).
@@ -119,14 +126,19 @@ export interface DispatcherOptions {
   readonly load?: () => StatusLoad | undefined;
   /** why: absent on a worker with no gateway, which then says nothing about one. */
   readonly gatewayState?: () => StatusGateway;
+  readonly gatewayUpdateHold?: Pick<GatewayUpdateHold, "set">;
   readonly memoryPressure?: () => StatusMemoryPressure | undefined;
   readonly awaitReady: () => Promise<void>;
   readonly instanceId: string;
   readonly version: string;
   readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
   readonly update?: UpdateCoordinator;
+  /** why: ADR 0125 §11; the worker's composition builds it from its automatic update and S1. */
+  readonly updateControl?: UpdateControl;
   // why: ADR 0099 §2; optional so a test that reads no settings builds none, and `settings.get` then answers `INTERNAL`.
   readonly settings?: Settings;
+  /** why: the Node `doctor` judges; absent, this process's. */
+  readonly nodeVersion?: string;
 }
 
 /**

@@ -129,6 +129,12 @@ function stateDatabase(database: SqliteDatabase): StateDatabase {
   };
 }
 
+/** why: the versions the file holds, an owner this Simlock does not open included. */
+export function storedStateVersions(database: SqliteDatabase): ReadonlyMap<string, number> {
+  const rows = database.prepare("SELECT owner, version FROM schema_versions").all();
+  return new Map(rows.map((row) => [String(row.owner), Number(row.version)]));
+}
+
 function migrate(
   database: SqliteDatabase,
   owners: readonly SqliteSchemaOwner[],

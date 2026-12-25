@@ -76,7 +76,15 @@ export const configSchema = z.object({
     shutdownAfterMs: z.number(),
     deleteAfterMs: z.number(),
   }),
-  update: z.object({ check: z.boolean() }),
+  // why: a gateway parses a worker one release older, whose `config.get` lacks the automatic update keys, so they are optional here.
+  update: z.object({
+    check: z.boolean(),
+    auto: z.enum(["off", "latest", "patch"]).optional(),
+    window: z.string().max(11).optional(),
+    minAgeMs: z.number().int().min(0).optional(),
+    maxUnavailable: z.number().int().min(1).optional(),
+    verify: z.boolean().optional(),
+  }),
   warmPool: z.object({
     enabled: z.boolean(),
     learn: z.boolean().optional(),
@@ -182,6 +190,8 @@ export const configSchema = z.object({
     label: z.string().optional(),
     // why: optional, since a worker from before ADR 0097 sends none.
     localLeases: z.enum(["allow", "deny"]).optional(),
+    // why: optional, since a worker from before ADR 0147 sends none.
+    allowDowngrade: z.boolean().optional(),
     // why: names and values carry the load bounds through `.max()`; the 16-entry cap is the refinement, which the wire-bound lint does not see as a bound.
     headers: z
       .record(z.string().max(100), z.string().max(4096))

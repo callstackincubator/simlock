@@ -266,6 +266,37 @@ A running daemon answers its status in place of `"status":"stopped"`. The `servi
 
 When a daemon answers but refuses the connection, `daemon status` prints `Daemon handshake refused: <CODE>: <message>` and exits 1, with no `Service:` line. With `--json` it prints `{"status":"handshake-refused","error":{"code":"<CODE>","message":"<message>"}}`.
 
+## Move the daemon to a newer Node
+
+The daemon keeps the Node it was installed or started with. When that Node lacks security fixes, `simlock doctor` warns, and everything goes on working:
+
+```text
+Warning [node-lacks-security-fixes] The daemon runs Node 26.15.0, which lacks security fixes that Node 26.15.1 has. ...
+```
+
+<Steps>
+
+1. Install the Node version the warning names and make it the one your shell runs: `node --version` prints it. With a version manager such as nvm, install Simlock under it too: `npm i -g simlock`.
+
+2. If the daemon runs as a service, install the service again. It keeps starting when it did before, at login or at boot:
+
+   ```sh
+   simlock daemon install
+   ```
+
+   Without a service, stop and start the daemon:
+
+   ```sh
+   simlock daemon stop
+   simlock daemon start
+   ```
+
+</Steps>
+
+Leases are kept. For a gateway, add `--gateway` to each command, for example `simlock --gateway daemon install`.
+
+**Check:** `simlock doctor` no longer prints the warning.
+
 ## Where files live
 
 <Tabs syncKey="os">
@@ -294,6 +325,7 @@ $env:SIMLOCK_HOME = "D:\simlock"
 | `service` | macOS, with the service installed: the `simlock-daemon` program and `service.json`, which names the Node it starts. `simlock daemon install` writes both. |
 | `daemon.sock` | The socket the CLI and agents connect to. Windows has no file: the daemon listens on a named pipe. |
 | `admin.token` | The secret the CLI uses to connect as an admin. |
+| `auto-update.json` | The last automatic update and the release that failed, once `update.auto` is on, and a pause or an `update now` in force. On a gateway it also keeps a halted fleet rollout and the release whose end it announced. All of it survives a restart. |
 | `devices/ios`, `devices/android` | The simulators and emulators Simlock made. These take the most space. |
 
 <Aside type="caution">
@@ -376,16 +408,33 @@ If you run `simlock daemon stop` before the install begins, for example while th
 
 A release that renames a setting makes the new daemon rewrite `config.json` once it runs, and keep the old file beside it. To go back to an older version, put that file back first: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
 
-`--version 0.7.0` installs that exact version, older ones included. Admins can also update over HTTP with `POST /v1/update`. To update workers behind a gateway, see [Maintain workers](/simlock/docs/gateway/maintain-workers).
+`--version 0.7.0` installs that exact version. To install one older than the running one, add `--allow-downgrade`; without it the command stops with `UPDATE_DOWNGRADE`. A version that cannot read the daemon's databases is refused either way. Admins can also update over HTTP with `POST /v1/update`. To update workers behind a gateway, see [Maintain workers](/simlock/docs/gateway/maintain-workers).
+
+Before it changes anything, an update checks that [Simlock's own release workflow built the version](/simlock/docs/concepts/security-model#updates). That takes a few seconds and needs `registry.npmjs.org` and `tuf-repo-cdn.sigstore.dev`, also when your npm uses a mirror.
+
+It then downloads the new version into Simlock's data folder, about 110 MB, and only after that installs it from there. The old daemon runs until the install is done, and the download is removed afterwards. A download that fails changes nothing.
+
+npm uses your own settings for this, such as the registry in the `.npmrc` in your home folder. It does not read an `.npmrc` in Simlock's data folder (`~/.simlock`, or `~/.simlock/gateway` for a gateway). If you have one there, move its lines to the one in your home folder.
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| `simlock status` shows `Last update failed (installing): <npm's message>` | The install failed, for example npm cannot write its global folder. The old daemon runs and takes leases again, or stays stopped if you stopped it. | Fix what npm names, then update again. |
+| `simlock status` shows `Last update failed (installing): <npm's message>` | The download or the install failed, for example the disk is full or npm cannot write its global folder. The old daemon runs and takes leases again, or stays stopped if you stopped it. | Fix what npm names, then update again. If the `simlock` command is gone, run `npm i -g simlock` first. |
 | `Last update failed (installing): the update to 0.7.0 is still running` or `… was running` | You stopped and started the daemon during an update, then ran a second one. | Wait for the first update to end. |
-| `Last update failed (restarting): …` | The new version did not start within two minutes. Simlock put the old version back and started it. | Read `simlock daemon logs`. |
+| `Last update failed (restarting): …` | The new version did not start within two minutes. Simlock put the old version back and started it, unless the message ends with why that failed. | Read `simlock daemon logs`. |
 | `UPDATE_UNSUPPORTED_INSTALL` | Simlock was not installed with `npm i -g simlock`, for example a source checkout or a pnpm global install. Nothing changed. | [Upgrade by hand](#upgrade-by-hand). |
+| `UPDATE_DOWNGRADE` | The version you named is older than the running one. Nothing changed. | To go back, add `--allow-downgrade`. |
+| `UPDATE_DATABASE_NEWER` | The version cannot read this daemon's `state.db` or `history.db`, which a newer one has changed. Nothing changed, and the daemon runs on. A release that does not say what it reads is installed, and the old version comes back if it does not start. | Name a newer version. |
+| `UPDATE_NOT_VERIFIED` | Nothing proves that Simlock's own release workflow built the version. Nothing changed, and the daemon runs on. | Name a newer version. One before 0.5.0 has no proof: [install it by hand](#upgrade-by-hand). |
+| `UPDATE_RESOLVE_FAILED: could not check who built simlock 0.7.0: …` | The server the message names did not answer. Nothing changed, and the daemon runs on. | Try again. Behind a proxy, set `https-proxy` (and `cafile`, if it has its own certificate) in the `.npmrc` in your home folder. If this machine can never reach the server, [turn the check off](/simlock/docs/concepts/security-model#updates). |
+| `Last update failed (installing): the downloaded package is not the one Simlock's release workflow built` | npm downloaded another package than the one that was checked, so your registry gives something else. The old version runs on. | Find out why the registry differs from `registry.npmjs.org`. |
 | `UPDATE_SHARED_INSTALL` | A worker and a gateway of the same user share one install, and the other one runs. | Stop it, update, then start it again. |
 | `PROTOCOL_VERSION_UNSUPPORTED` | The running daemon is too old to update itself. | [Upgrade by hand](#upgrade-by-hand). |
+
+## Update by itself
+
+Set `update.auto` to `latest` or `patch` and a worker that runs alone on its machine updates itself, as `simlock update` would. It starts only when it holds no lease, no request waits and no component install, component removal or `nuke` runs, inside `update.window` when you set one, and it never refuses a lease while it waits for that moment. It does not start while a newer version you installed by hand waits for a daemon restart. Once the update starts, new lease requests fail with `DAEMON_UPDATING` until the daemon has restarted or the update has failed. A worker that joined a gateway never updates itself; its gateway [updates it](/simlock/docs/gateway/maintain-workers#update-the-fleet-automatically) when the gateway's `update.auto` is on. By default it takes only a release at least three days old (`update.minAgeMs`). It skips a release that npm marks deprecated when the daily check runs, so a later deprecation counts from the next check. The keys are in [Configuration](/simlock/docs/reference/configuration).
+
+`simlock status` shows the policy, the last automatic update and the last skip, for example `Automatic update skipped (busy): leases were held for the whole window`. Each new skip is one `daemon.update-skipped` event. After an automatic update fails to install or to start, the worker does not update itself to that release or an older one; it waits for a newer release or for `simlock update resume`. It forgets the failure when the daemon starts on a version other than the one it ran when the update failed, for example after an update by hand. A release that cannot read the worker's databases is skipped as `database-newer`; the worker takes the next one that can. A release nobody can prove to be Simlock's own is skipped once as `not-verified` and then left alone like one that failed. One that could not be checked is skipped as `resolve-failed` and tried again.
 
 ## Upgrade by hand
 

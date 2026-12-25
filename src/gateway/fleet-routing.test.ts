@@ -501,6 +501,45 @@ describe("FleetLeaseCoordinator fails a request no worker can serve at once (ADR
     expect((await outcome).lease.worker?.id).toBe("wrk_a");
   });
 
+  it("Gateway routes a lease around a held worker: it is sent nothing, a request only it could serve waits with reason held, and a noWait one is refused NO_CAPACITY", async () => {
+    const onlyHeld = buildFleet();
+    const heldClient = new ScriptedWorkerClient();
+    onlyHeld.directory.add("wrk_a", heldClient);
+    heldClient.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+    connectWorker(onlyHeld.workers, "wrk_a");
+    onlyHeld.workers.setHeld("wrk_a", true);
+
+    const waiting = lease(onlyHeld, REQUEST);
+    await tick();
+
+    expect(waiting.state.state).toBe("pending");
+    expect(onlyHeld.coordinator.waitingRequests()[0]).toMatchObject({
+      workers: [{ reason: "held", workerId: "wrk_a" }],
+    });
+    expect(heldClient.calls.filter((call) => call.startsWith("lease.request"))).toEqual([]);
+    const refused = lease(onlyHeld, REQUEST, { noWait: true, requesterId: "agent-2" });
+    await expect(refused.outcome).rejects.toMatchObject({ code: "NO_CAPACITY" });
+
+    onlyHeld.workers.setHeld("wrk_a", false);
+    await tick();
+    expect((await waiting.outcome).lease.worker?.id).toBe("wrk_a");
+
+    const withFree = buildFleet();
+    const held = new ScriptedWorkerClient();
+    const free = new ScriptedWorkerClient();
+    withFree.directory.add("wrk_a", held);
+    withFree.directory.add("wrk_b", free);
+    free.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+    connectWorker(withFree.workers, "wrk_a");
+    connectWorker(withFree.workers, "wrk_b");
+    withFree.workers.setHeld("wrk_a", true);
+
+    expect((await lease(withFree, REQUEST, { noWait: true }).outcome).lease.worker?.id).toBe(
+      "wrk_b",
+    );
+    expect(held.calls.filter((call) => call.startsWith("lease.request"))).toEqual([]);
+  });
+
   it.each([
     {
       change: (workers: WorkerRegistry) => workers.disconnected("wrk_a"),

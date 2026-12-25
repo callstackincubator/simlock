@@ -847,6 +847,7 @@ describe("startDaemon", () => {
         arch: "arm64",
         os: "macOS",
         osVersion: "15.5",
+        install: expect.stringMatching(/^[0-9a-f]{16}$/),
         tools: [{ name: "emulator", platform: "android", version: "35.4.9" }],
       });
   });
@@ -906,5 +907,45 @@ describe("startDaemon", () => {
     );
 
     expect(listed).toEqual({ components: [] });
+  });
+
+  it("answers component.available for a platform whose tools were missing at start with what is missing", async () => {
+    const clock = new FakeClock(1_000);
+    const { daemon } = await start({
+      drivers: [new FakeDriver({ clock, platform: "ios" })],
+      prerequisiteChecks: [
+        {
+          check: async () => [
+            {
+              message: "No Android SDK found.",
+              prerequisite: "android-sdk",
+              remedy: "Install it.",
+            },
+          ],
+          platform: "android",
+        },
+      ],
+    });
+
+    const answer = await daemon.dispatch(
+      "component.available",
+      { platform: "android" },
+      {
+        manageEventSubscription: () => undefined,
+        via: "socket",
+        principal: "operator",
+        role: "admin",
+      },
+    );
+
+    expect(answer.platforms).toMatchObject([
+      {
+        platform: "android",
+        unavailable: {
+          code: "tools-missing",
+          reason: expect.stringContaining("No Android SDK found. Install it."),
+        },
+      },
+    ]);
   });
 });

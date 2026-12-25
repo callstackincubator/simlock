@@ -6,6 +6,7 @@ import {
   type CleanupReaper,
   type Doctor,
   type HostFacts,
+  type IosModes,
   type Nuke,
   type BaselineService,
   type WarmKindForgetter,
@@ -41,6 +42,7 @@ import type { ContractDispatcher, OwnerRoutedFacts } from "../dispatch/index.js"
 import { classifyError } from "./error-code.js";
 import { type RelayTargets, type TwoWayRelayTargets } from "./relay.js";
 import { type Settings } from "./settings.js";
+import type { UpdateControl } from "../dispatch/index.js";
 import { type UpdateCoordinator } from "./update-coordinator.js";
 
 /**
@@ -54,9 +56,14 @@ export interface DaemonServerEngineOptions {
   readonly capacity: CapacityReader;
   readonly warmPool: WarmPoolReader;
   readonly deviceModes: DeviceModeReader;
+  /** why: the iOS modes in effect, which the catalog names; absent, those of `ios.modes`. */
+  readonly iosModes?: IosModes | undefined;
   readonly catalog: CatalogReader;
   readonly backendIds?: DispatcherOptions["backendIds"];
-  readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
+  readonly components: Pick<
+    ComponentInstaller,
+    "available" | "install" | "inProgress" | "list" | "remove"
+  >;
   readonly doctor?: Doctor;
   readonly eventHistory: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
   readonly historyPath?: string;
@@ -64,6 +71,7 @@ export interface DaemonServerEngineOptions {
   readonly hostFacts: () => HostFacts;
   readonly load?: () => StatusLoad | undefined;
   readonly gatewayState?: DispatcherOptions["gatewayState"];
+  readonly gatewayUpdateHold?: DispatcherOptions["gatewayUpdateHold"];
   readonly instanceId: string;
   readonly queue: QueueControl;
   readonly presence?: DispatcherOptions["presence"];
@@ -90,6 +98,7 @@ export interface DaemonServerEngineOptions {
   readonly tokens?: TokenOperations;
   readonly handovers?: HandoverOperations;
   readonly update?: UpdateCoordinator;
+  readonly updateControl?: UpdateControl;
   readonly settings?: Settings;
 }
 
@@ -225,6 +234,7 @@ export function buildDispatcher(
     catalog: options.catalog,
     ...(options.backendIds === undefined ? {} : { backendIds: options.backendIds }),
     deviceModes: options.deviceModes,
+    iosModes: options.iosModes,
     clock: options.clock,
     components: options.components,
     config: options.config,
@@ -237,6 +247,9 @@ export function buildDispatcher(
     hostFacts: options.hostFacts,
     ...(options.load === undefined ? {} : { load: options.load }),
     ...(options.gatewayState === undefined ? {} : { gatewayState: options.gatewayState }),
+    ...(options.gatewayUpdateHold === undefined
+      ? {}
+      : { gatewayUpdateHold: options.gatewayUpdateHold }),
     ...(options.memoryPressure === undefined
       ? {}
       : { memoryPressure: () => options.memoryPressure?.current() }),
@@ -266,6 +279,7 @@ export function buildDispatcher(
       ? {}
       : { closeConnectionsForToken: options.closeConnectionsForToken }),
     ...(options.update === undefined ? {} : { update: options.update }),
+    ...(options.updateControl === undefined ? {} : { updateControl: options.updateControl }),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     version: options.version,
   });

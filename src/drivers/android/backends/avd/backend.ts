@@ -6,6 +6,7 @@ import {
   type ComponentFootprint,
   type ComponentInstallProgress,
   type ComponentInstallResult,
+  type ComponentOffer,
   type ComponentReceipt,
   type ComponentRemoval,
   type ExactDeviceRequest,
@@ -42,6 +43,7 @@ import {
   type SnapshotColdBootDiagnostic,
 } from "./emulator.js";
 import { HostGpu, type HostGpuCheckedDiagnostic } from "./host-gpu.js";
+import { offeredImages } from "./offered-images.js";
 import { Ownership } from "./ownership.js";
 import { PublishedImages } from "./published-images.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
@@ -485,6 +487,16 @@ export class AvdBackend {
       ...(await this.#publishedImages.installBytes(component, options.signal)),
       path: this.#services.sdk.root,
     };
+  }
+
+  availableComponents({ signal }: { readonly signal: AbortSignal }): Promise<ComponentOffer> {
+    return offeredImages({
+      processRunner: this.#services.processRunner,
+      published: this.#publishedImages,
+      sdk: this.#services.sdk,
+      signal,
+      systemImages: this.#systemImages,
+    });
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {

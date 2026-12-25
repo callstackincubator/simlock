@@ -18,12 +18,13 @@ export const SECRET_SETTING_KEYS: readonly string[] = [
   "gateway.alerts.destinations",
 ];
 
-/** why: the keys that name a program the daemon runs; changed on the machine only (ADR 0099 §5). */
-export const PROGRAM_SETTING_KEYS: readonly string[] = [
-  "gateway.admission.command",
-  "lease.admission.command",
-  "capabilities.agent-device.command",
-];
+/** why: what a machine runs is said on that machine alone (ADR 0099 §5, ADR 0147 §6), so no call from elsewhere changes these; each has the words that say why. */
+export const MACHINE_ONLY_SETTINGS: Readonly<Record<string, string>> = {
+  "gateway.admission.command": "names a program the daemon runs",
+  "lease.admission.command": "names a program the daemon runs",
+  "capabilities.agent-device.command": "names a program the daemon runs",
+  "update.verify": "says whether an update checks who built the release",
+};
 
 type Plain = Readonly<Record<string, unknown>>;
 
@@ -190,7 +191,7 @@ function flagsOf(key: string, running: unknown, saved: unknown, input: SettingsR
   return {
     inFile: valueAt(input.file, key.split(".")) !== undefined,
     apply: LIVE_SETTING_KEYS.includes(key) ? ("live" as const) : ("restart" as const),
-    machineOnly: PROGRAM_SETTING_KEYS.includes(key),
+    machineOnly: Object.hasOwn(MACHINE_ONLY_SETTINGS, key),
     pending: input.saved !== undefined && canonical(running) !== canonical(saved),
   };
 }

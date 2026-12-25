@@ -1,16 +1,19 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
 import { EventBus } from "../bus/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeIpcTransport } from "../ports/link/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { createDaemonProbe } from "../updater/index.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { eventPayload } from "../test-support/events.js";
 import { promiseState } from "../test-support/promise-state.js";
+import type { StoredDatabases } from "./stored-databases.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import {
@@ -29,13 +32,19 @@ afterEach(stopTestDaemons);
 describe("daemon.update", () => {
   interface RigSetup {
     readonly version?: string;
-    readonly view?: NpmOutcome;
+    readonly view?: NpmOutcome & { readonly databases?: unknown };
+    readonly databases?: StoredDatabases;
     readonly launcher?: FakeUpdaterLauncher;
     readonly packageRoot?: string;
     readonly otherRoleRunning?: boolean;
     readonly npm?: FakeNpmCli;
     readonly lease?: { readonly defaultTtlMs: number };
   }
+  const updateSetup = ({ databases, otherRoleRunning, packageRoot }: RigSetup) => ({
+    ...(databases === undefined ? {} : { databases }),
+    ...(packageRoot === undefined ? {} : { packageRoot }),
+    ...(otherRoleRunning === undefined ? {} : { otherRoleRunning }),
+  });
   async function updateRig(leases: number, devices = 2, setup: RigSetup = {}) {
     const npm =
       setup.npm ??
@@ -47,15 +56,7 @@ describe("daemon.update", () => {
     const harness = await createHarness({
       iosMaxDevices: devices,
       ...(setup.lease === undefined ? {} : { lease: setup.lease }),
-      update: {
-        npm,
-        launcher,
-        version: setup.version ?? "0.3.0",
-        ...(setup.packageRoot === undefined ? {} : { packageRoot: setup.packageRoot }),
-        ...(setup.otherRoleRunning === undefined
-          ? {}
-          : { otherRoleRunning: setup.otherRoleRunning }),
-      },
+      update: { npm, launcher, version: setup.version ?? "0.3.0", ...updateSetup(setup) },
     });
     const client = await createClient(harness.socketPath);
     await hello(client);
@@ -115,7 +116,7 @@ describe("daemon.update", () => {
         logPath: "/data/daemon.log",
       },
     ]);
-    expect(idle.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: false }]);
+    expect(idle.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: false, automatic: false }]);
 
     const held = await updateRig(2);
     await expect(held.client.request("daemon.update", {})).resolves.toMatchObject({
@@ -142,7 +143,9 @@ describe("daemon.update", () => {
       payload: { started: true, update: run("installing", true) },
     });
     expect(forced.launcher.launches).toHaveLength(1);
-    expect(forced.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: true }]);
+    expect(forced.started).toEqual([
+      { from: "0.3.0", to: "0.4.0", forced: true, automatic: false },
+    ]);
     expect(forced.registry.snapshot.leases).toHaveLength(2);
 
     const waiting = await updateRig(2);
@@ -152,7 +155,9 @@ describe("daemon.update", () => {
       payload: { started: false, update: run("installing", true) },
     });
     expect(waiting.launcher.launches).toHaveLength(1);
-    expect(waiting.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: false }]);
+    expect(waiting.started).toEqual([
+      { from: "0.3.0", to: "0.4.0", forced: false, automatic: false },
+    ]);
 
     const converge = deferred<void>();
     const npm = new FakeNpmCli({
@@ -614,6 +619,12 @@ describe("daemon.update", () => {
 
   it("refuses an update that cannot resolve, change or install anything, and answers upToDate when nothing is needed", async () => {
     const newerThanLatest = { version: "0.5.0-rc.1" };
+    const newerDatabase = (output: string): RigSetup => ({
+      databases: async () => [
+        { file: "state.db", ofWorker: false, parts: new Map([["registry", 14]]) },
+      ],
+      view: { ok: true, output, databases: { "state.db": { registry: 13 } } },
+    });
     const cases: readonly {
       readonly name: string;
       readonly setup: RigSetup;
@@ -650,6 +661,17 @@ describe("daemon.update", () => {
           ok: true,
           payload: { started: false, upToDate: true, resolved: "0.4.0", version: "0.5.0-rc.1" },
         },
+      },
+      {
+        name: "the running version, whatever its list says",
+        setup: newerDatabase("0.3.0"),
+        input: { version: "0.3.0" },
+        reply: { ok: true, payload: { started: false, upToDate: true, resolved: "0.3.0" } },
+      },
+      {
+        name: "a database is newer than the release reads, and simlock was not installed with npm",
+        setup: { ...newerDatabase("0.4.0"), packageRoot: "/src/simlock" },
+        reply: { ok: false, error: { code: "UPDATE_DATABASE_NEWER" } },
       },
       {
         name: "simlock was not installed with npm",
@@ -769,6 +791,82 @@ describe("daemon.update", () => {
 });
 
 // why: a stop lands between two awaits of one call, an ordering no request over the socket can force.
+describe("a worker started by the updater it shares with its gateway (ADR 0125 §10)", () => {
+  const UPDATER = "/usr/bin/node /opt/simlock/dist/updater/main.js";
+  const lock = { pid: 555, role: "gateway", from: "0.3.0", to: "0.4.0", withWorker: true };
+  const asking = { model: "iPhone 16", osVersion: "26.5", platform: "ios" as const };
+
+  async function startedByUpdater() {
+    const supervisor = new FakeProcessSupervisor([555]);
+    supervisor.answerCommandLine(555, UPDATER);
+    const harness = await createHarness({
+      update: {
+        npm: new FakeNpmCli({ view: [{ ok: true, output: "0.5.0" }] }),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.4.0",
+        supervisor,
+        lock: JSON.stringify(lock),
+      },
+    });
+    const client = await createClient(harness.socketPath);
+    await hello(client);
+    const shown = async () =>
+      ((await client.request("status.get", {})).payload as { daemon: { update: unknown } }).daemon
+        .update;
+    return { ...harness, client, shown, supervisor };
+  }
+
+  it.each([
+    ["has ended", 2_000, ({ supervisor }) => supervisor.markDead(555)],
+    [
+      "left a pid that another program has now",
+      2_000,
+      ({ supervisor }) => supervisor.answerCommandLine(555, "/usr/bin/vim notes.txt"),
+    ],
+    [
+      "has given up its lock",
+      2_000,
+      ({ updateFilesystem }) => updateFilesystem.rm("/home/simlock/updater.json"),
+    ],
+    ["never ends", 30 * 60_000, () => undefined],
+  ] satisfies [string, number, (rig: Awaited<ReturnType<typeof startedByUpdater>>) => unknown][])(
+    "refuses new leases from its first moment, on every way in, and takes them by itself once that updater %s",
+    async (_name, withinMs, ends) => {
+      const rig = await startedByUpdater();
+      const refused = await rig.client.request("lease.request", { ...asking, requesterId: "a" });
+      expect(refused).toMatchObject({ ok: false, error: { code: "DAEMON_UPDATING" } });
+      await expect(
+        rig.daemon.dispatch(
+          "lease.request",
+          { ...asking, requesterId: "gw:one:b", noWait: true, allowDownload: false },
+          {
+            via: "uplink",
+            principal: "gateway",
+            role: "admin",
+            manageEventSubscription: () => undefined,
+          },
+        ),
+      ).rejects.toMatchObject({ name: "DaemonUpdatingError" });
+      expect(await rig.shown(), "a gateway waits for a worker that says so").toMatchObject({
+        stage: "restarting",
+        from: "0.3.0",
+        to: "0.4.0",
+      });
+
+      const released = vi.spyOn(rig.engine.leasing, "releaseUpdateHold");
+      await ends(rig);
+      await advanceUntil(rig.clock, () => released.mock.calls.length > 0, {
+        withinMs: withinMs + 60_000,
+        stepMs: Math.max(2_000, withinMs / 30),
+      });
+      expect(await rig.shown()).toBeNull();
+      await expect(
+        rig.client.request("lease.request", { ...asking, requesterId: "a" }),
+      ).resolves.toMatchObject({ ok: true });
+    },
+  );
+});
+
 describe("the update coordinator when the daemon stops", () => {
   type Gate = "lookup" | "install check" | "lease hold" | "launch";
 
@@ -802,13 +900,16 @@ describe("the update coordinator when the daemon stops", () => {
           await pass("install check");
           return { ok: true, output: "/opt" };
         },
-        install: () => Promise.reject(new Error("the daemon installs nothing")),
       },
       latestVersion: () => null,
+      databases: async () => [],
+      releaseCheck: null,
       launcher,
       settings: { fileProblem: async () => undefined },
+      logger: new NoopLogger(),
       leasing: {
         holdForUpdate: () => pass("lease hold"),
+        holdForUpdateIfIdle: async () => true,
         releaseUpdateHold: async () => undefined,
       },
       registry: { snapshot: { leases } },
@@ -847,6 +948,19 @@ describe("the update coordinator when the daemon stops", () => {
       expect(rig.launcher.launches).toEqual([]);
     },
   );
+
+  it("a stop during an automatic update's install check starts no updater and stores nothing, whatever its caller still wants", async () => {
+    const rig = gatedRig("install check");
+    await rig.ready;
+    await rig.coordinator.readResultFile();
+    const asked = rig.coordinator.startAutomatic("0.4.0", () => true);
+    await rig.atGate;
+    await rig.coordinator.stop();
+    rig.open();
+    expect(await asked).toBe("cancelled");
+    expect(rig.launcher.launches).toEqual([]);
+    expect(await rig.filesystem.exists("/data/auto-update.json")).toBe(false);
+  });
 
   it("a last lease that ends, or a forced call that waited its turn, starts no updater once the daemon stops", async () => {
     for (const stops of [false, true]) {

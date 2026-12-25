@@ -19,6 +19,10 @@ export interface UpdateLaunch extends LaunchBase {
   readonly restart?: undefined;
   readonly from: string;
   readonly to: string;
+  /** why: ADR 0125 §10: a gateway's updater also stops, backs up and starts the worker of its install. */
+  readonly withWorker?: boolean;
+  /** why: ADR 0147 §2: the hash our workflow signed, in hex, which the downloaded package must have. Absent when the check is off. */
+  readonly sha512?: string;
 }
 
 /** why: ADR 0099 §6: stop, wait and start again; no version, no install. */
@@ -49,9 +53,13 @@ export class NodeUpdaterLauncher implements UpdaterLauncher {
           ...(options.restart === true
             ? ["--restart"]
             : ["--from", options.from, "--to", options.to]),
+          ...(options.restart !== true && options.sha512 !== undefined
+            ? ["--sha512", options.sha512]
+            : []),
           "--pid",
           String(options.pid),
           ...(options.role === "gateway" ? ["--gateway"] : []),
+          ...(options.restart !== true && options.withWorker === true ? ["--with-worker"] : []),
         ],
         {
           detached: true,

@@ -76,13 +76,14 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | bus | Post-commit business events and their in-memory ring | [bus](../../src/bus/AGENTS.md) |
 | state | `state.db`: opens it, refuses an old file, damage and a newer version, migrates each owner's tables | [state](../../src/state/AGENTS.md) |
 | history | The durable event history: `history.db`, prune, set-aside, projections (usage: request, minute and device fact rows) | [history](../../src/history/AGENTS.md) |
-| ports | Every external API behind an interface, with a fake; `ws` loads lazily, in the CLI only for `simlock tunnel` | [ports](../../src/ports/AGENTS.md) |
+| ports | Every external API behind an interface, with a fake; `ws` loads lazily, in the CLI only for `simlock tunnel`; the check of who built a release (`src/ports/service/release-check/`) is a process of its own, the only one that loads `sigstore` | [ports](../../src/ports/AGENTS.md) |
 | host-load | CPU, memory and disk load samples | [host-load](../../src/host-load/AGENTS.md) |
 | instructions | The static rules text for agents: `simlock instructions`, the MCP server instructions and resource; `simlock setup`, which installs the router skill | [instructions](../../src/instructions/AGENTS.md) |
 | agent-identity | Default requester id for CLI and MCP | [agent-identity](../../src/agent-identity/AGENTS.md) |
 | shared | Small pure helpers two or more components use; imports nothing | [shared](../../src/shared/AGENTS.md) |
 | daemon-protocol | Socket framing and the protocol version | [daemon-protocol](../../src/daemon-protocol/AGENTS.md) |
 | test-support | Shared test helpers | [test-support](../../src/test-support/AGENTS.md) |
+| simslim | Runs the simslim program Simlock ships, which turns off an iOS simulator's background services, and reads its answers | [simslim](../../src/simslim/AGENTS.md) |
 | `ui/` | Web console, served by the daemon: data, model, state, design system and screens in layers | [ui](../../ui/AGENTS.md) · [console.mdx](../../website/src/content/docs/docs/reference/console.mdx) |
 | `packages/e2e` | The `@simlock/e2e` package: the device provider the `e2e` test runner leases simulators and emulators through. A second npm package of this workspace, released with `simlock` under one version | [ADR 0077](adr/0077-the-repository-is-a-workspace-and-its-packages-release-together-under-one-version.md) · [README](../../packages/e2e/README.md) |
 
@@ -104,6 +105,7 @@ Arrows point from the optional to the required (architecture rule 15).
 | `not-modules` | Core, leasing, drivers, gateway and contract import nothing from modules or module-registry |
 | `not-agent-device` | Core, leasing and drivers import nothing from agent-device |
 | `host-load-imports-ports-only`, `not-host-load` | host-load stands alone, apart from shared |
+| `simslim-imports-ports-only`, `not-simslim` | simslim imports ports and shared only; only the daemon imports it, and hands it to the iOS driver through the port the driver declares |
 | `alerts-imports-bus-ports-core-only`, `not-alerts` | alerts imports the bus, ports and core only; only `src/daemon/main.ts` imports it |
 | `not-stream`, `stream-not-edges` | Nothing required imports stream; stream imports no frontend, gateway or driver |
 | `not-input`, `input-not-edges` | Nothing required imports input; input imports no frontend, gateway or driver |

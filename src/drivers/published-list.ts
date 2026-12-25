@@ -7,6 +7,8 @@ const GIBIBYTE = 1024 ** 3;
 const KEPT_MS = 24 * 60 * 60_000;
 export const LIST_READ_TIMEOUT_MS = 10_000;
 const LIST_MAX_BYTES = 5 * 1024 * 1024;
+/** why: a vendor's list is a claim: whatever it holds, the versions Simlock offers from it stay a list a person can read. */
+export const MAX_OFFERED = 100;
 
 export interface PublishedListOptions<Rows> {
   readonly clock: Clock;

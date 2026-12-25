@@ -90,11 +90,17 @@ export interface NukeServiceOptions {
  */
 export class NukeService implements NukeExecutor {
   #tail: Promise<void> = Promise.resolve();
+  #open = 0;
 
   readonly #logger: Logger;
 
   constructor(private readonly options: NukeServiceOptions) {
     this.#logger = options.logger?.child("nuke") ?? new NoopLogger();
+  }
+
+  /** why: a nuke that waits for another one, or for a seed settle, counts too. */
+  get busy(): boolean {
+    return this.#open > 0;
   }
 
   async nuke(deleteDevices: boolean, platform?: Platform): Promise<NukeReport> {
@@ -103,6 +109,7 @@ export class NukeService implements NukeExecutor {
     this.#tail = new Promise<void>((resolve) => {
       release = resolve;
     });
+    this.#open += 1;
     await previous;
     try {
       return await this.options.seedSettler.holdWhile(
@@ -110,6 +117,7 @@ export class NukeService implements NukeExecutor {
         platform,
       );
     } finally {
+      this.#open -= 1;
       release();
     }
   }

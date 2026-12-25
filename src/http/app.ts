@@ -6,7 +6,7 @@ import type { LeaseSocket, LeaseSocketAccept, SessionOutcome } from "../ports/li
 
 import type { Identity } from "../auth/index.js";
 import { eventsPageQuery } from "../contract/events-page/index.js";
-import { usageWindow } from "../contract/grammar/index.js";
+import { checkDowngrade, usageWindow } from "../contract/grammar/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import { registerLeaseRequestRoutes } from "./app-lease-request-routes.js";
 import { registerLeaseRoutes } from "./app-lease-routes.js";
@@ -42,12 +42,17 @@ import {
   tokenListRoute,
   restartRoute,
   updateRoute,
+  updateNowRoute,
+  updatePauseRoute,
+  updateResumeRoute,
+  updateStatusRoute,
   workerDrainRoute,
   workerListRoute,
   workerRemoveRoute,
   workerUndrainRoute,
   workerUpdateRoute,
 } from "./admin-declarations.js";
+import { DispatchError } from "../dispatch/index.js";
 import { buildHttpSession } from "./dispatcher-session.js";
 import { badRequest, errorResponse, mapError } from "./errors.js";
 import {
@@ -349,13 +354,32 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   });
 
   app.openapi({ ...updateRoute, middleware: [agentAuth, emptyBodyAsNone] }, async (c) => {
-    const update = await deps.dispatch(
-      "daemon.update",
-      c.req.valid("json"),
-      buildHttpSession(c.get("identity")),
+    const { allowDowngrade, ...request } = c.req.valid("json");
+    const session = buildHttpSession(c.get("identity"));
+    const checked = await checkDowngrade(
+      request,
+      allowDowngrade,
+      () => deps.dispatch("daemon.update", { query: true }, session),
+      'To go back, add "allowDowngrade": true.',
     );
+    if ("refusal" in checked) throw new DispatchError("UPDATE_DOWNGRADE", checked.refusal);
+    const update = await deps.dispatch("daemon.update", checked.request, session);
     return c.json(update, update.started ? 202 : 200);
   });
+
+  app.openapi({ ...updateStatusRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("update.status", {}, buildHttpSession(c.get("identity"))), 200),
+  );
+
+  for (const [route, operation] of [
+    [updatePauseRoute, "update.pause"],
+    [updateResumeRoute, "update.resume"],
+    [updateNowRoute, "update.now"],
+  ] as const) {
+    app.openapi({ ...route, middleware: [agentAuth] }, async (c) =>
+      c.json(await deps.dispatch(operation, {}, buildHttpSession(c.get("identity"))), 200),
+    );
+  }
 
   app.openapi({ ...restartRoute, middleware: [agentAuth] }, async (c) =>
     c.json(await deps.dispatch("daemon.restart", {}, buildHttpSession(c.get("identity"))), 202),

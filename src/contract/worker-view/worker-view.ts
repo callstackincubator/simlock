@@ -30,8 +30,12 @@ export const WORKER_VIEW_BASELINE_EVENTS = [
   "baseline.stale",
 ] as const;
 
-// why: a worker's `update` and `lastUpdateFailure` change on these two events (ADR 0042 §11), so a gateway reads its status again at once.
-export const WORKER_VIEW_UPDATE_EVENTS = ["daemon.update-started", "daemon.update-failed"] as const;
+// why: a worker's `update`, `lastUpdateFailure` and `autoUpdate` change on these three events (ADR 0042 §11, ADR 0125), so a gateway reads its status again at once.
+export const WORKER_VIEW_UPDATE_EVENTS = [
+  "daemon.update-started",
+  "daemon.update-failed",
+  "daemon.update-skipped",
+] as const;
 
 type Output<Name extends keyof typeof OPERATIONS> = z.infer<(typeof OPERATIONS)[Name]["output"]>;
 type WorkerView = z.infer<typeof workerViewSchema>;
@@ -49,6 +53,7 @@ export type WorkerViewReport = Pick<WorkerView, "health" | "host"> &
   Partial<
     Pick<
       WorkerView,
+      | "autoUpdate"
       | "baselines"
       | "capabilities"
       | "capacity"
@@ -95,6 +100,7 @@ export function workerViewFields(reads: WorkerReads): WorkerViewReport {
     latestVersion: status.daemon.latestVersion,
     update: status.daemon.update,
     waiting: status.waiting ?? [],
+    ...(status.daemon.autoUpdate === undefined ? {} : { autoUpdate: status.daemon.autoUpdate }),
     ...(status.capabilities === undefined ? {} : { capabilities: status.capabilities }),
     ...(status.capacity === undefined ? {} : { capacity: status.capacity }),
     ...(status.warmPool === undefined ? {} : { warmPool: status.warmPool }),

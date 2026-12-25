@@ -30,6 +30,7 @@ simlock status
 Daemon: running (worker)
 Simlock: 0.7.0
 CLI: 0.7.0
+Automatic updates: off
 Console: http://127.0.0.1:4701/
 Host: macOS 15.5 arm64; xcode 16.4 (16F6)
 Load: CPU 38% busy (10 cores) · memory 9.2 GiB of 32.0 GiB available · swap 0 MiB used · pressure normal · disk 212.4 GiB of 994.7 GiB free · read 2s ago
@@ -52,6 +53,7 @@ Queue depth: 0
 | `Simlock` | The daemon's version, with `(0.7.1 available)` when a newer release exists. The `CLI` line is the version of the `simlock` you ran. |
 | `Gateway` | Shown only on a worker with a gateway: `connected`, `connecting`, `refused`, `unreachable` or `incompatible`, with the reason for the last three. See [`simlock status`](/simlock/docs/reference/cli#simlock-status). |
 | `Updating to`, `Last update failed` | Shown only during or after an update. See [Update Simlock](/simlock/docs/worker/daemon#update-simlock). |
+| `Automatic updates` | `off`, `managed by the gateway`, or the policy, window and minimum release age. `Last automatic update` and `Automatic update skipped` lines follow when there is one. See [Update by itself](/simlock/docs/worker/daemon#update-by-itself). |
 | `Console` | The web console's address. Shown only when HTTP is on. |
 | `Host` | The operating system, CPU architecture, and the Xcode version the iOS tools report. |
 | `Load` | CPU, memory, swap and free disk, and how many seconds ago they were read. A part that could not be read says `unavailable`. |

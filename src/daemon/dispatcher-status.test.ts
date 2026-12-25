@@ -15,6 +15,17 @@ import {
   session,
 } from "./test-dispatcher.js";
 
+const OFF_AUTO_UPDATE = {
+  policy: "off",
+  window: null,
+  minAgeMs: 259_200_000,
+  managedBy: null,
+  lastUpdate: null,
+  lastSkip: null,
+  paused: false,
+  halted: null,
+};
+
 describe("Dispatcher: status.get history", () => {
   it.each([
     {
@@ -345,6 +356,7 @@ describe("Dispatcher: status.get console address", () => {
       update: null,
       lastUpdateFailure: null,
       latestVersion: null,
+      autoUpdate: OFF_AUTO_UPDATE,
     });
     expect(off.daemon).toEqual({
       health: "running",
@@ -353,13 +365,14 @@ describe("Dispatcher: status.get console address", () => {
       update: null,
       lastUpdateFailure: null,
       latestVersion: null,
+      autoUpdate: OFF_AUTO_UPDATE,
     });
     expect("consoleUrl" in off.daemon).toBe(false);
   });
 });
 
 describe("Dispatcher: status.get host facts", () => {
-  it("reports operating system, version, architecture, and every driver's tool versions", async () => {
+  it("reports operating system, version, architecture, install id, and every driver's tool versions", async () => {
     const hostFacts = new HostFactsReader({
       clock: new FakeClock(0),
       drivers: [
@@ -372,6 +385,8 @@ describe("Dispatcher: status.get host facts", () => {
           toolVersions: () => Promise.resolve([{ name: "emulator", version: "35.4.9" }]),
         },
       ],
+      hostName: "mac-mini",
+      packageRoot: "/opt/homebrew/lib/node_modules/simlock",
       system: HOST_SYSTEM,
     });
     await hostFacts.refresh();
@@ -385,6 +400,7 @@ describe("Dispatcher: status.get host facts", () => {
       arch: "arm64",
       os: "macOS",
       osVersion: "15.5",
+      install: expect.stringMatching(/^[0-9a-f]{16}$/),
       tools: [
         { build: "16F6", name: "xcode", platform: "ios", version: "16.4" },
         { name: "emulator", platform: "android", version: "35.4.9" },
@@ -541,6 +557,7 @@ describe("Dispatcher: status.get while the daemon is starting", () => {
       update: null,
       lastUpdateFailure: null,
       latestVersion: null,
+      autoUpdate: OFF_AUTO_UPDATE,
     });
     expect(status.host).toEqual({ ...HOST_SYSTEM, tools: [] });
   });

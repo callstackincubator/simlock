@@ -47,6 +47,24 @@ describe("fitHostFacts", () => {
   });
 });
 
+describe("hostFactsSchema's install", () => {
+  it("accepts 16 lower-case hex characters or none, and refuses any other value", () => {
+    const host = { arch: "arm64", os: "macOS", osVersion: "15.5", tools: [] };
+
+    expect(hostFactsSchema.safeParse(host).success, "none").toBe(true);
+    expect(hostFactsSchema.safeParse({ ...host, install: "0123456789abcdef" }).success).toBe(true);
+    for (const install of [
+      "",
+      "0123456789abcde",
+      "0123456789abcdef0",
+      "0123456789ABCDEF",
+      "g123456789abcdef",
+    ]) {
+      expect(hostFactsSchema.safeParse({ ...host, install }).success, `"${install}"`).toBe(false);
+    }
+  });
+});
+
 describe("fitPlatformCatalog", () => {
   const entry = (customModels: string[]) => ({
     customModels,

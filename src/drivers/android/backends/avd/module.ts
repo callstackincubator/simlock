@@ -31,6 +31,7 @@ function platformBackend(services: AndroidServices, backend: AvdBackend): Platfo
     screenCapture: channels.screenCapture,
     virtual: {
       components: {
+        available: (options) => backend.availableComponents(options),
         find: (component) => backend.findComponent(component),
         footprint: (...args) => backend.componentFootprint(...args),
         install: (...args) => backend.installComponent(...args),

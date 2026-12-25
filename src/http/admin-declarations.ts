@@ -62,7 +62,7 @@ export const settingsPatchRoute = declareRoute({
   summary: "Change one or more settings in config.json, written at once or not at all",
   role: "admin",
   notes:
-    "The body maps dotted keys to values, 1 to 50 keys; a value replaces its key whole and `null` removes the key. Three keys apply at once (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`); every other waits for a restart. A key that names a program is changed only over the daemon's local socket. The answer is `GET /v1/settings`'s, plus `removed`: retired keys the write dropped.",
+    "The body maps dotted keys to values, 1 to 50 keys; a value replaces its key whole and `null` removes the key. Three keys apply at once (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`); every other waits for a restart. A key that names a program, and `update.verify`, is changed only over the daemon's local socket. The answer is `GET /v1/settings`'s, plus `removed`: retired keys the write dropped.",
   request: { json: settingsPatchBodySchema },
   reply: OPERATIONS["settings.set"].output,
 });
@@ -105,7 +105,11 @@ export const workerRemoveRoute = declareRoute({
 });
 
 const updateBodySchema = z
-  .object({ version: updateRequestedVersionSchema.optional(), force: z.boolean().optional() })
+  .object({
+    version: updateRequestedVersionSchema.optional(),
+    force: z.boolean().optional(),
+    allowDowngrade: z.boolean().optional(),
+  })
   .strict();
 
 export const updateRoute = declareRoute({
@@ -115,15 +119,70 @@ export const updateRoute = declareRoute({
   summary: "Update this daemon to a Simlock version",
   role: "admin",
   notes:
-    "The body is optional: without a version the newest release is installed. The daemon takes no new leases while it waits for its leases to end, installs and restarts. 202 when this call began the update; 200 when it followed an update that was already running, or nothing needed updating (`upToDate`). On a gateway it updates the gateway itself, with no lease wait: a gateway holds none.",
+    "The body is optional: without a version the newest release is installed. A version older than the running one is refused with 409 UPDATE_DOWNGRADE unless `allowDowngrade` is true. One that cannot read this daemon's `state.db` or `history.db` is refused with 409 UPDATE_DATABASE_NEWER, with or without it. One that Simlock's own release workflow did not build is refused with 409 UPDATE_NOT_VERIFIED, and one that could not be checked with 502 UPDATE_RESOLVE_FAILED, unless `update.verify` is false. The daemon takes no new leases while it waits for its leases to end, installs and restarts. 202 when this call began the update; 200 when it followed an update that was already running, or nothing needed updating (`upToDate`). On a gateway it updates the gateway itself, with no lease wait: a gateway holds none.",
   request: { optionalJson: updateBodySchema },
   reply: OPERATIONS["daemon.update"].output,
   status: 202,
   alsoStatus: 200,
   errors: {
-    409: ["UPDATE_UNSUPPORTED_INSTALL", "UPDATE_SHARED_INSTALL"],
+    409: [
+      "UPDATE_UNSUPPORTED_INSTALL",
+      "UPDATE_SHARED_INSTALL",
+      "UPDATE_DOWNGRADE",
+      "UPDATE_DATABASE_NEWER",
+      "UPDATE_NOT_VERIFIED",
+    ],
     502: ["UPDATE_RESOLVE_FAILED"],
   },
+});
+
+export const updateStatusRoute = declareRoute({
+  method: "get",
+  path: "/v1/update/status",
+  tag: "System",
+  summary: "See what the automatic update and its rollout are doing",
+  role: "admin",
+  notes:
+    "`autoUpdate` is the policy, the last update and skip, `paused` and `halted`. `rollout` is a gateway's: its release, its step and one entry per worker (`done`, `held`, `sent`, `next`, `skipped`, `drained` or `ahead`); it is `null` on a worker and with `update.auto` off.",
+  reply: OPERATIONS["update.status"].output,
+});
+
+const UPDATE_CHANGE_ERRORS = { 400: ["BAD_REQUEST"] } as const;
+
+export const updatePauseRoute = declareRoute({
+  method: "post",
+  path: "/v1/update/pause",
+  tag: "System",
+  summary: "Stop the automatic update from starting anything new",
+  role: "admin",
+  notes:
+    "Takes no body. A gateway releases the workers it holds and sends none; a worker's tick starts nothing. It lasts across a restart. 400 BAD_REQUEST on a worker that joined a gateway and with `update.auto` off. The answer is `GET /v1/update/status`'s.",
+  reply: OPERATIONS["update.pause"].output,
+  errors: UPDATE_CHANGE_ERRORS,
+});
+
+export const updateResumeRoute = declareRoute({
+  method: "post",
+  path: "/v1/update/resume",
+  tag: "System",
+  summary: "Clear a halt, a pause and a failed release",
+  role: "admin",
+  notes:
+    "Takes no body. Works with `update.auto` off. 400 BAD_REQUEST on a worker that joined a gateway. The answer is `GET /v1/update/status`'s.",
+  reply: OPERATIONS["update.resume"].output,
+  errors: UPDATE_CHANGE_ERRORS,
+});
+
+export const updateNowRoute = declareRoute({
+  method: "post",
+  path: "/v1/update/now",
+  tag: "System",
+  summary: "Let the automatic update start outside its window",
+  role: "admin",
+  notes:
+    "Takes no body. It lasts until nothing more may start, or 24 hours. 400 BAD_REQUEST while the rollout is halted, on a worker that joined a gateway and with `update.auto` off. The answer is `GET /v1/update/status`'s.",
+  reply: OPERATIONS["update.now"].output,
+  errors: UPDATE_CHANGE_ERRORS,
 });
 
 export const restartRoute = declareRoute({
@@ -146,14 +205,21 @@ export const workerUpdateRoute = declareRoute({
   summary: "Update one worker to a Simlock version",
   role: "admin",
   notes:
-    "The body is optional, as for `POST /v1/update`. The gateway asks the worker to update; the worker takes no new leases while it waits for its leases to end. 202 when this call began the update; 200 when it followed one that was running, or nothing needed updating (`upToDate`). A worker that shows `incompatible` can be updated too. The gateway's drain set is not touched. Gateway only: a worker answers 501 UNSUPPORTED_IN_WORKER_MODE.",
+    "The body is optional, as for `POST /v1/update`. An older version also needs `gateway.allowDowngrade` in the worker's own settings. The gateway asks the worker to update; the worker takes no new leases while it waits for its leases to end. 202 when this call began the update; 200 when it followed one that was running, or nothing needed updating (`upToDate`). A worker that shows `incompatible` can be updated too. The gateway's drain set is not touched. Gateway only: a worker answers 501 UNSUPPORTED_IN_WORKER_MODE.",
   request: { params: workerParamsSchema, optionalJson: updateBodySchema },
   reply: OPERATIONS["worker.update"].output,
   status: 202,
   alsoStatus: 200,
   errors: {
     404: ["UNKNOWN_WORKER"],
-    409: ["WORKER_NOT_CONNECTED", "UPDATE_UNSUPPORTED_INSTALL", "UPDATE_SHARED_INSTALL"],
+    409: [
+      "WORKER_NOT_CONNECTED",
+      "UPDATE_UNSUPPORTED_INSTALL",
+      "UPDATE_SHARED_INSTALL",
+      "UPDATE_DOWNGRADE",
+      "UPDATE_DATABASE_NEWER",
+      "UPDATE_NOT_VERIFIED",
+    ],
     502: ["UPDATE_RESOLVE_FAILED"],
     501: ["UNSUPPORTED_IN_WORKER_MODE"],
   },
@@ -332,6 +398,10 @@ export const componentInstallRoute = declareRoute({
 
 export const ADMIN_ROUTES = [
   updateRoute,
+  updateStatusRoute,
+  updatePauseRoute,
+  updateResumeRoute,
+  updateNowRoute,
   restartRoute,
   workerListRoute,
   inboxRoute,

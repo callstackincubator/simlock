@@ -22,3 +22,4 @@ export {
   type AdmissionDecision,
   type AdmissionOptions,
 } from "./admission.js";
+export { runUpdateCall, type UpdateControl } from "./update-control.js";

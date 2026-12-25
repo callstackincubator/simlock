@@ -36,6 +36,7 @@ export interface ItemAction {
     | "undrain"
     | "remove-worker"
     | "update-worker"
+    | "resume-update"
     | "force-update"
     | "remove-phone"
     | "enrol-phone"
@@ -444,6 +445,20 @@ export function enrolWrite(action: ItemAction, input: EnrolInput): ItemAction {
   };
 }
 
+// why: a halted rollout waits for a person; resuming clears the halt and the gateway goes on.
+function resumeUpdateAction(itemKey: string): ItemAction {
+  return {
+    danger: false,
+    failure: "Couldn't resume the update",
+    id: "resume-update",
+    itemKey,
+    label: "Resume",
+    method: "POST",
+    path: "/v1/update/resume",
+    success: { title: "Resumed the update" },
+  };
+}
+
 const FIX_OF: Readonly<Partial<Record<InboxItem["condition"], ItemAction["id"]>>> = {
   drained: "undrain",
   "update failed": "update-worker",
@@ -487,6 +502,8 @@ export function inboxActions(
         }),
       };
     }
+    case "update halted":
+      return { fix: resumeUpdateAction(item.key), menu: [] };
     case "quarantined":
     case "stalled":
     case "absent":

@@ -22,7 +22,7 @@ Does: one interface per external API, each with a Node adapter and a fake.
 
 Families:
 
-- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `http`, `ids`, `keys`, `link`, `logging`, `process`, `service`, `stats`, `storage`, `supervision`, `tcp`, `websocket`, `ws-uplink`. Each has an index, the only file another family or module imports (`src/lint-rules.test.ts` holds it), and its tests and files sit beside it. There is no index above the families, so a change to one reruns only the tests that load it. `http/testing.ts` (`FakeWebhookPoster`) and `process/testing.ts` (`ScriptedProcessRunner`, `ScriptedProcessExpectation`) are the two other entries: only a test, a `test-*.ts` helper or another testing entry imports one, and the index holds no fake of the runner.
+- `src/ports/` holds one directory per family. Each has an index, the only file another family or module imports (`src/lint-rules.test.ts` holds it), and its tests and files sit beside it. There is no index above the families, so a change to one reruns only the tests that load it. `http/testing.ts` (`FakeWebhookPoster`) and `process/testing.ts` (`ScriptedProcessRunner`, `ScriptedProcessExpectation`) are the two other entries: only a test, a `test-*.ts` helper or another testing entry imports one, and the index holds no fake of the runner.
 
 Lazy loading:
 
@@ -30,8 +30,8 @@ Lazy loading:
   load it statically, so they sit in the `ws-uplink` family, which the CLI and the MCP server never
   import; `src/cli/lazy-loading.test.ts` watches every family for that. The last loads it with `import()` on its first `connect`, so in the CLI and
   the MCP server only `simlock tunnel` and a remote typed client (`url` and `token`) load it.
-- `storage/sqlite.ts` is the only file that names `node:sqlite`, loaded with a dynamic `import()` on first
-  open. On a Node without it `open` throws `SqliteUnavailableError`.
+- Only `service/release-check/` names `sigstore`, in its own process.
+- Only `storage/sqlite.ts` names `node:sqlite`, loaded with `import()` on first open. On a Node without it `open` throws `SqliteUnavailableError`.
 - `filterSqliteExperimentalWarning` drops Node's one SQLite `ExperimentalWarning` and no other. A
   process calls it before its first open.
 
@@ -47,7 +47,7 @@ Files and modes:
 - `launcherFor` (`service/service-launcher.ts`) chooses the start for both: kickstart a
   loaded service, else spawn a daemon.
 - `service/launcher/main.swift` holds the contract with `simlock-daemon`.
-- `service/testing.ts` (`FakeLaunchd`) is a testing entry too.
+- `service/testing.ts` (`FakeLaunchd`) is a testing entry.
 - The loopback ports (`TcpProbe`, `TcpStreamConnector`, `TcpListenerFactory`) use `127.0.0.1`
   unless the caller names `::1`.
 

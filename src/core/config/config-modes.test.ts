@@ -32,6 +32,7 @@ describe("loadConfig modes (ADR 0005)", () => {
     expect(config.http.enabled).toBe(true);
     expect(config.gateway).toEqual({
       localLeases: "allow",
+      allowDowngrade: false,
       disconnectedRetentionMs: 24 * 60 * 60_000,
       execTimeoutMs: 11 * 60_000,
       leaseRequestTimeoutMs: 5 * 60_000,
@@ -213,7 +214,13 @@ describe("loadConfig modes (ADR 0005)", () => {
 
     const config = await load({ update: { check: false } }, { role: "gateway", warn });
 
-    expect(config.update).toEqual({ check: false });
+    expect(config.update).toEqual({
+      check: false,
+      auto: "off",
+      minAgeMs: 259_200_000,
+      maxUnavailable: 1,
+      verify: true,
+    });
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -326,6 +333,20 @@ describe("loadConfig modes (ADR 0005)", () => {
       { overrides: { gateway: joined } },
     );
     expect(overridden.gateway.localLeases).toBe("deny");
+  });
+
+  it("loads gateway.allowDowngrade as off unless set, with or without a gateway.url, refuses what is no boolean, and warns about it in a gateway's file", async () => {
+    expect((await load({})).gateway.allowDowngrade).toBe(false);
+    expect((await load({ gateway: { allowDowngrade: true } })).gateway.allowDowngrade).toBe(true);
+    await expect(load({ gateway: { allowDowngrade: "yes" } })).rejects.toThrow(
+      '"gateway.allowDowngrade"',
+    );
+
+    const warn = vi.fn();
+    await load({ gateway: { allowDowngrade: true } }, { role: "gateway", warn });
+    expect(warn.mock.calls.map(([message]) => message)).toEqual([
+      'Ignoring "gateway.allowDowngrade": it points a worker at its gateway, and this daemon runs in gateway mode.',
+    ]);
   });
 
   it("refuses a worker that names a gateway but no join token, and the reverse", async () => {

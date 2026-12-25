@@ -19,7 +19,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | --- | --- | --- |
 | 0 | — | Success (or a held `simlock lease` ended cleanly). |
 | 1 | `INTERNAL`, `PROVISION_FAILED`, `UNKNOWN_LEASE`, `UNKNOWN_FILE`, `NOT_A_FILE`, `NOT_A_FOLDER`, `UNKNOWN_APP`, `APP_FILES_UNSUPPORTED`, `APP_FILES_FAILED`, `STDIN_FILE_FAILED`, `FILE_TOO_LARGE`, `LEASE_FILES_FULL`, `FILE_BUSY`, `UPLOAD_STALLED`, `BASELINE_SAVE_FAILED`, `SEED_SETTLE_FAILED`, `FORBIDDEN`, `ADMIN_AUTHENTICATION_FAILED`, `SETUP_MCP_FAILED`, `SETUP_INSTALL_FAILED`, `DAEMON_STARTUP_FAILED`, `DAEMON_CONNECTION_LOST`, `REMOTE_UNREACHABLE`, `UNAUTHENTICATED`, `DAEMON_STOPPING`, `DAEMON_UPDATING`, `HANDSHAKE_REQUIRED`, `PROTOCOL_VERSION_UNSUPPORTED`, `WORKER_UNREACHABLE`, `RELAY_TARGET_MISSING`, `ALERT_SEND_FAILED`, `UPDATE_RESOLVE_FAILED`, `HISTORY_UNAVAILABLE`, `DOCTOR_UNAVAILABLE`, `INPUT_UNAVAILABLE`, `NUKE_UNAVAILABLE`, `UNKNOWN_DAEMON_ERROR`, `SERVICE_FAILED`, `CANCELLED`, `TUNNEL_UNSUPPORTED`, `TUNNEL_PORT_IN_USE`, `TUNNEL_PORT_NOT_ALLOWED`, `TUNNEL_BAD_PORT`, `TUNNEL_LIMIT`, `TUNNEL_FAILED`, `TUNNEL_UNAVAILABLE`, `TUNNEL_DISCONNECTED`, `TUNNEL_CALLER_PORT_IN_USE` | Command failed. |
-| 2 | `USAGE`, `BAD_REQUEST`, `BASELINE_MISMATCH`, `BAD_FRAME`, `UNKNOWN_REQUEST`, `IDEMPOTENCY_CONFLICT`, `PASSTHROUGH_REFUSED`, `UNKNOWN_PASSTHROUGH_TOOL`, `SETUP_REFUSED`, `GATEWAY_NOT_PRESENT`, `UPDATE_UNSUPPORTED_INSTALL`, `UPDATE_SHARED_INSTALL`, `UNSUPPORTED_IN_GATEWAY_MODE`, `UNSUPPORTED_IN_WORKER_MODE`, `WORKER_CONNECTED`, `WORKER_NOT_CONNECTED` | Invalid request or unsupported command. |
+| 2 | `USAGE`, `BAD_REQUEST`, `BASELINE_MISMATCH`, `BAD_FRAME`, `UNKNOWN_REQUEST`, `IDEMPOTENCY_CONFLICT`, `PASSTHROUGH_REFUSED`, `UNKNOWN_PASSTHROUGH_TOOL`, `SETUP_REFUSED`, `GATEWAY_NOT_PRESENT`, `UPDATE_UNSUPPORTED_INSTALL`, `UPDATE_SHARED_INSTALL`, `UPDATE_DOWNGRADE`, `UPDATE_DATABASE_NEWER`, `UPDATE_NOT_VERIFIED`, `UNSUPPORTED_IN_GATEWAY_MODE`, `UNSUPPORTED_IN_WORKER_MODE`, `WORKER_CONNECTED`, `WORKER_NOT_CONNECTED` | Invalid request or unsupported command. |
 | 10 | `QUEUE_TIMEOUT`, `EXEC_TIMEOUT`, `DOWNLOAD_TIMEOUT` | Timed out. |
 | 11 | `NO_CAPACITY`, `DEVICE_BUSY`, `COMPONENT_BUSY`, `DOWNLOAD_FAILED` | Busy; retry later. |
 | 12 | `NO_DRIVER`, `CAPABILITY_MISSING`, `RUNTIME_MISSING`, `UNKNOWN_MODEL`, `MODE_UNAVAILABLE`, `ROTATION_UNSUPPORTED`, `INSUFFICIENT_DISK_SPACE`, `LICENSE_NOT_ACCEPTED`, `DOWNLOADS_DISABLED`, `COMPONENT_NOT_OWNED`, `COMPONENT_IN_USE`, `UNKNOWN_BASELINE`, `BASELINE_STALE`, `BASELINE_IN_USE`, `DEVICE_NOT_ENROLLABLE`, `UNKNOWN_DEVICE`, `HISTORY_NOT_KEPT`, `UNKNOWN_WORKER`, `UNKNOWN_ALERT_DESTINATION` | Resource, runtime, or driver unavailable. |
@@ -44,7 +44,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `ADMISSION_FAILED` | 16 | 503 | Gateway admission command errored or timed out. | Check gateway logs and fix the admission command. |
 | `IDEMPOTENCY_CONFLICT` | 2 | 409 | Idempotency key reused with different request parameters. | Send a new key. |
 | `PROVISION_FAILED` | 1 | 500 | Creating or booting the device failed. | Check `simlock daemon logs` and run `simlock doctor`. |
-| `MODE_UNAVAILABLE` | 12 | 422 | Requested iOS mode is disabled or unsupported on this OS version. | Request a supported `--mode`. |
+| `MODE_UNAVAILABLE` | 12 | 422 | Requested iOS mode is disabled, unsupported on this OS version, or slim on a worker that cannot run simslim. | Request a supported `--mode`. |
 | `UNKNOWN_MODEL` | 12 | 422 | Model is unknown or virtual devices are disabled for this platform. | Check `simlock catalog`. |
 | `RUNTIME_MISSING` | 12 | 422 | Requested OS version or Android image tag is not installed, or the Android SDK has no system image for the level. When a worker's refusal includes an install command, the gateway relays it as `simlock --gateway component install <platform> <component> --worker <id>`. | Pass `--allow-download`, install it, or pick an installed OS. |
 | `NO_DRIVER` | 12 | 422 | Platform is unsupported on this host or prerequisites are missing. | Run `simlock doctor`, install missing tools, and restart. |
@@ -166,9 +166,12 @@ For a lease taken through a gateway on this machine, use `simlock --gateway stat
 
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
-| `UPDATE_RESOLVE_FAILED` | 1 | 502 | npm could not resolve the requested version. | Check available versions and npm network access. |
+| `UPDATE_RESOLVE_FAILED` | 1 | 502 | npm could not resolve the requested version, or Simlock could not check who built it. The message says which. Nothing was installed. | Check available versions and network access, then try again. On a machine that can never reach the server the message names, see [`update.verify`](/simlock/docs/reference/configuration#updates). |
+| `UPDATE_NOT_VERIFIED` | 2 | 409 | Nothing proves that Simlock's own release workflow built this version: its signed statement is missing or wrong. Nothing was installed. | Name a newer release. Versions before 0.5.0 have no statement: [install one by hand](/simlock/docs/worker/daemon#upgrade-by-hand). |
 | `UPDATE_UNSUPPORTED_INSTALL` | 2 | 409 | Simlock was not installed via `npm i -g simlock`. | Update using your installation method. |
 | `UPDATE_SHARED_INSTALL` | 2 | 409 | Both worker and gateway share this install and the other is running. | Stop the other daemon, update, then start it again. |
+| `UPDATE_DOWNGRADE` | 2 | 409 | The named version is older than the running one. Nothing was installed. | Add `--allow-downgrade`, or `"allowDowngrade": true` over HTTP. Through a gateway, also set `gateway.allowDowngrade` to `true` on the worker's machine and restart its daemon. |
+| `UPDATE_DATABASE_NEWER` | 2 | 409 | The release cannot read this daemon's `state.db` or `history.db`. The message names the file and both versions. Nothing was installed. | Name a newer release. |
 
 ## CLI, HTTP, and MCP codes
 

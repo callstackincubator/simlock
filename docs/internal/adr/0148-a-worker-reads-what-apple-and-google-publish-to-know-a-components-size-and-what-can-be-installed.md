@@ -42,7 +42,16 @@ What the vendors publish, tried read-only on macOS 26.6.1 with Xcode 27.2:
   `DVTFoundation` holds the same address. It is not documented. It was read in
   one second, and the sizes of the runtimes installed there
   were within 0.05 GiB. A reader given 16 good, bad and odd answers used only
-  valid rows or gave up within its limits.
+  valid rows or gave up within its limits. A listed row is not always
+  downloadable. On 2026-12-24, on macOS 27.0.1 and Apple silicon, `xcodebuild`
+  of Xcode 27.3 refused iOS 18.0, 18.3.1, 18.4, 18.5 and 18.6 (27.1 refused 18.4
+  and 18.5) and began every one of 11 versions from 26.0 to 27.3. The refused
+  rows are those that name no architecture, so from Xcode 27 on such a row is
+  not offered. Older Xcodes are untested and still get those rows; an install
+  that Xcode refuses says so and how to add the version by hand.
+  iOS 26.x has two images. Apple's documentation says that Xcode downloads the
+  universal one for Rosetta run destinations and else the one for Apple silicon,
+  so the larger is counted: 26.5 is listed with 9.9 GiB and took 7.9 on that Mac.
 - **Google** publishes one list per image tag, with each archive's size and
   licence. The size on disk is not in it, but the end of the archive holds it. About
   70 KB per image, read by range, gave the size on disk of four installed

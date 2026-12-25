@@ -89,3 +89,44 @@ export interface ServiceCheckHost {
   readonly mainPath: string;
   readonly env: NodeJS.ProcessEnv;
 }
+
+/** why: one handler for both phases: before the daemon is up there is nothing to stop, so it exits 0 at once, having taken back what the start left outside the process; after, it stops with reason `signal` and exits 0. It is asked more than once when a launcher passes SIGTERM on and then ends, so it stays installed: a second SIGTERM with no handler would end the process mid-stop. */
+export function entryStop(exit: () => void): {
+  readonly hooks: {
+    readonly onAdminSecretWritten: (remove: () => Promise<void>) => void;
+    readonly onSimslimStarted: (end: () => void) => void;
+  };
+  readonly started: (daemon: { stop(reason: string): Promise<void> }) => void;
+  readonly stop: () => void;
+} {
+  let running: { stop(reason: string): Promise<void> } | undefined;
+  let removeAdminSecret: (() => Promise<void>) | undefined;
+  let endSimslimStart: (() => void) | undefined;
+  let stopping = false;
+  return {
+    hooks: {
+      onAdminSecretWritten: (remove) => {
+        removeAdminSecret = remove;
+      },
+      onSimslimStarted: (end) => {
+        endSimslimStart = end;
+        // why: the start goes on until the exit, so it may start simslim after the signal.
+        if (stopping) end();
+      },
+    },
+    started: (daemon) => {
+      running = daemon;
+    },
+    stop: () => {
+      if (stopping) return;
+      stopping = true;
+      if (running === undefined) {
+        endSimslimStart?.();
+        // why: the credential is written before startup finishes; a daemon exiting now must not leave it behind.
+        void (removeAdminSecret?.() ?? Promise.resolve()).finally(exit);
+        return;
+      }
+      void running.stop("signal").finally(exit);
+    },
+  };
+}

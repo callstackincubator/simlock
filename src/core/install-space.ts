@@ -8,6 +8,14 @@ export interface InstallSpaceOptions {
   readonly keepFreeBytes: () => number;
 }
 
+export interface InstallRoom {
+  /** why: names the disk, so two platforms with the same id share its space. */
+  readonly id: string;
+  readonly freeBytes: number;
+  readonly keepFreeBytes: number;
+  readonly fits: (bytes: number) => boolean;
+}
+
 interface RunningInstall {
   readonly name: string;
   readonly bytes: number;
@@ -38,18 +46,35 @@ export class InstallSpace {
 
   constructor(private readonly options: InstallSpaceOptions) {}
 
+  /** why: what `reserve` would count with now, and its own answer for a need of `bytes`, so a list never says that something fits which an install then refuses. */
+  async room(path: string): Promise<InstallRoom> {
+    const { freeBytes: freeNow, id } = await this.options.filesystem.diskAt(path);
+    const { available } = this.#counted(id, freeNow);
+    const keepFreeBytes = this.options.keepFreeBytes();
+    return {
+      fits: (bytes) => leavesRoom(available, bytes, keepFreeBytes),
+      freeBytes: available,
+      id,
+      keepFreeBytes,
+    };
+  }
+
+  #counted(id: string, freeNow: number) {
+    const disk: Disk = this.#disks.get(id) ?? { freeBytes: freeNow, running: new Set() };
+    const beside = [...disk.running];
+    const needed = beside.reduce((sum, install) => sum + install.bytes, 0);
+    return { available: Math.max(0, Math.min(freeNow, disk.freeBytes - needed)), beside, disk };
+  }
+
   async reserve(
     platform: Platform,
     component: string,
     footprint: ComponentFootprint,
   ): Promise<ReleaseInstallSpace> {
     const { freeBytes: freeNow, id } = await this.options.filesystem.diskAt(footprint.path);
-    const disk = this.#disks.get(id) ?? { freeBytes: freeNow, running: new Set() };
-    const beside = [...disk.running];
-    const needed = beside.reduce((sum, install) => sum + install.bytes, 0);
-    const available = Math.max(0, Math.min(freeNow, disk.freeBytes - needed));
+    const { available, beside, disk } = this.#counted(id, freeNow);
     const keepFreeBytes = this.options.keepFreeBytes();
-    if (available - footprint.bytes < keepFreeBytes) {
+    if (!leavesRoom(available, footprint.bytes, keepFreeBytes)) {
       throw new InstallDoesNotFitError(platform, component, footprint, {
         available,
         beside,
@@ -66,6 +91,10 @@ export class InstallSpace {
       if (disk.running.size === 0) this.#disks.delete(id);
     };
   }
+}
+
+function leavesRoom(freeBytes: number, neededBytes: number, keepFreeBytes: number): boolean {
+  return freeBytes - neededBytes >= keepFreeBytes;
 }
 
 class InstallDoesNotFitError extends InsufficientDiskSpaceError {

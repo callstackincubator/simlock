@@ -1,0 +1,38 @@
+name: Node releases
+
+# Opens an issue when src/dispatch/node-releases.json, the list `simlock doctor` judges a daemon's
+# Node by, is older than what Node has published. scripts/node-releases-check.mjs says what it reads
+# and how it keeps to one open issue. A source it cannot read is in that issue too, and fails the run.
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+# why: two runs at once could each find no open issue and open one.
+concurrency:
+  group: node-releases
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Node releases
+    if: github.repository == 'callstackincubator/simlock'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Compare the list with Node's posts, releases and schedule
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/node-releases-check.mjs --report

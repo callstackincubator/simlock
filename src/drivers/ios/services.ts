@@ -19,6 +19,7 @@ import type { SqliteDatabase, SqliteOpener } from "../../ports/storage/index.js"
 import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/tcp/index.js";
 import type {
   SilenceFailedFact,
+  SimulatorSlimming,
   SlimmedFact,
   SlimSkippedFact,
   WindowFailedFact,
@@ -36,6 +37,8 @@ export interface IosDriverOptions {
   readonly database: SqliteDatabase;
   readonly driverConfig: Readonly<Record<string, string | number | boolean>>;
   readonly filesystem: Filesystem;
+  /** why: Node's name for the CPU, by which the runtimes this Mac cannot run are left out of what it offers. */
+  readonly hostArch?: string | undefined;
   readonly idGenerator: IdGenerator;
   readonly instanceId: string;
   readonly processRunner: ProcessRunner;
@@ -72,6 +75,8 @@ export interface IosDriverOptions {
   readonly onSilenceFailed?: (fact: SilenceFailedFact) => void;
   readonly onWindowFailed?: (fact: WindowFailedFact) => void;
   readonly slimByDefault?: boolean;
+  /** why: ADR 0133 §1: what slims a simulator, handed over by the daemon; with none given every simulator is full. */
+  readonly slimming?: SimulatorSlimming;
   // why: the device input logs a Home press that did nothing; nothing else in the driver logs through it.
   readonly logger?: Logger;
   // why: a simulator reaches the worker's loopback, so its tunnels need these three ports from the daemon; with any one missing the driver offers no `deviceTcp`.
@@ -98,6 +103,7 @@ export interface IosServices extends Pick<
   | "coreSimulatorRoot"
   | "database"
   | "filesystem"
+  | "hostArch"
   | "idGenerator"
   | "instanceId"
   | "jail"
@@ -114,6 +120,7 @@ export interface IosServices extends Pick<
   | "processTable"
   | "simlockHome"
   | "slimByDefault"
+  | "slimming"
   | "sqliteOpener"
   | "tcpListener"
   | "tcpProbe"

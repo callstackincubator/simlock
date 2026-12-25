@@ -40,7 +40,21 @@ export {
 export { SystemdServiceManager } from "./systemd-service.js";
 export { TaskSchedulerServiceManager } from "./task-scheduler-service.js";
 export { restoring, ServiceFailedError, ServiceLostError } from "./service-restore.js";
-export { FakeNpmCli, NodeNpmCli, type NpmCli, type NpmOutcome } from "./npm-cli.js";
+export {
+  FakeNpmCli,
+  NodeNpmCli,
+  type NpmCli,
+  type NpmInstallOptions,
+  type NpmJsonOutcome,
+  type NpmOutcome,
+  type NpmReleaseOutcome,
+} from "./npm-cli.js";
+export {
+  FakeReleaseCheck,
+  NodeReleaseCheck,
+  type ReleaseCheck,
+  type ReleaseCheckOutcome,
+} from "./release-check.js";
 export {
   FakeUpdaterLauncher,
   type LaunchedUpdater,

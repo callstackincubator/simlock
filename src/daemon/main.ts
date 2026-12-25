@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type Alerts, createAlerts } from "../alerts/index.js";
 import { EventBus, type EventBusLogger } from "../bus/index.js";
-import { fitHostFacts, fitHostLoad } from "../contract/index.js";
+import { fitHostFacts, fitHostLoad, type AutoUpdateStatus } from "../contract/index.js";
 import { HostLoadSampler } from "../host-load/index.js";
 import {
   createEventHistory,
@@ -25,6 +25,7 @@ import {
   registryOwner,
   warmPoolOwner,
   baselinesOwner,
+  installId,
 } from "../core/index.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
 import {
@@ -102,6 +103,10 @@ import {
   GatewayRelay,
   GatewayService,
   type GatewayServiceOptions,
+  countedVersions,
+  createFleetRollout,
+  gatewayUpdateControl,
+  startFleetRolloutTicks,
   historyRelayCursor,
   isGatewayOwnEventName,
   relayCursorsOwner,
@@ -117,6 +122,8 @@ import { createModuleHost, type OptionalModuleDefinition } from "../modules/inde
 import { optionalModules } from "../module-registry/loaders/index.js";
 import { DaemonServer } from "./server.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
+import { autoUpdateStatusOf, localMinuteOfDay } from "./auto-update.js";
+import { inWindow } from "./update-window.js";
 import { startVersionCheck, type VersionCheck } from "./version-check.js";
 import {
   DaemonAlreadyRunningError,
@@ -128,12 +135,20 @@ import { composeWorker, type WorkerOptions, processRunnerFor } from "./worker-co
 import { resolveDeviceDataTables } from "./driver-discovery.js";
 import {
   parseDaemonArgv,
+  entryStop,
   logAlreadyRunning,
   logFatalStart,
   serviceCheckFor,
   type ServiceCheckHost,
 } from "./entry-support.js";
-import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
+import {
+  installFor,
+  type InstallParts,
+  PACKAGE_ROOT,
+  updateOptionsFor,
+  startHistory,
+  stopForRefusedHistory,
+} from "./composition-support.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 export interface StartDaemonOptions extends WorkerOptions {
@@ -149,6 +164,8 @@ export interface StartDaemonOptions extends WorkerOptions {
   readonly gatewayUplinks?: (uplinks: WebSocketUplinkListenerFactory) => void;
   /** why: the entry removes the credential when SIGTERM lands after it was written but before the daemon is up; called only once this daemon owns the file. */
   readonly onAdminSecretWritten?: (remove: () => Promise<void>) => void;
+  /** why: the entry ends simslim's start-up calls when SIGTERM lands before the daemon is up: they are process groups of their own, which outlive an exit. */
+  readonly onSimslimStarted?: (end: () => void) => void;
   /** why: test-only, replaces the registry of optional modules. */
   readonly optionalModules?: readonly OptionalModuleDefinition<unknown>[];
   readonly role?: DaemonMode;
@@ -174,6 +191,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
   let opened: StateDatabase | undefined;
   let check: VersionCheck | undefined;
   let workerLock: WorkerLockHandle | undefined;
+  let endSimslimStart: (() => void) | undefined;
   try {
     return await composeDaemon(
       options,
@@ -186,8 +204,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
       (lock) => {
         workerLock = lock;
       },
+      (end) => {
+        endSimslimStart = end;
+        options.onSimslimStarted?.(end);
+      },
     );
   } catch (error: unknown) {
+    // why: first, and here, since a start that lost the claim or threw before it had a server never reaches the worker's `dispose`.
+    endSimslimStart?.();
     // why: the check's 24 h timer would keep a failed start's process alive and re-ask npm; a running daemon disposes it in `dispose`.
     check?.dispose();
     // why: a start that fails after `state.db` opened must not hold the file; a running daemon closes it in `dispose`.
@@ -225,6 +249,7 @@ async function composeDaemon(
   onStateOpened: (state: StateDatabase) => void,
   onVersionCheck: (check: VersionCheck) => void,
   onWorkerLock: (lock: WorkerLockHandle) => void,
+  onSimslimStarted: (end: () => void) => void,
 ): Promise<DaemonServer> {
   const version = options.version ?? readPackageVersion();
   const role = options.role ?? "worker";
@@ -294,9 +319,14 @@ async function composeDaemon(
     new NodeProcessSupervisor({ platform: process.platform, processRunner });
   // why: ADR 0008 §6: the machine is read once, here. Bounded and never throwing, so a slow or
   // missing `sw_vers` costs a fallback value, not the daemon.
-  const hostSystem = await (
-    options.hostInfo ?? new NodeHostInfo({ platform: process.platform, processRunner })
-  ).read();
+  const hostInfo =
+    options.hostInfo ?? new NodeHostInfo({ platform: process.platform, processRunner });
+  const hostSystem = await hostInfo.read();
+  const install = await installFor(
+    filesystem,
+    hostInfo,
+    options.updater?.packageRoot ?? PACKAGE_ROOT,
+  );
   const eventBus = new EventBus(
     clock,
     config.eventBuffer.capacity,
@@ -354,11 +384,23 @@ async function composeDaemon(
   const auth = { ...created, adminSecret: reportingAdminSecret(created.adminSecret, options) };
   const npm =
     options.npm ?? new NodeNpmCli({ runner: baseProcessRunner, filesystem, dataDirectory });
+  // why: a gateway's daily check reads the workers it counts, and its registry is built after the check starts; the holder is filled once it exists, and no worker has dialled in before that.
+  const counted: CountedWorkers = { versions: () => [] };
   const versionCheck = startVersionCheck({
     npm,
     clock,
     logger: logger.child("version-check"),
     enabled: config.update.check,
+    ...(config.update.auto !== "off"
+      ? {
+          auto: {
+            policy: config.update.auto,
+            minAgeMs: config.update.minAgeMs,
+            running: version,
+            ...(role === "gateway" ? { counted: () => counted.versions() } : {}),
+          },
+        }
+      : {}),
   });
   onVersionCheck(versionCheck);
   let historyOutcome: Promise<void> = Promise.resolve();
@@ -372,6 +414,7 @@ async function composeDaemon(
       ...(options.backendModules === undefined ? {} : { backendModules: options.backendModules }),
       clock,
       config,
+      counted,
       dataDirectory,
       eventBus,
       eventHistory,
@@ -381,6 +424,7 @@ async function composeDaemon(
       ...(options.fileSilenceMs === undefined ? {} : { fileSilenceMs: options.fileSilenceMs }),
       ...(options.gatewayUplinks === undefined ? {} : { gatewayUplinks: options.gatewayUplinks }),
       hostSystem,
+      install,
       ...(options.hostLoadProbe === undefined ? {} : { hostLoadProbe: options.hostLoadProbe }),
       idGenerator,
       ipc,
@@ -389,6 +433,7 @@ async function composeDaemon(
       optionalModules: moduleDefinitions,
       processRunner,
       processSupervisor,
+      releaseCheck: options.releaseCheck,
       settings,
       socketPath,
       state,
@@ -411,6 +456,7 @@ async function composeDaemon(
         filesystem,
         historyStarted,
         hostSystem,
+        install,
         idGenerator,
         ipc,
         logger,
@@ -431,6 +477,7 @@ async function composeDaemon(
       },
       options,
       onWorkerLock,
+      onSimslimStarted,
     );
   }
   // why: ADR 0132 §4: the file is rewritten once the daemon runs, so the call waits for the history and does not hold the start up.
@@ -469,11 +516,13 @@ interface GatewayDaemonOptions {
   readonly gatewayRelay?: (relay: GatewayRelay) => void;
   readonly gatewayUplinks?: (uplinks: WebSocketUplinkListenerFactory) => void;
   readonly hostSystem: HostSystem;
+  readonly install: InstallParts;
   readonly hostLoadProbe?: HostLoadProbe | null;
   readonly idGenerator: IdGenerator;
   readonly ipc: IpcConnector & IpcListenerFactory;
   readonly logger: Logger;
   readonly npm: NpmCli;
+  readonly releaseCheck: StartDaemonOptions["releaseCheck"];
   readonly optionalModules: readonly OptionalModuleDefinition<unknown>[];
   /** why: runs the gateway's admission command (ADR 0074 §1). */
   readonly processRunner: ProcessRunner;
@@ -485,6 +534,11 @@ interface GatewayDaemonOptions {
   readonly version: string;
   readonly versionCheck: VersionCheck;
   readonly webhookPoster?: WebhookPoster;
+  readonly counted: CountedWorkers;
+}
+
+interface CountedWorkers {
+  versions: () => readonly string[];
 }
 
 // fallow-ignore-next-line complexity -- explicit production composition, exactly like `startDaemon`'s worker half.
@@ -493,6 +547,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     auth,
     clock,
     config,
+    counted,
     dataDirectory,
     eventBus,
     eventHistory,
@@ -630,7 +685,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
 
   let alerts: Alerts | undefined;
 
-  // why: a gateway holds no leases of its own and fleet admission is not changed (ADR 0042 §6), so an update never waits.
+  // why: a gateway holds no leases of its own (ADR 0042 §6), so its update never waits for one; only the fleet rollout holds an automatic update back (`fleet-rollout.ts` skips) and refuses queuing while the gateway's own update runs (ADR 0125).
   const update = createUpdateCoordinator({
     ...updateOptionsFor({
       clock,
@@ -638,18 +693,77 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       eventBus,
       filesystem,
       ipc: options.ipc,
+      logger: logger.child("update"),
       npm: options.npm,
       processSupervisor: options.processSupervisor,
+      releaseCheck: options.releaseCheck,
       role: "gateway",
       settings: options.settings,
+      verify: config.update.verify,
       version: options.version,
       versionCheck: options.versionCheck,
     }),
     ...options.updater,
-    leasing: { holdForUpdate: async () => {}, releaseUpdateHold: async () => {} },
+    leasing: {
+      holdForUpdate: async () => {},
+      holdForUpdateIfIdle: async () => false,
+      releaseUpdateHold: async () => {},
+    },
     registry: { snapshot: { leases: [] } },
   });
+  // why: ADR 0125 §10: the worker on the gateway's install is updated with the gateway, so no release is picked for it.
+  const gatewayInstall = installId(options.install.hostName, options.install.packageRoot);
   const tokenConnections = createTokenConnections();
+  counted.versions = () => countedVersions(gatewayService.workers.views(), gatewayInstall);
+  // why: set when the stop begins, so an automatic attempt still resolving its install launches no updater into it.
+  let stopping = false;
+  const rollout =
+    config.update.auto === "off"
+      ? undefined
+      : createFleetRollout({
+          clock,
+          coordinator: fleetCoordinator,
+          directory: gatewayService,
+          eventBus,
+          file: update.autoFile(),
+          install: installId(options.install.hostName, options.install.packageRoot),
+          localMinuteOfDay,
+          maxUnavailable: config.update.maxUnavailable,
+          startedAt: clock.now(),
+          step: () => options.versionCheck.pick(),
+          update: {
+            ready: () => update.automaticReady(),
+            requireInstall: (to, requireOptions) => update.requireInstall(to, requireOptions),
+            newerOnDisk: (to) => update.newerOnDisk(to),
+            start: (to, startOptions) =>
+              update.startAutomatic(
+                to,
+                () =>
+                  !stopping &&
+                  update.autoState().paused !== true &&
+                  (startOptions?.canStart?.() ?? true),
+                startOptions,
+              ),
+          },
+          version: options.version,
+          window: () => config.update.window,
+          inWindow,
+          workers: gatewayService.workers,
+        });
+  let rolloutTicks: { dispose(): void } | undefined;
+  const gatewayAutoUpdate = (): AutoUpdateStatus => {
+    const stored = update.autoState();
+    // why: S1's own copy is the one source of a halt and a pause, with `update.auto` off as with a rollout running, and shows them from the first call after a start.
+    return autoUpdateStatusOf(
+      config,
+      rollout?.status().lastSkip ?? null,
+      stored.lastUpdate ?? null,
+      {
+        halted: stored.halted ?? null,
+        paused: stored.paused === true,
+      },
+    );
+  };
   const gatewayDispatcher = new GatewayDispatcher({
     awaitReady: () => Promise.resolve(),
     clock,
@@ -663,12 +777,22 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     eventHistory,
     health: () => daemon.health,
     version: options.version,
-    host: fitHostFacts({ ...options.hostSystem, tools: [] }),
+    host: fitHostFacts({
+      ...options.hostSystem,
+      install: installId(options.install.hostName, options.install.packageRoot),
+      tools: [],
+    }),
     ...(hostLoad === undefined ? {} : { load: () => fitHostLoad(hostLoad.current()) }),
     leaseIndex,
     latestVersion: () => options.versionCheck.latest(),
     logger: logger.child("gateway"),
     update,
+    autoUpdate: gatewayAutoUpdate,
+    updateControl: gatewayUpdateControl({
+      autoUpdate: gatewayAutoUpdate,
+      file: update.autoFile(),
+      rollout,
+    }),
     settings: options.settings,
     // why: `alerts` is built after this dispatcher but before start(), and only with destinations; without any, the option stays out.
     ...(config.gateway.alerts.destinations.length === 0
@@ -721,7 +845,14 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
         throw error;
       });
     },
+    // why: the rollout stops ticking and an attempt still resolving its install launches nothing, from the moment a stop is asked for.
+    beginStop: () => {
+      stopping = true;
+      rollout?.stop();
+      rolloutTicks?.dispose();
+    },
     dispose: async () => {
+      rolloutTicks?.dispose();
       options.versionCheck.dispose();
       gatewayDispatcher.dispose();
       fleetCoordinator.dispose();
@@ -840,6 +971,17 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     throw daemonResult.reason;
   }
   if (httpResult.status === "rejected") throw httpResult.reason;
+  // why: the rollout reads S1 only after the daemon read it at its start, so its first tick sees a failed update the previous run left.
+  // why: a stop that began during converge has already run `beginStop`, which found nothing to dispose, so nothing is armed into it.
+  if (rollout !== undefined && !stopping) {
+    rolloutTicks = startFleetRolloutTicks({
+      clock,
+      eventBus,
+      logger: logger.child("fleet-rollout"),
+      rollout,
+      workers: gatewayService.workers,
+    });
+  }
   return daemon;
 }
 
@@ -946,33 +1088,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   if (role === undefined) {
     logFatalStart(undefined, "Unknown daemon arguments", { argv });
   } else {
-    let running: Awaited<ReturnType<typeof startDaemon>> | undefined;
-    let removeAdminSecret: (() => Promise<void>) | undefined;
-    let stopping = false;
-    // why: one handler for both phases: before the daemon is up there is nothing to stop, so it exits 0 at once; after, it stops with reason `signal` and exits 0. It is asked more than once when a launcher passes SIGTERM on and then ends, so it stays installed: a second SIGTERM with no handler would end the process mid-stop.
-    const stop = (): void => {
-      if (stopping) return;
-      stopping = true;
-      if (running === undefined) {
-        // why: the credential is written before startup finishes; a daemon exiting now must not leave it behind.
-        void (removeAdminSecret?.() ?? Promise.resolve()).finally(() => process.exit(0));
-        return;
-      }
-      void running.stop("signal").finally(() => process.exit(0));
-    };
-    process.on("SIGTERM", stop);
+    const entry = entryStop(() => process.exit(0));
+    process.on("SIGTERM", entry.stop);
     // why: before the start, which runs programs that must not get the launcher's variable.
-    onLauncherGone(process.env, stop);
+    onLauncherGone(process.env, entry.stop);
     void startDaemon({
       role,
       ...productionServiceCheck(role),
-      onAdminSecretWritten: (remove) => {
-        removeAdminSecret = remove;
-      },
+      ...entry.hooks,
     })
-      .then((daemon) => {
-        running = daemon;
-      })
+      .then(entry.started)
       .catch((error: unknown) => {
         if (error instanceof DaemonAlreadyRunningError) {
           logAlreadyRunning(role, error);

@@ -5,6 +5,7 @@ import {
   DRIVER_DETAIL_MAX,
   platformSchema,
   statusDeviceSchema,
+  WORKER_ID_MAX,
 } from "./device-schemas.js";
 import { waitingRequestSchema } from "./lease-schemas.js";
 import { deviceModeSchema } from "./schema-parts.js";
@@ -28,13 +29,15 @@ const driverDeviceSchema = z.object({
   mode: deviceModeSchema.optional(),
 });
 
-/** why: what a daemon of either role finds in its own config and tokens (ADR 0140), made in `src/dispatch` and never by core's `Doctor`. */
+/** why: what a daemon of either role finds in its own config, tokens and Node (ADR 0140, ADR 0147 §10), made in `src/dispatch` and never by core's `Doctor`. */
 const SECURITY_FINDING_KINDS = [
   "uplink-unencrypted",
   "http-exposed",
   "operator-token-never-expires",
   "proxy-signs-in-operators",
   "alert-destination-private",
+  "node-lacks-security-fixes",
+  "update-unverified",
 ] as const;
 export type SecurityFindingKind = (typeof SECURITY_FINDING_KINDS)[number];
 
@@ -234,6 +237,18 @@ export const inboxItemSchema = z.union([
     ...inboxItemBase,
     condition: z.enum(["quarantined", "stalled", "absent"]),
     device: inboxDeviceSchema,
+  }),
+  z.object({
+    ...inboxItemBase,
+    condition: z.literal("update halted"),
+    halt: z.object({
+      at: z.number().int().min(0),
+      message: z.string().max(2000),
+      reason: z.enum(["worker-failed", "worker-unhealthy", "gateway-failed"]),
+      to: z.string().max(64),
+      workerId: z.string().max(WORKER_ID_MAX).nullable(),
+      workerLabel: z.string().max(128).optional(),
+    }),
   }),
   z.object({
     ...inboxItemBase,

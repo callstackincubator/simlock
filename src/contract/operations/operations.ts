@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { autoUpdateStatusSchema } from "../auto-update-schemas.js";
 import { CONSOLE_URL_MAX_LENGTH } from "../grammar/index.js";
 import { defineOperation } from "../operation-definition.js";
+import { updateNow, updatePause, updateResume, updateStatus } from "./operations-update.js";
 import {
   baselineList,
   baselineRemove,
@@ -28,6 +30,7 @@ import {
 import {
   alertsTest,
   componentInstall,
+  componentAvailable,
   componentList,
   componentRemove,
   deviceAdd,
@@ -38,6 +41,7 @@ import {
   inboxGet,
   relayCancel,
   relayRequest,
+  updateHold,
   workerDrain,
   workerInstallComponent,
   workerList,
@@ -107,6 +111,7 @@ export const statusGet = defineOperation({
       mode: daemonModeSchema,
       consoleUrl: z.string().max(CONSOLE_URL_MAX_LENGTH).optional(),
       ...daemonUpdateFields,
+      autoUpdate: autoUpdateStatusSchema.optional(),
     }),
     /** why: present on every answer of a worker that has a gateway, a starting one's too, so its absence means an older daemon or no gateway. */
     gateway: statusGatewaySchema.optional(),
@@ -152,6 +157,10 @@ export const OPERATIONS = {
   "daemon.restart": daemonRestart,
   "daemon.stop": daemonStop,
   "daemon.update": daemonUpdate,
+  "update.status": updateStatus,
+  "update.pause": updatePause,
+  "update.resume": updateResume,
+  "update.now": updateNow,
   "events.replay": eventsReplay,
   "events.subscribe": eventsSubscribe,
   "events.unsubscribe": eventsUnsubscribe,
@@ -161,12 +170,14 @@ export const OPERATIONS = {
   "token.list": tokenList,
   "token.revoke": tokenRevoke,
   "worker.list": workerList,
+  "update.hold": updateHold,
   "worker.drain": workerDrain,
   "worker.undrain": workerUndrain,
   "worker.remove": workerRemove,
   "worker.update": workerUpdate,
   "component.install": componentInstall,
   "seed.make": seedMake,
+  "component.available": componentAvailable,
   "component.list": componentList,
   "worker.install-component": workerInstallComponent,
   "component.remove": componentRemove,

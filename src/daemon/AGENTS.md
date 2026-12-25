@@ -8,9 +8,9 @@ Flows: [startup](../../docs/internal/flows/startup.md), [device.exec](../../docs
 Dispatch:
 
 - One `Dispatcher` instance serves the socket, the uplink and HTTP; HTTP calls `DaemonServer.dispatch` in process.
-- Handlers never see raw input and never check roles: `runDispatch` (`src/dispatch/dispatch.ts`) does both first.
+- Handlers never see raw input or check roles: `runDispatch` (`src/dispatch/dispatch.ts`) does both first.
 - The `authorize` hook lets an unknown lease id pass, so the handler answers `UNKNOWN_LEASE`, not `FORBIDDEN`.
-- `worker.drain` and `worker.undrain` answer only the gateway's uplink (ADR 0122); the worker stores nothing.
+- `worker.drain`, `worker.undrain` (ADR 0122) and `update.hold` (ADR 0125) answer only the gateway's uplink; the worker stores nothing.
 - On a joined worker with `gateway.localLeases: "deny"` (ADR 0097), `lease.request` from any session but the gateway's uplink is refused with `LOCAL_LEASES_DENIED` in the handler, from the session and never the role, unless the worker already stores that request under its idempotency key.
 - Lists filter in the handler, not in `authorize`: an `agent`'s `lease.list`, and `status.get`'s `leases` and `waiting`, hold only what its principal owns.
 
@@ -24,11 +24,11 @@ Start and stop:
 - `daemon.started` is emitted only after converge, and never after `daemon.stopping`. A stop during converge arms nothing.
 - `DaemonAlreadyRunningError` skips `settle` and `dispose`: the live daemon may share the drivers' adb server. The entry then exits at once (`process.exit`), since a start that lost the claim keeps its drivers' children.
 - A bind failure of the HTTP listener fails the start and stops the daemon (`http-start-failed`).
-- `daemon.stop` ends every running `device.exec` (ADR 0139) and no lease; leases persist with their deadlines.
+- `daemon.stop` ends every running `device.exec` (ADR 0139) and no lease; leases keep their deadlines.
 - `dispose` stops the event history after the drivers are disposed, and closes `state.db` last.
 - A history file that fails costs only history. A start the history refuses (a newer stored projection version, a failed migration) stops the daemon (`history-refused`).
 - The Windows supervisor (`service-main.ts`, ADR 0086) imports only `ports/` and `shared/`.
-- A daemon works in its own role's data directory. Updates also read the other role's socket and the root's `updater.json`.
+- A daemon works in its own role's data directory. Updates also read the other role's socket, the joint worker's databases and the root's `updater.json`.
 
 Connections:
 
@@ -41,16 +41,16 @@ Connections:
 
 Settings (ADR 0099):
 
-- `settings.set` and `Settings.migrate` write `config.json` while the daemon runs, one at a time. `settings.set` refuses a program key from a session whose `via` is not `socket`.
+- `settings.set` and `Settings.migrate` write `config.json` while the daemon runs, one at a time. `settings.set` refuses a `MACHINE_ONLY_SETTINGS` key from a session whose `via` is not `socket`.
 - `migrate` (ADR 0132) runs once the history has started, and only if `DaemonServer.stopping` is false: `startDaemon` resolves for a stopped daemon.
 - The running config's `idle` and `diskPressure` are live holders (`createLiveSettings`): a reader keeps the object or a function, never a copy of a number.
 
 Update:
 
 - A gateway's update never waits.
-- `query` starts nothing. A call during an update follows it; `force` on `waiting` installs now.
-- `daemon.restart` (ADR 0099 §6) is no update: no `update`, event or lease hold; a `daemon.update` that would start one meanwhile answers `DAEMON_STOPPING`.
-- `DaemonServer.start` calls `readResultFile()` before health is `running`; `announceResultFile()` emits `daemon.update-failed` once the daemon serves, so a parked `events.subscribe` receives it. Once an updater of an earlier daemon ends, the file is read again.
+- `query` starts nothing. A call during an update follows it; `force` on `waiting` installs.
+- `daemon.restart` (ADR 0099 §6) is no update: no `update`, event or lease hold; a `daemon.update` meanwhile answers `DAEMON_STOPPING`.
+- `readResultFile()` runs before health is `running`; `announceResultFile()` emits `daemon.update-failed` once the daemon serves, so a parked `events.subscribe` receives it. The file is read again once an earlier daemon's updater ends.
 
 Relays (worker side):
 
@@ -65,5 +65,5 @@ Cooperative identity, not a hostile-process boundary.
 
 - Every socket peer is the same OS user; file modes are the real boundary. An existing data directory is never chmod'ed; the daemon warns when group or others can reach it. On Windows no directory guards the pipe: see [ports](../ports/AGENTS.md).
 - A `hello.principal` is a claim. Ownership checks stop accidents, not attacks.
-- A worker that joins a fleet grants its gateway `admin` over itself, and must not be able to crash, stall or corrupt it: see [gateway](../gateway/AGENTS.md#rules).
+- A worker that joins a fleet grants its gateway `admin` over itself, and must not crash, stall or corrupt it: see [gateway](../gateway/AGENTS.md#rules).
 - An `agent` token is shell access to the worker: `device.exec` runs host tools as the daemon's user, with only the keys `execBaseEnvironment` (`exec-env.ts`) keeps plus the command's own. A sandboxed iOS worker (ADR 0103) boxes in the simulator an app runs in, not the token: it stays shell access through other tools.

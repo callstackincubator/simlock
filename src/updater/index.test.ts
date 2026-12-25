@@ -9,6 +9,7 @@ import {
   FakeNpmCli,
   resolveDaemonSocketPath,
   type DaemonRole,
+  type NpmInstallOptions,
   type NpmOutcome,
 } from "../ports/service/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
@@ -39,10 +40,10 @@ class StopRecordingNpm extends FakeNpmCli {
   probe: FakeProbe | undefined;
   onInstall: (() => Promise<void>) | undefined;
 
-  override async install(spec: string): Promise<NpmOutcome> {
+  override async install(spec: string, options?: NpmInstallOptions): Promise<NpmOutcome> {
     await this.onInstall?.();
     this.stopsBeforeInstall.push(this.probe?.stops ?? -1);
-    return super.install(spec);
+    return super.install(spec, options);
   }
 }
 
@@ -99,6 +100,7 @@ interface StartSpec {
 interface Scenario {
   readonly name: string;
   readonly role?: DaemonRole;
+  readonly download?: readonly NpmOutcome[];
   readonly install?: readonly NpmOutcome[];
   readonly oldDaemonStaysUp?: boolean;
   readonly daemonStopNeverReturns?: boolean;
@@ -152,6 +154,24 @@ const SCENARIOS: readonly Scenario[] = [
       signals: [],
       waitedAtLeastMs: 0,
       database: { copiedBeforeStart: "original", backupLeft: false },
+    },
+  },
+  {
+    name: "the download fails",
+    download: [{ ok: false, message: "npm error code ENOSPC" }],
+    expected: {
+      stdout: [
+        '{"stage":"installing"}',
+        '{"failed":{"stage":"installing","message":"npm error code ENOSPC"}}',
+      ],
+      stderr: ["update to 0.4.0 failed: npm error code ENOSPC"],
+      resultFile: { stage: "installing", message: "npm error code ENOSPC", mode: 0o600 },
+      exit: 1,
+      installs: [],
+      stops: 0,
+      startArgs: [],
+      signals: [],
+      waitedAtLeastMs: 0,
     },
   },
   {
@@ -515,13 +535,14 @@ async function expectResultFile(
     return;
   }
   const written = JSON.parse(await filesystem.readFile(resultPath)) as { at: number };
+  const rollbackFailed = expected.stderr?.filter((line) => line.startsWith("rollback to")) ?? [];
   expect(written).toEqual({
     from: "0.3.0",
     to: "0.4.0",
     stage: expected.resultFile.stage ?? "restarting",
-    message: expected.resultFile.message,
+    message: [expected.resultFile.message, ...rollbackFailed].join("; "),
     at: expect.any(Number),
-    rolledBack: expected.resultFile.stage === undefined,
+    rolledBack: expected.resultFile.stage === undefined && rollbackFailed.length === 0,
   });
   expect(written.at).toBeGreaterThanOrEqual(EPOCH);
   expect(written.at).toBeLessThanOrEqual(clock.now());
@@ -534,6 +555,7 @@ describe("runUpdater", () => {
     "installs, restarts, and reports each stage on its pipe: $name",
     async ({
       role = "worker",
+      download,
       install,
       oldDaemonStaysUp,
       daemonStopNeverReturns,
@@ -560,7 +582,10 @@ describe("runUpdater", () => {
       const liveAtStart: string[] = [];
       const liveAtInstall: string[] = [];
       const liveAtStop: string[] = [];
-      const npm = new StopRecordingNpm(install === undefined ? {} : { install });
+      const npm = new StopRecordingNpm({
+        ...(download === undefined ? {} : { download }),
+        ...(install === undefined ? {} : { install }),
+      });
       const probe = new FakeProbe(oldDaemonStaysUp, daemonStopNeverReturns);
       npm.probe = probe;
       const supervisor = new OldDaemonSupervisor(probe);
@@ -840,9 +865,19 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
   const readResult = async (filesystem: MemoryFilesystem, path: string): Promise<unknown> =>
     (await filesystem.exists(path)) ? JSON.parse(await filesystem.readFile(path)) : undefined;
 
+  const partsOf = (role: DaemonRole) => {
+    const gateway = role === "gateway";
+    const args = started(...(gateway ? ["--gateway"] : []));
+    return {
+      dataDirectory: gateway ? "/home/.simlock/gateway" : "/home/.simlock",
+      start: { match: { command: process.execPath, args } },
+    };
+  };
+
   const orphan = async (
     spec: {
       readonly role?: DaemonRole;
+      readonly download?: NpmOutcome | "rejects";
       readonly install?: readonly NpmOutcome[];
       /** why: whether each version npm installs starts, by its order. */
       readonly runs?: readonly boolean[];
@@ -852,13 +887,16 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       /** why: updaters that run but hold no lock yet. */
       readonly others?: readonly { readonly pid: number; readonly line: string }[];
       readonly filesystem?: MemoryFilesystem;
+      readonly sha512?: string;
+      /** why: what npm says of the hash it holds the download to. */
+      readonly hash?: NpmOutcome;
       readonly duringInstall?: (filesystem: MemoryFilesystem) => Promise<void>;
     } = {},
   ) => {
     const role = spec.role ?? "worker";
     const clock = new FakeClock(EPOCH);
     const filesystem = spec.filesystem ?? new MemoryFilesystem();
-    const dataDirectory = role === "gateway" ? "/home/.simlock/gateway" : "/home/.simlock";
+    const { dataDirectory, start } = partsOf(role);
     await filesystem.mkdirp(dataDirectory);
     await filesystem.mkdirp(PACKAGE_ROOT);
     await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
@@ -876,19 +914,30 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       state: async () => running,
     };
     const lockDuringInstall: unknown[] = [];
+    const downloads: unknown[] = [];
+    const sources: string[] = [];
     const npm = new (class extends FakeNpmCli {
-      override async install(what: string): Promise<NpmOutcome> {
-        lockDuringInstall.push(JSON.parse(await filesystem.readFile(LOCK)));
-        await spec.duringInstall?.(filesystem);
-        return super.install(what);
+      override async download(what: string, folder: string): Promise<NpmOutcome> {
+        const { mode } = await filesystem.stat(folder);
+        downloads.push({ what, mode, found: await filesystem.readdir(folder) });
+        await filesystem.writeFileAtomic(`${folder}/package`, what);
+        if (spec.download === "rejects") throw new Error("spawn node EAGAIN");
+        return spec.download ?? super.download(what, folder);
       }
-    })(spec.install === undefined ? {} : { install: spec.install });
-    const start = {
-      match: {
-        command: process.execPath,
-        args: started(...(role === "gateway" ? ["--gateway"] : [])),
-      },
-    };
+      override async install(what: string, options?: NpmInstallOptions): Promise<NpmOutcome> {
+        lockDuringInstall.push(JSON.parse(await filesystem.readFile(LOCK)));
+        const folder = options?.downloaded;
+        // why: an offline install finds only what was downloaded, and fails as npm does without it.
+        sources.push(
+          folder === undefined ? "registry" : await filesystem.readFile(`${folder}/package`),
+        );
+        await spec.duringInstall?.(filesystem);
+        return super.install(what, options);
+      }
+    })({
+      ...(spec.install === undefined ? {} : { install: spec.install }),
+      ...(spec.hash === undefined ? {} : { downloadedHash: [spec.hash] }),
+    });
     const runs = spec.runs ?? [true];
     const processes = new ScriptedProcessRunner(
       runs.map((works, index) => ({
@@ -907,6 +956,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       runUpdater({
         from: "0.3.0",
         to: "0.4.0",
+        ...(spec.sha512 === undefined ? {} : { sha512: spec.sha512 }),
         role,
         pid: PID,
         npm,
@@ -935,11 +985,20 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       lines,
       lockDuringInstall,
       running: running?.version,
-      installs: npm.calls.map((call) => call.spec),
+      installs: npm.calls.filter((call) => call.method === "install").map((call) => call.spec),
+      calls: npm.calls.map((call) => `${call.method} ${call.spec ?? ""}`),
+      downloads,
+      sources,
+      daemonAsked: () => supervisor.isAlive(PID) === false,
       lockLeft: await filesystem.exists(LOCK),
       result: await readResult(filesystem, `${dataDirectory}/update-result.json`),
     };
   };
+
+  const denied = (path: string) =>
+    Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: "EACCES" });
+  // why: the updater joins its paths with the host's `join`, so a Windows host has backslashes.
+  const slashed = (path: string) => path.replaceAll("\\", "/");
 
   it("starts the new version, or rolls back one that does not start, with its pipe broken and no daemon left to stop, on a worker and on a gateway", async () => {
     for (const role of ["worker", "gateway"] as const) {
@@ -975,6 +1034,149 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
     });
   });
 
+  // why: `writtenBeside` lists what was written while the role's own download still took room.
+  const withLeftDownloads = async (folders: readonly string[], own: string) => {
+    const writtenBeside: string[] = [];
+    const filesystem = new (class extends MemoryFilesystem {
+      override async writeFileAtomic(path: string, contents: string): Promise<void> {
+        const watched = /update-(result|backup)/.test(path);
+        if (watched && (await this.exists(own))) writtenBeside.push(slashed(path));
+        await super.writeFileAtomic(path, contents);
+      }
+    })();
+    for (const folder of folders) {
+      await filesystem.mkdirp(`${folder}/cache`);
+      await filesystem.writeFileAtomic(`${folder}/cache/left`, "left");
+    }
+    return { filesystem, writtenBeside };
+  };
+
+  it("downloads a new version into an owner-only folder emptied of what a killed updater of either role left, installs it from there, takes the old one from the registry, and removes the folder however it ends, before it writes to a disk that may be full", async () => {
+    const folders = ["/home/.simlock", "/home/.simlock/gateway"].map(
+      (directory) => `${directory}/update-download`,
+    );
+    const failed = { ok: false as const, message: "npm error E404" };
+    const cases = [
+      { name: "works", sources: ["simlock@0.4.0"] },
+      { name: "the download fails", download: failed, sources: [], message: failed.message },
+      {
+        name: "npm cannot be started",
+        download: "rejects" as const,
+        sources: [],
+        message: "spawn node EAGAIN",
+      },
+      {
+        name: "the install fails",
+        install: [failed],
+        sources: ["simlock@0.4.0"],
+        message: failed.message,
+      },
+      {
+        name: "rolled back",
+        runs: [false, true],
+        sources: ["simlock@0.4.0", "registry"],
+        message: "0.4.0 did not start: daemon start: broken",
+      },
+      {
+        name: "uninstalled",
+        runs: [false],
+        uninstalledBeforeStart: true,
+        sources: ["simlock@0.4.0"],
+      },
+    ];
+    const rows = cases.flatMap((spec) => [
+      { ...spec, role: "worker" as const, own: folders[0] ?? "" },
+      { ...spec, role: "gateway" as const, own: folders[1] ?? "" },
+    ]);
+    for (const { name, sources, message, own, ...spec } of rows) {
+      const { filesystem, writtenBeside } = await withLeftDownloads(folders, own);
+      const seen = await orphan({ ...spec, filesystem });
+      const what = `${name}, ${spec.role}`;
+      expect(seen.downloads, what).toEqual([{ what: "simlock@0.4.0", mode: 0o700, found: [] }]);
+      expect(seen.sources, what).toEqual(sources);
+      expect(seen.result, what).toEqual(
+        message === undefined ? undefined : expect.objectContaining({ message }),
+      );
+      expect(writtenBeside, what).toEqual([]);
+      const left = await Promise.all(folders.map((folder) => filesystem.exists(folder)));
+      expect(left, what).toEqual([false, false]);
+    }
+  });
+
+  it("installs a download only when npm holds it to the very hash that was signed, and else ends at installing with the old install and the old daemon untouched", async () => {
+    const sha512 = "ab".repeat(64);
+    const base64 = Buffer.from(sha512, "hex").toString("base64");
+    const others = [{ pid: PID, line: DAEMON_LINE }];
+    const hash = (output: string) => ({ ok: true as const, output });
+
+    const signed = await orphan({ sha512, hash: hash(`sha512-${base64}`), runs: [false, true] });
+    expect(signed.calls, "the old version that is put back is not compared").toEqual([
+      "download simlock@0.4.0",
+      "downloadedHash simlock@0.4.0",
+      "install simlock@0.4.0",
+      "install simlock@0.3.0",
+    ]);
+    const unchecked = await orphan({ others });
+    expect(unchecked.calls, "with the check off npm is not asked for the hash").toEqual([
+      "download simlock@0.4.0",
+      "install simlock@0.4.0",
+    ]);
+
+    const changed = "the downloaded package is not the one Simlock's release workflow built";
+    const refusals: readonly (readonly [NpmOutcome, string])[] = [
+      [hash(`sha512-${Buffer.from("cd".repeat(64), "hex").toString("base64")}`), changed],
+      [hash(`sha512-${base64} sha512-AAAA`), changed],
+      [hash(`sha512-AAAA sha512-${base64}`), changed],
+      [hash(base64), changed],
+      [hash("sha1-AAAA"), changed],
+      [hash(""), changed],
+      [
+        { ok: false, message: "npm error code ENOTCACHED" },
+        "the downloaded package could not be compared with the one that was checked: npm error code ENOTCACHED",
+      ],
+    ];
+    for (const [answered, message] of refusals) {
+      const refused = await orphan({ sha512, others, hash: answered });
+      const what = JSON.stringify(answered);
+      expect(refused, what).toMatchObject({
+        exit: 1,
+        installs: [],
+        result: { stage: "installing", message },
+      });
+      expect(refused.lines.join(""), what).toContain(
+        JSON.stringify({ failed: { stage: "installing", message } }),
+      );
+      expect(refused.daemonAsked(), what).toBe(false);
+    }
+  });
+
+  it("does not download into a folder it cannot empty, and an update whose download cannot be removed is still good", async () => {
+    const folder = "/home/.simlock/update-download";
+    const stuckFrom = async (first: number) => {
+      let removals = 0;
+      const filesystem = new (class extends MemoryFilesystem {
+        override async rm(path: string): Promise<void> {
+          // why: the first removal of the worker's own folder is the one for what either role left.
+          if (slashed(path) === folder && (removals += 1) >= first) throw denied(folder);
+          await super.rm(path);
+        }
+      })();
+      return orphan({ filesystem });
+    };
+    const message = `the download folder could not be emptied: ${denied(folder).message}`;
+    expect(await stuckFrom(1)).toMatchObject({
+      exit: 1,
+      downloads: [],
+      installs: [],
+      result: { message },
+    });
+    expect(await stuckFrom(3)).toMatchObject({
+      exit: 0,
+      running: "0.4.0",
+      errors: [`the download was not removed: ${denied(folder).message}\n`],
+    });
+  });
+
   it("does not put back a version that does not start once the user uninstalled simlock", async () => {
     const removed = await orphan({ runs: [false], uninstalledBeforeStart: true });
     expect(removed).toMatchObject({
@@ -987,10 +1189,6 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
   });
 
   const RESULT = "/home/.simlock/update-result.json";
-  const denied = (path: string) =>
-    Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: "EACCES" });
-  // why: the updater joins its paths with the host's `join`, so a Windows host has backslashes.
-  const slashed = (path: string) => path.replaceAll("\\", "/");
   const failedLine = (message: string) =>
     `${JSON.stringify({ failed: { stage: "installing", message } })}\n`;
 
@@ -1729,6 +1927,41 @@ describe("parseUpdaterArgs", () => {
       name: "a gateway's update",
       argv: ["--from", "0.3.0", "--to", "0.4.0-rc.1", "--pid", "7", "--gateway"],
       parsed: { from: "0.3.0", to: "0.4.0-rc.1", pid: 7, role: "gateway" },
+    },
+    {
+      name: "an update with the hash that was signed",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--sha512", "0a".repeat(64), "--pid", "7"],
+      parsed: { from: "0.3.0", to: "0.4.0", sha512: "0a".repeat(64), pid: 7, role: "worker" },
+    },
+    {
+      name: "a hash that is cut short",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--sha512", "0a".repeat(63), "--pid", "7"],
+      parsed: undefined,
+    },
+    {
+      name: "a hash that is empty",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--sha512", "", "--pid", "7"],
+      parsed: undefined,
+    },
+    {
+      name: "a restart with --sha512",
+      argv: ["--restart", "--pid", "7", "--sha512", "0a".repeat(64)],
+      parsed: undefined,
+    },
+    {
+      name: "a gateway's update with its worker",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--pid", "7", "--gateway", "--with-worker"],
+      parsed: { from: "0.3.0", to: "0.4.0", pid: 7, role: "gateway", withWorker: true },
+    },
+    {
+      name: "--with-worker on a worker's update",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--pid", "7", "--with-worker"],
+      parsed: undefined,
+    },
+    {
+      name: "--with-worker on a gateway's restart",
+      argv: ["--restart", "--pid", "7", "--gateway", "--with-worker"],
+      parsed: undefined,
     },
     { name: "a missing --to", argv: ["--from", "0.3.0", "--pid", "7"], parsed: undefined },
     {

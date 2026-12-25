@@ -379,7 +379,7 @@ describe("CLI: worker commands (ADR 0005 §8/§23)", () => {
     }
   });
 
-  it("worker list shows a worker's version, the latest only when newer, and its update stage", async () => {
+  it("worker list shows a worker's version, the latest only when newer, its update stage and a hold for an automatic update", async () => {
     const waiting = {
       forced: false,
       from: "0.3.0",
@@ -390,6 +390,7 @@ describe("CLI: worker commands (ADR 0005 §8/§23)", () => {
     } as const;
     const cases: readonly {
       expected: string;
+      held?: boolean;
       latestVersion: string | null;
       update: WorkerView["update"];
       version: string | undefined;
@@ -421,11 +422,26 @@ describe("CLI: worker commands (ADR 0005 §8/§23)", () => {
       { expected: " -- simlock 0.4.0", latestVersion: "0.4.0", update: null, version: "0.4.0" },
       { expected: " -- simlock 0.5.0", latestVersion: "0.4.0", update: null, version: "0.5.0" },
       { expected: " -- simlock 0.4.0", latestVersion: null, update: null, version: "0.4.0" },
+      {
+        expected: " -- simlock 0.3.0 -- held for an automatic update",
+        held: true,
+        latestVersion: null,
+        update: null,
+        version: "0.3.0",
+      },
+      {
+        expected: " -- simlock 0.3.0",
+        held: false,
+        latestVersion: null,
+        update: null,
+        version: "0.3.0",
+      },
     ];
-    for (const { expected, latestVersion, update, version } of cases) {
+    for (const { expected, held, latestVersion, update, version } of cases) {
       const output = outputCapture();
       const worker = {
         ...connectedWorker,
+        ...(held === undefined ? {} : { held }),
         latestVersion,
         update,
         ...(version === undefined ? {} : { version }),
@@ -767,6 +783,12 @@ describe("simlock worker update", () => {
     ...overrides,
   });
 
+  const requestedBy = (argv: readonly string[]) => ({
+    ...(argv.includes("--version") ? { version: "0.4.0" } : {}),
+    ...(argv.includes("--force") ? { force: true } : {}),
+    ...(argv.includes("--allow-downgrade") ? { allowDowngrade: true } : {}),
+  });
+
   it("follows the update to is running, reports a failure with exit 1, says why the worker is up to date, detaches, and refuses on a worker daemon", async () => {
     const failure = {
       at: 2_000,
@@ -788,7 +810,15 @@ describe("simlock worker update", () => {
     }[] = [
       {
         name: "follows to running",
-        argv: ["worker", "update", "3f81a2c4", "--version", "0.4.0", "--force"],
+        argv: [
+          "worker",
+          "update",
+          "3f81a2c4",
+          "--version",
+          "0.4.0",
+          "--force",
+          "--allow-downgrade",
+        ],
         answer: answer(),
         lists: [
           view({ update: { ...run, leases: 2, stage: "waiting" } }),
@@ -838,7 +868,7 @@ describe("simlock worker update", () => {
         }),
         code: 0,
         stdout:
-          "mac-studio-2 (3f81a2c4) is newer than the latest (0.3.0). Use --version to install another version.\n",
+          "mac-studio-2 (3f81a2c4) is newer than the latest (0.3.0). Use --version with --allow-downgrade to go back.\n",
         polls: 1,
       },
       {
@@ -923,8 +953,7 @@ describe("simlock worker update", () => {
       expect(sent).toEqual([
         {
           workerId: "3f81a2c4",
-          ...(spec.argv.includes("--version") ? { version: "0.4.0" } : {}),
-          ...(spec.argv.includes("--force") ? { force: true } : {}),
+          ...requestedBy(spec.argv),
         },
       ]);
     }

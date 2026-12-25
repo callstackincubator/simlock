@@ -526,6 +526,30 @@ describe("the components and the stop of a platform driver", () => {
     ]);
   });
 
+  it("offers what the default backend could install, also where the worker does not list it, and nothing of another backend", async () => {
+    const offer = (version: string) => ({
+      components: [{ bytes: 1, estimated: false, version }],
+    });
+    for (const listed of [["main", "engine"], ["engine"]]) {
+      const main = backend("android", {
+        default: true,
+        fake: { offer: offer("36") },
+        id: "main",
+      });
+      const engine = backend("android", {
+        componentPrefix: "engine-",
+        fake: { offer: offer("engine-36") },
+        id: "engine",
+      });
+      const { driver } = await build("android", [main, engine], listed);
+
+      expect(
+        await driver.availableComponents({ signal: new AbortController().signal }),
+        listed.join(),
+      ).toMatchObject(offer("36"));
+    }
+  });
+
   it("disposes every backend it started, the default one started drained beside its listed twin too", async () => {
     const main = backend("android", { default: true, id: "main" });
     const engine = backend("android", { id: "engine" });

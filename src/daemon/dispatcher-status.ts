@@ -13,6 +13,8 @@ import {
 import { readCapabilities, virtualTagsOf } from "./dispatcher-capabilities.js";
 import { decorateDevice, leasesFor, waitingFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
+import type { AutoUpdateStatus } from "../contract/index.js";
+import { autoUpdateStatusOf } from "./auto-update.js";
 import type { UpdateProgress } from "./update-coordinator.js";
 
 /** why: every model of a worker is served in the worker's modes, so each listed detail carries them; a gateway merges them per model. */
@@ -50,12 +52,15 @@ export class StatusHandlers {
   >(entry: Entry): Entry {
     const { ios, android } = this.options.config;
     if (entry.platform === "ios") {
+      // why: a worker that serves no mode now still sends the ones it is set to: absent would mean both, and its refusal sends a gateway to the next worker (ADR 0133 §4).
+      const inEffect = this.options.iosModes?.served ?? ios.modes;
+      const modes = inEffect.length === 0 ? ios.modes : inEffect;
       // why: sent only when one mode is served, because absent already means both for every older worker (ADR 0082 §4).
       return {
         ...entry,
         defaultMode: ios.defaultMode,
-        ...(ios.modes.length === 1 ? { modes: ios.modes } : {}),
-        ...(ios.modes.length === 1 ? withModelModes(entry, ios.modes) : {}),
+        ...(modes.length === 1 ? { modes } : {}),
+        ...(modes.length === 1 ? withModelModes(entry, modes) : {}),
       };
     }
     if (entry.platform === "android" && android.defaultImageTag !== undefined) {
@@ -78,6 +83,7 @@ export class StatusHandlers {
       ...consoleUrlField(this.options.config.http),
       version: this.options.version,
       ...this.#updateFields(),
+      autoUpdate: this.#autoUpdate(),
     };
     const host = this.options.hostFacts();
     const load = this.options.load?.();
@@ -112,6 +118,12 @@ export class StatusHandlers {
     };
     return readsEveryLease(session.role) ? answer : withoutQuarantineMessages(answer);
   };
+
+  #autoUpdate(): AutoUpdateStatus {
+    return (
+      this.options.updateControl?.status().autoUpdate ?? autoUpdateStatusOf(this.options.config)
+    );
+  }
 
   /** why: the reason can name a host, so only an admin session gets it. */
   #gatewayField(role: Role): { readonly gateway?: StatusGateway } {

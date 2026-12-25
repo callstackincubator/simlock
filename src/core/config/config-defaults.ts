@@ -96,7 +96,7 @@ export function defaultConfig(
       shutdownAfterMs: 10 * 60_000,
       deleteAfterMs: 60 * 60_000,
     },
-    update: { check: true },
+    update: { check: true, auto: "off", minAgeMs: 259_200_000, maxUnavailable: 1, verify: true },
     warmPool: {
       ...defaultWarmPoolConfig(systemStats),
       quarantine: {
@@ -164,6 +164,7 @@ export function defaultConfig(
     },
     gateway: {
       localLeases: "allow",
+      allowDowngrade: false,
       disconnectedRetentionMs: DEFAULT_DISCONNECTED_RETENTION_MS,
       execTimeoutMs: DEFAULT_GATEWAY_EXEC_TIMEOUT_MS,
       leaseRequestTimeoutMs: DEFAULT_LEASE_REQUEST_TIMEOUT_MS,

@@ -9,6 +9,7 @@ import {
   platformSchema,
   statusDeviceSchema,
 } from "./device-schemas.js";
+import { autoUpdateStatusSchema } from "./auto-update-schemas.js";
 import { leaseRecordSchema, waitingRequestSchema } from "./lease-schemas.js";
 import {
   capabilityNameSchema,
@@ -208,6 +209,11 @@ export const hostFactsSchema = z.object({
       }),
     )
     .max(MAX_HOST_TOOLS),
+  /** why: ADR 0125 §10: names the install a daemon runs from, so a gateway finds the worker that shares it; absent from a worker one release older. */
+  install: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional(),
 });
 
 interface HostFactsShape {
@@ -495,6 +501,8 @@ export const workerViewSchema = z.object({
   label: z.string().optional(),
   connection: workerConnectionStateSchema,
   drained: z.boolean(),
+  /** why: the gateway's rollout holds this worker out of routing for an automatic update; absent on a view an older gateway built. */
+  held: z.boolean().optional(),
   lastSeenAt: z.number(),
   health: daemonHealthSchema.optional(),
   version: z.string().optional(),
@@ -527,6 +535,7 @@ export const workerViewSchema = z.object({
   update: daemonUpdateFields.update.optional(),
   lastUpdateFailure: daemonUpdateFields.lastUpdateFailure.optional(),
   latestVersion: daemonUpdateFields.latestVersion.optional(),
+  autoUpdate: autoUpdateStatusSchema.optional(),
 });
 
 export const statusLeaseSchema = leaseRecordSchema.extend({

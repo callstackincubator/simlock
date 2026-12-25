@@ -80,6 +80,59 @@ describe("startDaemon stopped while starting", () => {
 
     expect(clock.pendingTimerCount).toBe(0);
   });
+
+  it("arms no rollout tick when the stop lands while a gateway converges, so no timer stays beyond what a gateway with no rollout leaves", async () => {
+    const timersLeft = async (auto: "latest" | "off"): Promise<number> => {
+      const directory = await mkdtemp(join(tmpdir(), "simlock-main-stop-rollout-"));
+      temporaryDirectories.push(directory);
+      const clock = new FakeClock(1_000);
+      const socketPath = resolveDaemonSocketPath(directory);
+      const filesystem = new MemoryFilesystem();
+      // why: the gateway converges once its HTTP listener is bound, so a bind held open is a convergence a stop can land in.
+      const restoreListen = delayTcpListen(300);
+      try {
+        const startPromise = startDaemon({
+          ...hostFakes(),
+          clock,
+          configOverrides: {
+            // why: the stop lands before the listener binds, so a port taken meanwhile only fails a start that is ending anyway.
+            http: { enabled: true, host: "127.0.0.1", port: await freeLoopbackPort() },
+            update: { auto, minAgeMs: 0 },
+          },
+          dataDirectory: directory,
+          drivers: [],
+          filesystem,
+          logger: new NoopLogger(),
+          role: "gateway",
+          socketPath,
+          version: "1.2.3",
+        } as StartDaemonOptions);
+        void startPromise.then((daemon) => runningDaemons.push(daemon)).catch(() => undefined);
+        const client = await connectRetrying(socketPath);
+        try {
+          const secret = (
+            await readFileRetrying(filesystem, join(directory, "admin.token"))
+          ).trim();
+          await client.request("hello", {
+            clientVersion: "test",
+            credential: secret,
+            protocolVersion: DAEMON_PROTOCOL_VERSION,
+          });
+          expect((await client.request("daemon.stop", {})).ok).toBe(true);
+        } finally {
+          client.socket.end();
+        }
+        // why: the stop outlives the start that it ended, so its timers are counted only once it has finished, never while it still waits on the listener; a start that failed has stopped itself.
+        const daemon = await startPromise.catch(() => undefined);
+        await daemon?.stop();
+      } finally {
+        restoreListen();
+      }
+      return clock.pendingTimerCount;
+    };
+
+    expect(await timersLeft("latest")).toBe(await timersLeft("off"));
+  });
 });
 
 describe("startDaemon HTTP gateway startup readiness", () => {

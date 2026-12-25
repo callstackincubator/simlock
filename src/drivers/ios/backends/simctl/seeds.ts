@@ -231,7 +231,6 @@ export class Seeds {
       cloneUdid = cloned.stdout.trim();
       if (cloneUdid === "") throw new DriverCrashError("simctl clone returned no device UDID");
       this.#sources.setUdid(sourceId, cloneUdid);
-      await this.#slimBoot.copyOverrides(data.udid, cloneUdid);
       const record = await this.#baselineRecord(data, cloneUdid);
       const sizeBytes = await this.#sizeOf(cloneUdid);
       this.#sources.markReady(sourceId, sizeBytes, record);
@@ -501,7 +500,6 @@ export class Seeds {
     const name = `simlock-${this.#idGenerator.generate()}`;
     const udid = await this.#cloneCopy(seed, name);
     if (options?.source === undefined) this.#sources.addLease(seed.sourceId);
-    await this.#slimBoot.copyOverrides(seed.udid, udid);
 
     return {
       address: udid,

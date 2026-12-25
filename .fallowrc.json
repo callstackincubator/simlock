@@ -33,6 +33,9 @@
     "src/daemon/main.ts",
     "src/daemon/service-main.ts",
     "src/updater/main.ts",
+    // why: npm runs start.ts by path, from dist/ (the package's release-check script), and it starts main.ts.
+    "src/ports/service/release-check/start.ts",
+    "src/ports/service/release-check/main.ts",
     "src/daemon/openapi.ts",
     "src/core/usage/read-thread.ts",
     "e2e/**/*.test.ts",
@@ -87,7 +90,10 @@
     "@ast-grep/cli",
     // why: `e2e` is the runner @e2e-dev/mobile's types extend; packages/e2e lists it as a dev
     // dependency so the type check finds those types, and no file imports it.
-    "e2e"
+    "e2e",
+    // why: sigstore's types import them, and it does not install them.
+    "@sigstore/rekor-types",
+    "@types/make-fetch-happen"
   ],
   "ignoreDependencyOverrides": [
     // MCP SDK 1.29 transitively requires vulnerable node-server 1.x; lockfile/audit verify this patched override.
@@ -150,6 +156,11 @@
         "maxCognitive": 15,
         "maxCrap": 156,
         "reason": "The production audit check CI runs (`pnpm run audit:prod`): option parsing and an allowlist shape check. Its test (src/audit-check.repo.test.ts) spawns it rather than imports it, so Fallow counts 0% coverage; the limits and their arithmetic are the ones of the .agents scripts' entry."
+      },
+      {
+        "files": ["scripts/node-releases-check.mjs"],
+        "maxCrap": 90,
+        "reason": "The weekly check of the Node version list: three small parsers and a report. Its test (src/node-releases-check.test.ts) spawns it rather than imports it, so Fallow counts 0% coverage and CRAP is cyclomatic squared plus cyclomatic; 90 is that of a cyclomatic-9 function, so the default cyclomatic and cognitive limits are the real ones."
       },
       {
         "files": ["src/agent-device/host/test-agent-device-supervisor.ts"],

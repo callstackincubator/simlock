@@ -90,7 +90,7 @@ export interface CopyAccess {
   readonly packageRoot: string;
   readonly version: () => Promise<string>;
   /** why: the npm of the Node that runs this command, the one `simlock update` checks an install against. */
-  readonly npm: () => Promise<NpmCli>;
+  readonly npm: () => Promise<Pick<NpmCli, "view" | "globalRoot" | "install">>;
   /** why: npm was asked to run `simlock`, whichever copy it chose. */
   readonly viaNpx: boolean;
   /** why: this setup goes on from one in another copy, which has asked and shown what comes first; the value is how it got this copy. */
@@ -144,7 +144,8 @@ export interface CliEnvironment {
   /** why: `untilStarted` makes a launch return only once the daemon has left `starting`, so a start that fails after its first answer is reported as the daemon's own error. */
   readonly connectAdmin: (
     resolveCredential: () => Promise<string | undefined>,
-    options?: { readonly untilStarted?: boolean },
+    // why: aborting closes the connection, and then no daemon is launched or waited for.
+    options?: { readonly untilStarted?: boolean; readonly signal?: AbortSignal },
   ) => Promise<SimlockAdminClient>;
   readonly connectExistingAdmin: (
     resolveCredential: () => Promise<string | undefined>,

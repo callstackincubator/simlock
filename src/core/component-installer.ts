@@ -14,10 +14,14 @@ import {
   type ComponentServes,
   type Driver,
   type DriverComponent,
+  type DriverRejection,
+  type NoComponents,
+  type PrerequisiteCheck,
   RuntimeMissingError,
   sameReceipt,
 } from "../driver-api/index.js";
 import { ComponentBusyError, ComponentInstallTimeoutError } from "./errors/index.js";
+import { AvailableComponents, type AvailableOnPlatform } from "./available-components.js";
 import type { DriverCatalog } from "./driver-catalog.js";
 import { InstallSpace, type ReleaseInstallSpace } from "./install-space.js";
 import type { Registry } from "./registry.js";
@@ -59,6 +63,9 @@ export interface ComponentInstallerOptions {
    */
   readonly decisions: Pick<SerializedDecision, "run">;
   readonly drivers: Pick<DriverCatalog, "get" | "select">;
+  /** why: with `prerequisiteChecks`, how `available` says why a platform has no driver. */
+  readonly driverRejections?: readonly DriverRejection[] | undefined;
+  readonly prerequisiteChecks?: readonly PrerequisiteCheck[] | undefined;
   readonly eventBus: Pick<EventBus, "emit">;
   readonly filesystem: Pick<Filesystem, "diskAt">;
   /** why: ADR 0148 §5: the space an install must leave free, `diskPressure.freeBytesThreshold`, read at each install because the setting is live. */
@@ -174,6 +181,7 @@ export class ComponentInstaller {
   readonly #removals = new Map<Platform, Removal>();
   readonly #provisioning = new Map<string, number>();
   readonly #space: InstallSpace;
+  readonly #available: AvailableComponents;
   /** why: ends every size a driver is reading, so a stop never waits for a vendor's server. */
   readonly #closing = new AbortController();
 
@@ -182,6 +190,13 @@ export class ComponentInstaller {
   constructor(private readonly options: ComponentInstallerOptions) {
     this.#logger = options.logger ?? new NoopLogger();
     this.#space = new InstallSpace(options);
+    this.#available = new AvailableComponents({
+      driverRejections: options.driverRejections,
+      drivers: options.drivers,
+      logger: this.#logger,
+      prerequisiteChecks: options.prerequisiteChecks,
+      space: this.#space,
+    });
   }
 
   install(request: ComponentInstallRequest): Promise<ComponentInstallOutcome> {
@@ -253,6 +268,11 @@ export class ComponentInstaller {
     });
   }
 
+  /** why: true until the driver has returned, so an install whose callers all timed out still counts. */
+  get busy(): boolean {
+    return this.#removals.size > 0 || [...this.#queues.values()].some((queue) => queue.length > 0);
+  }
+
   inProgress(): readonly ComponentInstallInProgress[] {
     const listed: ComponentInstallInProgress[] = [];
     for (const queue of this.#queues.values()) {
@@ -271,6 +291,14 @@ export class ComponentInstaller {
       }
     }
     return listed.sort((a, b) => a.since - b.since).slice(0, MAX_LISTED_INSTALLS);
+  }
+
+  /** why: a `refusal` stands in for every platform's versions, and then no driver is asked. */
+  available(request: {
+    readonly platform?: Platform | undefined;
+    readonly refusal?: NoComponents | undefined;
+  }): Promise<readonly AvailableOnPlatform[]> {
+    return this.#available.list({ ...request, signal: this.#closing.signal });
   }
 
   async list(platform?: Platform): Promise<readonly InstalledComponentListing[]> {

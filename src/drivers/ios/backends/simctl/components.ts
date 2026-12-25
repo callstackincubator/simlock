@@ -335,8 +335,8 @@ export class RuntimeComponents {
     }
     const message = (result.stderr || result.stdout).trimEnd();
     // why: Apple's downloader accepts `-buildVersion <marketing version>` only for whatever it
-    // currently offers -- a pin naming a release Apple has since retired from its live catalog
-    // (superseded by a newer point release), or one still ambiguous across several concurrent
+    // currently offers -- a pin naming a release Apple has since retired from its live catalog,
+    // one this Xcode refuses (27.3 refused each iOS 18 that was tried), or one still ambiguous across several concurrent
     // beta/seed builds sharing the same marketing version, is rejected outright with "is not
     // available for download", distinct from every other `xcodebuild` failure this method
     // otherwise reports as a `DriverCrashError`. Falling back to an unpinned `-downloadPlatform

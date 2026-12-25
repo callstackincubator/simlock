@@ -134,6 +134,13 @@ export interface EventMap {
     readonly reason: EventMap["lease.rejected"]["reason"];
     readonly message?: string;
   };
+  "fleet.update-halted": {
+    readonly to: string;
+    readonly workerId: string | null;
+    readonly reason: "worker-failed" | "worker-unhealthy" | "gateway-failed";
+    readonly message: string;
+  };
+  "fleet.update-finished": { readonly to: string; readonly workers: number };
   "request.granted": {
     readonly requestId: string;
     readonly worker: string;
@@ -273,10 +280,8 @@ export interface EventMap {
     readonly address: string;
     readonly platform: "ios";
     readonly categories: readonly string[];
-    readonly labelCount: number;
     readonly durationMs: number;
-    readonly signature: string;
-    readonly unknownLabels: readonly string[];
+    readonly simslimVersion: string;
   };
   "component.install-started": {
     readonly platform: string;
@@ -382,6 +387,22 @@ export interface EventMap {
     readonly from: string;
     readonly to: string;
     readonly forced: boolean;
+    readonly automatic: boolean;
+  };
+  "daemon.update-skipped": {
+    readonly to: string | null;
+    readonly reason:
+      | "unsupported-install"
+      | "shared-install"
+      | "resolve-failed"
+      | "database-newer"
+      | "not-verified"
+      | "failed-before"
+      | "busy"
+      | "fleet-window"
+      | "fleet-queue"
+      | "workers-behind";
+    readonly message: string;
   };
   "disk.pressure-detected": { readonly freeBytes: number; readonly threshold: number };
   "memory.pressure-changed": {

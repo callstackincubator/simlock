@@ -15,7 +15,7 @@ Simlock trusts whoever holds a credential with everything that credential reache
 | --- | --- | --- |
 | `agent` token | A coding agent or CI job. | Its own leases, and the worker that holds each lease: commands on a leased device run on that worker as the user who runs the daemon. |
 | `viewer` token | A person or script that watches. | Read-only fleet state and live screens. No leases, commands or changes. |
-| `operator` token | A person or script that manages the fleet. | Every lease, worker, device, baseline, component, token and setting on the daemon that made it. Through a gateway, it can also lease and release any device on its workers, install and remove runtimes there, and read their configuration. A key that names a program (`gateway.admission.command`, `capabilities.agent-device.command`) is refused with `403 FORBIDDEN` over HTTP, over a remote session and from a gateway: set it on the daemon's machine with `simlock config set`. `/v1/agent-device` serves agent tokens and handover credentials, not operators. |
+| `operator` token | A person or script that manages the fleet. | Every lease, worker, device, baseline, component, token and setting on the daemon that made it. Through a gateway, it can also lease and release any device on its workers, install and remove runtimes there, and read their configuration. A key that names a program (`gateway.admission.command`, `capabilities.agent-device.command`), and `update.verify`, is refused with `403 FORBIDDEN` over HTTP, over a remote session and from a gateway: set it on the daemon's machine with `simlock config set`. `/v1/agent-device` serves agent tokens and handover credentials, not operators. |
 | `worker` token | One worker machine. | Joining that one worker to the gateway that made it. |
 | Handover credential | An agent you hand one lease to. | That one lease: read, renew, release and rotate it, and use its screen, input, tunnels, files and `/v1/agent-device`. It is refused `exec`, every other lease, new leases and admin routes. |
 | Sign-in proxy | Every person the proxy signs in. | The same as an operator token. |
@@ -39,20 +39,47 @@ A worker that joins a gateway gives that gateway admin over itself: the gateway 
 
 ## What a worker asks Apple and Google
 
-To know how much disk a runtime or image needs, a worker reads the lists Apple and Google publish. It does so only when an install is about to start: from `simlock component install`, from a lease that may download, or from a gateway. It never does at startup, on a timer, with `downloads.policy` set to `never`, or for something already installed. The one exception is an iOS version with no minor number, such as `26`: if a 26 release is installed, the worker reads the list to learn whether it is the newest.
+To know how much disk a runtime or image needs, a worker reads the lists Apple and Google publish. It does so only when you run `simlock component list --available`, or when an install is about to start: from `simlock component install`, from a lease that may download, or from a gateway. It never does at startup, on a timer, or with `downloads.policy` set to `never`. An install of something already there reads nothing either, except for an iOS version with no minor number, such as `26`: if a 26 release is installed, the worker reads the list to learn whether it is the newest.
 
-| Installing | The worker contacts | It asks for |
+| Installing or listing | The worker contacts | It asks for |
 | --- | --- | --- |
 | An iOS runtime | `devimages-cdn.apple.com` | The list of simulator runtimes, under 1 MB. |
-| An Android image | `dl.google.com` | The list of system images, under 1 MB, then about 70 KB from the end of the image it installs. |
+| An Android image | `dl.google.com` | The list of system images, under 1 MB, then the file list at the end of the image it installs: usually a few KB, never over about 5 MB. `--available` reads that of every image it lists, installed ones too, and at most 128 KB in all. |
 
-- These are plain HTTPS downloads. They carry no token, name, machine ID or Simlock version. As with any download, the server sees the worker's IP address, and Google sees which image is asked for.
+- These are plain HTTPS downloads. They carry no token, name, machine ID or Simlock version. As with any download, the server sees the worker's IP address, and Google sees which images are asked for.
 - A list is kept in memory for 24 hours, then asked for again.
 - The worker follows no redirect and gives up after 10 seconds. It then counts an estimate, and the install goes on if that fits.
 - A list only tells Simlock a size. Xcode and the Android SDK do the installing, and nothing from a list becomes part of a command.
 - A Redroid image reads neither list.
 
 The download itself is made by Xcode, `sdkmanager` or the container engine.
+
+## Updates
+
+An update installs a release only when Simlock's own release workflow built it. Before anything is downloaded, the daemon:
+
+1. Reads the release's signed statement from `registry.npmjs.org`, whatever registry your npm uses.
+2. Checks its signature with the keys of [sigstore](https://www.sigstore.dev), from `tuf-repo-cdn.sigstore.dev`, and that the signer is the release workflow on the `main` branch of Simlock's repository.
+3. Keeps the hash the statement names. The package npm then downloads must have that hash, so a mirror is fine: it can only hand over the same package.
+
+| What happens | The update |
+| --- | --- |
+| The statement is missing or wrong | Is refused with `UPDATE_NOT_VERIFIED`. |
+| One of the two servers does not answer, or not as it should | Is refused with `UPDATE_RESOLVE_FAILED`. Try again. |
+| The downloaded package has another hash | Fails at `installing`, and the old version stays. |
+
+The daemon runs on and takes leases in each case. The check takes a few seconds, 20 at most. It uses `https-proxy`, `noproxy` and `cafile` from your npm settings.
+
+On a machine that can reach only an npm mirror, turn the check off on that machine:
+
+```sh
+simlock config set update.verify false
+simlock daemon restart
+```
+
+An update then installs whatever the mirror gives, and `simlock doctor` warns about it.
+
+The check does not cover the first `npm i -g simlock` or an install by hand, the packages Simlock depends on, or the old version a failed update puts back.
 
 ## Deployment checklist
 
@@ -69,4 +96,5 @@ Simlock does no TLS. Without HTTPS, every token, join tokens included, crosses t
 - **Tokens out of the process list:** pass one with `--token-file`, `--token -` (stdin) or an environment variable, never written out after `--token`.
 - **A viewer token for anyone who only watches.**
 - **Only operators past the sign-in proxy.** Restrict who may pass it in your identity provider or proxy policy. See [Sign people in through a sign-in proxy](/simlock/docs/gateway/sign-in-proxy).
+- **A Node with its security fixes.** The daemon runs on the Node you installed, and a Simlock update keeps it. See [Move the daemon to a newer Node](/simlock/docs/worker/daemon#move-the-daemon-to-a-newer-node).
 - **An owner-only data folder.** `config.json` and the daemon's credential live in it. Anyone who can open it can lease devices. On macOS and Linux, Simlock creates it readable by your user only; it does not change a folder that already exists. On Windows the folder keeps the permissions it inherits. When the daemon finds that other users can open it, its log says so at each start with the command that fixes it; run that command. See [Where files live](/simlock/docs/worker/daemon#where-files-live).

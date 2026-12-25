@@ -45,7 +45,7 @@ export {
 } from "./config.js";
 export {
   isPlain,
-  PROGRAM_SETTING_KEYS,
+  MACHINE_ONLY_SETTINGS,
   SECRET_SETTING_KEYS,
   settingsRows,
   valueAt,

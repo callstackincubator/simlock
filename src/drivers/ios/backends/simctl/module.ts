@@ -24,6 +24,7 @@ function simulatorBackend(services: IosServices, simulators: SimctlBackend): Pla
     virtual: {
       agentDeviceEnvironment: () => simulators.agentDeviceEnvironment(),
       components: {
+        available: (options) => simulators.availableComponents(options),
         find: (...args) => simulators.findComponent(...args),
         footprint: (...args) => simulators.componentFootprint(...args),
         install: (...args) => simulators.installComponent(...args),

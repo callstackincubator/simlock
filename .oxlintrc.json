@@ -39,6 +39,7 @@
                   "createUsageReader",
                   "fits",
                   "fitsPhysical",
+                  "inWindow",
                   "newLeaseRequestId",
                   "noPhysicalMatch",
                   "redactConfig",

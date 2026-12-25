@@ -1,17 +1,22 @@
 import type { SimlockAdminClient } from "../../admin/index.js";
-import { isSimlockError } from "../../contract/errors/index.js";
+import { isSimlockError, SimlockError } from "../../contract/errors/index.js";
+import { checkDowngrade } from "../../contract/grammar/index.js";
 import { updateRequestedVersionSchema } from "../../contract/index.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl } from "../escape.js";
+import { updateStatusLines } from "../format.js";
 import { followUp } from "../follow-up.js";
 import { waitForTermination } from "../termination.js";
 import type { CommandContext } from "../tree.js";
 import { withStop } from "../../shared/error-message/index.js";
 
 const POLL_MS = 1_000;
-const COME_BACK_MS = 15 * 60_000;
-const USAGE = "Usage: simlock update [--version <version>] [--force] [--json]\n";
+// why: above every wait of an updater that goes on without the daemon: a download, the install from it and a start.
+const COME_BACK_MS = 20 * 60_000;
+const USAGE =
+  "Usage: simlock update [--version <version>] [--allow-downgrade] [--force] [--json]\n";
+const ROLLOUT_USAGE = "Usage: simlock update <status|pause|resume|now> [--json]\n";
 
 type Answer = Awaited<ReturnType<SimlockAdminClient["updateDaemon"]>>;
 type UpdateState = NonNullable<Answer["update"]>;
@@ -29,7 +34,7 @@ function upToDateMessage(answer: Answer, version: string | undefined): string {
   if (version !== undefined) return `simlock ${escapeControl(answer.version)} is already running`;
   if (answer.resolved === answer.version)
     return `simlock ${escapeControl(answer.version)} is already the latest`;
-  return `simlock ${escapeControl(answer.version)} is newer than the latest (${escapeControl(String(answer.resolved))}). Use --version to install another version.`;
+  return `simlock ${escapeControl(answer.version)} is newer than the latest (${escapeControl(String(answer.resolved))}). Use --version with --allow-downgrade to go back.`;
 }
 
 function progressLine(update: UpdateState, first: boolean, context: CommandContext): string {
@@ -129,6 +134,7 @@ class GaveUp extends Error {}
 
 function parseUpdateArgs(argv: readonly string[]) {
   const values = commandArgs(argv, {
+    "allow-downgrade": { type: "boolean" },
     force: { type: "boolean" },
     help: { type: "boolean", short: "h" },
     json: { type: "boolean" },
@@ -139,6 +145,7 @@ function parseUpdateArgs(argv: readonly string[]) {
     throw new UsageError("--version takes a version, e.g. 0.4.0");
   }
   return {
+    allowDowngrade: values["allow-downgrade"] === true,
     help: values.help === true,
     json: values.json === true,
     request: {
@@ -149,8 +156,39 @@ function parseUpdateArgs(argv: readonly string[]) {
   };
 }
 
+async function runRollout(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment, token } = context;
+  const values = commandArgs(argv, {
+    help: { type: "boolean", short: "h" },
+    json: { type: "boolean" },
+  });
+  if (values.help) {
+    environment.stdout.write(ROLLOUT_USAGE);
+    return 0;
+  }
+  const client = await connectDaemonClient(environment, token);
+  try {
+    const answer = await {
+      status: () => client.updateStatus(),
+      pause: () => client.pauseUpdates(),
+      resume: () => client.resumeUpdates(),
+      now: () => client.updateNow(),
+    }[context.path[1] as "status" | "pause" | "resume" | "now"]();
+    if (values.json) writeResult((value) => environment.stdout.write(value), answer);
+    else {
+      const resume = `simlock${context.daemonFlag === "gateway" ? " --gateway" : ""} update resume`;
+      const lines = updateStatusLines(answer, environment.clock.now(), resume);
+      environment.stdout.write(`${lines.join("\n")}\n`);
+    }
+    return 0;
+  } finally {
+    await client.close();
+  }
+}
+
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
   const { environment, token } = context;
+  if (context.path[1] !== undefined) return runRollout(argv, context);
   const args = parseUpdateArgs(argv);
   if (args.help) {
     environment.stdout.write(USAGE);
@@ -163,7 +201,16 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const termination = waitForTermination(environment.signals);
   const follower = new Follower(client, context, say, termination);
   try {
-    const first = await client.updateDaemon(args.request);
+    const checked = await checkDowngrade(
+      args.request,
+      args.allowDowngrade,
+      () => client.updateDaemon({ query: true }),
+      "To go back, add --allow-downgrade.",
+    );
+    if ("refusal" in checked) {
+      throw new SimlockError("UPDATE_DOWNGRADE", "domain", checked.refusal, {});
+    }
+    const first = await client.updateDaemon(checked.request);
     if (first.upToDate) {
       if (args.json) writeResult((value) => environment.stdout.write(value), first);
       else say(upToDateMessage(first, args.version));

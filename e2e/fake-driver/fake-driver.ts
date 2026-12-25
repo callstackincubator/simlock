@@ -9,6 +9,7 @@ import {
   type ComponentInstallProgress,
   type ComponentFootprint,
   type ComponentInstallResult,
+  type ComponentOffer,
   type ComponentReceipt,
   type ComponentRemoval,
   DriverCrashError,
@@ -397,6 +398,22 @@ export class OutOfProcessFakeDriver implements Driver {
     return componentBytes === undefined
       ? undefined
       : { bytes: componentBytes, estimated: false, path: tmpdir() };
+  }
+
+  async availableComponents(): Promise<ComponentOffer> {
+    const script = await this.#beforeCall("availableComponents", []);
+    const { offeredComponents = [], offerNotices = [] } = script;
+    if (offeredComponents.length === 0) {
+      return { unavailable: { code: "nothing-listed", reason: "The fake vendor lists nothing" } };
+    }
+    return {
+      components: offeredComponents.map((component) => ({
+        ...component,
+        installed: this.#find(component.version, script) !== undefined,
+      })),
+      notices: offerNotices,
+      path: tmpdir(),
+    };
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {

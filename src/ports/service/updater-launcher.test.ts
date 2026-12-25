@@ -38,13 +38,20 @@ process.exit(3);`,
       pid: 4242,
       simlockHome: "/home/.simlock",
       logPath,
+      withWorker: true,
+      sha512: "ab12",
     });
     const lines: string[] = [];
     for await (const line of updater.lines) lines.push(line);
 
     expect(lines).toEqual([
       JSON.stringify({
-        argv: ["--from", "0.3.0", "--to", "0.4.0", "--pid", "4242", "--gateway"],
+        argv: ["--from", "0.3.0", "--to", "0.4.0", "--sha512", "ab12"].concat([
+          "--pid",
+          "4242",
+          "--gateway",
+          "--with-worker",
+        ]),
         home: "/home/.simlock",
         leader: process.platform === "win32" ? null : true,
       }),

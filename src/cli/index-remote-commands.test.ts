@@ -105,6 +105,42 @@ describe("CLI: commands in remote mode", () => {
     expect(definition).not.toHaveBeenCalled();
   });
 
+  it("tells the caller to update the worker's own machine when a worker reached with a URL is too old for component list --available", async () => {
+    const { code, output } = await remote(["component", "list", "--available"], {
+      answers: { "component.available": () => fault("UNKNOWN_REQUEST", "Unknown request type") },
+      role: "admin",
+    });
+
+    expect(code).toBe(2);
+    expect(output.stderr).toContain("Update Simlock on that machine with npm i -g simlock");
+  });
+
+  it("calls the daemon at the URL a worker, also on a machine that has only a gateway of its own, when component list --available finds another release there", async () => {
+    const { output } = await remote(["component", "list", "--available"], {
+      answers: { "component.available": () => fault("PROTOCOL_VERSION_UNSUPPORTED", "No overlap") },
+      overrides: {
+        daemonHome: { role: "gateway", dataDirectory: "/data/gateway", gatewayPresent: true },
+      },
+      role: "admin",
+    });
+
+    expect(output.stderr).toContain("The worker that runs is another release of Simlock");
+  });
+
+  it("keeps --url in the install that component list --available gives as an example, so it reaches the worker asked", async () => {
+    const row = { estimated: false, fits: true, installBytes: 1, installed: false };
+    const { output } = await remote(["component", "list", "--available", "--url", URL], {
+      answers: {
+        "component.available": () => ({
+          platforms: [{ notices: [], platform: "ios", versions: [{ ...row, version: "27.0" }] }],
+        }),
+      },
+      role: "admin",
+    });
+
+    expect(output.stdout).toContain(`: simlock --url ${URL} component install ios 27.0\n`);
+  });
+
   it("runs each daemon command on the farm with the token's role, refuses the commands that act on this machine, replays events from the farm, runs simctl and adb as device.exec on the lease of this requester, and notices a lease whose requester is the process", async () => {
     const daemonCommands: [string[], string, string][] = [
       [["status", "--json"], "status.get", "cliVersion"],

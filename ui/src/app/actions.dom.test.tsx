@@ -198,6 +198,61 @@ describe("the console acts", () => {
     expect(item).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["the worker it names", "wrk_1", "inbox-a"],
+    ["the gateway", null, "the gateway"],
+  ])(
+    "an update halted item on %s has a Resume that posts /v1/update/resume, and the item leaves the Inbox",
+    async (_name, workerId, subject) => {
+      let halted = true;
+      const view = renderConsole({
+        path: "/inbox",
+        routes: {
+          "/v1/inbox": () => ({
+            body: {
+              items: halted
+                ? [
+                    {
+                      condition: "update halted",
+                      group: "Needs a look",
+                      halt: {
+                        at: NOW - 1_000,
+                        message: "it did not come back",
+                        reason: "worker-failed",
+                        to: "1.0.1",
+                        workerId,
+                        ...(workerId === null ? {} : { workerLabel: "inbox-a" }),
+                      },
+                      key: `${workerId ?? "gateway"}/update-halted`,
+                    },
+                  ]
+                : [],
+            },
+          }),
+          "POST /v1/update/resume": () => {
+            halted = false;
+            return { body: {} };
+          },
+        },
+      });
+      const item = (await screen.findByText(subject)).closest("li") as HTMLElement;
+      expect(within(item).getByText("update halted")).toBeVisible();
+
+      await view.user.click(within(item).getByRole("button", { name: "Resume" }));
+
+      await waitFor(() => expect(view.callsTo("POST", "/v1/update/resume")).toHaveLength(1));
+      view.events.push("worker.updated", {
+        event: "worker.updated",
+        id: "evt_w",
+        payload: {},
+        seq: 1,
+        timestamp: NOW,
+      });
+      expect(await screen.findByText("Nothing needs you.")).toBeVisible();
+      expect(item).not.toBeInTheDocument();
+    },
+  );
+
   it("a refused action shows an error toast with the daemon's message and Retry, which sends again, while the dialog stays open as the row leaves", async () => {
     const { held, routes } = leaseRoutes(["refused-agent"], () => ({
       body: { error: { code: "UNKNOWN_LEASE", message: "No lease lse_1 is held." } },

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
@@ -5,6 +7,7 @@ import type { DriverToolVersion } from "../driver-api/index.js";
 import { HOST_FACTS_MAX_AGE_MS, HostFactsReader } from "./host-facts.js";
 
 const SYSTEM = { arch: "arm64", os: "macOS", osVersion: "15.5" };
+const INSTALL_OF = { hostName: "mac-mini", packageRoot: "/opt/homebrew/lib/node_modules/simlock" };
 
 function scriptedDriver(platform: "ios" | "android") {
   const pending: ((answer: readonly DriverToolVersion[] | Error) => void)[] = [];
@@ -30,9 +33,9 @@ describe("HostFactsReader", () => {
   it("serves host facts without waiting and re-reads them once older than the maximum age", async () => {
     const clock = new FakeClock(1_000);
     const driver = scriptedDriver("ios");
-    const reader = new HostFactsReader({ clock, drivers: [driver], system: SYSTEM });
+    const reader = new HostFactsReader({ clock, drivers: [driver], ...INSTALL_OF, system: SYSTEM });
 
-    expect(reader.current()).toEqual({ ...SYSTEM, tools: [] });
+    expect(reader.current()).toEqual({ ...SYSTEM, install: expect.any(String), tools: [] });
     expect(driver.reads).toBe(1);
     driver.answer([{ build: "16F6", name: "xcode", version: "16.4" }]);
     await reader.refresh();
@@ -57,7 +60,12 @@ describe("HostFactsReader", () => {
     const clock = new FakeClock(0);
     const ios = scriptedDriver("ios");
     const android = scriptedDriver("android");
-    const reader = new HostFactsReader({ clock, drivers: [ios, android], system: SYSTEM });
+    const reader = new HostFactsReader({
+      clock,
+      drivers: [ios, android],
+      ...INSTALL_OF,
+      system: SYSTEM,
+    });
 
     const first = reader.refresh();
     ios.answer([{ name: "xcode", version: "16.4" }]);
@@ -80,7 +88,12 @@ describe("HostFactsReader", () => {
     const clock = new FakeClock(0);
     const ios = scriptedDriver("ios");
     const android = scriptedDriver("android");
-    const reader = new HostFactsReader({ clock, drivers: [ios, android], system: SYSTEM });
+    const reader = new HostFactsReader({
+      clock,
+      drivers: [ios, android],
+      ...INSTALL_OF,
+      system: SYSTEM,
+    });
     const first = reader.refresh();
     ios.answer([{ name: "xcode", version: "16.4" }]);
     android.answer([{ name: "emulator", version: "35.4.9" }]);
@@ -101,5 +114,25 @@ describe("HostFactsReader", () => {
     reader.current();
     expect(ios.reads).toBe(3);
     expect(android.reads).toBe(3);
+  });
+
+  it("reports one install id for one host and package root, another when either differs", () => {
+    const clock = new FakeClock(0);
+    const idOf = (options: { hostName: string; packageRoot: string }): string | undefined =>
+      new HostFactsReader({ clock, drivers: [], system: SYSTEM, ...options }).current().install;
+
+    const worker = idOf(INSTALL_OF);
+
+    expect(worker).toBe(
+      createHash("sha256")
+        .update(`${INSTALL_OF.hostName}\0${INSTALL_OF.packageRoot}`)
+        .digest("hex")
+        .slice(0, 16),
+    );
+    expect(idOf({ ...INSTALL_OF }), "same host, same install").toBe(worker);
+    expect(idOf({ ...INSTALL_OF, packageRoot: "/opt/other/simlock" }), "another install").not.toBe(
+      worker,
+    );
+    expect(idOf({ ...INSTALL_OF, hostName: "mac-studio" }), "another host").not.toBe(worker);
   });
 });

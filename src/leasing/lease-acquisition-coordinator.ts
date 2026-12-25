@@ -190,6 +190,16 @@ export class LeaseAcquisitionCoordinator implements AcquisitionMaintenance {
     });
   }
 
+  // why: an automatic update never refuses a request to wait for idle, so the hold is taken only when nothing is held and nothing waits, in the same decision that reads both.
+  async holdForUpdateIfIdle(): Promise<boolean> {
+    return this.options.decisions.run(async () => {
+      if (this.options.registry.snapshot.leases.length > 0) return false;
+      if (this.options.queue.pending().length > 0) return false;
+      this.#gates.holdForUpdate();
+      return true;
+    });
+  }
+
   async releaseUpdateHold(): Promise<void> {
     await this.options.decisions.run(async () => {
       this.#gates.releaseUpdateHold();

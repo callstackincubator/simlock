@@ -82,7 +82,7 @@ describe("GatewayService", () => {
       await harness.service.stop();
     });
 
-    it("shows a worker's update after daemon.update-started and its failure after daemon.update-failed, without waiting for the periodic refresh", async () => {
+    it("shows a worker's update after daemon.update-started, its failure after daemon.update-failed and its skip after daemon.update-skipped, without waiting for the periodic refresh", async () => {
       const worker = new ScriptedWorkerClient();
       const harness = await joined(worker);
       const base = statusFixture();
@@ -112,6 +112,22 @@ describe("GatewayService", () => {
           lastUpdateFailure: failure,
           update: null,
         }),
+      );
+
+      const autoUpdate = {
+        policy: "latest",
+        window: null,
+        minAgeMs: 259_200_000,
+        managedBy: null,
+        lastUpdate: null,
+        lastSkip: { to: "0.4.0", reason: "busy", message: "leases were held all day", at: 3_000 },
+        paused: false,
+        halted: null,
+      } as const;
+      worker.status = { ...base, daemon: { ...base.daemon, autoUpdate } };
+      worker.pushEvent({ event: "daemon.update-skipped" });
+      await vi.waitFor(() =>
+        expect(harness.service.workers.view("wrk_1")?.autoUpdate).toEqual(autoUpdate),
       );
 
       await harness.service.stop();
@@ -274,6 +290,56 @@ describe("GatewayService", () => {
     expect(worker.calls).toEqual(["status.get"]);
     expect(worker.subscribed).toBe(false);
 
+    await harness.service.stop();
+  });
+
+  it("carries a worker's autoUpdate in its view, and a status without one leaves the view connected", async () => {
+    const harness = fleet();
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    const autoUpdate = {
+      policy: "latest",
+      window: "02:00-05:00",
+      minAgeMs: 259_200_000,
+      managedBy: null,
+      lastUpdate: { from: "0.11.0", to: "0.12.0", at: 500 },
+      lastSkip: null,
+      paused: false,
+      halted: null,
+    } as const;
+    const base = statusFixture();
+    worker.status = { ...base, daemon: { ...base.daemon, autoUpdate } };
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() =>
+      expect(harness.service.workers.view("wrk_1")?.autoUpdate).toEqual(autoUpdate),
+    );
+
+    worker.status = base;
+    harness.clock.advance(REFRESH_MS);
+    await vi.waitFor(() =>
+      expect(harness.service.workers.view("wrk_1")?.autoUpdate).toBeUndefined(),
+    );
+    expect(harness.service.workers.view("wrk_1")?.connection).toBe("connected");
+    await harness.service.stop();
+  });
+
+  it("carries a worker's install id in its view, and a status without one, from a worker one release older, leaves the view connected", async () => {
+    const harness = fleet();
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    const base = statusFixture();
+    worker.status = { ...base, host: { ...base.host, install: "0123456789abcdef" } };
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() =>
+      expect(harness.service.workers.view("wrk_1")?.host?.install).toBe("0123456789abcdef"),
+    );
+
+    worker.status = base;
+    harness.clock.advance(REFRESH_MS);
+    await vi.waitFor(() =>
+      expect(harness.service.workers.view("wrk_1")?.host?.install).toBeUndefined(),
+    );
+    expect(harness.service.workers.view("wrk_1")?.connection).toBe("connected");
     await harness.service.stop();
   });
 

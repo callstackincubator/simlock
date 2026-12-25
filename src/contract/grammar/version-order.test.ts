@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isNewerVersion } from "./version-order.js";
+import { checkDowngrade, isNewerVersion } from "./version-order.js";
 
 // why: pure logic with many cases, and every update surface shares this one rule.
 describe("isNewerVersion", () => {
@@ -20,6 +20,7 @@ describe("isNewerVersion", () => {
       ["0.4.0-rc.9", "0.4.0-rc.10", false],
       ["0.4.0-rc.1", "0.4.0-rc.1", false],
       ["0.4.0", "0.4.0", false],
+      ["0.4.0-rc-2", "0.4.0-rc-1", true],
     ];
     for (const [candidate, running, newer] of cases) {
       expect({ candidate, running, newer: isNewerVersion(candidate, running) }).toEqual({
@@ -27,6 +28,18 @@ describe("isNewerVersion", () => {
         running,
         newer,
       });
+    }
+  });
+});
+
+describe("checkDowngrade", () => {
+  it("sends a call that names an older version during an update with the running version, forced or not", async () => {
+    const query = async () => ({ version: "0.14.0", update: {} });
+
+    for (const force of [undefined, true]) {
+      await expect(
+        checkDowngrade({ version: "0.13.0", force }, undefined, query, "Add the flag."),
+      ).resolves.toEqual({ request: { version: "0.14.0", force } });
     }
   });
 });

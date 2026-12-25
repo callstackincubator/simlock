@@ -604,6 +604,88 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     );
   });
 
+  it("update.hold on a worker answers only its gateway's uplink session: an idle worker takes no new lease until it is released or that connection closes, and a leased one answers that it is not held", async () => {
+    const { dispatcher } = await buildDispatcher();
+    const connection = new AbortController();
+    const uplink = session({
+      connectionClosed: connection.signal,
+      isGatewayUplink: true,
+      principal: "tok_gateway",
+      role: "admin",
+    });
+    const hold = (held: boolean) => dispatcher.dispatch("update.hold", { held }, uplink);
+    const lease = (requesterId: string) =>
+      dispatcher.dispatch(
+        "lease.request",
+        { platform: "ios", model: "iPhone 16", osVersion: "26.5", requesterId },
+        admin,
+      );
+
+    await expect(dispatcher.dispatch("update.hold", { held: true }, admin)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+
+    // why: a release sent while the hold before it is still being taken must win, or the worker would refuse its agents for good.
+    const [taken, released] = await Promise.all([hold(true), hold(false)]);
+    expect([taken, released]).toEqual([{ held: true }, { held: false }]);
+    const first = await lease("agent-1");
+
+    await expect(hold(true)).resolves.toEqual({ held: false });
+    await dispatcher.dispatch("lease.release", { leaseId: first.lease.id }, admin);
+
+    await expect(hold(true)).resolves.toEqual({ held: true });
+    await expect(lease("agent-2")).rejects.toThrow("this daemon is updating");
+
+    connection.abort();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await expect(lease("agent-3")).resolves.toMatchObject({ lease: { requesterId: "agent-3" } });
+    await expect(hold(true)).resolves.toEqual({ held: false });
+  });
+
+  it("update.hold answers not held while the worker installs a component, so its gateway's update does not cut that short", async () => {
+    const { dispatcher, driver } = await buildDispatcher();
+    const uplink = session({ isGatewayUplink: true, principal: "tok_gateway", role: "admin" });
+    const hold = () => dispatcher.dispatch("update.hold", { held: true }, uplink);
+    driver.holdInstalls();
+    const installing = dispatcher.dispatch(
+      "component.install",
+      { platform: "ios", version: "27.0" },
+      admin,
+    );
+    await expect(hold()).resolves.toEqual({ held: false });
+
+    driver.releaseInstalls();
+    await installing;
+    await expect(hold()).resolves.toEqual({ held: true });
+  });
+
+  it("update.hold takes the lease hold again after a failed manual update gave it back, and answers not held when a lease came in between", async () => {
+    const built = await buildDispatcher();
+    const { dispatcher, engine } = built;
+    const uplink = session({ isGatewayUplink: true, principal: "tok_gateway", role: "admin" });
+    const hold = (held: boolean) => dispatcher.dispatch("update.hold", { held }, uplink);
+    const lease = (requesterId: string) =>
+      dispatcher.dispatch(
+        "lease.request",
+        { platform: "ios", model: "iPhone 16", osVersion: "26.5", requesterId },
+        admin,
+      );
+    await expect(hold(true)).resolves.toEqual({ held: true });
+    // why: what the coordinator does when the updater of a `simlock update` on the worker fails.
+    await engine.leasing.releaseUpdateHold();
+
+    await expect(hold(true)).resolves.toEqual({ held: true });
+    await expect(lease("agent-1"), "held again").rejects.toThrow("this daemon is updating");
+
+    await engine.leasing.releaseUpdateHold();
+    const taken = await lease("agent-2");
+    await expect(hold(true)).resolves.toEqual({ held: false });
+    await dispatcher.dispatch("lease.release", { leaseId: taken.lease.id }, admin);
+    await expect(lease("agent-3"), "nothing stays held").resolves.toMatchObject({
+      lease: { requesterId: "agent-3" },
+    });
+  });
+
   it("worker.drain and worker.undrain on a worker answer only its gateway's uplink session, tell the settler, and leave the worker's own list at drained: false", async () => {
     const { dispatcher, engine } = await buildDispatcher();
     const told = vi.spyOn(engine.core.seedSettler, "setDrained");
@@ -867,6 +949,7 @@ describe("Dispatcher: role rejection", () => {
         },
       ],
       http: { enabled: true, host: "0.0.0.0", port: 4700 },
+      nodeVersion: "26.15.0",
     });
     await tokens.create("operator", "alex");
     const kindsFor = async (role: "admin" | "agent") =>
@@ -878,6 +961,7 @@ describe("Dispatcher: role rejection", () => {
     expect(forAgent).toContain("driver-unavailable");
     expect(await kindsFor("admin")).toEqual([
       ...forAgent,
+      "node-lacks-security-fixes",
       "http-exposed",
       "operator-token-never-expires",
     ]);

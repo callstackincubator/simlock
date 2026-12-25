@@ -1,5 +1,10 @@
 import type { TokenOperations } from "../auth/index.js";
-import { CredentialEvents, DispatchError, securityFindings } from "../dispatch/index.js";
+import {
+  CredentialEvents,
+  DispatchError,
+  runUpdateCall,
+  securityFindings,
+} from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 export class DoctorUnavailableError extends Error {
@@ -23,17 +28,39 @@ export class AdminHandlers {
     this.#credentialEvents = new CredentialEvents(options.eventBus, "daemon");
   }
 
-  readonly daemonUpdate: Handler<"daemon.update"> = async (input) => {
+  readonly daemonUpdate: Handler<"daemon.update"> = async (input, session) => {
     const update = this.options.update;
     if (update === undefined) {
       throw new DispatchError("UNKNOWN_REQUEST", "This daemon does not update itself");
     }
     return {
-      ...(await update.request(input)),
+      ...(await update.request(input, {
+        // why: ADR 0142 §8: from the link and never from what the gateway says, so an older or a changed gateway cannot go around it.
+        refuseOlder:
+          session.isGatewayUplink === true && !this.options.config.gateway.allowDowngrade,
+      })),
       version: this.options.version,
       health: this.options.health(),
     };
   };
+
+  readonly updateStatus: Handler<"update.status"> = async () => this.#updateControl().status();
+
+  readonly updatePause: Handler<"update.pause"> = () =>
+    runUpdateCall(this.#updateControl(), "pause");
+
+  readonly updateResume: Handler<"update.resume"> = () =>
+    runUpdateCall(this.#updateControl(), "resume");
+
+  readonly updateNow: Handler<"update.now"> = () => runUpdateCall(this.#updateControl(), "now");
+
+  #updateControl() {
+    const control = this.options.updateControl;
+    if (control === undefined) {
+      throw new DispatchError("INTERNAL", "Automatic updates are unavailable");
+    }
+    return control;
+  }
 
   readonly daemonRestart: Handler<"daemon.restart"> = async () => {
     const update = this.options.update;
@@ -62,7 +89,12 @@ export class AdminHandlers {
     if (this.options.doctor === undefined) throw new DoctorUnavailableError();
     // why: read first, so a token store that fails stops the run before `--fix` or a purge acts.
     const security = await securityFindings(
-      { config: this.options.config, role: "worker", tokens: this.options.tokens },
+      {
+        config: this.options.config,
+        nodeVersion: this.options.nodeVersion,
+        role: "worker",
+        tokens: this.options.tokens,
+      },
       session,
     );
     // why: `purgeOrphans` travels as its own flag all the way down, never folded into `fix`:

@@ -41,8 +41,14 @@ import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig, type AndroidServices } from "../drivers/android/index.js";
-import type { IosServices } from "../drivers/ios/index.js";
-import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
+import type { Simslim } from "../simslim/index.js";
+import {
+  IOS_DOWNLOAD_FLOOR_VERSION,
+  iosDriverConfig,
+  type IosServices,
+  iosSlimDeviceSet,
+  iosSlimSettings,
+} from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createTokenConnections } from "../http/token-connections.js";
@@ -70,7 +76,7 @@ import { FetchPublishedListReader } from "../ports/http/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { IpcConnector, IpcListenerFactory, UplinkConnector } from "../ports/link/index.js";
 import type { Logger, LogLevel } from "../ports/logging/index.js";
-import type { NpmCli, UpdaterLauncher } from "../ports/service/index.js";
+import type { NpmCli, ReleaseCheck, UpdaterLauncher } from "../ports/service/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { TcpProbe } from "../ports/tcp/index.js";
@@ -82,6 +88,8 @@ import {
 } from "../modules/index.js";
 import { DaemonServer } from "./server.js";
 import type { Settings } from "./settings.js";
+import { localMinuteOfDay, startAutoUpdate, type AutoUpdate } from "./auto-update.js";
+import { workerUpdateControl } from "./update-control.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
@@ -89,15 +97,22 @@ import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
 import { ExecRuns } from "./exec-runs.js";
+import { GatewayUpdateHold } from "./gateway-update-hold.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
+import { iosSlimming, startIosSlimming } from "./ios-slimming.js";
 import { discoverDrivers, listedBackends, type WorkerBackendModule } from "./driver-discovery.js";
 import {
   backendDefinitionsOf,
   driversWithDefaults,
   windowSettings,
 } from "../driver-registry/index.js";
-import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
+import {
+  type InstallParts,
+  updateOptionsFor,
+  startHistory,
+  stopForRefusedHistory,
+} from "./composition-support.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
 
@@ -116,6 +131,8 @@ export interface WorkerOptions {
   readonly protocolVersion?: number | ProtocolRange;
   readonly relayTargets?: RelayTargets;
   readonly relayTwoWayTargets?: TwoWayRelayTargets;
+  /** why: test-only, in place of the check of who built a release, for either role. */
+  readonly releaseCheck?: ReleaseCheck;
   readonly serviceCheck?: ServiceCheck;
   /** why: test-only, replaces the launcher, package root and shared-install check of either role's update coordinator. */
   readonly updater?: {
@@ -123,6 +140,8 @@ export interface WorkerOptions {
     readonly otherRoleRunning: () => Promise<boolean>;
     readonly packageRoot: string;
   };
+  /** why: test-only, simslim over a fake program, beside `drivers` or a scripted `processRunner`; the worker then starts none of its own. */
+  readonly simslim?: Simslim;
   /** why: test-only, moves the worker lock (never decides whether it is taken). */
   readonly workerLockPath?: string;
 }
@@ -141,6 +160,7 @@ export interface SharedParts {
   /** why: told the history's start once the socket is claimed, so `startDaemon` can wait on it before it rewrites `config.json`. */
   readonly historyStarted: (outcome: Promise<void>) => void;
   readonly hostSystem: HostSystem;
+  readonly install: InstallParts;
   readonly idGenerator: IdGenerator;
   readonly ipc: IpcConnector & IpcListenerFactory;
   readonly logger: Logger;
@@ -170,6 +190,7 @@ export async function composeWorker(
   parts: SharedParts,
   options: WorkerOptions,
   onWorkerLock: (lock: WorkerLockHandle) => void,
+  onSimslimStarted: (end: () => void) => void,
 ): Promise<DaemonServer> {
   const {
     auth,
@@ -182,6 +203,7 @@ export async function composeWorker(
     eventHistory,
     filesystem,
     hostSystem,
+    install,
     idGenerator,
     ipc,
     logger,
@@ -224,7 +246,9 @@ export async function composeWorker(
   });
   // why: only a worker whose drivers are discovered touches the machine's adb server, console ports and runtimes; substituted drivers touch none (ADR 0059 §1).
   let workerLock: WorkerLockHandle | undefined;
-  if (options.drivers === undefined && process.env.SIMLOCK_DRIVERS_MODULE === undefined) {
+  const ownDrivers =
+    options.drivers === undefined && process.env.SIMLOCK_DRIVERS_MODULE === undefined;
+  if (ownDrivers) {
     workerLock = await new NodeWorkerLock({
       filesystem,
       path:
@@ -258,6 +282,27 @@ export async function composeWorker(
     ]),
   );
   const backendStartSink = createBackendStartSink();
+  // why: started before the drivers and not waited for here: a hung simslim is given up after 20 s, and `convergeStartup` waits for that before the first request is served (ADR 0133 §4). Substituted drivers slim nothing.
+  const slim = iosSlimming(
+    config.ios.modes,
+    options.simslim ??
+      (ownDrivers
+        ? startIosSlimming(
+            config.ios,
+            { arch: hostSystem.arch, platform: options.hostPlatform ?? process.platform },
+            {
+              clock,
+              deviceSet: iosSlimDeviceSet(config.drivers.ios ?? {}, dataDirectory),
+              environment: process.env,
+              filesystem,
+              logger: logger.child("simslim"),
+              processRunner,
+              settings: iosSlimSettings(driverConfig(config, iosDriverConfig)),
+            },
+          )
+        : undefined),
+  );
+  onSimslimStarted(slim.endStart);
   const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
@@ -296,6 +341,7 @@ export async function composeWorker(
           simlockHome: dataDirectory,
           iosConfig: { ...driverConfig(config, iosDriverConfig) },
           slimByDefault: deviceModeWiring(config).slimByDefault,
+          slimming: slim.slimming,
           androidConfig: { ...driverConfig(config, androidDriverConfig) },
           tcpProbe,
         })
@@ -309,7 +355,9 @@ export async function composeWorker(
   const hostFacts = new HostFactsReader({
     clock,
     drivers,
+    hostName: install.hostName,
     logger: logger.child("host-facts"),
+    packageRoot: install.packageRoot,
     system: hostSystem,
   });
   void hostFacts.refresh();
@@ -338,9 +386,11 @@ export async function composeWorker(
   const components = new ComponentInstaller({
     clock,
     decisions,
+    driverRejections: rejections,
     drivers: new DriverCatalog(drivers),
     eventBus,
     filesystem,
+    prerequisiteChecks,
     keepFreeBytes: () => config.diskPressure.freeBytesThreshold,
     logger: logger.child("components"),
     registry,
@@ -399,7 +449,9 @@ export async function composeWorker(
     eventBus,
     filesystem,
     logger,
+    iosModes: slim.modes,
     modelPreferences,
+    platformAdvisories: slim.advisories,
     optionalModules: () => moduleHost.findings(),
     prerequisiteChecks,
     ...(options.serviceCheck === undefined ? {} : { serviceCheck: options.serviceCheck }),
@@ -535,7 +587,12 @@ export async function composeWorker(
     core,
     defaultImageTags: deviceModeWiring(config).defaultImageTags,
     defaultModes: deviceModeWiring(config).defaultModes,
-    servedModes: deviceModeWiring(config).servedModes,
+    servedModes: {
+      get ios() {
+        return slim.modes.served;
+      },
+    },
+    slimUnavailable: () => slim.modes.slimUnavailable,
     describeFailure: describeLeaseRequestFailure,
     eventBus,
     idGenerator,
@@ -625,6 +682,7 @@ export async function composeWorker(
   // on a daemon whose disposal has already run, and nothing would cancel them.
   let stopping = false;
   const convergeStartup = async (): Promise<void> => {
+    await slim.ready;
     await sweepWriteLeftovers({
       deviceRoots: deviceRoots(drivers),
       directories: [dataDirectory],
@@ -674,11 +732,15 @@ export async function composeWorker(
     });
     leasing.announceQueueDepth();
   };
+  const operatorWorkRunning = (): boolean => components.busy || core.nuke.busy;
+  let update: ReturnType<typeof createUpdateCoordinator> | undefined;
+  let autoUpdate: AutoUpdate | undefined;
   const tokenConnections = createTokenConnections();
   const daemon = new DaemonServer({
     closeConnectionsForToken: (tokenId) => tokenConnections.closeForToken(tokenId),
-    // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop.
+    // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop. The automatic update is disposed here too, so an attempt already running launches no updater into a stop.
     beginStop: () => {
+      autoUpdate?.dispose();
       core.closeWarmPool();
       core.seedSettler.beginStop();
     },
@@ -695,6 +757,7 @@ export async function composeWorker(
     catalog: core.catalog,
     backendIds: tagBackends(definitions).map((backend) => backend.id),
     deviceModes: leasing,
+    iosModes: slim.modes,
     clock,
     components,
     // why: the server only shows `drivers` (`config.get`, `daemon.started`), so it shows the values in use; the drivers above read config.json's own keys.
@@ -714,6 +777,11 @@ export async function composeWorker(
     hostFacts: () => fitHostFacts(hostFacts.current()),
     ...(hostLoad === undefined ? {} : { hostLoad, load: () => fitHostLoad(hostLoad.current()) }),
     ...(gatewayUplink === undefined ? {} : { gatewayState: () => gatewayUplink.state.current() }),
+    gatewayUpdateHold: new GatewayUpdateHold({
+      leasing,
+      updating: () => (update?.state().update ?? null) !== null,
+      operatorWorkRunning,
+    }),
     ...(memoryPressure === undefined
       ? {}
       : {
@@ -776,23 +844,32 @@ export async function composeWorker(
     adminSecret: auth.adminSecret,
     tokens: auth.tokens,
     handovers: auth.handovers,
-    update: createUpdateCoordinator({
+    update: (update = createUpdateCoordinator({
       ...updateOptionsFor({
         clock,
         dataDirectory,
         eventBus,
         filesystem,
         ipc,
+        logger: logger.child("update"),
         npm,
         processSupervisor,
+        releaseCheck: options.releaseCheck,
         role,
         settings,
+        verify: config.update.verify,
         version,
         versionCheck,
       }),
       ...options.updater,
       leasing,
       registry,
+    })),
+    updateControl: workerUpdateControl({
+      autoUpdate: () => autoUpdate,
+      clock,
+      config,
+      coordinator: update,
     }),
     version: version,
     converge: convergeStartup,
@@ -810,6 +887,7 @@ export async function composeWorker(
     },
     // why: Every driver is tried even when another throws: Android's disposal is the only thing that can stop the adb server it started.
     dispose: async () => {
+      autoUpdate?.dispose();
       versionCheck.dispose();
       core.dispose();
       leasing.dispose();
@@ -818,6 +896,8 @@ export async function composeWorker(
       await components.close();
       // why: a running settle boots a device through the driver, so it ends first, as a running install does.
       await core.seedSettler.stop();
+      // why: ends only the start-up calls of a daemon stopped before simslim answered. The calls of a boot are not ended: the leases settled below outlive the daemon, so their simulators must be what they are recorded as, and each call has its own limit.
+      slim.endStart();
       // why: a lease request still booting a device would otherwise fail against a disposed driver and leave its adb server and device behind (#1200).
       await leasing.settleAcquisitions();
       await moduleHost.beforeDriversDispose();
@@ -956,6 +1036,20 @@ export async function composeWorker(
   // reporting the failure. Release it here on that path -- resolving an already-settled promise
   // is a no-op, so this cannot pre-empt a real bind result, and the `socketClaimed` guard keeps
   // it from resolving early while a claimed daemon's gateway is still binding.
+  if (update !== undefined && config.update.auto !== "off") {
+    autoUpdate = startAutoUpdate({
+      clock,
+      config,
+      eventBus,
+      logger: logger.child("auto-update"),
+      localMinuteOfDay,
+      pick: () => versionCheck.pick(),
+      leasing,
+      coordinator: update,
+      operatorWorkRunning,
+      version,
+    });
+  }
   const daemonStarted = daemon.start().finally(() => {
     if (!socketClaimed) resolveGatewayStarted?.();
   });
@@ -986,7 +1080,6 @@ export async function composeWorker(
 export function deviceModeWiring(config: Pick<Config, "android" | "ios">): {
   readonly defaultImageTags: Readonly<Partial<Record<"android", string>>>;
   readonly defaultModes: Readonly<Partial<Record<"ios" | "android", DeviceMode>>>;
-  readonly servedModes: Readonly<Partial<Record<"ios", readonly DeviceMode[]>>>;
   readonly slimByDefault: boolean;
 } {
   return {
@@ -995,7 +1088,6 @@ export function deviceModeWiring(config: Pick<Config, "android" | "ios">): {
         ? {}
         : { android: config.android.defaultImageTag },
     defaultModes: { ios: config.ios.defaultMode },
-    servedModes: { ios: config.ios.modes },
     slimByDefault: config.ios.defaultMode === "slim",
   };
 }

@@ -45,6 +45,10 @@ const ROLE_MATRIX: ReadonlyArray<{
   { name: "daemon.restart", input: {}, role: "admin" },
   { name: "daemon.stop", input: {}, role: "admin" },
   { name: "daemon.update", input: {}, role: "admin" },
+  { name: "update.status", input: {}, role: "admin" },
+  { name: "update.pause", input: {}, role: "admin" },
+  { name: "update.resume", input: {}, role: "admin" },
+  { name: "update.now", input: {}, role: "admin" },
   { name: "events.replay", input: {}, role: "viewer" },
   { name: "events.subscribe", input: {}, role: "viewer" },
   { name: "events.unsubscribe", input: {}, role: "viewer" },
@@ -72,6 +76,7 @@ const ROLE_MATRIX: ReadonlyArray<{
   { name: "worker.update", input: { workerId: "wrk_1" }, role: "admin" },
   { name: "component.install", input: { platform: "ios", version: "26.4" }, role: "admin" },
   { name: "seed.make", input: { model: "iPhone 17", platform: "ios" }, role: "admin" },
+  { name: "component.available", input: {}, role: "admin" },
   { name: "component.list", input: {}, role: "any" },
   {
     name: "worker.install-component",
@@ -101,6 +106,7 @@ const ROLE_MATRIX: ReadonlyArray<{
     role: "admin",
   },
   { name: "relay.cancel", input: { relayId: "r-1" }, role: "admin" },
+  { name: "update.hold", input: { held: true }, role: "admin" },
   { name: "alerts.test", input: { destination: "ops" }, role: "admin" },
 ];
 
@@ -168,6 +174,10 @@ const EFFECT_MATRIX: ReadonlyArray<{
   { name: "daemon.restart", input: {}, effect: "write" },
   { name: "daemon.stop", input: {}, effect: "write" },
   { name: "daemon.update", input: {}, effect: "write" },
+  { name: "update.status", input: {}, effect: "read" },
+  { name: "update.pause", input: {}, effect: "write" },
+  { name: "update.resume", input: {}, effect: "write" },
+  { name: "update.now", input: {}, effect: "write" },
   { name: "events.replay", input: {}, effect: "read" },
   { name: "events.subscribe", input: {}, effect: "read" },
   { name: "events.unsubscribe", input: {}, effect: "read" },
@@ -195,6 +205,7 @@ const EFFECT_MATRIX: ReadonlyArray<{
   { name: "worker.update", input: { workerId: "wrk_1" }, effect: "write" },
   { name: "component.install", input: { platform: "ios", version: "26.4" }, effect: "write" },
   { name: "seed.make", input: { model: "iPhone 17", platform: "ios" }, effect: "write" },
+  { name: "component.available", input: {}, effect: "read" },
   { name: "component.list", input: {}, effect: "read" },
   {
     name: "worker.install-component",
@@ -224,6 +235,7 @@ const EFFECT_MATRIX: ReadonlyArray<{
     effect: "write",
   },
   { name: "relay.cancel", input: { relayId: "r-1" }, effect: "write" },
+  { name: "update.hold", input: { held: true }, effect: "write" },
   { name: "alerts.test", input: { destination: "ops" }, effect: "write" },
 ];
 

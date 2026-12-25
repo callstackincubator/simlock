@@ -4,12 +4,14 @@ import type { TokenOperations } from "../auth/index.js";
 import type { doctorReportSchema, SecurityFindingKind } from "../contract/index.js";
 import type { DispatchSession } from "./dispatch.js";
 import { hostReach } from "./host-reach.js";
+import { nodeWithoutFixes } from "./node-releases.js";
 
 type DoctorFinding = z.infer<typeof doctorReportSchema>["findings"][number];
 type SecurityFinding = Extract<DoctorFinding, { readonly kind: SecurityFindingKind }>;
 
 /** why: the running config's sections these findings read, so a worker's and a gateway's own config types both fit. */
 interface SecurityConfig {
+  readonly update: { readonly verify?: boolean | undefined };
   readonly http: {
     readonly enabled: boolean;
     readonly host: string;
@@ -27,6 +29,8 @@ export interface SecurityFindingsInput {
   readonly role: "worker" | "gateway";
   readonly config: SecurityConfig;
   readonly tokens: Pick<TokenOperations, "list"> | undefined;
+  /** why: the Node the daemon runs; absent, `process.versions.node`. A test names one, so its result does not depend on the machine's. */
+  readonly nodeVersion?: string | undefined;
 }
 
 const DOCS = "https://incubator.callstack.com/simlock/docs";
@@ -40,7 +44,7 @@ const HOST_SHOWN_MAX = 255;
  * not an agent's to know.
  */
 export async function securityFindings(
-  { config, role, tokens }: SecurityFindingsInput,
+  { config, nodeVersion = process.versions.node, role, tokens }: SecurityFindingsInput,
   session: Pick<DispatchSession, "role">,
 ): Promise<readonly SecurityFinding[]> {
   if (session.role !== "admin") return [];
@@ -50,6 +54,8 @@ export async function securityFindings(
   );
   const run = commandsOf(role);
   return [
+    ...nodeFindings(nodeVersion, role, run),
+    ...updateFindings(config.update.verify, role, run),
     ...(role === "worker" ? uplinkFindings(config.gateway.url, run) : []),
     ...httpFindings(config.http, role, run),
     ...tokenFindings(endless, role, run),
@@ -63,6 +69,39 @@ type Commands = (command: string) => string;
 function commandsOf(role: SecurityFindingsInput["role"]): Commands {
   const program = role === "gateway" ? "simlock --gateway" : "simlock";
   return (command) => `\`${program} ${command}\``;
+}
+
+// why: the daemon does not know whether a service starts it, so the remedy names both ways. A restart keeps the daemon's Node, so it is neither.
+function nodeFindings(
+  node: string,
+  role: SecurityFindingsInput["role"],
+  run: Commands,
+): SecurityFinding[] {
+  const found = nodeWithoutFixes(node);
+  if (found === undefined) return [];
+  return [
+    {
+      kind: "node-lacks-security-fixes",
+      message: `The daemon runs Node ${node}, ${found.reason}.`,
+      remedy: `On the ${role}'s machine install Node ${found.version} or a later release of that line. Then, with that Node, run ${run("daemon install")} if the daemon runs as a service, or else ${run("daemon stop")} and ${run("daemon start")}. See ${DOCS}/worker/daemon#move-the-daemon-to-a-newer-node`,
+    },
+  ];
+}
+
+function updateFindings(
+  verify: boolean | undefined,
+  role: SecurityFindingsInput["role"],
+  run: Commands,
+): SecurityFinding[] {
+  if (verify !== false) return [];
+  return [
+    {
+      kind: "update-unverified",
+      message:
+        "update.verify is false, so an update installs a release without checking who built it.",
+      remedy: `Keep it if this machine cannot reach registry.npmjs.org and tuf-repo-cdn.sigstore.dev. If it can, on the ${role}'s machine run ${run("config set update.verify true")} and ${run("daemon restart")}. See ${DOCS}/concepts/security-model#updates`,
+    },
+  ];
 }
 
 function uplinkFindings(url: string | undefined, run: Commands): SecurityFinding[] {

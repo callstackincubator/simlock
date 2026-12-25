@@ -31,6 +31,7 @@ import { isMarkedRebuilding, migrateProjection } from "./versions.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 export { HISTORY_DB_NAME } from "./names.js";
+export { storedHistoryVersions } from "./versions.js";
 export { HISTORY_PROJECTIONS, openUsageReads } from "./projections/index.js";
 export type { DeviceFactRow, MinuteBucket, RequestRow } from "./projections/index.js";
 

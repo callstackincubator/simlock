@@ -275,6 +275,10 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
         lastUpdateFailure: null,
         latestVersion: null,
       }),
+    updateStatus: () => Promise.reject(new Error("updateStatus was not expected")),
+    pauseUpdates: () => Promise.reject(new Error("pauseUpdates was not expected")),
+    resumeUpdates: () => Promise.reject(new Error("resumeUpdates was not expected")),
+    updateNow: () => Promise.reject(new Error("updateNow was not expected")),
     replayEvents: () => Promise.resolve([]),
     usage: (window) => Promise.resolve(usageAnswer(window)),
     subscribeEvents: () => Promise.resolve(() => Promise.resolve()),
@@ -320,6 +324,7 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
         platform: input.platform,
         sourceId: "seed-1",
       }),
+    listAvailableComponents: () => Promise.resolve({ platforms: [] }),
     removeComponent: (input) =>
       Promise.resolve({
         outcome: input.dryRun === true ? ("would-remove" as const) : ("removed" as const),

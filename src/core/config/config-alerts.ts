@@ -18,6 +18,11 @@ export const ALERT_EVENTS = [
   "disk.pressure-detected",
   "memory.pressure-changed",
   "component.install-failed",
+  "daemon.update-started",
+  "daemon.update-failed",
+  "daemon.update-skipped",
+  "fleet.update-halted",
+  "fleet.update-finished",
 ] as const;
 export type AlertEventName = (typeof ALERT_EVENTS)[number];
 

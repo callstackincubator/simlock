@@ -416,6 +416,7 @@ describe("settings.get on a gateway", () => {
       "gateway.token",
       "gateway.headers",
       "gateway.localLeases",
+      "gateway.allowDowngrade",
       "capabilities.agent-device.command",
     ]) {
       expect(keys).not.toContain(absent);
@@ -698,40 +699,61 @@ describe("settings.set on a worker", () => {
     expect((await patch({ "log.level": "debug" })).status).toBe(500);
   });
 
-  it("a program key changes only over the local socket", async () => {
+  it("a program key and update.verify change only over the local socket", async () => {
     const { configPath, daemon, filesystem, patch } = await worker({
       capabilities: { "agent-device": { command: "/opt/ad" } },
       gateway: { admission: { command: ["/opt/admit"] } },
       lease: { admission: { command: ["/opt/rank"] } },
+      update: { verify: true },
     });
     const untouched = await filesystem.readFile(configPath);
+    const program = "names a program the daemon runs";
     const keys = [
       {
+        key: "update.verify",
+        why: "says whether an update checks who built the release",
+        parent: "update",
+        file: true,
+        other: false,
+      },
+      {
         key: "capabilities.agent-device.command",
+        why: program,
         parent: "capabilities.agent-device",
         file: "/opt/ad",
         other: "/opt/other",
       },
       {
         key: "gateway.admission.command",
+        why: program,
         parent: "gateway.admission",
         file: ["/opt/admit"],
         other: ["/opt/other"],
       },
       {
         key: "lease.admission.command",
+        why: program,
         parent: "lease.admission",
         file: ["/opt/rank"],
         other: ["/opt/other"],
       },
     ];
 
-    for (const { file, key, other, parent } of keys) {
-      const message = `${key} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`;
+    const inFile = async (key: string): Promise<unknown> =>
+      key
+        .split(".")
+        .reduce<unknown>(
+          (value, part) => (value as Record<string, unknown> | undefined)?.[part],
+          JSON.parse(await filesystem.readFile(configPath)),
+        );
+
+    for (const { file, key, other, parent, why } of keys) {
+      const field = key.slice(parent.length + 1);
+      const message = `${key} ${why}. Set it on the daemon's machine with simlock config set.`;
       const bodies = [
         { [key]: 5 },
         { [key]: other },
-        { [parent]: { command: other } },
+        { [parent]: { [field]: other } },
         { [key]: null },
       ];
       for (const body of bodies) {
@@ -740,7 +762,7 @@ describe("settings.set on a worker", () => {
         expect(answer.body.error).toEqual({ code: "FORBIDDEN", message });
         expect(await filesystem.readFile(configPath)).toBe(untouched);
       }
-      expect((await patch({ [parent]: { command: file } })).status).toBe(200);
+      expect((await patch({ [parent]: { [field]: file } })).status).toBe(200);
 
       // why: the refusal reads where a call came in from, so each is a real connection: a worker's uplink, and a remote session of a token and of a proxy sign-in.
       const uplink = linkPair();
@@ -764,9 +786,9 @@ describe("settings.set on a worker", () => {
           await caller.request("settings.set", { set: { [key]: other }, unset: [] }),
         ).toMatchObject({ ok: false, error: { code: "FORBIDDEN", message } });
       }
-      expect(await filesystem.readFile(configPath)).not.toContain("/opt/other");
+      expect(await inFile(key)).toEqual(file);
       await daemon.dispatch("settings.set", { set: { [key]: other }, unset: [] }, operator);
-      expect(await filesystem.readFile(configPath)).toContain("/opt/other");
+      expect(await inFile(key)).toEqual(other);
       await filesystem.writeFileAtomic(configPath, untouched);
     }
 
@@ -783,6 +805,44 @@ describe("settings.set on a worker", () => {
       message:
         "gateway.admission.command names a program the daemon runs. Set it on the daemon's machine with simlock --gateway config set.",
     });
+  });
+
+  it("gateway.allowDowngrade cannot be changed over the gateway's link, named itself, inside gateway or by a removal, and can be on the worker's machine", async () => {
+    const { configPath, daemon, filesystem } = await worker({});
+    const uplink = linkPair();
+    daemon.acceptUplink(uplink.worker);
+    const gateway = driveConnection(uplink.gateway);
+    await gateway.request("hello", {
+      clientVersion: "test",
+      protocolVersion: DAEMON_PROTOCOL_VERSION,
+      principal: "gw",
+    });
+    const set = async (values: Record<string, unknown>, unset: string[] = []) =>
+      gateway.request("settings.set", { set: values, unset });
+    const refused = {
+      ok: false,
+      error: {
+        code: "FORBIDDEN",
+        message:
+          "gateway.allowDowngrade is this worker's own say over its gateway. Set it on the worker's machine with simlock config set.",
+      },
+    };
+
+    expect(await set({ "gateway.allowDowngrade": true })).toMatchObject(refused);
+    expect(await set({ gateway: { label: "mini", allowDowngrade: true } })).toMatchObject(refused);
+    expect(await set({ "gateway.label": "mini" })).toMatchObject({ ok: true });
+
+    await daemon.dispatch(
+      "settings.set",
+      { set: { "gateway.allowDowngrade": true }, unset: [] },
+      operator,
+    );
+    const allowed = await filesystem.readFile(configPath);
+    expect(allowed).toContain('"allowDowngrade": true');
+    expect(await set({ gateway: { label: "other" } })).toMatchObject(refused);
+    expect(await set({}, ["gateway.allowDowngrade"])).toMatchObject(refused);
+    expect(await set({}, ["gateway"])).toMatchObject(refused);
+    expect(await filesystem.readFile(configPath)).toBe(allowed);
   });
 
   it("a change emits config.changed with the keys, how they applied and the caller, and a refusal emits none", async () => {
@@ -1194,14 +1254,18 @@ describe("old setting names in config.json", () => {
     });
     const before = await fileNow();
 
-    for (const body of [
-      { "limits.maxRunning": 4 },
-      { "limits.maxRunning": null },
-      { "limits.maxRunning": 4, "capacity.config": null },
-    ]) {
+    for (const [body, name] of [
+      [{ "limits.maxRunning": 4 }, "limits"],
+      [{ "limits.maxRunning": null }, "limits"],
+      [{ "limits.maxRunning": 4, "capacity.config": null }, "limits"],
+      [{ "ios.slim.categories": ["siri"] }, "ios.slim.categories"],
+      [{ "ios.slim.categories": null }, "ios.slim.categories"],
+      [{ "ios.slim": { categories: ["siri"] } }, "ios.slim.categories"],
+      [{ "ios.slim.include": ["com.apple.apsd"] }, "ios.slim.include"],
+    ] as const) {
       const refused = await patch(body);
       expect(refused.status).toBe(400);
-      expect(refused.body.error?.message).toContain('Unknown config key: "limits"');
+      expect(refused.body.error?.message).toContain(`Unknown config key: "${name}"`);
     }
     const strategy = await patch({ "capacity.strategy": "fixed" });
     expect(strategy.status).toBe(400);

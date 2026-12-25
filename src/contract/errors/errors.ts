@@ -81,7 +81,7 @@ export interface ErrorDetailsMap {
     readonly model?: string;
     readonly class?: DeviceClass;
   };
-  /** why: an iOS lease or warm target whose resolved mode the worker's `ios.modes` does not list (ADR 0082 §3). */
+  /** why: an iOS lease or warm target whose resolved mode the worker does not serve: `ios.modes` leaves it out (ADR 0082 §3) or its simslim cannot run (ADR 0133 §4). */
   MODE_UNAVAILABLE: {
     readonly platform: "ios";
     readonly mode: "slim" | "full";
@@ -187,6 +187,12 @@ export interface ErrorDetailsMap {
   UPDATE_UNSUPPORTED_INSTALL: Record<string, never>;
   UPDATE_RESOLVE_FAILED: Record<string, never>;
   UPDATE_SHARED_INSTALL: Record<string, never>;
+  /** why: ADR 0147 §7: an older version was named without saying so, or by a gateway its worker does not let go back. */
+  UPDATE_DOWNGRADE: Record<string, never>;
+  /** why: ADR 0147 §8: the release says it reads a part of `state.db` or `history.db` only up to a lower version than the file holds. */
+  UPDATE_DATABASE_NEWER: Record<string, never>;
+  /** why: ADR 0147 §4: the release has no statement of who built it, or a wrong one. One that could not be fetched is `UPDATE_RESOLVE_FAILED`. */
+  UPDATE_NOT_VERIFIED: Record<string, never>;
   INTERNAL: Record<string, never>;
   GATEWAY_NOT_PRESENT: Record<string, never>;
   SERVICE_FAILED: Record<string, never>;
@@ -639,6 +645,24 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
   },
   UPDATE_SHARED_INSTALL: {
     code: "UPDATE_SHARED_INSTALL",
+    kind: "domain",
+    cliExitCode: 2,
+    httpStatus: 409,
+  },
+  UPDATE_DOWNGRADE: {
+    code: "UPDATE_DOWNGRADE",
+    kind: "domain",
+    cliExitCode: 2,
+    httpStatus: 409,
+  },
+  UPDATE_DATABASE_NEWER: {
+    code: "UPDATE_DATABASE_NEWER",
+    kind: "domain",
+    cliExitCode: 2,
+    httpStatus: 409,
+  },
+  UPDATE_NOT_VERIFIED: {
+    code: "UPDATE_NOT_VERIFIED",
     kind: "domain",
     cliExitCode: 2,
     httpStatus: 409,

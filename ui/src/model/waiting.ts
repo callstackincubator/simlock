@@ -89,6 +89,7 @@ const WORKER_WHY_TEXT: Readonly<
   "capability-missing": () => "Missing capability",
   disconnected: () => "Not connected",
   drained: () => "Drained",
+  held: () => "Held for an update",
   incompatible: () => "Protocol mismatch",
   "worker-too-old": () => "On an older release; waits for an updated worker",
   "baseline-mismatch": () => "Baseline is for another device",

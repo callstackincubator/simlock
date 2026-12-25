@@ -98,6 +98,7 @@ export class FleetLeaseCoordinator {
   readonly #admission: FleetAdmission;
   readonly #upkeep: FleetIndexUpkeep;
   readonly requests: LeaseRequestBook<FleetLeaseGrant>;
+  #refusingQueuing = false;
   readonly #logger: Logger;
   readonly #unsubscribeViews: () => void;
 
@@ -123,7 +124,11 @@ export class FleetLeaseCoordinator {
         ),
       onTimeout: (waiter) => this.#facts.rejected(waiter, "timeout"),
     });
-    const outcomes = new FleetOutcomes({ queue: this.#queue, facts: this.#facts });
+    const outcomes = new FleetOutcomes({
+      queue: this.#queue,
+      facts: this.#facts,
+      refusingQueuing: () => this.#refusingQueuing,
+    });
     const grants = new FleetGrants({
       forwarding: this.#forwarding,
       leaseIndex: options.leaseIndex,
@@ -202,6 +207,14 @@ export class FleetLeaseCoordinator {
         ? { ...entry, workers: [...workers] }
         : entry;
     });
+  }
+
+  worksOn(workerId: string): boolean {
+    return this.#dispatch.worksOn(workerId);
+  }
+
+  refuseQueuing(refuse: boolean): void {
+    this.#refusingQueuing = refuse;
   }
 
   ownerId(gatewayLeaseId: string): string | undefined {

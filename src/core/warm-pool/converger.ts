@@ -47,8 +47,8 @@ import { type LearnedKind, type LearnedKindMatch, LearnedKinds } from "./learned
 import { RetrySchedule } from "./retry.js";
 
 export interface WarmPoolOptions {
-  /** why: the iOS modes the worker serves (ADR 0082); absent means both. */
-  readonly servedModes?: readonly DeviceMode[] | undefined;
+  /** why: the iOS modes the worker serves now (ADR 0082, ADR 0133 §4), asked at each pass; absent means both. */
+  readonly servedModes?: (() => readonly DeviceMode[]) | undefined;
   /** why: a learned baseline kind is warmed from the baseline's newest version, and goes when the baseline is removed or stale. */
   readonly baselines: {
     isSuperseded(device: VirtualDevice): boolean;

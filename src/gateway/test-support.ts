@@ -392,13 +392,23 @@ export class ScriptedWorkerClient {
   // why: the degraded client lets `daemon.update` through (ADR 0042 §1), so this answers even when `failWith` is set.
   updateFailWith: unknown;
 
-  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
   async updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {
     this.calls.push("daemon.update");
     this.updateInputs.push(input);
     if (this.hangingCalls.has("daemon.update")) return new Promise<never>(() => {});
     if (this.updateFailWith !== undefined) throw this.updateFailWith;
     return this.updateAnswer;
+  }
+
+  readonly holds: boolean[] = [];
+  /** why: whether the worker is idle, as it answers `update.hold`. */
+  holdsWhenAsked = true;
+
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
+  async updateHold({ held }: { readonly held: boolean }): Promise<{ readonly held: boolean }> {
+    this.holds.push(held);
+    if (this.hangingCalls.has("update.hold")) return new Promise<never>(() => {});
+    return { held: held && this.holdsWhenAsked };
   }
 
   /** why: how each `worker.drain` and `worker.undrain` call is answered, one outcome per call in the order sent; a call with none is answered at once. */

@@ -72,6 +72,8 @@ export interface BackendComponents {
   readonly list: Driver["listComponents"];
   readonly remove: Driver["removeComponent"];
   readonly footprint: Driver["componentFootprint"];
+  /** why: ADR 0148 §1: what this backend could install now; only the platform's default backend is asked. A backend whose images belong to its engine leaves it out. */
+  readonly available?: Driver["availableComponents"];
 }
 
 /** why: ADR 0131 §2: making, booting, deleting and copying a device. Having this part is the declaration that the backend makes virtual devices. */

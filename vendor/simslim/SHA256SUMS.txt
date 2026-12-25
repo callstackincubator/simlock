@@ -1,0 +1,2 @@
+6b14b25b5fd881772dc25dab0d4e25be9ee87622eef7b5cc675f1bca153cd7f4  simslim-darwin-arm64
+192caca7e03152c37e9172e7d3c4c1c3a1734d96c420a3eb8a67cee2a6566adb  simslim-darwin-amd64

@@ -8,8 +8,10 @@ import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import {
   FakeNpmCli,
+  FakeReleaseCheck,
   FakeUpdaterLauncher,
   type NpmCli,
   type NpmOutcome,
@@ -23,7 +25,9 @@ import type { ProcessResult, ProcessRunner, ProcessRunOptions } from "../ports/p
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
-import { runningDaemons, temporaryDirectories } from "./test-server.js";
+import { flush, runningDaemons, temporaryDirectories } from "./test-server.js";
+import { advanceUntil } from "../test-support/advance-until.js";
+import { promiseState } from "../test-support/promise-state.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
@@ -68,6 +72,39 @@ describe("startDaemon version check", () => {
   const latestOf = async (daemon: DaemonServer) =>
     ((await daemon.dispatch("status.get", {}, operator)) as { daemon: { latestVersion: unknown } })
       .daemon.latestVersion;
+
+  it("a worker and a gateway ask who built a release, or with update.verify false ask nobody and warn an operator in doctor", async () => {
+    for (const role of ["worker", "gateway"] as const) {
+      for (const verify of [true, false]) {
+        const filesystem = new MemoryFilesystem();
+        await filesystem.mkdirp("/opt/simlock");
+        const launcher = new FakeUpdaterLauncher();
+        const releaseCheck = new FakeReleaseCheck();
+        const npm = new FakeNpmCli({
+          view: [{ ok: true, output: "0.4.0" }],
+          globalRoot: [{ ok: true, output: "/opt" }],
+        });
+        const { daemon } = await startChecked(npm, {
+          role,
+          filesystem,
+          releaseCheck,
+          updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+          configOverrides: { update: { verify } },
+        });
+        await daemon.dispatch("daemon.update", {}, operator);
+
+        const what = `${role}, verify ${String(verify)}`;
+        expect(releaseCheck.checked, what).toEqual(verify ? ["0.4.0"] : []);
+        expect(launcher.launches, what).toHaveLength(1);
+        expect("sha512" in (launcher.launches[0] ?? {}), what).toBe(verify);
+        const { findings } = (await daemon.dispatch("doctor.run", {}, operator)) as {
+          findings: readonly { readonly kind: string }[];
+        };
+        const warned = findings.some(({ kind }) => kind === "update-unverified");
+        expect(warned, what).toBe(!verify);
+      }
+    }
+  });
 
   it("a start of either role that fails at the socket claim or the admin.token write leaves no timer and asks npm no more", async () => {
     class SecretRefusingFilesystem extends MemoryFilesystem {
@@ -288,8 +325,13 @@ describe("startDaemon version check", () => {
     const pending: ((outcome: NpmOutcome) => void)[] = [];
     const npm: NpmCli = {
       view: () => new Promise<NpmOutcome>((resolve) => pending.push(resolve)),
+      download: () => Promise.reject(new Error("unused")),
+      downloadedHash: () => Promise.reject(new Error("unused")),
       install: () => Promise.reject(new Error("unused")),
       globalRoot: () => Promise.reject(new Error("unused")),
+      versions: () => Promise.reject(new Error("unused")),
+      times: () => Promise.reject(new Error("unused")),
+      field: () => Promise.reject(new Error("unused")),
     };
     const day = 24 * 60 * 60 * 1000;
 
@@ -349,8 +391,15 @@ describe("startDaemon version check", () => {
     expect(scheduled.calls).toHaveLength(1);
 
     const gatewayNpm = new FakeNpmCli({ view: [{ ok: true, output: "0.6.0\n" }] });
-    const gateway = await startChecked(gatewayNpm, { role: "gateway" });
+    const gateway = await startChecked(gatewayNpm, {
+      role: "gateway",
+      configOverrides: { update: { auto: "latest" } },
+    });
     await expect.poll(() => latestOf(gateway.daemon)).toBe("0.6.0");
+    expect(
+      gatewayNpm.calls.map((call) => call.method),
+      "a gateway with update.auto on resolves its step at the daily check, as a worker resolves its pick",
+    ).toEqual(["view", "view", "versions", "times"]);
   });
 
   // why: the npm child runs in the data directory, so one that outlives its daemon keeps that folder busy on Windows (#1852).
@@ -383,7 +432,7 @@ describe("startDaemon version check", () => {
       const { daemon } = await startChecked(npm, { role });
       await expect
         .poll(() => views.map((view) => view.args.slice(1)))
-        .toEqual([["view", "simlock@latest", "version"]]);
+        .toEqual([["view", "-g", "simlock@latest", "version", "simlock.databases", "--json"]]);
       expect(views[0]?.ended).toBe(false);
 
       await daemon.stop("test");
@@ -421,6 +470,89 @@ describe("startDaemon version check", () => {
         if (held) await new Promise<void>((resolve) => holder.close(() => resolve()));
       }
     }
+  });
+});
+
+describe("startDaemon automatic update", () => {
+  async function startAutomatic(filesystem = new MemoryFilesystem()) {
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-auto-update-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(Date.parse("2026-12-16T12:00:00.000Z"));
+    const launcher = new FakeUpdaterLauncher();
+    const npm = new FakeNpmCli({
+      view: [{ ok: true, output: "0.4.0" }],
+      globalRoot: [{ ok: true, output: "/opt" }],
+      versions: [{ ok: true, value: ["0.3.0", "0.4.0"] }],
+      times: [{ ok: true, value: { "0.4.0": "2026-12-01T00:00:00.000Z" } }],
+      field: [{ ok: true, value: null }],
+    });
+    const { started: daemon } = await startOnFreePort(() =>
+      startDaemon({
+        clock,
+        configOverrides: { ...STANDALONE_OFF, update: { auto: "latest" } },
+        dataDirectory: directory,
+        drivers: [],
+        filesystem,
+        ...hostFakes(),
+        // why: no real socket, so a stop ends within turns of the event loop and one that does not wait is seen to end.
+        ipc: new MemoryIpcTransport(),
+        logger: new NoopLogger(),
+        npm,
+        socketPath: resolveDaemonSocketPath(directory),
+        updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+        version: "0.3.0",
+      } as StartDaemonOptions),
+    );
+    runningDaemons.push(daemon);
+    return { clock, daemon, launcher, stored: join(directory, "auto-update.json") };
+  }
+
+  it("a worker with update.auto on launches the updater by itself, and one stopped before its tick launches none", async () => {
+    const idle = await startAutomatic();
+    await advanceUntil(idle.clock, () => idle.launcher.launches.length > 0, {
+      withinMs: 60 * 60_000,
+      stepMs: 60_000,
+    });
+    expect(idle.launcher.launches).toMatchObject([{ from: "0.3.0", to: "0.4.0", role: "worker" }]);
+
+    const stopped = await startAutomatic();
+    await flush();
+    await stopped.daemon.stop("test");
+    stopped.clock.advance(24 * 60 * 60_000);
+    await flush();
+    expect(stopped.launcher.launches).toEqual([]);
+  });
+
+  it("a stop during the write of pending waits for it to be taken back", async () => {
+    let writing = false;
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    class GatedFilesystem extends MemoryFilesystem {
+      override async writeFileAtomic(
+        ...arguments_: Parameters<MemoryFilesystem["writeFileAtomic"]>
+      ): Promise<void> {
+        if (String(arguments_[1]).includes('"pending"')) {
+          writing = true;
+          await gate;
+        }
+        return super.writeFileAtomic(...arguments_);
+      }
+    }
+    const filesystem = new GatedFilesystem();
+    const worker = await startAutomatic(filesystem);
+    await advanceUntil(worker.clock, () => writing, { withinMs: 60 * 60_000, stepMs: 60_000 });
+    const stopped = worker.daemon.stop("test");
+    // why: a stop that does not wait for the write ends within a few turns of the event loop.
+    for (let turn = 0; turn < 20; turn += 1) await flush();
+    const state = promiseState(stopped).state;
+    release();
+    await stopped;
+    expect(state, "the stop waits for the write").toBe("pending");
+    expect(JSON.parse(await filesystem.readFile(worker.stored))).toEqual({});
+    expect(worker.launcher.launches).toEqual([]);
   });
 });
 
@@ -486,6 +618,136 @@ describe("startDaemon gateway update", () => {
         to: "0.4.0",
       });
     expect(await daemonOf(daemon)).toMatchObject({ health: "running", update: null });
+  });
+
+  // why: a gateway with update.auto on whose npm offers 0.4.0, started by a test that holds its launcher, directory, filesystem and clock.
+  async function startAutoGateway(
+    launcher: FakeUpdaterLauncher,
+    filesystem: MemoryFilesystem,
+    directory: string,
+    clock: FakeClock,
+    running: { readonly version?: string; readonly supervisor?: FakeProcessSupervisor } = {},
+  ) {
+    const { started: daemon } = await startOnFreePort((port) =>
+      startDaemon({
+        clock,
+        configOverrides: {
+          http: { enabled: true, host: "127.0.0.1", port },
+          update: { auto: "latest", minAgeMs: 0 },
+        },
+        dataDirectory: directory,
+        drivers: [],
+        filesystem,
+        ...hostFakes(),
+        logger: new NoopLogger(),
+        npm: new FakeNpmCli({
+          field: [{ ok: true, value: null }],
+          globalRoot: [{ ok: true, output: "/opt" }],
+          times: [{ ok: true, value: { "0.4.0": "1970-01-01T00:00:00.000Z" } }],
+          versions: [{ ok: true, value: ["0.3.0", "0.4.0"] }],
+          view: [{ ok: true, output: "0.4.0" }],
+        }),
+        role: "gateway",
+        ...(running.supervisor === undefined ? {} : { processSupervisor: running.supervisor }),
+        updater: {
+          launcher,
+          otherRoleRunning: async () => false,
+          packageRoot: "/opt/simlock",
+          simlockHome: directory,
+        },
+        version: running.version ?? "0.3.0",
+      } as StartDaemonOptions),
+    );
+    runningDaemons.push(daemon);
+    return daemon;
+  }
+
+  it("a gateway with update.auto on updates itself at its next tick to the release its daily check picked, and its status.get carries autoUpdate", async () => {
+    const launcher = new FakeUpdaterLauncher();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-auto-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(1_000);
+    const daemon = await startAutoGateway(launcher, filesystem, directory, clock);
+    expect((await daemonOf(daemon)).autoUpdate).toMatchObject({ policy: "latest", halted: null });
+
+    await expect
+      .poll(() => {
+        clock.advance(5 * 60_000);
+        return launcher.launches;
+      })
+      .toMatchObject([{ from: "0.3.0", to: "0.4.0", role: "gateway" }]);
+  });
+
+  it("a gateway whose new release failed to start and was rolled back halts gateway-failed at its next tick and tries nothing again", async () => {
+    const launcher = new FakeUpdaterLauncher();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-rollback-"));
+    temporaryDirectories.push(directory);
+    await filesystem.mkdirp(directory);
+    await filesystem.writeFileAtomic(
+      join(directory, "auto-update.json"),
+      JSON.stringify({ pending: { from: "0.3.0", to: "0.4.0", at: 900 } }),
+    );
+    const clock = new FakeClock(1_000);
+    const daemon = await startAutoGateway(launcher, filesystem, directory, clock);
+
+    await expect
+      .poll(async () => {
+        clock.advance(5 * 60_000);
+        return ((await daemonOf(daemon)).autoUpdate as { halted: unknown }).halted;
+      })
+      .toMatchObject({ reason: "gateway-failed", to: "0.4.0", workerId: null });
+    clock.advance(5 * 60_000);
+    expect(launcher.launches).toEqual([]);
+  });
+
+  it("a gateway whose new release ran but was not accepted by its updater halts gateway-failed once the old one runs again, and launches it no more", async () => {
+    const launcher = new FakeUpdaterLauncher();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-unaccepted-"));
+    temporaryDirectories.push(directory);
+    await filesystem.mkdirp(directory);
+    const stored = join(directory, "auto-update.json");
+    const pending = { from: "0.3.0", to: "0.4.0", at: 900 };
+    await filesystem.writeFileAtomic(stored, JSON.stringify({ pending }));
+    await filesystem.writeFileAtomic(
+      join(directory, "updater.json"),
+      JSON.stringify({ pid: 555, role: "gateway", to: "0.4.0" }),
+    );
+    const supervisor = new FakeProcessSupervisor([555]);
+    supervisor.answerCommandLine(555, "/usr/bin/node /opt/simlock/dist/updater/main.js");
+    const clock = new FakeClock(1_000);
+    const next = await startAutoGateway(launcher, filesystem, directory, clock, {
+      version: "0.4.0",
+      supervisor,
+    });
+    expect((await daemonOf(next)).autoUpdate).toMatchObject({ lastUpdate: null });
+    await next.stop();
+
+    await filesystem.writeFileAtomic(
+      join(directory, "update-result.json"),
+      JSON.stringify({
+        stage: "restarting",
+        from: "0.3.0",
+        to: "0.4.0",
+        message: "0.4.0 did not start: health failed",
+        at: 1_000,
+      }),
+    );
+    supervisor.markDead(555);
+    const back = await startAutoGateway(launcher, filesystem, directory, clock, { supervisor });
+
+    await expect
+      .poll(async () => {
+        clock.advance(5 * 60_000);
+        return ((await daemonOf(back)).autoUpdate as { halted: unknown }).halted;
+      })
+      .toMatchObject({ reason: "gateway-failed", to: "0.4.0", workerId: null });
+    expect(launcher.launches).toEqual([]);
   });
 
   it("a gateway that starts after a rolled-back update reports the failure in status.get and announces daemon.update-failed", async () => {

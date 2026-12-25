@@ -32,6 +32,8 @@ Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. 
 | `lease.expired` | A lease reached its deadline without renewal. | `leaseId`, `deviceId`, `ownerId`, `grantedAt` | Relayed |
 | `lease.rejected` | A request ended without a device. | `requestId`, `requester`, `requestSpec`, `reason`, `message`, `code`, `worker` | Own and relayed |
 | `lease.declined` | A worker refused or failed a gateway-dispatched request. | `requestId`, `fleetRequestId`, `requester`, `requestSpec`, `reason`, `message` | Relayed |
+| `fleet.update-halted` | The gateway stopped rolling its fleet to a new release: a worker failed its update, was not back in time or did not stay up, or the gateway's own update failed. Sent once, and not again after a restart. | `to` (the release), `workerId` (or `null` when the gateway failed), `reason` (`worker-failed`, `worker-unhealthy`, `gateway-failed`), `message` | Own |
+| `fleet.update-finished` | The gateway updated itself and every worker it counts is on its release. The last worker is watched for 10 more minutes, so a `fleet.update-halted` can still follow. Sent once per release, and not again after a restart. | `to` (the release), `workers` (how many workers it updated since its own update) | Own |
 | `request.granted` | The gateway returned a worker's grant to the caller. | `requestId`, `worker`, `leaseId`, `workerLeaseId` | Own |
 | `request.dispatched` | The gateway sent a queued request to a worker. | `requestId`, `workerId`, `requesterId`, `platform`, `model` / `class`, `mode`, `physical`, `reason` (`warm-hit`, `free-capacity`), `stage`, `queuedMs` | Own |
 
@@ -49,7 +51,7 @@ Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. 
 | --- | --- | --- | --- |
 | `device.provisioned` | A simulator or emulator was created. | `deviceId`, `spec`, `driver`, `duration` | Relayed |
 | `device.ready` | A device finished booting. | `deviceId`, `bootDuration`, `platform` | Relayed |
-| `device.slimmed` | A slim iOS simulator booted with selected services disabled. | `deviceId`, `address`, `platform`, `categories`, `labelCount`, `durationMs`, `signature`, `unknownLabels` | Relayed |
+| `device.slimmed` | A slim iOS simulator booted with selected services disabled. An event stored before Simlock named the simslim version has `labelCount`, `signature` and `unknownLabels` instead of `simslimVersion`. | `deviceId`, `address`, `platform`, `categories`, `durationMs`, `simslimVersion` | Relayed |
 | `device.cpu-measured` | First-minute CPU use measured after a device became ready. | `deviceId`, `platform`, `model`, `osVersion`, `mode`, `cpuSeconds`, `windowMs` | Relayed |
 | `device.reclaimed` | A physical device was cleaned after a lease. | `deviceId`, `strategy`, `duration`, `missingApps` | Relayed |
 | `device.purge-failed` | Post-lease cleanup failed (`device.quarantined` follows). | `deviceId`, `leaseId`, `attemptedStrategy`, `duration`, `error` | Relayed |
@@ -120,7 +122,8 @@ No event contains a token's secret. A worker's own tokens show `workerId` on the
 | Event | When it fires | Payload | Gateway |
 | --- | --- | --- | --- |
 | `daemon.started` | The daemon finished starting. | `version`, `configSnapshot` (secrets redacted) | Own |
-| `daemon.update-started` | A daemon update began. | `from`, `to`, `forced` | Relayed |
+| `daemon.update-started` | A daemon update began. | `from`, `to`, `forced`, `automatic` | Relayed |
+| `daemon.update-skipped` | An automatic update was skipped, and the reason or target release changed since the last skip. | `to` (the release picked, or `null`), `reason` (`unsupported-install`, `shared-install`, `resolve-failed`, `database-newer`, `not-verified`, `failed-before`, `busy`, `fleet-window`, `fleet-queue`, `workers-behind`), `message` | Own (a gateway's, for its own update and its rollout; a standalone worker's; a worker that joined a gateway emits none) |
 | `daemon.update-failed` | A daemon update failed and rolled back or resumed. | `stage` (`installing`, `restarting`), `from`, `to`, `message` | Relayed |
 | `config.changed` | Settings changed through the daemon (`config set` or `PATCH /v1/settings`). | `keys`, `applied` (`live`, `restart`), `requesterId` | Own and relayed |
 | `daemon.stopping` | The daemon began stopping. | `reason` | Own and relayed |

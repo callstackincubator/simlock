@@ -11,6 +11,12 @@ function storedVersion(database: SqliteDatabase, name: string): number {
   return row === undefined ? 0 : Number(row.version);
 }
 
+/** why: the versions the file holds, a projection this simlock does not run included. */
+export function storedHistoryVersions(database: SqliteDatabase): ReadonlyMap<string, number> {
+  const rows = database.prepare("SELECT name, version FROM projection_versions").all();
+  return new Map(rows.map((row) => [String(row.name), Number(row.version)]));
+}
+
 export function isMarkedRebuilding(database: SqliteDatabase, name: string): boolean {
   const row = database
     .prepare("SELECT rebuilding FROM projection_versions WHERE name = ?")

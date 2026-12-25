@@ -1,4 +1,5 @@
 import { IOS_DOWNLOAD_FLOOR_VERSION } from "../drivers/ios/testing.js";
+import { GatewayUpdateHold } from "./gateway-update-hold.js";
 import { testLeaseFiles } from "./test-lease-files.js";
 import {
   testConfig as configWithDefaults,
@@ -231,7 +232,7 @@ export async function buildDispatcher(
     readonly seedVerbs?: Required<Pick<Driver, "ensureSeed" | "settleSeed">>;
     readonly components?: Pick<
       ComponentInstaller,
-      "claimProvision" | "inProgress" | "install" | "list" | "remove"
+      "available" | "claimProvision" | "inProgress" | "install" | "list" | "remove"
     >;
     /** why: what a worker with a gateway says of it; absent, the worker has none. */
     readonly gatewayState?: DispatcherOptions["gatewayState"];
@@ -240,6 +241,8 @@ export async function buildDispatcher(
     /** why: a joined worker's `gateway.url` and `gateway.localLeases`, for a test of a worker that denies local leases. */
     readonly gatewayJoin?: { readonly url: string; readonly localLeases?: "allow" | "deny" };
     readonly http?: Config["http"];
+    /** why: the Node `doctor` judges; absent, one newer than any list, so no report depends on this machine's. */
+    readonly nodeVersion?: string;
     readonly claims?: { isClaimed(deviceId: string): boolean };
     readonly otherStallDrivers?: readonly FakeDriver[];
     /** why: a second platform's driver for the leasing engine, for a test that leases on both. */
@@ -363,7 +366,7 @@ export async function buildDispatcher(
       ? {}
       : {
           defaultModes: deviceModeWiring(config).defaultModes,
-          servedModes: deviceModeWiring(config).servedModes,
+          servedModes: { ios: config.ios.modes },
         }),
     ...overrides.engine,
     drivers: [driver, ...(overrides.extraDrivers ?? [])],
@@ -414,6 +417,7 @@ export async function buildDispatcher(
     secrets: new CryptoTokenSecrets(),
   });
   const dispatcher = new Dispatcher({
+    nodeVersion: overrides.nodeVersion ?? "99.0.0",
     awaitReady: overrides.awaitReady ?? (() => Promise.resolve()),
     ...(overrides.capabilitySources === undefined
       ? {}
@@ -432,6 +436,11 @@ export async function buildDispatcher(
     eventHistory: resolveEventHistoryOverride(eventBus, overrides.eventHistory),
     ...(overrides.historyPath === undefined ? {} : { historyPath: overrides.historyPath }),
     ...(overrides.gatewayState === undefined ? {} : { gatewayState: overrides.gatewayState }),
+    gatewayUpdateHold: new GatewayUpdateHold({
+      leasing: engine.leasing,
+      updating: () => false,
+      operatorWorkRunning: () => wiring.components.inProgress().length > 0,
+    }),
     health: () => overrides.health ?? "running",
     hostFacts: overrides.hostFacts ?? (() => ({ ...HOST_SYSTEM, tools: [] })),
     instanceId: "instance-1",

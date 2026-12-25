@@ -19,8 +19,8 @@
  * 2. **Refused permanently** (`unsupportedByDesign`): `nuke.run`, `cleanup.run`, `warm.forget` and
  *    `driver.passthrough` (§34) -- operations that act on one machine's devices as a whole --
  *    and `component.install` (ADR 0010 §7), which installs on one machine; its message points at
- *    `worker.install-component`, which names the workers to install on. `component.list` and
- *    `component.remove` (§8) list and remove one machine's components.
+ *    `worker.install-component`, which names the workers to install on. `component.list`,
+ *    `component.available` and `component.remove` (§8) are about one machine's components.
  * 3. *(Formerly "refused until #118" -- the fleet queue, routing, and lease/exec forwarding this
  *    module now implements. Nothing is left in this population; the type below still enforces
  *    that every operation but `daemon.stop` is accounted for.)*
@@ -41,11 +41,16 @@ import { createUsageReader, type UsageReader } from "../core/usage/index.js";
 import { redactConfig } from "../core/config/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
-import { consoleUrlField } from "../contract/grammar/index.js";
+import { checkDowngrade, consoleUrlField } from "../contract/grammar/index.js";
 import { inboxItems } from "../contract/inbox/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { EVENTS_PAGE_DEFAULT } from "../contract/events-page/index.js";
-import { readsEveryLease, requestedDevice, withoutQuarantineMessages } from "../contract/index.js";
+import {
+  readsEveryLease,
+  requestedDevice,
+  withoutQuarantineMessages,
+  type AutoUpdateStatus,
+} from "../contract/index.js";
 import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import {
   CredentialEvents,
@@ -53,11 +58,13 @@ import {
   identityGet,
   principalAsRequester,
   runDispatch,
+  runUpdateCall,
   securityFindings,
   eventsPageAnswer,
   usageAnswer,
   withoutCallerIdentity,
   type DispatchSession,
+  type UpdateControl,
   type ErasedHandler,
 } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -154,6 +161,12 @@ export interface GatewayDispatcherOptions {
   readonly version: string;
   readonly latestVersion: () => string | null;
   readonly update: GatewayUpdate;
+  /** why: the gateway's `status.get` carries the rollout's skips and halt as a worker's carries its own (ADR 0125, I6). */
+  readonly autoUpdate?: () => AutoUpdateStatus;
+  /** why: ADR 0125 §11; the daemon builds it from the rollout. */
+  readonly updateControl?: UpdateControl;
+  /** why: the Node `doctor` judges; absent, this process's. */
+  readonly nodeVersion?: string;
   // why: ADR 0099 §2; `src/daemon` supplies it, since it alone knows the config file's path and the options the config was loaded with.
   readonly settings?: GatewaySettings;
   readonly host: AggregateStatusOptions["host"];
@@ -227,6 +240,8 @@ function alertTestError(
 }
 
 const UPDATE_UPLINK_BOUND_MS = 90_000;
+const WORKER_DOWNGRADE_REMEDY =
+  "To go back, add --allow-downgrade (allowDowngrade over HTTP). A worker that has the setting gateway.allowDowngrade must have it on too, and its daemon restarted since.";
 /** why: ADR 0122 §3: below the console's 10 s give-up on a request, so a hung worker costs the operator a few seconds. */
 const DRAIN_TELL_BOUND_MS = 5_000;
 
@@ -280,6 +295,10 @@ export class GatewayDispatcher {
       "alerts.test": this.#alertsTest,
       "daemon.restart": this.#daemonRestart,
       "daemon.update": this.#daemonUpdate,
+      "update.status": this.#updateStatus,
+      "update.pause": this.#updatePause,
+      "update.resume": this.#updateResume,
+      "update.now": this.#updateNow,
       "worker.install-component": this.#workerInstallComponent,
       "baseline.save": this.#baselineSave,
       "baseline.list": this.#baselineList,
@@ -304,6 +323,10 @@ export class GatewayDispatcher {
       "seed.make": unsupportedByDesign(
         "seed.make",
         "seed acts on one machine's devices; run it against a worker",
+      ),
+      "component.available": unsupportedByDesign(
+        "component.available",
+        "component list --available lists what one machine can install; run it against a worker",
       ),
       "component.list": unsupportedByDesign(
         "component.list",
@@ -341,6 +364,9 @@ export class GatewayDispatcher {
       "device.rotate": this.#deviceRotate,
       "relay.request": relayRefused,
       "relay.cancel": relayRefused,
+      "update.hold": () => {
+        throw new DispatchError("FORBIDDEN", "A gateway holds no lease admission of its own");
+      },
       // why: "daemon.stop" is absent for the same reason it is absent from the worker's table: the
       // transport intercepts it ahead of any dispatch (ADR 0003 §6's frozen exception).
     };
@@ -403,6 +429,7 @@ export class GatewayDispatcher {
       version: this.options.version,
       latestVersion: this.options.latestVersion(),
       progress: this.options.update.state(),
+      ...(this.options.autoUpdate === undefined ? {} : { autoUpdate: this.options.autoUpdate() }),
       host: this.options.host,
       ...(load === undefined ? {} : { load }),
       physicalQueueDepth: this.options.coordinator.physicalQueueDepth,
@@ -447,9 +474,9 @@ export class GatewayDispatcher {
         { operation: "doctor.run" },
       );
     }
-    const { config, tokens } = this.options;
+    const { config, nodeVersion, tokens } = this.options;
     return {
-      findings: await securityFindings({ config, role: "gateway", tokens }, session),
+      findings: await securityFindings({ config, nodeVersion, role: "gateway", tokens }, session),
       sources: [],
     };
   };
@@ -532,12 +559,15 @@ export class GatewayDispatcher {
           now: this.options.clock.now(),
           requests: this.#fleetWaiting(),
           tokens,
+          updateHalt: this.options.updateControl?.status().autoUpdate.halted,
         }),
       ],
     };
   };
 
-  #workerList: Handler<"worker.list"> = () => ({ workers: this.options.workers.views() });
+  #workerList: Handler<"worker.list"> = () => ({
+    workers: this.options.workers.views().map((view) => ({ ...view, held: view.held === true })),
+  });
 
   #workerDrain: Handler<"worker.drain"> = async (input) => {
     await this.#setDrainedAndTell(input.workerId, true);
@@ -574,15 +604,44 @@ export class GatewayDispatcher {
     version: this.options.version,
   });
 
+  #updateControl(): UpdateControl {
+    const control = this.options.updateControl;
+    if (control === undefined) {
+      throw new DispatchError("INTERNAL", "Automatic updates are unavailable");
+    }
+    return control;
+  }
+
+  #updateStatus: Handler<"update.status"> = async () => this.#updateControl().status();
+
+  #updatePause: Handler<"update.pause"> = () => runUpdateCall(this.#updateControl(), "pause");
+
+  #updateResume: Handler<"update.resume"> = () => runUpdateCall(this.#updateControl(), "resume");
+
+  #updateNow: Handler<"update.now"> = () => runUpdateCall(this.#updateControl(), "now");
+
   #workerUpdate: Handler<"worker.update"> = async (input) => {
     const { client, target } = this.#connectedWorker(input.workerId);
-    const { workerId, ...request } = input;
+    const { allowDowngrade, workerId, ...request } = input;
+    let waiting = true;
+    const updated = async () => {
+      const checked = await checkDowngrade(
+        request,
+        allowDowngrade,
+        () => client.updateDaemon({ query: true }),
+        WORKER_DOWNGRADE_REMEDY,
+      );
+      if ("refusal" in checked) throw new DispatchError("UPDATE_DOWNGRADE", checked.refusal);
+      // why: the caller was told that the worker did not answer, so no update may start after that.
+      if (!waiting) throw new DispatchError("WORKER_NOT_CONNECTED", "The caller gave up");
+      return client.updateDaemon(checked.request);
+    };
     const answer = await this.#withinUplinkBound(
-      client.updateDaemon(request).catch((error: unknown) => {
+      updated().catch((error: unknown) => {
         throw relayedUpdateError(error, workerId);
       }),
       workerId,
-    );
+    ).finally(() => (waiting = false));
     this.options.workers.refreshUpdate(workerId, answer);
     await target.refresh();
     return { ...answer, workerId };

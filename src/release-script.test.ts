@@ -122,6 +122,21 @@ describe("scripts/release.mjs bump", () => {
     }
   });
 
+  it("keeps simlock.databases, which an update reads from npm", () => {
+    const cwd = scratch({ [RECORD_PATH]: closedRecord });
+    const path = join(cwd, "package.json");
+    const databases = { "state.db": { registry: 14 }, "history.db": { usage: 1 } };
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...manifest, simlock: { databases } }));
+
+    expect(run(cwd, ["bump", "0.4.0"]).status).toBe(0);
+
+    expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
+      simlock: { databases, oldestWorker: "0.4.0" },
+      version: "0.4.0",
+    });
+  });
+
   it("refuses a version that is not three numbers", () => {
     const cwd = scratch({});
     expect(run(cwd, ["bump", "v0.4.0"]).status).toBe(1);
@@ -296,47 +311,5 @@ describe("scripts/release.mjs changelog", () => {
     const cwd = scratch({ "CHANGELOG.md": "# Changelog\n" });
     expect(run(cwd, ["changelog", "0.4.0", "v0.3.0", "missing.md"]).status).toBe(1);
     expect(readFileSync(join(cwd, "CHANGELOG.md"), "utf8")).toBe("# Changelog\n");
-  });
-});
-
-const PAGE = "website/src/content/docs/docs/reference/configuration.mdx";
-const HELD =
-  "release held: automatic updates (update.auto) are on this commit and the check of who built a release (update.verify) is not. Merge #2854 first.\n";
-const row = (key: string) => `| \`${key}\` | \`true\` | A setting. | Both |\n`;
-const page = (...rows: string[]) =>
-  `| Key | Default | Meaning | Applies to |\n| --- | --- | --- | --- |\n${rows.join("")}`;
-
-describe("scripts/release.mjs hold", () => {
-  it("holds a release that has update.auto and no update.verify, and lets it go once update.verify is a row", () => {
-    const held = scratch({ [PAGE]: page(row("update.check"), row("update.auto")) });
-    expect(run(held, ["hold"])).toMatchObject({ status: 1, stdout: HELD });
-    writeFileSync(
-      join(held, PAGE),
-      page(row("update.check"), row("update.auto"), row("update.verify")),
-    );
-    expect(run(held, ["hold"])).toMatchObject({ status: 0, stdout: "" });
-  });
-
-  it("releases a page with neither key, as main's settings page is today, so the hold is not a stop on every release", () => {
-    expect(run(scratch({ [PAGE]: page(row("update.check")) }), ["hold"])).toMatchObject({
-      status: 0,
-      stdout: "",
-    });
-  });
-
-  it("does not count a key named in a sentence or a later cell as a setting", () => {
-    const prose = `Its gateway updates it when the gateway's \`update.auto\` is on; \`update.verify: false\` skips the check.\n`;
-    const cell = "| `update.other` | `true` | Needs `update.verify`. | Both |\n";
-    const withAuto = scratch({ [PAGE]: `${prose}${page(row("update.auto"), cell)}` });
-    expect(run(withAuto, ["hold"])).toMatchObject({ status: 1, stdout: HELD });
-    const verifyOnlyInProse = scratch({ [PAGE]: `${prose}${page(row("update.check"))}` });
-    expect(run(verifyOnlyInProse, ["hold"])).toMatchObject({ status: 0, stdout: "" });
-  });
-
-  it("holds the release and says why when the settings page is missing", () => {
-    const result = run(scratch({}), ["hold"]);
-    expect(result.status).toBe(1);
-    expect(result.stdout).toContain("release held");
-    expect(result.stdout).toContain("could not be read");
   });
 });

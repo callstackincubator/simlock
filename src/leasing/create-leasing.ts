@@ -63,6 +63,7 @@ export interface LeasingOptions {
   readonly describeFailure?: ((error: unknown) => LeaseRequestFailure) | undefined;
   readonly defaultModes?: Readonly<Partial<Record<Platform, DeviceMode>>> | undefined;
   /** why: the device modes the worker serves per platform, built from config by the composition root (ADR 0082 §2). Omitted, or silent on a platform, means every mode. */
+  readonly slimUnavailable?: (() => string | undefined) | undefined;
   readonly servedModes?: Readonly<Partial<Record<Platform, readonly DeviceMode[]>>> | undefined;
   /** why: the worker's default image tag per platform, built from config by the composition root (ADR 0078 §1). */
   readonly defaultImageTags?: Readonly<Partial<Record<Platform, string>>> | undefined;
@@ -74,6 +75,7 @@ export interface LeasingOptions {
 
 export interface UpdateHold {
   holdForUpdate(): Promise<void>;
+  holdForUpdateIfIdle(): Promise<boolean>;
   releaseUpdateHold(): Promise<void>;
 }
 
@@ -186,6 +188,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
     defaultImageTags: options.defaultImageTags ?? {},
     defaultModes: options.defaultModes ?? {},
     servedModes: options.servedModes ?? {},
+    slimUnavailable: options.slimUnavailable,
     drivers: core.drivers,
     endLease: (leaseId) => releaseCoordinator.release(leaseId, "explicit"),
     eventBus: options.eventBus,
@@ -311,6 +314,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
       await releaseCoordinator.expire(leaseId);
     },
     holdForUpdate: async () => acquisition.holdForUpdate(),
+    holdForUpdateIfIdle: async () => acquisition.holdForUpdateIfIdle(),
     releaseUpdateHold: async () => acquisition.releaseUpdateHold(),
     settleRequests: async () => startup.settleRequests(),
     reconcile: async (read: StartupRead) => {

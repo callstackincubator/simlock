@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -31,7 +39,9 @@ function stepScript(name: string): string {
   const step =
     new RegExp(`\\n {6}- name: ${name}\\n[\\s\\S]*?(?=\\n {6}- |\\n\\n)`, "u").exec(release)?.[0] ??
     "";
-  const body = /\n {8}run: \|\n((?: {10}.*\n?|\n)*)/.exec(step)?.[1] ?? "";
+  const body = /\n {8}run: \|\n((?: {10}.*\n?|\n)*)/.exec(step)?.[1];
+  // why: a step whose run is one line has no block to unindent.
+  if (body === undefined) return /\n {8}run: (?!\|)(.+)/.exec(step)?.[1] ?? "";
   return body.replace(/^ {10}/gm, "");
 }
 
@@ -287,6 +297,157 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
   });
 });
 
+// why: the claim is about what the check does to a packed tarball, so each case packs a folder shaped
+// like the package's dist/vendor/simslim/ with fake programs (shell scripts that answer as simslim
+// does) and runs a copy of the script beside a scratch repo that holds the names Simlock's code does.
+describe.skipIf(process.platform === "win32")(
+  "the Release workflow's The packed simslim runs step (scripts/check-packed-simslim.mjs)",
+  () => {
+    const FEATURES = ["push", "storekit"];
+    const CATEGORIES = ["widgets", "siri"];
+    const PROGRAMS = ["simslim-darwin-arm64", "simslim-darwin-amd64"];
+    const LICENCE = "simslim.MIT.txt";
+
+    function program(over: {
+      version?: string;
+      features?: string[];
+      categories?: string[];
+    }): string {
+      const json = (ids: string[]): string => JSON.stringify(ids.map((id) => ({ id })));
+      return [
+        "#!/bin/sh",
+        'case "$*" in',
+        `  version) echo "${over.version ?? "simslim 0.19.0"}" ;;`,
+        '  --help) echo "  --no-boot  Configure a shutdown simulator" ;;',
+        `  "doctor --list --json") echo '${json(over.features ?? FEATURES)}' ;;`,
+        `  "profiles --json") echo '${json(over.categories ?? CATEGORIES)}' ;;`,
+        "  *) exit 2 ;;",
+        "esac",
+      ].join("\n");
+    }
+
+    interface Defect {
+      mode?: number;
+      version?: string;
+      features?: string[];
+      categories?: string[];
+      withoutLicence?: boolean;
+    }
+
+    const stepRun = stepScript("The packed simslim runs");
+
+    function check(
+      defect: Defect = {},
+      broken: string = PROGRAMS[0] ?? "",
+      names: { readonly categories?: readonly string[]; readonly version?: string } = {},
+    ): { status: number | null; errors: string } {
+      root = mkdtempSync(join(tmpdir(), "simlock-check-simslim-"));
+      const repo = join(root, "repo");
+      write(
+        join(repo, "scripts/check-packed-simslim.mjs"),
+        readFileSync(join(REPO_ROOT, "scripts/check-packed-simslim.mjs"), "utf8"),
+        0o644,
+      );
+      write(join(repo, "vendor/simslim/LICENSES", LICENCE), "licence\n", 0o644);
+      // why: a stand-in for a built file whose source is gone would hide that the script reads a path the build no longer makes.
+      const built = (module: string, text: string): void => {
+        expect(existsSync(join(REPO_ROOT, `src/${module}.ts`)), module).toBe(true);
+        write(join(repo, `dist/${module}.js`), text, 0o644);
+      };
+      built(
+        "contract/slim-features/slim-features",
+        `export const SLIM_FEATURE_NAMES = ${JSON.stringify(FEATURES)};\n`,
+      );
+      built("simslim/answers", `export const SIMSLIM_VERSION = "${names.version ?? "0.19.0"}";\n`);
+      built(
+        "drivers/ios/backends/simctl/definition",
+        `const section = { slim: { except: ${JSON.stringify(names.categories ?? CATEGORIES)} } };
+         export const simctlDriverConfig = { migrations: [{ migrate: () => ({ section }) }] };\n`,
+      );
+      const shipped = join(root, "stage/package/dist/vendor/simslim");
+      write(join(shipped, "NOTICE.md"), "notice\n", 0o644);
+      if (defect.withoutLicence !== true)
+        write(join(shipped, "LICENSES", LICENCE), "licence\n", 0o644);
+      for (const name of PROGRAMS) {
+        const own = name === broken ? defect : {};
+        write(join(shipped, name), program(own), own.mode ?? 0o755);
+      }
+      const packed = join(root, "package");
+      mkdirSync(packed);
+      spawnSync("tar", [
+        "czf",
+        join(packed, `simlock-${VERSION}.tgz`),
+        "-C",
+        join(root, "stage"),
+        "package",
+      ]);
+      // why: the step's own run line is what executes, so deleting or rewording it in release.yml fails here.
+      const run = spawnSync(BASH, ["--noprofile", "--norc", "-eo", "pipefail", "-c", stepRun], {
+        cwd: repo,
+        encoding: "utf8",
+        env: { ...process.env, RUNNER_TEMP: root, VERSION },
+      });
+      return { status: run.status, errors: run.stderr };
+    }
+
+    it("fails when Simlock's own side moves alone: a category its migration writes, or the version it works with", () => {
+      expect(check({}, "", { categories: [...CATEGORIES, "gone"] })).toEqual({
+        status: 1,
+        errors: PROGRAMS.map(
+          (program) =>
+            `::error::${program}: profiles --json lacks [gone] and adds [] against Simlock's names\n`,
+        ).join(""),
+      });
+      expect(check({}, "", { version: "0.20.0" })).toEqual({
+        status: 1,
+        errors: PROGRAMS.map(
+          (program) => `::error::${program} does not run, or does not print "simslim 0.20.0"\n`,
+        ).join(""),
+      });
+    });
+
+    it("passes a package whose both programs run, and fails one that holds a program it cannot run, a licence it lacks or names that differ from Simlock's, whichever program is at fault", () => {
+      expect(stepRun).toContain("scripts/check-packed-simslim.mjs");
+      expect(check()).toEqual({ status: 0, errors: "" });
+      const defects: Record<string, [Defect, (program: string) => string]> = {
+        "the program has no execute permission": [
+          { mode: 0o644 },
+          (program) => `::error::${program} is not executable`,
+        ],
+        "the version is not the vendored build's": [
+          { version: "simslim 0.18.0" },
+          (program) => `::error::${program} does not run, or does not print "simslim 0.19.0"`,
+        ],
+        "a feature differs": [
+          { features: ["push", "other"] },
+          (program) =>
+            `::error::${program}: doctor --list --json lacks [storekit] and adds [other] against Simlock's names`,
+        ],
+        "a category differs": [
+          { categories: ["widgets"] },
+          (program) =>
+            `::error::${program}: profiles --json lacks [siri] and adds [] against Simlock's names`,
+        ],
+      };
+      const messages: Record<string, string> = {};
+      const expected: Record<string, string> = {};
+      for (const [name, [defect, message]] of Object.entries(defects)) {
+        for (const program of PROGRAMS) {
+          const result = check(defect, program);
+          messages[`${name}, in ${program}`] =
+            result.status === 1 ? result.errors.trim() : `exit ${result.status}`;
+          expected[`${name}, in ${program}`] = message(program);
+        }
+      }
+      const noLicence = check({ withoutLicence: true });
+      messages["a licence is missing"] =
+        noLicence.status === 1 ? noLicence.errors.trim() : `exit ${noLicence.status}`;
+      expected["a licence is missing"] = `::error::LICENSES/${LICENCE} is not in the tarball`;
+      expect(messages).toEqual(expected);
+    });
+  },
+);
+
 describe("the Release workflow's plan, tag, publish and release steps (.github/workflows/release.yml)", () => {
   const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
   const step = (name: string): string =>
@@ -348,15 +509,6 @@ describe("the Release workflow's plan, tag, publish and release steps (.github/w
     for (const job of ["Tag", "Publish to npm", "GitHub release"]) {
       expect(jobCondition(job)).toBe("${{ !inputs.dry_run }}");
     }
-    // why: step() searches the whole workflow, so the hold must be found inside the Plan job's own text.
-    const planJob = workflow.slice(
-      workflow.indexOf("\n  plan:\n"),
-      workflow.indexOf("\n  build:\n"),
-    );
-    const hold = step("No release without the update check");
-    expect(planJob).toContain(hold);
-    expect(hold).toContain("        if: ${{ !inputs.dry_run }}\n");
-    expect(hold).toContain("        run: node scripts/release.mjs hold");
     expect(script("Release commit and tag")).toContain(
       "git add package.json packages/e2e/package.json CHANGELOG.md",
     );

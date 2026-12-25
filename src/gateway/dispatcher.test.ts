@@ -190,6 +190,20 @@ describe("GatewayDispatcher", () => {
     expect(list.workers.map((worker) => worker.installs)).toEqual([[install], []]);
   });
 
+  it("worker.list says which workers the rollout holds: held true for one, held false for the rest", async () => {
+    const { dispatcher, workers } = harness();
+    workers.connected("wrk_1", undefined, "0.3.0");
+    workers.connected("wrk_2", undefined, "0.3.0");
+    workers.setHeld("wrk_2", true);
+
+    const list = await dispatcher.dispatch("worker.list", {}, session());
+
+    expect(list.workers.map((worker) => [worker.id, worker.held])).toEqual([
+      ["wrk_1", false],
+      ["wrk_2", true],
+    ]);
+  });
+
   it("reports its own host with no tools on status.get, and each worker's on its view", async () => {
     const { dispatcher, workers } = harness();
     workers.connected("wrk_1", "mac-mini-1", "0.3.0");
@@ -327,7 +341,7 @@ describe("GatewayDispatcher", () => {
       session(),
     );
 
-    expect(client.updateInputs).toEqual([{ version: "0.4.0" }]);
+    expect(client.updateInputs).toEqual([{ query: true }, { version: "0.4.0" }]);
     expect(answer).toMatchObject({ started: true, update, workerId: "wrk_1" });
     expect(workers.view("wrk_1")).toMatchObject({ latestVersion: "0.4.0", update });
     expect(directory.refreshCalls).toEqual(["wrk_1"]);
@@ -370,6 +384,35 @@ describe("GatewayDispatcher", () => {
     });
   });
 
+  it("worker.update that gave up on a worker sends it no update when the worker's version comes after that", async () => {
+    const { clock, dispatcher, directory, workers } = harness();
+    workers.connected("wrk_1", "mac-mini-1", "0.3.0");
+    let answerQuery = (): void => {};
+    class LateClient extends ScriptedWorkerClient {
+      override async updateDaemon(input: Parameters<ScriptedWorkerClient["updateDaemon"]>[0]) {
+        const answer = await super.updateDaemon(input);
+        if (input?.query === true) await new Promise<void>((resolve) => (answerQuery = resolve));
+        return answer;
+      }
+    }
+    const client = new LateClient();
+    directory.add("wrk_1", client);
+
+    const call = dispatcher.dispatch(
+      "worker.update",
+      { version: "0.4.0", workerId: "wrk_1" },
+      session(),
+    );
+    const refused = expect(call).rejects.toMatchObject({ code: "WORKER_NOT_CONNECTED" });
+    await vi.waitFor(() => expect(client.updateInputs).toHaveLength(1));
+    clock.advance(90_000);
+    await refused;
+    answerQuery();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(client.updateInputs).toEqual([{ query: true }]);
+  });
+
   it("worker.update answers what the worker refused with its own code, and a link that closes mid-call with WORKER_NOT_CONNECTED", async () => {
     const { dispatcher, directory, workers } = harness();
     workers.connected("wrk_1", "mac-mini-1", "0.3.0");
@@ -394,6 +437,12 @@ describe("GatewayDispatcher", () => {
         kind: "domain",
         expected: "UPDATE_SHARED_INSTALL",
         message: "shared",
+      },
+      {
+        code: "UPDATE_DATABASE_NEWER",
+        kind: "domain",
+        expected: "UPDATE_DATABASE_NEWER",
+        message: "newer",
       },
       {
         code: "DAEMON_CONNECTION_LOST",

@@ -31,6 +31,8 @@ import type {
   CleanupRunOutput,
   ComponentInstallInput,
   ComponentInstallOutput,
+  ComponentAvailableInput,
+  ComponentAvailableOutput,
   ComponentListInput,
   ComponentListOutput,
   ComponentRemoveInput,
@@ -40,6 +42,7 @@ import type {
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
+  UpdateStatusOutput,
   DeviceAddInput,
   DeviceAddOutput,
   DeviceAttachedOutput,
@@ -303,6 +306,10 @@ class SimlockClientImpl {
     return this.#call("relay.cancel", input);
   }
 
+  updateHold(input: OperationInput<"update.hold">): Promise<OperationOutput<"update.hold">> {
+    return this.#call("update.hold", input);
+  }
+
   releaseAllLeases(): Promise<LeaseReleaseAllOutput> {
     return this.#call("lease.release-all", {});
   }
@@ -345,6 +352,22 @@ class SimlockClientImpl {
 
   updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {
     return this.#call("daemon.update", input);
+  }
+
+  updateStatus(): Promise<UpdateStatusOutput> {
+    return this.#call("update.status", {});
+  }
+
+  pauseUpdates(): Promise<UpdateStatusOutput> {
+    return this.#call("update.pause", {});
+  }
+
+  resumeUpdates(): Promise<UpdateStatusOutput> {
+    return this.#call("update.resume", {});
+  }
+
+  updateNow(): Promise<UpdateStatusOutput> {
+    return this.#call("update.now", {});
   }
 
   replayEvents(input: EventsReplayInput = {}): Promise<EventsReplayOutput> {
@@ -442,6 +465,10 @@ class SimlockClientImpl {
 
   removeWorker(input: WorkerDrainInput): Promise<WorkerRemoveOutput> {
     return this.#call("worker.remove", input);
+  }
+
+  listAvailableComponents(input: ComponentAvailableInput = {}): Promise<ComponentAvailableOutput> {
+    return this.#call("component.available", input);
   }
 
   removeComponent(input: ComponentRemoveInput): Promise<ComponentRemoveOutput> {

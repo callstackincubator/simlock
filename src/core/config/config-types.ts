@@ -95,6 +95,12 @@ export interface Config {
   };
   readonly update: {
     readonly check: boolean;
+    readonly auto: "off" | "latest" | "patch";
+    readonly window?: string;
+    readonly minAgeMs: number;
+    readonly maxUnavailable: number;
+    /** why: ADR 0147 §6: `false` installs a release without asking who built it, for a machine that cannot reach both servers. */
+    readonly verify: boolean;
   };
   readonly warmPool: WarmPoolConfig & {
     readonly quarantine: {
@@ -237,6 +243,8 @@ export interface Config {
      * request is refused with `LOCAL_LEASES_DENIED`. Worker-only, and `deny` needs `gateway.url`.
      */
     readonly localLeases: (typeof LOCAL_LEASES_POLICIES)[number];
+    /** why: ADR 0142 §8: whether this worker lets its gateway put an older Simlock on it. Worker-only, and never changed over the gateway's link. */
+    readonly allowDowngrade: boolean;
     readonly headers?: Readonly<Record<string, string>>;
     /**
      * why: How long a gateway keeps a disconnected worker's view before forgetting it (§6).
