@@ -12,7 +12,8 @@ import type { CommandContext } from "../tree.js";
 import { withStop } from "../../shared/error-message/index.js";
 
 const POLL_MS = 1_000;
-const COME_BACK_MS = 15 * 60_000;
+// why: above every wait of an updater that goes on without the daemon: a download, the install from it and a start.
+const COME_BACK_MS = 20 * 60_000;
 const USAGE =
   "Usage: simlock update [--version <version>] [--allow-downgrade] [--force] [--json]\n";
 const ROLLOUT_USAGE = "Usage: simlock update <status|pause|resume|now> [--json]\n";
