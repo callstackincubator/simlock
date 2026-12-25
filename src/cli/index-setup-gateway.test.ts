@@ -634,6 +634,9 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
       for (const takes of [true, false]) {
         const at = `stopped ${String(stopped)}, takes ${String(takes)}`;
         const { gateway, mac } = await joinedAt(OWN);
+        // why: this gateway still has a record of the worker, from before it went to the other one.
+        gateway.lastSeenAt = mac.clock.now();
+        mac.clock.advance(1);
         const other = { gateway: { url: ELSEWHERE, token: "slk_other", ...KEYS } };
         if (stopped) await stopWorker(mac);
         await mac.put(CONFIG, JSON.stringify(other));
@@ -749,9 +752,14 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
     expect(visit.stderr).toContain("The token this worker had on this machine's gateway before");
   });
 
+  interface Link {
+    readonly state: "connected" | "unreachable";
+    readonly since?: number;
+  }
+
   /** why: `then` answers for the gateway from the look that finds the worker connected, which is the one the join waits for. */
   async function whileLookedFor(
-    then: (made: Awaited<ReturnType<typeof joinedAt>>, ms: number) => "connected" | "unreachable",
+    then: (made: Awaited<ReturnType<typeof joinedAt>>, ms: number) => Link | Link["state"],
   ) {
     const made = await joinedAt(PROXIED);
     const { gateway, mac } = made;
@@ -763,8 +771,10 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
       const joins = gateway.calls.some((call) => call === "tokens");
       const first = joins && found === undefined;
       if (first) found = mac.clock.now();
-      const state = found === undefined ? "connected" : then(made, mac.clock.now() - found);
-      return first || state === "connected" ? own?.(token, upMs) : { state };
+      const now = found === undefined ? "connected" : then(made, mac.clock.now() - found);
+      const link = typeof now === "string" ? { state: now } : now;
+      if (first) return own?.(token, upMs);
+      return link.state === "connected" ? { ...own?.(token, upMs), ...link } : link;
     });
     const visit = await rerun(mac);
     expect(gateway.calls).not.toContain("revoke");
@@ -832,6 +842,67 @@ describe.skipIf(process.platform === "win32")("a worker that is in its own gatew
     });
     expect(slow.code, slow.stdout).toBe(0);
     expect(outcomes(slow)).toMatchObject({ join: "unchanged" });
+  });
+
+  // why: the worker pings every 15 s and ends a silent link at the ping after the one with no answer.
+  const DEAD_FOR = 30_000;
+
+  it.each<[string, Parameters<typeof whileLookedFor>[0]]>([
+    [
+      "says connected on a dead link until its pings find out, and then joins again",
+      ({ gateway }, ms) => {
+        gateway.lists = () => ms > DEAD_FOR + 2_000;
+        if (ms < DEAD_FOR) return "connected";
+        return ms < DEAD_FOR + 1_000 ? "unreachable" : { state: "connected", since: ms };
+      },
+    ],
+    [
+      "has another connection at a later look each time, and each is too new to be listed",
+      ({ gateway }, ms) => {
+        gateway.lists = () => ms > 50_000;
+        return { state: "connected", since: ms - (ms % 4_000) };
+      },
+    ],
+  ])("keeps its token and its settings when it %s", async (_how, then) => {
+    const visit = await whileLookedFor(then);
+    expect(visit.code, visit.stdout).toBe(0);
+    expect(outcomes(visit)).toMatchObject({ join: "unchanged" });
+    expect(visit.stderr).toContain("for this machine's gateway to list the worker");
+  });
+
+  it("keeps its token and its settings when the machine sleeps while setup looks for it", async () => {
+    let looks = 0;
+    const visit = await whileLookedFor(({ gateway, mac }) => {
+      gateway.lists = () => {
+        looks += 1;
+        // why: a question of setup ends after 30 s on this clock, so the sleep is two shorter ones.
+        if (looks === 2 || looks === 3) mac.clock.advance(29_000);
+        return looks > 4;
+      };
+      return "connected";
+    });
+    expect(visit.code, visit.stdout).toBe(0);
+    expect(outcomes(visit)).toMatchObject({ join: "unchanged" });
+  });
+
+  it("keeps its token and its settings, and is told to restart, when its gateway had this very connection and lists it no more", async () => {
+    const visit = await whileLookedFor(({ gateway, mac }) => {
+      gateway.lists = () => false;
+      gateway.lastSeenAt ??= mac.clock.now();
+      return "connected";
+    });
+    expect(visit.code).toBe(1);
+    expect(reasonOf(visit, "join")).toContain("does not have it now");
+    expect(reasonOf(visit, "join")).toContain("daemon restart, then simlock setup again");
+  });
+
+  it("keeps its token and its settings, and setup fails, when it has another connection each time until the wait ends", async () => {
+    const visit = await whileLookedFor(({ gateway }, ms) => {
+      gateway.lists = () => false;
+      return { state: "connected", since: ms - (ms % 4_000) };
+    });
+    expect(visit.code).toBe(1);
+    expect(reasonOf(visit, "join")).toContain("this machine's gateway does not list it");
   });
 
   it("is not restarted onto other settings while it holds a lease, and nothing changes", async () => {

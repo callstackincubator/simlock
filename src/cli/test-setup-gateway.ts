@@ -56,6 +56,8 @@ export class TestOwnGateway implements SecondDaemon {
   refuses: Error | undefined;
   /** why: false is a gateway that does not list a worker it has yet. */
   lists: () => boolean = () => true;
+  /** why: when this gateway last had the worker that it does not have now. Absent for a gateway that started since, which has no record of it. */
+  lastSeenAt: number | undefined;
   /** why: runs when a token was made, before the command has the answer. */
   onToken: (token: Token) => void | Promise<void> = () => undefined;
   onWorker: () => void = () => undefined;
@@ -189,8 +191,12 @@ export class TestOwnGateway implements SecondDaemon {
         this.#reached = false;
         this.mac.gatewayNow();
         const connected = (await this.mac.running()) && this.#reached;
+        const [connection, lastSeenAt] =
+          connected && this.lists()
+            ? ["connected", this.mac.clock.now()]
+            : ["disconnected", this.lastSeenAt];
         return {
-          workers: connected && this.lists() ? [{ id: WORKER_ID, connection: "connected" }] : [],
+          workers: lastSeenAt === undefined ? [] : [{ id: WORKER_ID, connection, lastSeenAt }],
         } as never;
       }),
       updateDaemon: async () => ({ update: null }) as never,

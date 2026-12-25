@@ -33,7 +33,11 @@ import { readBusy } from "./setup-worker.js";
 import type { CommandContext } from "./tree.js";
 
 const LOOK_LIMIT_MS = 5_000;
-const LIST_LIMIT_MS = 5_000;
+const LIST_LIMIT_MS = 60_000;
+/** why: a worker says "connected" on a link that is gone for up to two pings of 15 s (`ports/ws-uplink`). Only a connection that outlives that is one to another gateway. */
+const MISSING_LIMIT_MS = 40_000;
+/** why: more time than this between two looks is a machine that slept or a clock that was set, and no wait. */
+const LOOK_GAP_MS = 5_000;
 const LIST_EVERY_MS = 200;
 const SLOW_MS = 3_000;
 /** why: tells the operator what the token is for, in the list of tokens. */
@@ -219,8 +223,8 @@ interface Attempt {
   readonly stopped?: AbortSignal;
   /** why: told what a join takes away, before it is tried. */
   readonly say: (notes: readonly string[]) => void;
-  /** why: told the address when a join takes a while, for a run with nothing else on the screen. */
-  readonly onSlow?: (url: string) => void;
+  /** why: told what is waited for when a join takes a while, for a run with nothing else on the screen. */
+  readonly onSlow?: (awaited: string) => void;
 }
 
 export interface OwnOutcome {
@@ -241,11 +245,12 @@ async function connectionOf(
   return { id: seen.self.id, since: seen.link.since };
 }
 
-/** why: `unknown` is a worker nobody can look for. It is asked again after the gateway, since the gateway's answer is about the connection only when that did not change. */
-async function lookForWorker({
-  gateway,
-  worker,
-}: OwnJoin): Promise<"here" | "elsewhere" | "not-listed" | "unknown"> {
+type Sighting =
+  | { readonly at: "here" | "elsewhere" | "unknown" | "lost" }
+  | { readonly at: "missing"; readonly since: number };
+
+/** why: `unknown` is a worker nobody can look for. It is asked again after the gateway, since the gateway's answer is about the connection only when that did not change. `lost` is one whose present connection this gateway had, so it is in no other. */
+async function lookForWorker({ gateway, worker }: OwnJoin): Promise<Sighting> {
   const before = await connectionOf(worker);
   const { tokens, workers } = await askGateway(gateway, async (client) => ({
     ...(await client.listWorkers()),
@@ -253,29 +258,72 @@ async function lookForWorker({
   }));
   const after = await connectionOf(worker);
   if (before === undefined || before.id !== after?.id || before.since !== after.since) {
-    return "unknown";
+    return { at: "unknown" };
   }
+  const { id, since } = before;
   // why: the gateway ties a token to the worker before it takes the connection, so with none there is nothing to wait for.
-  if (!tokens.some(({ workerId }) => workerId === before.id)) return "elsewhere";
-  return isListed(workers, before.id) ? "here" : "not-listed";
+  if (!tokens.some(({ workerId }) => workerId === id)) return { at: "elsewhere" };
+  if (isListed(workers, id)) return { at: "here" };
+  const record = workers.find((known) => known.id === id);
+  if (record !== undefined && record.lastSeenAt >= since) return { at: "lost" };
+  return { at: "missing", since };
 }
 
-/** why: false means that the worker is in another gateway, and its tokens here may then go. So it takes a worker that was connected and not listed for the whole limit; one nobody can look for is an error and not a no. */
+function cannotTell({ worker }: OwnJoin, last: Sighting["at"]): Error {
+  if (last === "lost") {
+    return new Error(
+      `This machine's gateway had the worker after the worker's connection began, and does not have it now, so setup cannot tell where the worker is connected. Run ${followUp(worker, "daemon restart")}, then simlock setup again`,
+    );
+  }
+  if (last === "missing") {
+    return new Error(
+      `The worker says that it is connected and this machine's gateway does not list it. Its connection changed, or the machine slept or is slow, so setup cannot tell where it is connected. See ${followUp(worker, "daemon logs")}`,
+    );
+  }
+  return new Error(
+    `The worker stopped or lost its connection while setup looked for it at the gateway. See ${followUp(worker, "daemon logs")}`,
+  );
+}
+
+/** why: one connection that this gateway did not have at any look since `from`. */
+interface Missing {
+  readonly since: number;
+  readonly from: number;
+  readonly lastLook: number;
+}
+
+/** why: starts again for another connection, and when the time since the last look was no wait. */
+function missingAt(now: number, seen: Sighting, before: Missing | undefined): Missing | undefined {
+  if (seen.at !== "missing") return undefined;
+  const { since } = seen;
+  const goesOn =
+    before?.since === since && now >= before.lastLook && now - before.lastLook <= LOOK_GAP_MS;
+  return { since, from: goesOn ? before.from : now, lastLook: now };
+}
+
+/** why: false means that the worker is in another gateway, and its tokens here may then go. So it takes one connection that this gateway did not have for the whole limit; a worker nobody can look for is an error and not a no. */
 async function listsWorker(own: OwnJoin, stop: AbortSignal): Promise<boolean> {
   const { clock } = own.gateway.environment;
-  const until = clock.now() + 3 * LIST_LIMIT_MS;
-  let missingSince: number | undefined;
-  do {
-    const seen = await lookForWorker(own);
-    if (seen === "here") return true;
-    if (seen === "elsewhere" || stop.aborted) return false;
-    missingSince = seen === "unknown" ? undefined : (missingSince ?? clock.now());
-    if (missingSince !== undefined && clock.now() - missingSince >= LIST_LIMIT_MS) return false;
-    await new Promise<void>((resolve) => clock.setTimer(LIST_EVERY_MS, resolve));
-  } while (clock.now() < until);
-  throw new Error(
-    `The worker stopped or lost its connection while setup looked for it at the gateway. See ${followUp(own.worker, "daemon logs")}`,
-  );
+  let over = false;
+  // why: a timer, because a clock that is set back would move a deadline away.
+  const limit = clock.setTimer(LIST_LIMIT_MS, () => {
+    over = true;
+  });
+  let missing: Missing | undefined;
+  try {
+    for (;;) {
+      const seen = await lookForWorker(own);
+      if (seen.at === "here") return true;
+      if (seen.at === "elsewhere" || stop.aborted) return false;
+      const now = clock.now();
+      missing = missingAt(now, seen, missing);
+      if (missing !== undefined && now - missing.from >= MISSING_LIMIT_MS) return false;
+      if (over) throw cannotTell(own, seen.at);
+      await new Promise<void>((resolve) => clock.setTimer(LIST_EVERY_MS, resolve));
+    }
+  } finally {
+    clock.cancel(limit);
+  }
 }
 
 /** why: no join counts because of its address or its token: only this gateway's own list of workers says that the worker is in it. */
@@ -287,12 +335,17 @@ async function tryJoin(
 ): Promise<OwnOutcome> {
   say(ownNotes(own, answer));
   const { clock } = own.gateway.environment;
-  const slow = clock.setTimer(SLOW_MS, () => onSlow?.(shownAddress(answer.url)));
+  const tellLate = (awaited: string) => clock.setTimer(SLOW_MS, () => onSlow?.(awaited));
+  let slow = tellLate(`the worker to connect to ${shownAddress(answer.url)}`);
   try {
     const outcome = await change.join(answer, {
       ...attempt,
       readBusy: (environment) => readBusy({ ...own.worker, environment }),
-      isIn: (stop) => listsWorker(lookingUntil(own, stop), stop),
+      isIn: (stop) => {
+        clock.cancel(slow);
+        slow = tellLate("this machine's gateway to list the worker");
+        return listsWorker(lookingUntil(own, stop), stop);
+      },
     });
     return { outcome, answer };
   } finally {
