@@ -532,11 +532,10 @@ async function rollBack(
     });
   }
   if (await uninstalled(options)) return 1;
+  const notStarted = `${to} did not start: ${reason}`;
   for (const role of roles) {
     const { dataDirectory } = role;
-    await isolated(role, () =>
-      writeResult(options, "restarting", `${to} did not start: ${reason}`, { dataDirectory }),
-    );
+    await isolated(role, () => writeResult(options, "restarting", notStarted, { dataDirectory }));
   }
   const notReinstalled = await install(options, from);
   if (notReinstalled !== undefined) failures.push(notReinstalled);
@@ -549,8 +548,25 @@ async function rollBack(
     }
   }
   if (failures.length === 0) await removeBackups(roles);
-  else options.stderr.write(`rollback to ${from} failed: ${failures.join("; ")}\n`);
+  else await reportFailedRollback(options, roles, notStarted, failures.join("; "));
   return 1;
+}
+
+// why: the result was written before the rollback, so that the old daemon it starts finds it; one that failed must not go on saying that the old version is back.
+async function reportFailedRollback(
+  options: UpdateRun,
+  roles: readonly RunCommon[],
+  notStarted: string,
+  why: string,
+): Promise<void> {
+  const failed = `rollback to ${options.from} failed: ${why}`;
+  options.stderr.write(`${failed}\n`);
+  for (const { dataDirectory } of roles) {
+    await writeResult(options, "restarting", `${notStarted}; ${failed}`, {
+      dataDirectory,
+      rolledBack: false,
+    }).catch(() => undefined);
+  }
 }
 
 async function restoreAndStart(
