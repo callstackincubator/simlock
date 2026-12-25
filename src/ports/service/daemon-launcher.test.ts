@@ -3,6 +3,8 @@ import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { build } from "vite";
 
 import {
   FakeDaemonLauncher,
@@ -255,37 +257,50 @@ describe("NodeDaemonLauncher's LaunchedDaemon", () => {
 describe("NodeDaemonLauncher in a parent that awaits nothing", () => {
   it("lets the parent process exit while the launched daemon keeps running", async () => {
     const directory = await mkdtemp(join(tmpdir(), "simlock-launcher-"));
-    // why: a `file:` URL imports on Windows, where a drive path is read as a URL scheme.
-    const launcherModule = new URL("./daemon-launcher.ts", import.meta.url).href;
-    const parentScript = `
-      const { NodeDaemonLauncher } = await import(${JSON.stringify(launcherModule)});
-      const launcher = new NodeDaemonLauncher({
-        args: ["-e", "console.log(process.pid); setTimeout(() => {}, 30000)"],
-        command: process.execPath,
-        logPath: ${JSON.stringify(join(directory, "daemon.log"))},
-        simlockHome: ${JSON.stringify(directory)},
-      });
-      await launcher.launch();
-    `;
-    const parent = spawn(
-      process.execPath,
-      ["--experimental-transform-types", "--input-type=module", "-e", parentScript],
-      { stdio: "ignore" },
-    );
+    let parent: ReturnType<typeof spawn> | undefined;
     let childPid: number | undefined;
     try {
+      // why: Node 26 strips types but cannot transform constructor parameter properties.
+      await build({
+        configFile: false,
+        logLevel: "warn",
+        root: directory,
+        build: {
+          ssr: fileURLToPath(new URL("./daemon-launcher.ts", import.meta.url)),
+          outDir: directory,
+          emptyOutDir: false,
+          rolldownOptions: { output: { entryFileNames: "launcher.mjs" } },
+        },
+      });
+      const launcherModule = pathToFileURL(join(directory, "launcher.mjs")).href;
+      const parentScript = `
+        const { NodeDaemonLauncher } = await import(${JSON.stringify(launcherModule)});
+        const launcher = new NodeDaemonLauncher({
+          args: ["-e", "console.log(process.pid); setTimeout(() => {}, 30000)"],
+          command: process.execPath,
+          logPath: ${JSON.stringify(join(directory, "daemon.log"))},
+          simlockHome: ${JSON.stringify(directory)},
+        });
+        await launcher.launch();
+      `;
+      const launchedParent = spawn(process.execPath, ["--input-type=module", "-e", parentScript], {
+        stdio: "ignore",
+      });
+      parent = launchedParent;
       const outcome = await Promise.race([
-        new Promise<string>((resolve) => parent.once("exit", () => resolve("parent exited"))),
+        new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+          launchedParent.once("exit", (code, signal) => resolve({ code, signal })),
+        ),
         new Promise<string>((resolve) => setTimeout(() => resolve("parent still running"), 8000)),
       ]);
-      expect(outcome).toBe("parent exited");
+      expect(outcome, "the parent exits successfully").toEqual({ code: 0, signal: null });
       await expect
         .poll(async () => (await readFile(join(directory, "daemon.log"), "utf8")).trim())
         .toMatch(/^\d+$/);
       childPid = Number((await readFile(join(directory, "daemon.log"), "utf8")).trim());
       expect(() => process.kill(childPid as number, 0)).not.toThrow();
     } finally {
-      parent.kill();
+      parent?.kill();
       if (childPid !== undefined) process.kill(childPid);
       await rm(directory, { force: true, recursive: true });
     }
