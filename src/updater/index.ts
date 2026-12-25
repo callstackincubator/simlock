@@ -457,26 +457,35 @@ async function startLateWorker(
   options.stderr.write(`the worker was not started on ${version}: ${notStarted}\n`);
 }
 
+// why: a gateway or a worker another command started on the new version meanwhile runs from this install and may have migrated its databases, so the old version is not put back under it; one that started while npm did so gets its version back. `version` is the one that belongs on the disk.
+async function reinstall(
+  options: UpdateRun,
+  worker: RunCommon,
+): Promise<{ readonly version: string; readonly failure: string | undefined }> {
+  const { from, to } = options;
+  const newRuns = async (): Promise<boolean> =>
+    (await options.probe.state())?.version === to || (await worker.probe.state())?.version === to;
+  if (await newRuns()) return { version: to, failure: undefined };
+  const failure = await install(options, from);
+  if (failure !== undefined || !(await newRuns())) return { version: from, failure };
+  return { version: to, failure: await install(options, to) };
+}
+
 // why: the gateway still runs, so nothing is restored: the old version goes back on disk.
 async function giveUpOnWorker(options: UpdateRun, worker: RunCommon): Promise<number> {
   const { from, to } = options;
   if (await uninstalled(options)) return 1;
-  // why: a gateway another command started on the new version meanwhile runs from this install and may have migrated its databases, so the old version is not put back under it.
-  const kept = (await options.probe.state())?.version === to;
-  const version = kept ? to : from;
-  const notReinstalled = kept ? undefined : await install(options, from);
-  if (notReinstalled !== undefined) {
-    options.stderr.write(`rollback to ${from} failed: ${notReinstalled}\n`);
+  const { failure, version } = await reinstall(options, worker);
+  if (failure !== undefined) {
+    options.stderr.write(`rollback to ${from} failed: ${failure}\n`);
   } else {
     await startLateWorker(options, worker, version);
   }
   const stuck = "the worker did not stop within 10 minutes";
   const message =
-    notReinstalled === undefined
-      ? stuck
-      : `${stuck}, and ${from} was not installed again: ${notReinstalled}`;
+    failure === undefined ? stuck : `${stuck}, and ${version} was not installed again: ${failure}`;
   options.stderr.write(`update to ${to} failed: ${message}\n`);
-  const rolledBack = !kept && notReinstalled === undefined;
+  const rolledBack = version === from && failure === undefined;
   await writeResult(options, "restarting", message, { rolledBack }).catch(() => undefined);
   writeLine(options, { failed: { stage: "restarting", message } });
   return 1;

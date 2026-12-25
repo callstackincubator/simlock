@@ -32,7 +32,7 @@ gateway, and rolls both back, with a result file in each folder, if either does 
 `updater.json` names it for both roles (`withWorker`), so `daemon stop` and `daemon uninstall` of the worker know of it.
 When another command has started the gateway on the new version meanwhile, that gateway and the install stay: a worker
 that does not start is reported in both folders and stays down.
-A worker that does not stop within 10 minutes leaves the gateway running, and the old version goes back on disk.
+A worker that does not stop within 10 minutes leaves the gateway running, and the old version goes back on disk, unless a command has started either daemon on the new one.
 
 The launch needs a worker that runs in the gateway's own `SIMLOCK_HOME` (`otherRoleRunning` in `src/daemon/update-coordinator.ts`); with none, the install check refuses with `UPDATE_SHARED_INSTALL` and the rollout skips `shared-install` before it holds the worker. The window and S1's `now` are read again, through `canStart`, after the install check and the pending write; a start that finds it closed is cancelled and releases the hold.
 

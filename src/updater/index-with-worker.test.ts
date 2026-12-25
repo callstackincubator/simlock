@@ -93,6 +93,7 @@ async function run(
     readonly workerDown?: true;
     /** why: a command of the user replaced the gateway by one of the new version while the worker's stop was waited for. */
     readonly gatewayReplacedEarly?: true;
+    readonly workerReplaced?: "before the reinstall" | "during the reinstall";
     readonly gatewayTakenOver?: true;
     readonly copyDenied?: string;
     readonly installs?: readonly NpmOutcome[];
@@ -136,6 +137,9 @@ async function run(
   if (options.gatewayReplacedEarly === true) {
     probes.gateway.running = { health: "running", version: "0.4.0" };
   }
+  if (options.workerReplaced === "before the reinstall") {
+    probes.worker.running = { health: "running", version: "0.4.0" };
+  }
   const directories = { worker: WORKER_DIRECTORY, gateway: GATEWAY_DIRECTORY };
   for (const directory of Object.values(directories)) {
     await filesystem.mkdirp(directory);
@@ -146,6 +150,9 @@ async function run(
     override async install(spec: string): Promise<NpmOutcome> {
       locks.push(JSON.parse(await filesystem.readFile(LOCK)));
       if (spec === "simlock@0.3.0") stopLate();
+      if (spec === "simlock@0.3.0" && options.workerReplaced === "during the reinstall") {
+        probes.worker.running = { health: "running", version: "0.4.0" };
+      }
       return super.install(spec);
     }
   })({ install: options.installs ?? [{ ok: true, output: "" }] });
@@ -439,6 +446,55 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
       message,
       rolledBack: false,
     });
+  });
+
+  it.each([
+    ["before the reinstall", ["simlock@0.4.0"]],
+    ["during the reinstall", ["simlock@0.4.0", "simlock@0.3.0", "simlock@0.4.0"]],
+  ] as const)(
+    "leaves the new version under a worker another command started on it %s",
+    async (workerReplaced, installs) => {
+      const replaced = await run([], { workerStaysUp: true, workerReplaced });
+
+      expect(replaced.exit).toBe(1);
+      expect(replaced.installs).toEqual(installs);
+      expect(replaced.log, "neither daemon is touched again").toEqual(["stop:worker"]);
+      expect(
+        JSON.parse((await replaced.files("update-result.json")).gateway ?? "{}"),
+      ).toMatchObject({
+        message: "the worker did not stop within 10 minutes",
+        rolledBack: false,
+      });
+    },
+  );
+
+  it("says in both folders that the rollback itself failed, and why", async () => {
+    const notInstalled = await run([{ role: "worker", code: 1 }], {
+      installs: [
+        { ok: true, output: "" },
+        { ok: false, message: "npm error code E503" },
+      ],
+    });
+    const notRestored = await run(
+      [
+        { role: "worker", code: 1 },
+        { role: "gateway", running: "0.3.0" },
+      ],
+      { copyDenied: join(WORKER_DIRECTORY, "state.db") },
+    );
+
+    for (const [failed, why] of [
+      [notInstalled, "npm error code E503"],
+      [notRestored, "worker: EACCES: permission denied"],
+    ] as const) {
+      const results = await failed.files("update-result.json");
+      for (const role of ["worker", "gateway"]) {
+        const result = JSON.parse(results[role] ?? "{}") as { message: string };
+        expect(result).toMatchObject({ stage: "restarting", rolledBack: false });
+        expect(result.message).toContain("0.4.0 did not start: daemon start: boom");
+        expect(result.message).toContain(`rollback to 0.3.0 failed: ${why}`);
+      }
+    }
   });
 
   it("starts a worker again that stopped only after its 10 minutes", async () => {
