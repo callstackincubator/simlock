@@ -3,8 +3,6 @@
 Does: a daemon started with `--gateway` (it lives in `<root>/gateway`): owns no devices, fronts the workers that dial in.
 Flows: [device selection](../../docs/internal/flows/device-selection.md), [device.exec](../../docs/internal/flows/device-exec.md), [worker update](../../docs/internal/flows/worker-update.md), [leasing](../leasing/AGENTS.md).
 
-This manual also covers the worker's end of the uplink.
-
 ## Rules
 
 Trust in a worker:
@@ -63,6 +61,7 @@ Relay:
 
 ## Known gaps
 
+- **Two Macs of one host name and npm path share an install id.** With both connected the gateway never updates itself.
 - **A starting worker's leases are hidden from their owner.** `lease.list` and `lease.get` omit them for the startup checks plus one refresh. Remote commands fail with "No lease is held by …", MCP `status()` reports none; the lease stands.
 - **A fleet request is stored only once a worker takes it.** A gateway restart loses every open request: ids answer `404`, a repeated `Idempotency-Key` is new (maybe `REQUESTER_ALREADY_LEASED`).
 - **A dispatched request whose uplink drops may have granted a lease anyway.** Client sees `WORKER_UNREACHABLE`; the lease stands until TTL; a re-request may name it or get a second lease.

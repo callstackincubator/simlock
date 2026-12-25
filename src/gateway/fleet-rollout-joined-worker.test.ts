@@ -141,6 +141,25 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     expect(asked.launches).toEqual([{ to: "0.12.0", withWorker: true }]);
   });
 
+  it("does not update itself while two workers report its install, and says why, until one is gone", async () => {
+    const two = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [
+      { version: "0.11.0" },
+    ]);
+    two.fleet.workers.refresh("wrk_a", { host: hostOf(INSTALL) });
+    await two.rollout.tick();
+    expect(two.launches).toEqual([]);
+    expect(heldOf(two.fleet)).toBe(false);
+    expect(two.rollout.status().lastSkip).toMatchObject({
+      to: "0.12.0",
+      reason: "shared-install",
+      message: expect.stringContaining("wrk_a and wrk_joined"),
+    });
+
+    two.fleet.workers.disconnected("wrk_a");
+    await two.rollout.tick();
+    expect(two.launches).toEqual([{ to: "0.12.0", withWorker: true }]);
+  });
+
   it("does not take a starting worker, which has reported no leases, for an idle one", async () => {
     const starting = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
     starting.fleet.workers.refresh("wrk_joined", { health: "starting", host: hostOf(INSTALL) });

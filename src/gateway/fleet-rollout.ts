@@ -327,14 +327,31 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       );
     });
   // why: ADR 0125 §10: the worker that reports the gateway's install shares its updater, so it takes no part in the rollout's steps and is updated with the gateway.
-  const joinedView = (): WorkerView | undefined =>
+  const sharingInstall = (): WorkerView[] =>
     options.install === undefined
-      ? undefined
+      ? []
       : workers
           .views()
-          .find(
+          .filter(
             (view) => view.connection === "connected" && view.host?.install === options.install,
           );
+  // why: two Macs of one host name and npm path report one install id, and nothing here tells which of the two the gateway runs beside; none is taken for it then, so both count as any other worker.
+  const joinedView = (): WorkerView | undefined => {
+    const [only, ...others] = sharingInstall();
+    return others.length === 0 ? only : undefined;
+  };
+  const installUnclear = (to: string): boolean => {
+    const sharing = sharingInstall();
+    if (sharing.length < 2) return false;
+    const names = sharing.map((view) => view.id).join(" and ");
+    skip(
+      to,
+      "shared-install",
+      `workers ${names} report this gateway's own install, so the one on its machine is not known: update the gateway by hand`,
+      () => sharingInstall().length > 1,
+    );
+    return true;
+  };
   const isCounted = (view: WorkerView): boolean =>
     view.connection === "connected" &&
     statusRead(view) &&
@@ -607,7 +624,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }
     if (kept === null) return "skipped";
     const picked = stepFor(kept);
-    return ownUpdateHeld(picked) || picked.to === null ? "skipped" : { to: picked.to };
+    if (ownUpdateHeld(picked) || picked.to === null) return "skipped";
+    return installUnclear(picked.to) ? "skipped" : { to: picked.to };
   };
   // why: an attempt that ends before its launch gives back the holds it took, but not a running updater's: it will stop the joined worker.
   const endAttempt = (result: OwnUpdate): OwnUpdate => {
