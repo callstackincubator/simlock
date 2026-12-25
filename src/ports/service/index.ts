@@ -44,6 +44,7 @@ export {
   FakeNpmCli,
   NodeNpmCli,
   type NpmCli,
+  type NpmInstallOptions,
   type NpmJsonOutcome,
   type NpmOutcome,
   type NpmReleaseOutcome,

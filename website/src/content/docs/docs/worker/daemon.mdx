@@ -410,9 +410,13 @@ A release that renames a setting makes the new daemon rewrite `config.json` once
 
 `--version 0.7.0` installs that exact version. To install one older than the running one, add `--allow-downgrade`; without it the command stops with `UPDATE_DOWNGRADE`. A version that cannot read the daemon's databases is refused either way. Admins can also update over HTTP with `POST /v1/update`. To update workers behind a gateway, see [Maintain workers](/simlock/docs/gateway/maintain-workers).
 
+An update first downloads the new version into Simlock's data folder, about 110 MB, and only then installs it from there. The old daemon runs until the install is done, and the download is removed afterwards. A download that fails changes nothing.
+
+npm uses your own settings for this, such as the registry in the `.npmrc` in your home folder. It does not read an `.npmrc` in Simlock's data folder (`~/.simlock`, or `~/.simlock/gateway` for a gateway). If you have one there, move its lines to the one in your home folder.
+
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| `simlock status` shows `Last update failed (installing): <npm's message>` | The install failed, for example npm cannot write its global folder. The old daemon runs and takes leases again, or stays stopped if you stopped it. | Fix what npm names, then update again. |
+| `simlock status` shows `Last update failed (installing): <npm's message>` | The download or the install failed, for example the disk is full or npm cannot write its global folder. The old daemon runs and takes leases again, or stays stopped if you stopped it. | Fix what npm names, then update again. If the `simlock` command is gone, run `npm i -g simlock` first. |
 | `Last update failed (installing): the update to 0.7.0 is still running` or `… was running` | You stopped and started the daemon during an update, then ran a second one. | Wait for the first update to end. |
 | `Last update failed (restarting): …` | The new version did not start within two minutes. Simlock put the old version back and started it, unless the message ends with why that failed. | Read `simlock daemon logs`. |
 | `UPDATE_UNSUPPORTED_INSTALL` | Simlock was not installed with `npm i -g simlock`, for example a source checkout or a pnpm global install. Nothing changed. | [Upgrade by hand](#upgrade-by-hand). |

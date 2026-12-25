@@ -108,6 +108,16 @@ Warning [http-exposed] The HTTP API and console listen on 0.0.0.0, not only on t
 
 Service problems (`Service: not loaded`, `Service: broken`, `SERVICE_FAILED`): see [Check whether it runs](/simlock/docs/worker/daemon#check-whether-it-runs).
 
+## An update does not download
+
+**Symptom.** `simlock update` fails with `UPDATE_RESOLVE_FAILED`, or `simlock status` shows `Last update failed (installing)`. The old version still runs, unless you stopped it.
+
+| npm's message says | Cause | Fix |
+| --- | --- | --- |
+| `ENOSPC` | The disk is full. An update needs about 110 MB in Simlock's data folder, besides the install itself. | [Free some space](#the-disk-is-full), then update again. If the disk filled during the install, the `simlock` command can be gone: run `npm i -g simlock`. |
+| `E401`, `E404` or a registry you do not use | npm's settings are not where it reads them. It does not read an `.npmrc` in Simlock's data folder. | Move the settings to the `.npmrc` in your home folder. |
+| `ENOTCACHED` | npm's `offline` setting is on, or your registry forbids npm to keep what it downloads (`Cache-Control: no-store`). | Turn `offline` off, or [upgrade by hand](/simlock/docs/worker/daemon#upgrade-by-hand). |
+
 ## A platform is missing
 
 **Symptom.** Leases for iOS or Android fail with `NO_DRIVER` (exit 12), or `simlock catalog` does not list the platform.

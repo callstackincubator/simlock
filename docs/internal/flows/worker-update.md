@@ -37,6 +37,20 @@ A call that meets a running update follows it, whatever version it names. The ro
   starts the new version or rolls back. A failed install starts nothing and is reported by the next
   daemon, or by the running one when the updater ends ([updater](../../../src/updater/AGENTS.md)).
 
+## Download, then switch
+
+The updater installs in two npm runs (ADR 0147 §2), both under the stage `installing`, while the old daemon still runs:
+
+1. `npm.download` puts the version into `update-download` in the role's data folder, with an npm prefix and cache of its own there; the prefix is removed at once, so the install has its room. The folder is emptied first, and what a killed updater of the other role left goes too: the lock makes this updater the only one.
+2. `npm.install` with `downloaded` runs `npm i -g --offline` from that cache. A check of the downloaded package belongs between the two (`installNew` in `src/updater/index.ts`).
+
+- **Which install is which.** The new version always comes from the download, also when it is put back under a daemon that a command started on it (`reinstall`). The old version comes straight from the registry, unchecked, since a machine that is down must come back.
+- **The folder goes** before a failure is written, before the databases are copied (both may need the room), and in any case at the updater's end. For a joint update it stays until the worker has stopped, because until then the new version may have to be put back.
+- **npm's settings.** Every npm call is a global one (`-g`), so npm reads the user's and the global npmrc, and no project's: neither an `.npmrc` in the data folder nor one of a project around it. A download names the `globalconfig` of the user's own prefix, because npm otherwise looks for it under the download's.
+- **Limits.** The download has 10 minutes and the offline install 4, so with a stop and a start an updated worker is still back within the rollout's 30 minutes, and `simlock update` waits 20 minutes for a daemon that does not answer.
+
+**Known gap: a registry that forbids caching.** npm keeps no package list that a registry sends with `Cache-Control: no-store`, so the offline install fails with `ENOTCACHED` and nothing changes. The same goes for a user who set npm's `offline`.
+
 ## A gateway and the worker of its install
 
 The worker that reports the gateway's `host.install` (ADR 0125 §10) is no counted
@@ -47,7 +61,7 @@ idle (released with a `busy` skip after 30 minutes). That hold keeps only the ga
 then asked over its uplink (`update.hold`, `src/daemon/gateway-update-hold.ts`) to refuse its own agents too: under its lease
 lock it answers whether it is idle, and from then on a new lease request gets `DAEMON_UPDATING` until the updater stops it,
 the gateway gives the hold back (a cancelled or failed update) or the uplink closes; a worker that reconnects while the updater installs is asked again. Then the rollout starts one updater with
-`withWorker`, which installs once, stops the worker then the gateway, starts the worker then the
+`withWorker`, which downloads and installs once, stops the worker then the gateway, starts the worker then the
 gateway, and rolls both back, with a result file in each folder, if either does not start. The worker it starts reads `updater.json` before its first request and refuses new leases until that updater has ended (`readResultFile` in `src/daemon/update-coordinator.ts`), as the rollback puts its old database back; it shows the update as `restarting` meanwhile. One
 `updater.json` names it for both roles (`withWorker`), so `daemon stop` and `daemon uninstall` of the worker know of it.
 When another command has started the gateway on the new version meanwhile, that gateway and the install stay: a worker

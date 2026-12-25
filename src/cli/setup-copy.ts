@@ -213,7 +213,7 @@ function install(
       const answer = await (
         await setup.copy.npm()
       )
-        .install(spec, stop)
+        .install(spec, { stop })
         .catch((error: unknown): NpmOutcome => ({ ok: false, message: errorMessage(error) }));
       if (stop.aborted) throw stoppedWith(await afterStop(setup, copy, answer.ok));
       if (!answer.ok) throw new SetupInstallError(await afterFailure(setup, copy, answer.message));

@@ -98,7 +98,7 @@ export class NpxMac {
       npm: async () => ({
         view: async () => ({ ok: false, message: "no registry" }),
         globalRoot: async () => ({ ok: true, output: dirname(GLOBAL) }),
-        install: async (spec, stop): Promise<NpmOutcome> => {
+        install: async (spec, { stop } = {}): Promise<NpmOutcome> => {
           this.npmRuns.push(`i -g ${spec}`);
           this.onInstall();
           if (stop?.aborted === true && this.stopLeaves !== "all") {

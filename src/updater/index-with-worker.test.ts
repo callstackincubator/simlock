@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { FakeNpmCli, type NpmOutcome } from "../ports/service/index.js";
+import { FakeNpmCli, type NpmInstallOptions, type NpmOutcome } from "../ports/service/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
@@ -107,6 +107,7 @@ async function run(
   const log: string[] = [];
   const errors: string[] = [];
   const locks: unknown[] = [];
+  const sources: string[] = [];
   let stopLate: () => void = () => undefined;
   const late = new Promise<void>((resolve) => (stopLate = resolve));
   const supervisor = new FakeProcessSupervisor([PID, UPDATER_PID]);
@@ -147,13 +148,22 @@ async function run(
   }
   await filesystem.mkdirp(PACKAGE_ROOT);
   const npm = new (class extends FakeNpmCli {
-    override async install(spec: string): Promise<NpmOutcome> {
+    override async download(spec: string, folder: string): Promise<NpmOutcome> {
+      await filesystem.writeFileAtomic(`${folder}/package`, spec);
+      return super.download(spec, folder);
+    }
+    override async install(spec: string, how?: NpmInstallOptions): Promise<NpmOutcome> {
+      const folder = how?.downloaded;
+      // why: an offline install finds only what was downloaded, and fails as npm does without it.
+      sources.push(
+        folder === undefined ? "registry" : await filesystem.readFile(`${folder}/package`),
+      );
       locks.push(JSON.parse(await filesystem.readFile(LOCK)));
       if (spec === "simlock@0.3.0") stopLate();
       if (spec === "simlock@0.3.0" && options.workerReplaced === "during the reinstall") {
         probes.worker.running = { health: "running", version: "0.4.0" };
       }
-      return super.install(spec);
+      return super.install(spec, how);
     }
   })({ install: options.installs ?? [{ ok: true, output: "" }] });
   const statesAtStart: string[] = [];
@@ -227,6 +237,9 @@ async function run(
     lines: () => lines.join("").trimEnd().split("\n"),
     log,
     installs: npm.calls.filter((call) => call.method === "install").map((call) => call.spec),
+    downloads: npm.calls.filter((call) => call.method === "download").map((call) => call.spec),
+    downloadLeft: await filesystem.exists(`${GATEWAY_DIRECTORY}/update-download`),
+    sources,
     backups: async () =>
       Object.fromEntries(
         await Promise.all(
@@ -240,13 +253,14 @@ async function run(
 }
 
 describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
-  it("installs once, stops the worker then the gateway, starts the worker then the gateway, and rolls both back if either does not start", async () => {
+  it("downloads and installs once, stops the worker then the gateway, starts the worker then the gateway, and rolls both back if either does not start", async () => {
     const both = await run([
       { role: "worker", running: "0.4.0" },
       { role: "gateway", running: "0.4.0" },
     ]);
 
     expect(both.exit, "both start").toBe(0);
+    expect(both.downloads).toEqual(["simlock@0.4.0"]);
     expect(both.installs).toEqual(["simlock@0.4.0"]);
     expect(both.locks, "one lock names the update of both roles").toEqual([
       { pid: UPDATER_PID, role: "gateway", to: "0.4.0", from: "0.3.0", withWorker: true },
@@ -449,15 +463,22 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
   });
 
   it.each([
-    ["before the reinstall", ["simlock@0.4.0"]],
-    ["during the reinstall", ["simlock@0.4.0", "simlock@0.3.0", "simlock@0.4.0"]],
+    ["before the reinstall", ["simlock@0.4.0"], ["simlock@0.4.0"]],
+    [
+      "during the reinstall",
+      ["simlock@0.4.0", "simlock@0.3.0", "simlock@0.4.0"],
+      ["simlock@0.4.0", "registry", "simlock@0.4.0"],
+    ],
   ] as const)(
-    "leaves the new version under a worker another command started on it %s",
-    async (workerReplaced, installs) => {
+    "leaves the new version under a worker another command started on it %s, from the one download, which is then removed",
+    async (workerReplaced, installs, sources) => {
       const replaced = await run([], { workerStaysUp: true, workerReplaced });
 
       expect(replaced.exit).toBe(1);
       expect(replaced.installs).toEqual(installs);
+      expect(replaced.sources).toEqual(sources);
+      expect(replaced.downloads).toEqual(["simlock@0.4.0"]);
+      expect(replaced.downloadLeft).toBe(false);
       expect(replaced.log, "neither daemon is touched again").toEqual(["stop:worker"]);
       expect(
         JSON.parse((await replaced.files("update-result.json")).gateway ?? "{}"),

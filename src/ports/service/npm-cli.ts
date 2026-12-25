@@ -16,10 +16,18 @@ export type NpmReleaseOutcome =
   | { readonly ok: true; readonly output: string; readonly databases?: unknown }
   | { readonly ok: false; readonly message: string };
 
+export interface NpmInstallOptions {
+  /** why: asks npm to end, and the answer comes when it has: npm then takes back what it had put there, unless it was done. */
+  readonly stop?: AbortSignal;
+  /** why: ADR 0147 §2: the folder a `download` of the same spec filled. npm then installs from it alone and asks no registry. */
+  readonly downloaded?: string;
+}
+
 export interface NpmCli {
   view(spec: string, signal?: AbortSignal): Promise<NpmReleaseOutcome>;
-  /** why: `stop` asks npm to end, and the answer comes when it has: npm then takes back what it had put there, unless it was done. */
-  install(spec: string, stop?: AbortSignal): Promise<NpmOutcome>;
+  /** why: fetches the package and all it needs into `folder`, with an npm cache of its own there, and leaves the global install and the user's cache alone. */
+  download(spec: string, folder: string): Promise<NpmOutcome>;
+  install(spec: string, options?: NpmInstallOptions): Promise<NpmOutcome>;
   globalRoot(): Promise<NpmOutcome>;
   versions(signal?: AbortSignal): Promise<NpmJsonOutcome>;
   times(signal?: AbortSignal): Promise<NpmJsonOutcome>;
@@ -27,13 +35,15 @@ export interface NpmCli {
 }
 
 export interface NpmCall {
-  readonly method: "view" | "install" | "globalRoot" | "versions" | "times" | "field";
+  readonly method: "view" | "download" | "install" | "globalRoot" | "versions" | "times" | "field";
   readonly spec: string | undefined;
+  /** why: the field asked for, or the folder downloaded to or installed from. */
   readonly path?: string;
 }
 
 interface FakeScript {
   readonly view: NpmReleaseOutcome[];
+  readonly download: NpmOutcome[];
   readonly install: NpmOutcome[];
   readonly globalRoot: NpmOutcome[];
   readonly versions: NpmJsonOutcome[];
@@ -52,6 +62,7 @@ export class FakeNpmCli implements NpmCli {
   ) {
     this.#script = {
       view: [...(script.view ?? [])],
+      download: [...(script.download ?? [{ ok: true, output: "" }])],
       install: [...(script.install ?? [{ ok: true, output: "" }])],
       globalRoot: [...(script.globalRoot ?? [])],
       versions: [...(script.versions ?? [])],
@@ -64,8 +75,12 @@ export class FakeNpmCli implements NpmCli {
     return this.#answer("view", spec);
   }
 
-  async install(spec: string): Promise<NpmOutcome> {
-    return this.#answer("install", spec);
+  async download(spec: string, folder: string): Promise<NpmOutcome> {
+    return this.#answer("download", spec, folder);
+  }
+
+  async install(spec: string, options: NpmInstallOptions = {}): Promise<NpmOutcome> {
+    return this.#answer("install", spec, options.downloaded);
   }
 
   async globalRoot(): Promise<NpmOutcome> {
@@ -109,47 +124,72 @@ export interface NodeNpmCliOptions {
 }
 
 const SHORT_LIMIT_MS = 30_000;
+const SHORT = "30 seconds";
 const INSTALL_LIMIT_MS = 10 * 60_000;
+// why: an install from a download only unpacks files. With the download's 10 minutes, a stop and a start it still ends within the 30 minutes a gateway gives an updated worker to come back.
+const OFFLINE_INSTALL_LIMIT_MS = 4 * 60_000;
 const MESSAGE_CHARACTERS = 2000;
 const DATABASES_FIELD = "simlock.databases";
+// why: a flag wins over any npmrc or npm_config variable, so no setting of the user turns the scripts back on.
+const INSTALL = ["i", "-g", "--ignore-scripts"];
 
+// why: npm names a log in the cache it was given, and that cache is removed with the download.
+const LOG_LINE = /^npm \S+ A complete log of this run can be found in:.*$/gm;
+
+/** why: every call is a global one (`-g`): npm then reads the user's and the global npmrc and no project's, so an `.npmrc` in the data folder, or in a project around it, says nothing (ADR 0147 §5). Tried on npm 10, 11 and 12. */
 export class NodeNpmCli implements NpmCli {
   constructor(private readonly options: NodeNpmCliOptions) {}
 
   async view(spec: string, signal?: AbortSignal): Promise<NpmReleaseOutcome> {
-    const args = ["view", spec, "version", DATABASES_FIELD, "--json"];
+    const args = ["view", "-g", spec, "version", DATABASES_FIELD, "--json"];
     const outcome = await this.#json(args, signal);
     return outcome.ok ? releaseOf(outcome.value) : outcome;
   }
 
-  async install(spec: string, stop?: AbortSignal): Promise<NpmOutcome> {
-    // why: a flag wins over any npmrc or npm_config variable, so no setting of the user turns the scripts back on.
-    const args = ["i", "-g", "--ignore-scripts", spec];
-    return this.#run(args, INSTALL_LIMIT_MS, "10 minutes", { stop });
+  async download(spec: string, folder: string): Promise<NpmOutcome> {
+    // why: npm looks for the global npmrc under the prefix it is given, and a registry set there must count for the download too.
+    const found = await this.#run(["config", "get", "-g", "globalconfig"], SHORT_LIMIT_MS, SHORT);
+    if (!found.ok) return found;
+    const prefix = join(folder, "prefix");
+    const flags = ["--prefix", prefix, "--globalconfig", found.output];
+    const args = [...INSTALL, ...flags, ...cacheIn(folder), spec];
+    const outcome = await this.#run(args, INSTALL_LIMIT_MS, "10 minutes");
+    // why: only the cache is installed from. npm leaves a broken global install behind when the disk fills, so this copy, as large as the install itself, must not take the room that one needs.
+    await this.options.filesystem.rm(prefix);
+    return withoutLog(outcome);
+  }
+
+  async install(spec: string, options: NpmInstallOptions = {}): Promise<NpmOutcome> {
+    const { downloaded, stop } = options;
+    if (downloaded === undefined) {
+      return this.#run([...INSTALL, spec], INSTALL_LIMIT_MS, "10 minutes", { stop });
+    }
+    const args = [...INSTALL, "--offline", ...cacheIn(downloaded), spec];
+    return withoutLog(await this.#run(args, OFFLINE_INSTALL_LIMIT_MS, "4 minutes", { stop }));
   }
 
   async globalRoot(): Promise<NpmOutcome> {
-    return this.#run(["root", "-g"], SHORT_LIMIT_MS, "30 seconds");
+    return this.#run(["root", "-g"], SHORT_LIMIT_MS, SHORT);
   }
 
   async versions(signal?: AbortSignal): Promise<NpmJsonOutcome> {
-    return this.#json(["view", "simlock", "versions", "--json"], signal);
+    return this.#json(["view", "-g", "simlock", "versions", "--json"], signal);
   }
 
   async times(signal?: AbortSignal): Promise<NpmJsonOutcome> {
-    return this.#json(["view", "simlock", "time", "--json"], signal);
+    return this.#json(["view", "-g", "simlock", "time", "--json"], signal);
   }
 
   // why: a deprecation that was lifted is an empty string, which says as little as no answer.
   async field(spec: string, path: string, signal?: AbortSignal): Promise<NpmJsonOutcome> {
-    const outcome = await this.#json(["view", spec, path, "--json"], signal);
+    const outcome = await this.#json(["view", "-g", spec, path, "--json"], signal);
     if (!outcome.ok) return outcome;
     const value = unwrapped(outcome.value);
     return { ok: true, value: value === "" ? null : value };
   }
 
   async #json(args: readonly string[], signal?: AbortSignal): Promise<NpmJsonOutcome> {
-    const outcome = await this.#run(args, SHORT_LIMIT_MS, "30 seconds", { signal });
+    const outcome = await this.#run(args, SHORT_LIMIT_MS, SHORT, { signal });
     if (!outcome.ok) return outcome;
     if (outcome.output === "") return { ok: true, value: null };
     try {
@@ -189,6 +229,16 @@ export class NodeNpmCli implements NpmCli {
   }
 }
 
+function cacheIn(folder: string): readonly string[] {
+  return ["--cache", join(folder, "cache")];
+}
+
+function withoutLog(outcome: NpmOutcome): NpmOutcome {
+  return outcome.ok
+    ? outcome
+    : { ok: false, message: outcome.message.replace(LOG_LINE, "").trim() };
+}
+
 // why: npm 12 prints what a view found as a one-element array, npm 10 and 11 print it bare.
 function unwrapped(printed: unknown): unknown {
   return Array.isArray(printed) && printed.length === 1 ? (printed[0] as unknown) : printed;
@@ -207,8 +257,14 @@ function releaseOf(printed: unknown): NpmReleaseOutcome {
   return { ok: true, output: fields.version, ...(databases === undefined ? {} : { databases }) };
 }
 
+// why: on a full disk npm prints a warning for each file it could not write, which would push its reason out of the text.
+function reasonIn(stderr: string): string {
+  const errors = stderr.split(/\r?\n/).filter((line) => /^npm (error|ERR!)/.test(line));
+  return errors.length === 0 ? stderr.trim() : errors.join("\n").trim();
+}
+
 function outcomeOf({ code, stderr, stdout }: ProcessResult, limit: string): NpmOutcome {
   if (code === null) return { ok: false, message: `npm did not finish within ${limit}` };
-  if (code !== 0) return { ok: false, message: stderr.trim().slice(-MESSAGE_CHARACTERS) };
+  if (code !== 0) return { ok: false, message: reasonIn(stderr).slice(-MESSAGE_CHARACTERS) };
   return { ok: true, output: stdout.trim() };
 }
