@@ -115,7 +115,9 @@ export class NodeNpmCli implements NpmCli {
   }
 
   async install(spec: string, stop?: AbortSignal): Promise<NpmOutcome> {
-    return this.#run(["i", "-g", spec], INSTALL_LIMIT_MS, "10 minutes", { stop });
+    // why: a flag wins over any npmrc or npm_config variable, so no setting of the user turns the scripts back on.
+    const args = ["i", "-g", "--ignore-scripts", spec];
+    return this.#run(args, INSTALL_LIMIT_MS, "10 minutes", { stop });
   }
 
   async globalRoot(): Promise<NpmOutcome> {
