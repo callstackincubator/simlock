@@ -6,15 +6,16 @@ Does: the process a daemon starts to install a Simlock version with npm and rest
 
 - `main.ts` imports everything statically: the install replaces the files on disk.
 - Nothing is stopped before the install succeeds. A rollback reinstalls nothing once the package folder is gone.
-- "Stopped" is a refused connection, and for the old daemon an exited pid, never a failed handshake: a stopping daemon still holds the socket and the databases.
-- Once the old pid is gone, what answers is a daemon another command started: a restart then starts none; an update keeps only a running one of the new version.
-- `socketHeld` is the one check that a daemon is behind a socket.
-- A role's databases are copied right after its own stop, into an `update-backup` emptied first, and restored only when nothing holds the socket. A daemon that never stops fails the rollback; the copy stays.
+- No install runs install scripts (ADR 0147 §3).
+- "Stopped" is a refused connection, and for the old daemon an exited pid, never a failed handshake: a stopping daemon holds the socket and the databases.
+- Once the old pid is gone, what answers is a daemon another command started: a restart starts none; an update keeps only a running one of the new version.
+- `socketHeld` alone checks that a daemon is behind a socket.
+- A role's databases are copied right after its stop, into an `update-backup` emptied first, and restored only when nothing holds the socket. A daemon that never stops fails the rollback; the copy stays.
 - No broken pipe or refused `stop` ends an update.
-- `updater.json` in the root folder names the one updater that installs, for both roles. It and `restart.json` count only while the pid is an updater.
-- The probe's `state` is `daemon.update` with `query`, a call every protocol version accepts.
-- Past its limit a probe call is no answer, `listening` is still listening, a `daemon start` is failed.
-- The daemon reads the updater's stdout, one JSON line per stage or failure, and `update-result.json` (`src/daemon/update-coordinator.ts`): change both ends together. A failed install goes to both; the daemon that reads the line removes the file.
+- `updater.json` in the root folder names the one installing updater, for both roles. It and `restart.json` count only while the pid is an updater.
+- The probe's `state` is `daemon.update` with `query`, which every protocol version accepts.
+- Past its limit a probe call is no answer, `listening` still listening, a `daemon start` failed.
+- The daemon reads the updater's stdout, one JSON line per stage or failure, and `update-result.json` (`src/daemon/update-coordinator.ts`): change both together. A failed install goes to both; the daemon that reads the line removes the file.
 - Restart mode (`--restart`) takes no lock: from before the stop `restart.json` in the role's folder names it, and keeps a failure's reason.
 - A worker's `daemon start` passes `--local`: `SIMLOCK_URL` must not make it remote.
 - A rollback exits 1.

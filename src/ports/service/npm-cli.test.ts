@@ -95,12 +95,15 @@ async function windowsLayoutNpm(): Promise<{
 }
 
 describe("NodeNpmCli", () => {
-  it("runs npm with the daemon's Node, in its data directory", async () => {
+  it("runs npm with the daemon's Node, in its data directory, and an install with npm's install scripts off", async () => {
     const { npm, dataDirectory, script } = await stubNpm();
 
     const calls = [
       { outcome: await npm.view("simlock@0.4.0"), argv: ["view", "simlock@0.4.0", "version"] },
-      { outcome: await npm.install("simlock@0.4.0"), argv: ["i", "-g", "simlock@0.4.0"] },
+      {
+        outcome: await npm.install("simlock@0.4.0"),
+        argv: ["i", "-g", "--ignore-scripts", "simlock@0.4.0"],
+      },
       { outcome: await npm.globalRoot(), argv: ["root", "-g"] },
     ];
 
@@ -123,7 +126,7 @@ describe("NodeNpmCli", () => {
     expect(outcomes).toEqual(
       [
         ["view", "simlock@0.4.0", "version"],
-        ["i", "-g", "simlock@0.4.0"],
+        ["i", "-g", "--ignore-scripts", "simlock@0.4.0"],
         ["root", "-g"],
       ].map((argv) => ({ ok: true, output: JSON.stringify({ argv, script, cwd: dataDirectory }) })),
     );
@@ -221,7 +224,7 @@ describe("NodeNpmCli", () => {
     const runner = new ScriptedProcessRunner(
       [
         ["view", "simlock@0.4.0", "version"],
-        ["i", "-g", "simlock@0.4.0"],
+        ["i", "-g", "--ignore-scripts", "simlock@0.4.0"],
         ["root", "-g"],
       ].map((args) => ({
         match: { command: /node(\.exe)?$/, args: [/npm-cli\.js$/, ...args] },
