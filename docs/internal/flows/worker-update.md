@@ -64,7 +64,7 @@ The updater installs in two npm runs (ADR 0147 §2), both under the stage `insta
 
 - **Which install is which.** The new version always comes from the download, also when it is put back under a daemon that a command started on it (`reinstall`). The old version comes straight from the registry, unchecked, since a machine that is down must come back.
 - **The folder goes** before a failure is written, before the databases are copied (both may need the room), and in any case at the updater's end. For a joint update it stays until the worker has stopped, because until then the new version may have to be put back.
-- **npm's settings.** Every npm call is a global one (`-g`), so npm reads the user's and the global npmrc, and no project's: neither an `.npmrc` in the data folder nor one of a project around it. A download names the `globalconfig` of the user's own prefix, because npm otherwise looks for it under the download's.
+- **npm's settings.** Every npm call is a global one (`-g`), so npm reads the user's and the global npmrc, and no project's: neither an `.npmrc` in the data folder nor one of a project around it. A download and `downloadedHash` name the `globalconfig` of the user's own prefix, because npm otherwise looks for it under the one they give.
 - **Limits.** The download has 10 minutes and the offline install 4, so with a stop and a start an updated worker is still back within the rollout's 30 minutes, and `simlock update` waits 20 minutes for a daemon that does not answer.
 
 **Known gap: a registry that forbids caching.** npm keeps no package list that a registry sends with `Cache-Control: no-store`, so the offline install fails with `ENOTCACHED` and nothing changes. The same goes for a user who set npm's `offline`.

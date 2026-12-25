@@ -144,6 +144,8 @@ const INSTALL = ["i", "-g", "--ignore-scripts"];
 const LOCK_ONLY = [
   "i",
   "--global=false",
+  // why: `location=global` in the user's npmrc wins over the flag above.
+  "--location=project",
   "--ignore-scripts",
   "--package-lock-only",
   "--package-lock=true",
@@ -173,8 +175,7 @@ export class NodeNpmCli implements NpmCli {
   }
 
   async download(spec: string, folder: string): Promise<NpmOutcome> {
-    // why: npm looks for the global npmrc under the prefix it is given, and a registry set there must count for the download too.
-    const found = await this.#run(["config", "get", "-g", "globalconfig"], SHORT_LIMIT_MS, SHORT);
+    const found = await this.#globalConfig();
     if (!found.ok) return found;
     const prefix = join(folder, "prefix");
     const flags = ["--prefix", prefix, "--globalconfig", found.output];
@@ -188,10 +189,13 @@ export class NodeNpmCli implements NpmCli {
   // why: only npm knows which of the answers in its cache it will install from, so npm is asked: a lockfile made offline from that cache names the hash it then checks the package against as it unpacks it. `npm view` and `npm pack` read another document of the registry. The user's npmrc must not change what is written, so each setting that could is a flag.
   async downloadedHash(spec: string, folder: string): Promise<NpmOutcome> {
     const { filesystem } = this.options;
+    const found = await this.#globalConfig();
+    if (!found.ok) return found;
     const lock = join(folder, "lock");
     await filesystem.rm(lock);
     await filesystem.mkdir(lock);
-    const args = [...LOCK_ONLY, "--offline", ...cacheIn(folder), "--prefix", lock, spec];
+    const flags = ["--prefix", lock, "--globalconfig", found.output];
+    const args = [...LOCK_ONLY, "--offline", ...cacheIn(folder), ...flags, spec];
     const outcome = withoutLog(await this.#run(args, SHORT_LIMIT_MS, SHORT));
     if (!outcome.ok) return outcome;
     return lockedHash(await filesystem.readFile(join(lock, "package-lock.json")));
@@ -204,6 +208,11 @@ export class NodeNpmCli implements NpmCli {
     }
     const args = [...INSTALL, "--offline", ...cacheIn(downloaded), spec];
     return withoutLog(await this.#run(args, OFFLINE_INSTALL_LIMIT_MS, "4 minutes", { stop }));
+  }
+
+  // why: npm looks for the global npmrc under the prefix it is given, and a registry set there must count for a call with a prefix of its own too.
+  #globalConfig(): Promise<NpmOutcome> {
+    return this.#run(["config", "get", "-g", "globalconfig"], SHORT_LIMIT_MS, SHORT);
   }
 
   async globalRoot(): Promise<NpmOutcome> {

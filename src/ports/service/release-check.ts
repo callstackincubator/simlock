@@ -77,8 +77,7 @@ const LATE = "the check did not end within 20 seconds";
  * As a global call (`-g`) in Simlock's own package folder, npm reads that folder's `package.json` and no project's npmrc. Tried on npm 10, 11 and 12.
  */
 export class NodeReleaseCheck implements ReleaseCheck {
-  #cleared: Promise<void> | undefined;
-  #checks = 0;
+  readonly #taken = new Set<string>();
 
   constructor(private readonly options: NodeReleaseCheckOptions) {}
 
@@ -105,8 +104,11 @@ export class NodeReleaseCheck implements ReleaseCheck {
     const { filesystem, packageRoot, runner } = this.options;
     const node = this.options.execPath ?? process.execPath;
     const script = await npmScript(filesystem, node);
-    const keys = await this.#keysFolder();
+    const keys = this.#takeFolder();
     try {
+      // why: what a check killed halfway left would trip the library over for good.
+      await filesystem.rm(keys);
+      await filesystem.mkdir(keys, { mode: DATA_DIRECTORY_MODE });
       const result = await runner.run(node, [script, "run", "-g", "--silent", "release-check"], {
         cwd: packageRoot,
         env: {
@@ -123,24 +125,17 @@ export class NodeReleaseCheck implements ReleaseCheck {
       return outcomeOf(result, version);
     } finally {
       await filesystem.rm(keys).catch(() => undefined);
+      this.#taken.delete(keys);
     }
   }
 
-  // why: a folder for each check, as an automatic one and one a user asked for may run at once. What a daemon killed halfway left would trip the library over for good, so the first check clears it.
-  async #keysFolder(): Promise<string> {
-    const { dataDirectory, filesystem } = this.options;
-    const root = join(dataDirectory, KEYS_FOLDER);
-    this.#checks += 1;
-    const keys = join(root, String(this.#checks));
-    this.#cleared ??= filesystem.rm(root);
-    try {
-      await this.#cleared;
-    } catch (error: unknown) {
-      this.#cleared = undefined;
-      throw error;
-    }
-    await filesystem.mkdirp(keys, { mode: DATA_DIRECTORY_MODE });
-    return keys;
+  // why: a folder for each check, as an automatic one and one a user asked for may run at once. The first free number is taken, so what a killed daemon left is found and cleared by the next check.
+  #takeFolder(): string {
+    let number = 1;
+    const folder = (): string => join(this.options.dataDirectory, `${KEYS_FOLDER}-${number}`);
+    while (this.#taken.has(folder())) number += 1;
+    this.#taken.add(folder());
+    return folder();
   }
 }
 

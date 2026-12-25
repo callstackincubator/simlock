@@ -1,7 +1,17 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -367,7 +377,7 @@ describe("simlock update against a local npm registry", () => {
     expect(existsSync(downloadFolder)).toBe(false);
   }, 480_000);
 
-  it("installs a download only when it has the hash that was signed: with another one the install and the running daemon stay as they were, with its own the update goes through", async () => {
+  it("installs a download only when it has the hash that was signed, with the registry in npm's global npmrc alone: with another one the install and the running daemon stay as they were, with its own the update goes through", async () => {
     await npm(["install", "--global", "simlock@0.0.1-a"]);
     const env = await withDaemon({ mode: "auto" });
     const run = (args: readonly string[]) =>
@@ -380,12 +390,20 @@ describe("simlock update against a local npm registry", () => {
     expect((await run(["daemon", "start"])).code).toBe(0);
     const installed = await globalInstall();
     const { pid } = await running();
+    // why: npm finds the global npmrc under the prefix, and the updater gives some calls a prefix of their own. `location=global` is a user's setting that wins over `--global=false`.
+    const { npm_config_globalconfig: _named, ...unnamed } = npmEnv;
+    const prefix = join(base, "prefix");
+    await mkdir(join(prefix, "etc"), { recursive: true });
+    await copyFile(join(base, "npmrc"), join(prefix, "etc", "npmrc"));
+    const userConfig = join(base, "location-npmrc");
+    await writeFile(userConfig, "location=global\n");
+    const updaterEnv = { ...unnamed, npm_config_userconfig: userConfig };
     // why: the updater is started as the daemon starts it, with the hash a check would have found signed.
     const updateTo = async (sha512: string) => {
       const updater = join(installedCli, "..", "..", "updater", "main.js");
       const args = ["--from", "0.0.1-a", "--to", "0.0.1-b", "--sha512", sha512];
       return execFileAsync(process.execPath, [updater, ...args, "--pid", String(pid)], {
-        env: { ...env.env, ...npmEnv, SIMLOCK_HOME: env.home },
+        env: { ...env.env, ...updaterEnv, SIMLOCK_HOME: env.home },
       }).then(
         ({ stdout }) => ({ code: 0, stdout }),
         (error: { readonly code: number; readonly stdout: string }) => error,

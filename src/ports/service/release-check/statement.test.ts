@@ -196,6 +196,12 @@ describe("checkStatement", () => {
         unavailable(`answered ${String(status)}`),
       );
     }
+    // why: a proxy that refuses the way to npm with 404 answers in npm's place.
+    for (const body of ["<html>No such host</html>", "", "{}", '{"error":{}}']) {
+      expect(await check(signed.version, body, { status: 404 }), body).toEqual(
+        unavailable("answered 404"),
+      );
+    }
     for (const body of ["<html>Sign in</html>", "", "{}", "null", '{"attestations":{}}', "[]"]) {
       expect(await check(signed.version, body), body).toEqual(
         unavailable("answered something else"),

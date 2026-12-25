@@ -13,7 +13,7 @@ import { checkEnvironment } from "./release-check/environment.js";
 
 const NODE = "/opt/node/bin/node";
 const NPM = join(dirname(NODE), "node_modules", "npm", "bin", "npm-cli.js");
-const KEYS = join("/data", "update-check");
+const KEYS = join("/data", "update-check-1");
 const HASH = "ab".repeat(64);
 const LATE = "the check did not end within 20 seconds";
 const BROKEN = "the check did not end as it should";
@@ -73,22 +73,22 @@ describe("NodeReleaseCheck", () => {
     expect(options.env).toMatchObject({
       Path: `/opt/node/bin${delimiter}/usr/bin`,
       SIMLOCK_RELEASE_CHECK: "0.4.0",
-      SIMLOCK_RELEASE_CHECK_KEYS: join(KEYS, "1"),
+      SIMLOCK_RELEASE_CHECK_KEYS: KEYS,
     });
-    expect(keysAtStart).toEqual([["1"]]);
-    expect(await filesystem.readdir(KEYS)).toEqual([]);
+    expect(keysAtStart).toEqual([[]]);
+    expect(await filesystem.readdir("/data")).toEqual([]);
   });
 
   it("leaves the keys of a check that still runs alone while another beside it starts and ends", async () => {
     const { check, clock, filesystem, runner } = await rig("hangs", { next: { stdout: good } });
     const running = check.check("0.4.0", never);
     await expect.poll(() => runner.calls.length).toBe(1);
-    await filesystem.writeFileAtomic(join(KEYS, "1", "root.json"), "whole");
+    await filesystem.writeFileAtomic(join(KEYS, "root.json"), "whole");
 
     expect(await check.check("0.4.0", never)).toMatchObject({ outcome: "verified" });
 
-    expect(await filesystem.readdir(KEYS)).toEqual(["1"]);
-    expect(await filesystem.readFile(join(KEYS, "1", "root.json"))).toBe("whole");
+    expect(await filesystem.readdir("/data")).toEqual(["update-check-1"]);
+    expect(await filesystem.readFile(join(KEYS, "root.json"))).toBe("whole");
     await clock.advance(20_000);
     expect(await running).toEqual({ outcome: "unavailable", message: LATE });
   });
@@ -222,6 +222,10 @@ describe("checkEnvironment", () => {
       NODE_EXTRA_CA_CERTS: "/ca.pem",
     });
 
+    // why: npm joins a list written as `noproxy[]=` lines with blank lines, and the library splits at commas only.
+    expect(
+      checkEnvironment({ npm_config_noproxy: "a.example\n\nb.example, c.example" }),
+    ).toMatchObject({ no_proxy: "a.example,b.example,c.example" });
     expect(checkEnvironment({ npm_config_proxy: "http://plain:1" })).toMatchObject({
       https_proxy: "http://plain:1",
     });

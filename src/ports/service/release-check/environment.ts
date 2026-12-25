@@ -9,7 +9,14 @@ export function checkEnvironment(given: Environment): Record<string, string | un
   const setting = (name: string): string | undefined => given[`npm_config_${name}`] || undefined;
   const renamed: readonly (readonly [string, string | undefined])[] = [
     ["https_proxy", setting("https_proxy") ?? setting("proxy")],
-    ["no_proxy", setting("noproxy")],
+    // why: npm joins the entries of a `noproxy[]` list with blank lines, and the library splits at commas only.
+    [
+      "no_proxy",
+      setting("noproxy")
+        ?.split(/[\s,]+/)
+        .filter(Boolean)
+        .join(","),
+    ],
     ["NODE_EXTRA_CA_CERTS", setting("cafile")],
   ];
   let env: Record<string, string | undefined> = { ...given };

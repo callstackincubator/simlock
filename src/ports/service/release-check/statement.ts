@@ -110,7 +110,10 @@ function read(given: unknown, version: string, verifier: Verifier): CheckAnswer 
 /** why: ADR 0147 §1 and §4: only a statement that is there and wrong, or that npm says is not there, is `not-verified`; everything that kept it from being read is `unavailable`. A rejection of either server is the caller's to name. */
 export async function checkStatement(version: string, servers: CheckServers): Promise<CheckAnswer> {
   const { body, status } = await servers.statement(version);
-  if (status === 404) return { result: "not-verified", reason: "missing" };
+  // why: a proxy that refuses the way to npm may answer 404 in its place, and only npm's own answer says there is no statement.
+  if (status === 404 && typeof plain(parsed(body)).error === "string") {
+    return { result: "not-verified", reason: "missing" };
+  }
   if (status !== 200) {
     return { result: "unavailable", server: "npm", problem: `answered ${String(status)}` };
   }

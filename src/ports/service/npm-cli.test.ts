@@ -366,6 +366,10 @@ npm error 404  The requested resource 'undefined@9.9.9' could not be found or yo
         script,
         `const { readdirSync, writeFileSync } = require("node:fs");
         const args = process.argv.slice(2);
+        if (args[0] === "config") {
+          console.log("/usr/local/etc/npmrc");
+          return;
+        }
         const lock = args[args.indexOf("--prefix") + 1];
         if (readdirSync(lock).length > 0) throw new Error("not empty");
         writeFileSync(lock + "/package-lock.json", ${JSON.stringify(JSON.stringify({ packages }))});
@@ -403,8 +407,14 @@ npm error 404  The requested resource 'undefined@9.9.9' could not be found or yo
     });
     const args = JSON.parse(await readFile(join(dataDirectory, "args"), "utf8")) as string[];
     expect(args).toEqual(
-      expect.arrayContaining(["--offline", "--package-lock-only", "--global=false"]),
+      expect.arrayContaining([
+        "--offline",
+        "--package-lock-only",
+        "--global=false",
+        "--location=project",
+      ]),
     );
+    expect(args[args.indexOf("--globalconfig") + 1]).toBe("/usr/local/etc/npmrc");
     expect(args[args.indexOf("--cache") + 1]).toBe(join(folder, "cache"));
   });
 
