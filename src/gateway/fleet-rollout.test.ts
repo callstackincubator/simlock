@@ -517,6 +517,44 @@ describe("the fleet rollout's in-flight workers after a pause", () => {
   );
 });
 
+// why: two operator calls can overlap, and each reads S1 before it writes; the state they leave is the one the calls made in their order, in the file and in what the rollout reports.
+describe("the fleet rollout's overlapping pause, resume and now", () => {
+  const halted = {
+    to: GATEWAY_VERSION,
+    workerId: "wrk_c",
+    reason: "worker-failed" as const,
+    message: "x",
+    at: 0,
+  };
+
+  it.each([
+    { calls: ["pause", "now"], paused: true, now: true },
+    { calls: ["now", "pause"], paused: true, now: false },
+    { calls: ["resume", "pause"], paused: true, now: false },
+    { calls: ["pause", "resume"], paused: false, now: false },
+    { calls: ["now", "resume"], paused: false, now: true },
+    { calls: ["resume", "now"], paused: false, now: true },
+  ] as const)("$calls leaves paused $paused and now $now", async ({ calls, paused, now }) => {
+    const fleet = buildFleet();
+    const file = memoryFile({ halted });
+    const rollout = rolloutOver(fleet, 1, file);
+
+    await Promise.all(calls.map((call) => rollout[call]()));
+
+    expect({
+      paused: file.record.paused === true,
+      now: file.record.now !== undefined,
+      reported: rollout.status().paused,
+      halted: file.record.halted !== undefined,
+    }).toEqual({
+      paused,
+      now,
+      reported: paused,
+      halted: !(calls as readonly string[]).includes("resume"),
+    });
+  });
+});
+
 describe("the fleet rollout's rest", () => {
   it("holds maxUnavailable workers at a time, the ones with the fewest leases first", async () => {
     const fleet = buildFleet();
@@ -1057,17 +1095,34 @@ describe("the fleet rollout's operations", () => {
   });
 });
 
+const SKIPPING = {
+  UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
+  UPDATE_SHARED_INSTALL: "shared-install",
+  UPDATE_RESOLVE_FAILED: "resolve-failed",
+} as const;
+const JOINED_AUTO = {
+  policy: "latest",
+  window: null,
+  minAgeMs: 0,
+  managedBy: "gateway",
+  lastUpdate: null,
+  lastSkip: null,
+  paused: false,
+  halted: null,
+} as const;
+
 describe("the fleet rollout's refusals", () => {
   it.each([
     "UPDATE_UNSUPPORTED_INSTALL",
     "UPDATE_SHARED_INSTALL",
     "UPDATE_RESOLVE_FAILED",
   ] as const)(
-    "skips a worker that refuses its update with %s, halts nothing and takes the next",
+    "skips a worker that refuses its update with %s, shows the skip on its view until the round ends, halts nothing and takes the next",
     async (code) => {
       const fleet = buildFleet();
       const refusing = addWorker(fleet, "wrk_a", "0.11.0");
       refusing.updateFailWith = new SimlockError(code, "domain", "not here", {});
+      fleet.workers.refresh("wrk_a", { autoUpdate: JOINED_AUTO });
       const next = addWorker(fleet, "wrk_b", "0.11.0");
       const file = memoryFile();
       const rollout = rolloutOver(fleet, 1, file);
@@ -1075,11 +1130,38 @@ describe("the fleet rollout's refusals", () => {
       await rollout.tick();
       await rollout.tick();
 
+      expect(
+        fleet.workers.view("wrk_a")?.autoUpdate?.lastSkip,
+        "the worker's view says it",
+      ).toEqual({
+        to: GATEWAY_VERSION,
+        reason: SKIPPING[code],
+        message: "not here",
+        at: fleet.clock.now(),
+      });
+      fleet.workers.refresh("wrk_a", { autoUpdate: JOINED_AUTO });
+      expect(fleet.workers.view("wrk_a")?.autoUpdate?.lastSkip?.reason, "a read keeps it").toBe(
+        SKIPPING[code],
+      );
+
       expect(file.record.halted).toBeUndefined();
       expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
       expect(fleet.workers.view("wrk_b")?.held).toBe(true);
       expect(next.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
       expect(refusing.updateInputs).toHaveLength(1);
+
+      refusing.updateFailWith = undefined;
+      fleet.workers.refresh("wrk_b", { version: GATEWAY_VERSION, health: "running" });
+      // why: a sent worker is seen back by a tick within its 30 minutes; one first seen past them is not back in time.
+      await rollout.tick();
+      fleet.clock.advance(23 * 60 * 60_000);
+      await rollout.tick();
+      fleet.clock.advance(60 * 60_000);
+      await rollout.tick();
+      expect(
+        fleet.workers.view("wrk_a")?.autoUpdate?.lastSkip,
+        "the round's end takes it away",
+      ).toBeNull();
     },
   );
 

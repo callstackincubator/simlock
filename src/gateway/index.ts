@@ -29,6 +29,7 @@ export type { WorkerDirectory } from "./fleet-ports.js";
 export type { WorkerDispatchTarget } from "./fleet-ports.js";
 export { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 export { countedVersions, createFleetRollout, startFleetRolloutTicks } from "./fleet-rollout.js";
+export { gatewayUpdateControl } from "./update-control.js";
 export { FleetLeaseIndex } from "./lease-index.js";
 export { REBUILD_WINDOW_MS } from "./fleet-forwarding.js";
 export type { FleetLeaseEntry } from "./lease-index.js";

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { WORKER_ID_MAX } from "../contract/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import { isMissingPathError } from "../ports/filesystem/index.js";
 import type { Logger } from "../ports/logging/index.js";
@@ -17,7 +18,7 @@ const stampSchema = z.object({
 
 const haltedSchema = z.object({
   to: versionSchema,
-  workerId: versionSchema.nullable(),
+  workerId: z.string().max(WORKER_ID_MAX).nullable(),
   reason: z.enum(["worker-failed", "worker-unhealthy", "gateway-failed"]),
   message: z.string().max(2000),
   at: z.number().int().min(0),

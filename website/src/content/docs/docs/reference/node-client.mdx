@@ -41,6 +41,7 @@ Admin client (`simlock/admin`) has every agent call and adds:
 - `list`, `releaseAllLeases`, `runCleanup` and `runNuke` manage fleet devices and leases; `forgetWarmKind` makes the warm pool forget a learned kind; `saveBaseline`, `listBaselines` and `removeBaseline` manage baselines; `addDevice`, `listAttachedPhones`, `removeDevice` and `tagDevice` manage devices.
 - `getConfig`, `getSettings`, `setSettings`, `stopDaemon`, `restartDaemon`, `updateDaemon`, `replayEvents`, `usage` and `subscribeEvents` cover configuration, the daemon and events.
 - `createToken`, `listTokens`, `revokeToken`, `listWorkers`, `drainWorker`, `undrainWorker`, `removeWorker`, `updateWorker` and `testAlertDestination` cover tokens, workers and alerts.
+- `updateStatus`, `pauseUpdates`, `resumeUpdates` and `updateNow` read and steer the automatic update. On a gateway they answer with the rollout's workers by state; a worker joined to a gateway answers `updateStatus` with its own policy and refuses the other three with `BAD_REQUEST`.
 
 The connection does not reconnect or renew leases automatically. Reconnect after a connection loss; closing the client does not release a lease.
 

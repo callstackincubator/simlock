@@ -51,6 +51,7 @@ import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "..
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonServer } from "./server.js";
 import { localMinuteOfDay, startAutoUpdate } from "./auto-update.js";
+import { workerUpdateControl } from "./update-control.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { startVersionCheck } from "./version-check.js";
@@ -224,6 +225,16 @@ export async function createHarness(
       readonly autoUpdateFile?: string | Error;
       readonly logger?: Logger;
       readonly resultFileGate?: Promise<void>;
+      // why: the first read of S1 returns what the file held, then waits, so a test can land a write between that read and what the start does with it.
+      // why: the first write of S1 is held after it is asked for, so a test can land a rollout call while the start's own write is in flight.
+      readonly autoUpdateWriteGate?: {
+        readonly reached: () => void;
+        readonly release: Promise<void>;
+      };
+      readonly autoUpdateReadGate?: {
+        readonly reached: () => void;
+        readonly release: Promise<void>;
+      };
       readonly supervisor?: FakeProcessSupervisor;
       readonly lock?: string;
     };
@@ -280,10 +291,33 @@ export async function createHarness(
   const resultFileGate = options.update?.resultFileGate;
   const autoUnreadable =
     options.update?.autoUpdateFile instanceof Error ? options.update.autoUpdateFile : undefined;
+  const autoReadGate = options.update?.autoUpdateReadGate;
+  const autoWriteGate = options.update?.autoUpdateWriteGate;
+  let autoReadGated = false;
+  // why: the first write of S1 is the harness seeding the file the test asked for, so the gate holds the second.
+  let autoWrites = 0;
   const updateFilesystem =
-    unreadable === undefined && resultFileGate === undefined && autoUnreadable === undefined
+    unreadable === undefined &&
+    resultFileGate === undefined &&
+    autoUnreadable === undefined &&
+    autoReadGate === undefined &&
+    autoWriteGate === undefined
       ? new MemoryFilesystem()
       : new (class extends MemoryFilesystem {
+          override async writeFileAtomic(...args: Parameters<MemoryFilesystem["writeFileAtomic"]>) {
+            if (
+              args[0].replaceAll("\\", "/") === "/data/auto-update.json" &&
+              autoWriteGate !== undefined
+            ) {
+              autoWrites += 1;
+              if (autoWrites === 2) {
+                autoWriteGate.reached();
+                await autoWriteGate.release;
+              }
+            }
+            return super.writeFileAtomic(...args);
+          }
+
           override async readFile(...args: Parameters<MemoryFilesystem["readFile"]>) {
             if (args[0].replaceAll("\\", "/") === "/data/update-result.json") {
               await resultFileGate;
@@ -292,7 +326,17 @@ export async function createHarness(
             if (args[0].replaceAll("\\", "/") === "/data/auto-update.json" && autoUnreadable) {
               throw autoUnreadable;
             }
-            return super.readFile(...args);
+            const read = await super.readFile(...args);
+            if (
+              args[0].replaceAll("\\", "/") === "/data/auto-update.json" &&
+              autoReadGate !== undefined &&
+              !autoReadGated
+            ) {
+              autoReadGated = true;
+              autoReadGate.reached();
+              await autoReadGate.release;
+            }
+            return read;
           }
         })();
   for (const path of ["/opt", "/opt/simlock", "/src", "/src/simlock", "/data"]) {
@@ -429,7 +473,6 @@ export async function createHarness(
     registry,
     resolveRole: options.resolveRole ?? { resolve: () => "admin" },
     settle: options.settle ?? (async () => engine.settle()),
-    autoUpdateStatus: () => autoUpdate?.status(),
     ...(options.dispose === undefined && !autoOn
       ? {}
       : {
@@ -475,6 +518,12 @@ export async function createHarness(
             logPath: "/data/daemon.log",
             pid: 4242,
           })),
+          updateControl: workerUpdateControl({
+            autoUpdate: () => autoUpdate,
+            clock,
+            config,
+            coordinator: updateCoordinator,
+          }),
         }),
     version: options.update?.version ?? "test",
   });

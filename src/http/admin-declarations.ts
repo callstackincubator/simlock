@@ -126,6 +126,55 @@ export const updateRoute = declareRoute({
   },
 });
 
+export const updateStatusRoute = declareRoute({
+  method: "get",
+  path: "/v1/update/status",
+  tag: "System",
+  summary: "See what the automatic update and its rollout are doing",
+  role: "admin",
+  notes:
+    "`autoUpdate` is the policy, the last update and skip, `paused` and `halted`. `rollout` is a gateway's: its release, its step and one entry per worker (`done`, `held`, `sent`, `next`, `skipped`, `drained` or `ahead`); it is `null` on a worker and with `update.auto` off.",
+  reply: OPERATIONS["update.status"].output,
+});
+
+const UPDATE_CHANGE_ERRORS = { 400: ["BAD_REQUEST"] } as const;
+
+export const updatePauseRoute = declareRoute({
+  method: "post",
+  path: "/v1/update/pause",
+  tag: "System",
+  summary: "Stop the automatic update from starting anything new",
+  role: "admin",
+  notes:
+    "Takes no body. A gateway releases the workers it holds and sends none; a worker's tick starts nothing. It lasts across a restart. 400 BAD_REQUEST on a worker that joined a gateway and with `update.auto` off. The answer is `GET /v1/update/status`'s.",
+  reply: OPERATIONS["update.pause"].output,
+  errors: UPDATE_CHANGE_ERRORS,
+});
+
+export const updateResumeRoute = declareRoute({
+  method: "post",
+  path: "/v1/update/resume",
+  tag: "System",
+  summary: "Clear a halt, a pause and a failed release",
+  role: "admin",
+  notes:
+    "Takes no body. Works with `update.auto` off. 400 BAD_REQUEST on a worker that joined a gateway. The answer is `GET /v1/update/status`'s.",
+  reply: OPERATIONS["update.resume"].output,
+  errors: UPDATE_CHANGE_ERRORS,
+});
+
+export const updateNowRoute = declareRoute({
+  method: "post",
+  path: "/v1/update/now",
+  tag: "System",
+  summary: "Let the automatic update start outside its window",
+  role: "admin",
+  notes:
+    "Takes no body. It lasts until nothing more may start, or 24 hours. 400 BAD_REQUEST while the rollout is halted, on a worker that joined a gateway and with `update.auto` off. The answer is `GET /v1/update/status`'s.",
+  reply: OPERATIONS["update.now"].output,
+  errors: UPDATE_CHANGE_ERRORS,
+});
+
 export const restartRoute = declareRoute({
   method: "post",
   path: "/v1/restart",
@@ -332,6 +381,10 @@ export const componentInstallRoute = declareRoute({
 
 export const ADMIN_ROUTES = [
   updateRoute,
+  updateStatusRoute,
+  updatePauseRoute,
+  updateResumeRoute,
+  updateNowRoute,
   restartRoute,
   workerListRoute,
   inboxRoute,

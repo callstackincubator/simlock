@@ -62,6 +62,7 @@ export type DaemonRestartOutput = OpOutput<"daemon.restart">;
 export type DaemonStopOutput = OpOutput<"daemon.stop">;
 export type DaemonUpdateInput = OpInput<"daemon.update">;
 export type DaemonUpdateOutput = OpOutput<"daemon.update">;
+export type UpdateStatusOutput = OpOutput<"update.status">;
 export type EventsReplayInput = OpInput<"events.replay">;
 export type EventsReplayOutput = OpOutput<"events.replay">;
 export type UsageGetInput = OpInput<"usage.get">;

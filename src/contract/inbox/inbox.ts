@@ -13,6 +13,7 @@ import type {
 
 type InboxItem = z.infer<typeof inboxItemSchema>;
 type InboxGroup = InboxItem["group"];
+type HaltItem = Extract<InboxItem, { readonly halt: unknown }>;
 type WorkerItem = Extract<InboxItem, { readonly worker: unknown }>;
 type WorkerView = z.infer<typeof workerViewSchema>;
 type WorkerDevice = NonNullable<WorkerView["devices"]>[number];
@@ -25,6 +26,7 @@ interface InboxContext {
   readonly requests?: readonly WaitingRequest[] | undefined;
   readonly leases?: readonly LeaseRecord[] | undefined;
   readonly tokens?: readonly TokenRecord[] | undefined;
+  readonly updateHalt?: Omit<HaltItem["halt"], "workerLabel"> | null | undefined;
 }
 
 const WAITING_TOO_LONG_MS = 60_000;
@@ -145,9 +147,24 @@ export function inboxItems(
   context?: InboxContext,
 ): readonly InboxItem[] {
   return [
+    ...haltItems(workers, context?.updateHalt),
     ...workers.flatMap((worker) => [...workerItems(worker), ...deviceItems(worker)]),
     ...(context === undefined ? [] : waitingItems(context)),
     ...(context === undefined ? [] : endingItems(workers, context)),
+  ];
+}
+
+// why: a halted rollout is one item, on the worker it halted on or on the gateway, so the operator who sees it can resume it from there; a worker the gateway no longer lists is named by its id.
+function haltItems(workers: readonly WorkerView[], halt: InboxContext["updateHalt"]): InboxItem[] {
+  if (halt === null || halt === undefined) return [];
+  const label = workers.find((worker) => worker.id === halt.workerId)?.label;
+  return [
+    {
+      condition: "update halted",
+      group: groupOf("update halted"),
+      halt: { ...halt, ...(label === undefined ? {} : { workerLabel: label }) },
+      key: `${halt.workerId ?? "gateway"}/update-halted`,
+    },
   ];
 }
 

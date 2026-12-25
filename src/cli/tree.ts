@@ -69,6 +69,7 @@ const componentModule = () => import("./commands/component.js");
 const baselineModule = () => import("./commands/baseline.js");
 const alertsModule = () => import("./commands/alerts.js");
 const filesModule = () => import("./commands/files.js");
+const updateModule = () => import("./commands/update.js");
 const warmModule = () => import("./commands/warm.js");
 
 export const COMMANDS: readonly CommandNode[] = [
@@ -82,7 +83,16 @@ export const COMMANDS: readonly CommandNode[] = [
   },
   { name: "release", load: () => import("./commands/release.js") },
   { name: "status", load: () => import("./commands/status.js") },
-  { name: "update", load: () => import("./commands/update.js") },
+  {
+    name: "update",
+    load: updateModule,
+    children: [
+      { name: "status", load: updateModule },
+      { name: "pause", load: updateModule },
+      { name: "resume", load: updateModule },
+      { name: "now", load: updateModule },
+    ],
+  },
   { name: "list", load: () => import("./commands/list.js") },
   { name: "catalog", load: () => import("./commands/catalog.js") },
   { name: "cleanup", load: () => import("./commands/cleanup.js") },

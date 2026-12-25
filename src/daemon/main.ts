@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type Alerts, createAlerts } from "../alerts/index.js";
 import { EventBus, type EventBusLogger } from "../bus/index.js";
-import { fitHostFacts, fitHostLoad } from "../contract/index.js";
+import { fitHostFacts, fitHostLoad, type AutoUpdateStatus } from "../contract/index.js";
 import { HostLoadSampler } from "../host-load/index.js";
 import {
   createEventHistory,
@@ -105,6 +105,7 @@ import {
   type GatewayServiceOptions,
   countedVersions,
   createFleetRollout,
+  gatewayUpdateControl,
   startFleetRolloutTicks,
   historyRelayCursor,
   isGatewayOwnEventName,
@@ -733,7 +734,10 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
             start: (to, startOptions) =>
               update.startAutomatic(
                 to,
-                () => !stopping && (startOptions?.canStart?.() ?? true),
+                () =>
+                  !stopping &&
+                  update.autoState().paused !== true &&
+                  (startOptions?.canStart?.() ?? true),
                 startOptions,
               ),
           },
@@ -743,6 +747,19 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           workers: gatewayService.workers,
         });
   let rolloutTicks: { dispose(): void } | undefined;
+  const gatewayAutoUpdate = (): AutoUpdateStatus => {
+    const stored = update.autoState();
+    // why: S1's own copy is the one source of a halt and a pause, with `update.auto` off as with a rollout running, and shows them from the first call after a start.
+    return autoUpdateStatusOf(
+      config,
+      rollout?.status().lastSkip ?? null,
+      stored.lastUpdate ?? null,
+      {
+        halted: stored.halted ?? null,
+        paused: stored.paused === true,
+      },
+    );
+  };
   const gatewayDispatcher = new GatewayDispatcher({
     awaitReady: () => Promise.resolve(),
     clock,
@@ -766,15 +783,12 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     latestVersion: () => options.versionCheck.latest(),
     logger: logger.child("gateway"),
     update,
-    autoUpdate: () => {
-      const status = rollout?.status();
-      return autoUpdateStatusOf(
-        config,
-        status?.lastSkip ?? null,
-        update.autoState().lastUpdate ?? null,
-        status,
-      );
-    },
+    autoUpdate: gatewayAutoUpdate,
+    updateControl: gatewayUpdateControl({
+      autoUpdate: gatewayAutoUpdate,
+      file: update.autoFile(),
+      rollout,
+    }),
     settings: options.settings,
     // why: `alerts` is built after this dispatcher but before start(), and only with destinations; without any, the option stays out.
     ...(config.gateway.alerts.destinations.length === 0

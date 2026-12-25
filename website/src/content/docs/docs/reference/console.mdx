@@ -55,7 +55,7 @@ A worker removed, or a device deleted, while its page is open says why before "T
 
 ### Update a worker
 
-On a gateway, choose **Update…** from a worker's menu or search result. Simlock waits for active leases before updating; **Update now** can restart immediately while those leases continue. The worker page shows progress or an update error.
+On a gateway, choose **Update…** from a worker's menu or search result. Simlock waits for active leases before updating; **Update now** can restart immediately while those leases continue. The worker page shows progress or an update error. With `update.auto` on, a worker the gateway holds back for its automatic update shows `Held for an automatic update. It takes no new leases.`; one that still runs an older release because its update was skipped adds `skipped: <why>` to its version line.
 
 ## Leases
 
@@ -91,4 +91,4 @@ Usage summarizes requests, grants, waits, lease duration and device incidents fo
 
 ## On a gateway
 
-A gateway adds fleet-wide queue and worker views. Its **Fleet** page lists connected workers; worker actions include drain, update and removal of disconnected workers. A disconnected worker's page shows "No reading while disconnected" instead of its load. A gateway cannot enrol or remove phones: manage them on the worker they are attached to.
+A gateway adds fleet-wide queue and worker views. Its **Fleet** page lists connected workers; worker actions include drain, update and removal of disconnected workers. A disconnected worker's page shows "No reading while disconnected" instead of its load. A gateway cannot enrol or remove phones: manage them on the worker they are attached to. Its **Inbox** adds `update halted` (amber) when an automatic update stopped: the row names the worker it stopped on, or the gateway, and **Cause** says why; **Resume** lets the rollout go on, as `simlock --gateway update resume` does.

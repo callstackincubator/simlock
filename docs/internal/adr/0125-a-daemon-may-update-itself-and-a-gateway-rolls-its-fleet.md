@@ -1,6 +1,6 @@
 # 0125. A daemon may update itself, and a gateway rolls its fleet
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Issue:** [#2430](https://github.com/callstackincubator/simlock/issues/2430)
   (request [#2285](https://github.com/callstackincubator/simlock/issues/2285))

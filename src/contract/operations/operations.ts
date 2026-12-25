@@ -2,6 +2,7 @@ import { z } from "zod";
 import { autoUpdateStatusSchema } from "../auto-update-schemas.js";
 import { CONSOLE_URL_MAX_LENGTH } from "../grammar/index.js";
 import { defineOperation } from "../operation-definition.js";
+import { updateNow, updatePause, updateResume, updateStatus } from "./operations-update.js";
 import {
   baselineList,
   baselineRemove,
@@ -156,6 +157,10 @@ export const OPERATIONS = {
   "daemon.restart": daemonRestart,
   "daemon.stop": daemonStop,
   "daemon.update": daemonUpdate,
+  "update.status": updateStatus,
+  "update.pause": updatePause,
+  "update.resume": updateResume,
+  "update.now": updateNow,
   "events.replay": eventsReplay,
   "events.subscribe": eventsSubscribe,
   "events.unsubscribe": eventsUnsubscribe,

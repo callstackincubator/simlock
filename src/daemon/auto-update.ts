@@ -11,6 +11,7 @@ import { DispatchError } from "../dispatch/index.js";
 import { inWindow } from "./update-window.js";
 import type { Logger } from "../ports/logging/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
+import type { AutoUpdateRecord } from "./auto-update-state.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
 
 type SkipReason = NonNullable<AutoUpdateStatus["lastSkip"]>["reason"];
@@ -196,6 +197,11 @@ function isJoined(config: Pick<Config, "gateway">): boolean {
   return config.gateway.url !== undefined && config.gateway.token !== undefined;
 }
 
+/** why: S1's `halted` and `paused` are what an operator sees of a rollout the lone worker's own tick shares (I4). */
+export function haltOf(record: AutoUpdateRecord): Pick<AutoUpdateStatus, "halted" | "paused"> {
+  return { halted: record.halted ?? null, paused: record.paused === true };
+}
+
 export interface AutoUpdateOptions {
   readonly clock: Clock;
   readonly config: Pick<Config, "gateway" | "update">;
@@ -206,7 +212,12 @@ export interface AutoUpdateOptions {
   readonly leasing: Pick<UpdateHold, "holdForUpdateIfIdle" | "releaseUpdateHold">;
   readonly coordinator: Pick<
     UpdateCoordinator,
-    "requireInstall" | "newerOnDisk" | "startAutomatic" | "autoState" | "automaticReady"
+    | "requireInstall"
+    | "newerOnDisk"
+    | "startAutomatic"
+    | "autoState"
+    | "autoFile"
+    | "automaticReady"
   >;
   /** why: a component install or removal and a nuke hold no lease, and the update's restart would end one halfway. */
   readonly operatorWorkRunning: () => boolean;
@@ -226,6 +237,7 @@ export function localMinuteOfDay(epochMs: number): number {
 type Stop = { readonly heldFor: string } | "other" | undefined;
 
 const TICK_INTERVAL_MS = 5 * 60_000;
+const NOW_MS = 24 * 60 * 60_000;
 
 const SKIP_REASONS: Readonly<Record<string, SkipReason>> = {
   UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
@@ -236,8 +248,18 @@ const SKIP_REASONS: Readonly<Record<string, SkipReason>> = {
 export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   const { clock, config, leasing, coordinator, pick, eventBus, logger } = options;
   let lastSkip: AutoUpdateStatus["lastSkip"] = null;
+  // why: a `failed-before` skip names the failure S1 holds, so a resume that clears `failed` ends it at once, before any tick looks again.
+  const shownSkip = (): AutoUpdateStatus["lastSkip"] =>
+    lastSkip?.reason === "failed-before" && coordinator.autoState().failed === undefined
+      ? null
+      : lastSkip;
   const status = (): AutoUpdateStatus =>
-    autoUpdateStatusOf(config, lastSkip, coordinator.autoState().lastUpdate ?? null);
+    autoUpdateStatusOf(
+      config,
+      shownSkip(),
+      coordinator.autoState().lastUpdate ?? null,
+      haltOf(coordinator.autoState()),
+    );
   if (isJoined(config)) return { status, dispose: () => undefined };
   let timer: TimerHandle | undefined;
   let disposed = false;
@@ -294,8 +316,21 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   };
   const minuteNow = (): number => options.localMinuteOfDay(clock.now());
   const windowOpen = (minute: number): boolean => inWindow(config.update.window, minute);
+  // why: S1's `now` counts as an open window only until a tick finds nothing it may start (a skip or no pick), or 24 hours (ADR 0125 §7).
+  const dropNow = async (): Promise<void> => {
+    if (coordinator.autoState().now === undefined) return;
+    await coordinator.autoFile().update(({ now: _now, ...kept }) => kept);
+  };
+  // why: a person's pause stops a tick; the window, or `now` asked within 24 hours, opens it.
+  const startable = (open: boolean): boolean => {
+    const stored = coordinator.autoState();
+    const asked = stored.now !== undefined && clock.now() - stored.now.at < NOW_MS;
+    return stored.paused !== true && (open || asked) && !disposed;
+  };
+  const halted = (): boolean => disposed || coordinator.autoState().paused === true;
+  // why: asked again by `startAutomatic` after each await before the launch, so a pause or a closed window landing in any of them stops the attempt.
   const canStart = (): boolean =>
-    !disposed && windowOpen(minuteNow()) && !options.operatorWorkRunning();
+    startable(windowOpen(minuteNow())) && !options.operatorWorkRunning();
   const installBlocked = async (to: string): Promise<boolean> => {
     try {
       await coordinator.requireInstall();
@@ -306,7 +341,10 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     return coordinator.newerOnDisk(to);
   };
   const launch = async (to: string): Promise<Stop> => {
-    if (await installBlocked(to)) return "other";
+    if (await installBlocked(to)) {
+      await dropNow();
+      return "other";
+    }
     if (!canStart()) return options.operatorWorkRunning() ? "other" : undefined;
     if (!(await leasing.holdForUpdateIfIdle())) return { heldFor: to };
     let cancelled: boolean;
@@ -314,32 +352,41 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       cancelled = (await coordinator.startAutomatic(to, canStart)) === "cancelled";
     } catch (error: unknown) {
       await leasing.releaseUpdateHold();
-      if (disposed || skipFor(to, error)) return "other";
-      throw error;
+      if (halted()) return "other";
+      if (!skipFor(to, error)) throw error;
+      await dropNow();
+      return "other";
     }
     if (cancelled) await leasing.releaseUpdateHold();
     return "other";
+  };
+  // why: the release to start, or undefined after the skip a pick without one or one that failed before makes.
+  const releaseOf = (picked: NonNullable<ReturnType<typeof pick>>): string | undefined => {
+    if (!picked.ok) {
+      skip(null, "resolve-failed", picked.message);
+      return undefined;
+    }
+    const failed = coordinator.autoState().failed;
+    if (picked.to !== null && failed !== undefined && !isNewerVersion(picked.to, failed.to)) {
+      skip(
+        picked.to,
+        "failed-before",
+        `${failed.to} failed before (${failed.stage}); waiting for a newer release or simlock update resume`,
+      );
+      return undefined;
+    }
+    return picked.to ?? undefined;
   };
   const run = async (): Promise<Stop> => {
     const minute = minuteNow();
     const open = windowOpen(minute);
     endRound(minute, open);
-    if (!open || disposed || !coordinator.automaticReady()) return undefined;
+    if (!startable(open) || !coordinator.automaticReady()) return undefined;
     const picked = pick();
     if (picked === null) return undefined;
-    if (!picked.ok) {
-      skip(null, "resolve-failed", picked.message);
-      return "other";
-    }
-    const to = picked.to;
-    if (to === null) return "other";
-    const failed = coordinator.autoState().failed;
-    if (failed !== undefined && !isNewerVersion(to, failed.to)) {
-      skip(
-        to,
-        "failed-before",
-        `${failed.to} failed before (${failed.stage}); waiting for a newer release`,
-      );
+    const to = releaseOf(picked);
+    if (to === undefined) {
+      await dropNow();
       return "other";
     }
     return launch(to);

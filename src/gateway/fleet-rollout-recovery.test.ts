@@ -406,8 +406,10 @@ describe("the fleet rollout's halt on a full disk", () => {
     const halts: unknown[] = [];
     fleet.eventBus.subscribe("fleet.update-halted", (event) => halts.push(event.payload));
     const file = memoryFile();
-    const write = file.write;
-    file.write = async () => {
+    const update = file.update;
+    // why: the daemon's copy takes the change before its write to the disk fails.
+    file.update = async (edit) => {
+      edit(structuredClone(file.record));
       throw new Error("no space left on device");
     };
     const rollout = rolloutOver(fleet, 1, file);
@@ -421,7 +423,7 @@ describe("the fleet rollout's halt on a full disk", () => {
     expect(next.updateInputs).toEqual([]);
     expect(file.record.halted, "the disk is still full").toBeUndefined();
 
-    file.write = write;
+    file.update = update;
     await rollout.tick();
 
     expect(file.record.halted).toMatchObject({ workerId: "wrk_a", reason: "worker-failed" });

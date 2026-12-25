@@ -42,6 +42,7 @@ import type {
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
+  UpdateStatusOutput,
   DeviceAddInput,
   DeviceAddOutput,
   DeviceAttachedOutput,
@@ -351,6 +352,22 @@ class SimlockClientImpl {
 
   updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {
     return this.#call("daemon.update", input);
+  }
+
+  updateStatus(): Promise<UpdateStatusOutput> {
+    return this.#call("update.status", {});
+  }
+
+  pauseUpdates(): Promise<UpdateStatusOutput> {
+    return this.#call("update.pause", {});
+  }
+
+  resumeUpdates(): Promise<UpdateStatusOutput> {
+    return this.#call("update.resume", {});
+  }
+
+  updateNow(): Promise<UpdateStatusOutput> {
+    return this.#call("update.now", {});
   }
 
   replayEvents(input: EventsReplayInput = {}): Promise<EventsReplayOutput> {

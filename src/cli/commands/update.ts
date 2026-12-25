@@ -4,6 +4,7 @@ import { updateRequestedVersionSchema } from "../../contract/index.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl } from "../escape.js";
+import { updateStatusLines } from "../format.js";
 import { followUp } from "../follow-up.js";
 import { waitForTermination } from "../termination.js";
 import type { CommandContext } from "../tree.js";
@@ -12,6 +13,7 @@ import { withStop } from "../../shared/error-message/index.js";
 const POLL_MS = 1_000;
 const COME_BACK_MS = 15 * 60_000;
 const USAGE = "Usage: simlock update [--version <version>] [--force] [--json]\n";
+const ROLLOUT_USAGE = "Usage: simlock update <status|pause|resume|now> [--json]\n";
 
 type Answer = Awaited<ReturnType<SimlockAdminClient["updateDaemon"]>>;
 type UpdateState = NonNullable<Answer["update"]>;
@@ -149,8 +151,39 @@ function parseUpdateArgs(argv: readonly string[]) {
   };
 }
 
+async function runRollout(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment, token } = context;
+  const values = commandArgs(argv, {
+    help: { type: "boolean", short: "h" },
+    json: { type: "boolean" },
+  });
+  if (values.help) {
+    environment.stdout.write(ROLLOUT_USAGE);
+    return 0;
+  }
+  const client = await connectDaemonClient(environment, token);
+  try {
+    const answer = await {
+      status: () => client.updateStatus(),
+      pause: () => client.pauseUpdates(),
+      resume: () => client.resumeUpdates(),
+      now: () => client.updateNow(),
+    }[context.path[1] as "status" | "pause" | "resume" | "now"]();
+    if (values.json) writeResult((value) => environment.stdout.write(value), answer);
+    else {
+      const resume = `simlock${context.daemonFlag === "gateway" ? " --gateway" : ""} update resume`;
+      const lines = updateStatusLines(answer, environment.clock.now(), resume);
+      environment.stdout.write(`${lines.join("\n")}\n`);
+    }
+    return 0;
+  } finally {
+    await client.close();
+  }
+}
+
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
   const { environment, token } = context;
+  if (context.path[1] !== undefined) return runRollout(argv, context);
   const args = parseUpdateArgs(argv);
   if (args.help) {
     environment.stdout.write(USAGE);

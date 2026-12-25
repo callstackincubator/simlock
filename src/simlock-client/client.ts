@@ -45,6 +45,7 @@ export type {
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
+  UpdateStatusOutput,
   DeviceAddInput,
   DeviceAddOutput,
   DeviceAttachedOutput,

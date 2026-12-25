@@ -120,7 +120,9 @@ export class StatusHandlers {
   };
 
   #autoUpdate(): AutoUpdateStatus {
-    return this.options.autoUpdateStatus?.() ?? autoUpdateStatusOf(this.options.config);
+    return (
+      this.options.updateControl?.status().autoUpdate ?? autoUpdateStatusOf(this.options.config)
+    );
   }
 
   /** why: the reason can name a host, so only an admin session gets it. */

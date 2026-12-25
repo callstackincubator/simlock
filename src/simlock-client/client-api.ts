@@ -30,6 +30,7 @@ import type {
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
+  UpdateStatusOutput,
   DeviceAddInput,
   DeviceAddOutput,
   DeviceAttachedOutput,
@@ -186,6 +187,14 @@ export interface SimlockAdminClient extends SimlockClient {
   /** why: ADR 0099 §6: the daemon hands the restart to the updater, which stops it and starts it again with no install; the answer comes once the updater is launched. */
   restartDaemon(): Promise<DaemonRestartOutput>;
   updateDaemon(input?: DaemonUpdateInput): Promise<DaemonUpdateOutput>;
+  /** why: ADR 0125 §11: what the automatic update and, on a gateway, its rollout are doing. */
+  updateStatus(): Promise<UpdateStatusOutput>;
+  /** why: stops the automatic update from starting anything new and releases a gateway's holds; answers `updateStatus`'s answer. */
+  pauseUpdates(): Promise<UpdateStatusOutput>;
+  /** why: clears a halt, a pause and a failed release, with `update.auto` off too; answers `updateStatus`'s answer. */
+  resumeUpdates(): Promise<UpdateStatusOutput>;
+  /** why: lets the automatic update start outside its window until nothing more may start; answers `updateStatus`'s answer. */
+  updateNow(): Promise<UpdateStatusOutput>;
   replayEvents(input?: EventsReplayInput): Promise<EventsReplayOutput>;
   usage(window: UsageGetInput): Promise<UsageGetOutput>;
   subscribeEvents(listener: (event: EventPush) => void): Promise<() => Promise<void>>;

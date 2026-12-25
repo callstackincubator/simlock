@@ -346,6 +346,11 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
       coordinator: {
         requireInstall: async () => undefined,
         autoState: () => ({}),
+        autoFile: () => ({
+          read: async () => ({}),
+          update: async () => ({}),
+          peek: () => ({}),
+        }),
         automaticReady: () => true,
         newerOnDisk: async () => false,
         startAutomatic: async (to) => {
@@ -409,6 +414,11 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
             now() === "a release that failed before"
               ? { failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5 } }
               : {},
+          autoFile: () => ({
+            read: async () => ({}),
+            update: async () => ({}),
+            peek: () => ({}),
+          }),
           automaticReady: () => true,
           newerOnDisk: async () => false,
           startAutomatic: async () => {
@@ -465,6 +475,11 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
       coordinator: {
         requireInstall: async () => undefined,
         autoState: () => ({}),
+        autoFile: () => ({
+          read: async () => ({}),
+          update: async () => ({}),
+          peek: () => ({}),
+        }),
         automaticReady: () => true,
         newerOnDisk: async () => false,
         startAutomatic: async (to) => {

@@ -33,6 +33,8 @@ const operator = {
 // why: 0.5.0 asks for no worker older than itself and 0.4.0 for none older than the gateway's own 0.3.0, so which of the two the daily check steps to says which workers it counted.
 class ReleaseNpm extends FakeNpmCli {
   gate: Promise<void> | undefined;
+  // why: the rollout's own install check is the first and the update's own is the second; a gate from the second holds the launch after the rollout's last look at a pause.
+  gateFrom = 1;
   installChecks = 0;
   down = false;
 
@@ -66,7 +68,7 @@ class ReleaseNpm extends FakeNpmCli {
 
   override async globalRoot() {
     this.installChecks += 1;
-    await this.gate;
+    if (this.installChecks >= this.gateFrom) await this.gate;
     return super.globalRoot();
   }
 }
@@ -381,6 +383,56 @@ describe("a gateway's rollout composed by startDaemon", () => {
 
     expect(launchTargets(gateway)).toEqual([]);
   });
+
+  it("launches no automatic update for an attempt still resolving its install when a pause lands", async () => {
+    const gateway = await startGateway();
+    const npm = gateway.npm as ReleaseNpm;
+    npm.gateFrom = 2;
+    let release: () => void = () => undefined;
+    npm.gate = new Promise<void>((resolve) => (release = resolve));
+    // why: the rollout does nothing for the gateway in the 10 minutes after its start, so the first tick past them is the second advance.
+    gateway.clock.advance(TICK_MS);
+    await flush();
+    gateway.clock.advance(TICK_MS);
+    await expect.poll(() => npm.installChecks).toBe(2);
+
+    await gateway.daemon.dispatch("update.pause", {}, operator);
+    release();
+    await flush();
+
+    expect(launchTargets(gateway)).toEqual([]);
+    expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ paused: true });
+  });
+
+  it.each([
+    { name: "a pause", file: { paused: true }, step: "paused", halted: false, paused: true },
+    {
+      name: "a halt",
+      file: {
+        halted: { to: "0.5.0", workerId: null, reason: "gateway-failed", message: "failed", at: 1 },
+      },
+      step: "halted",
+      halted: true,
+      paused: false,
+    },
+  ])(
+    "shows $name that auto-update.json holds from the first status call after a start, before any tick",
+    async ({ file, step, halted, paused }) => {
+      const gateway = await startGateway({
+        files: { "auto-update.json": JSON.stringify(file) },
+      });
+
+      const status = (await gateway.daemon.dispatch("update.status", {}, operator)) as {
+        autoUpdate: { halted: unknown; paused: boolean };
+        rollout: { halted: unknown; step: string } | null;
+      };
+
+      expect(status.autoUpdate.paused).toBe(paused);
+      expect(status.autoUpdate.halted !== null).toBe(halted);
+      expect(status.rollout?.step).toBe(step);
+      expect(status.rollout?.halted !== null).toBe(halted);
+    },
+  );
 
   it("stops the rollout's ticks when the stop begins, so no timer is left pending once it has stopped", async () => {
     const gateway = await startGateway({ registryDown: true });

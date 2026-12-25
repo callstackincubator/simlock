@@ -75,7 +75,7 @@ async function scenario(
     refuse: false,
     running: false,
     onInstall: undefined as (() => void) | undefined,
-    beforeStart: undefined as (() => void) | undefined,
+    beforeStart: undefined as (() => void | Promise<void>) | undefined,
   };
   const launches: Array<{ to: string; withWorker: boolean | undefined }> = [];
   const rollout = rolloutOver(fleet, 1, memoryFile(), window, {
@@ -102,7 +102,7 @@ async function scenario(
       },
       start: async (to, options) => {
         // why: the coordinator reads `canStart` after its own awaits (the install check, the pending write), which the clock passing the window's end stands for here.
-        controls.beforeStart?.();
+        await controls.beforeStart?.();
         if (options?.canStart?.() === false) return "cancelled";
         launches.push({ to, withWorker: options?.withWorker });
         // why: production's `start` resolves once the updater is spawned, and the updater is busy until the daemon stops.
@@ -290,6 +290,31 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     expect(asked.launches, "now keeps the window open").toEqual([
       { to: "0.12.0", withWorker: true },
     ]);
+  });
+
+  it("cancels a start a pause or an expired now overtook during its install check, and holds the worker again for neither", async () => {
+    const paused = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
+    paused.controls.beforeStart = () => paused.rollout.pause();
+    await paused.rollout.tick();
+    await paused.rollout.tick();
+    expect(paused.launches, "paused during the check").toEqual([]);
+    expect(heldOf(paused.fleet), "the hold is released and not taken again").toBe(false);
+
+    const expired = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      undefined,
+      [],
+      true,
+      "00:00-01:00",
+    );
+    expired.fleet.clock.advance(5 * 60 * 60_000);
+    await expired.rollout.now();
+    expired.controls.beforeStart = () => expired.fleet.clock.advance(25 * 60 * 60_000);
+    await expired.rollout.tick();
+    await expired.rollout.tick();
+    expect(expired.launches, "the day asked for has passed").toEqual([]);
+    expect(heldOf(expired.fleet), "the hold is released").toBe(false);
   });
 
   it("refuses a joined worker no worker of this home stands behind, with the skip shared-install and no hold", async () => {

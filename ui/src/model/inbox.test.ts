@@ -367,7 +367,7 @@ describe("the Inbox's update failed item", () => {
     expect(page.problems).toBe(2);
     const shown = shownOf(page);
     expect(shown.what).toBe(
-      "The update of mac-mini-1 to 0.4.0 failed while installing: EACCES: permission denied. It runs 0.3.0 again.",
+      "The update of mac-mini-1 to 0.4.0 failed while installing: EACCES: permission denied.",
     );
     expect(shown.facts).toEqual([
       { label: "From", value: "0.3.0" },
@@ -381,8 +381,17 @@ describe("the Inbox's update failed item", () => {
       lastUpdateFailure: { ...failure, message: "EACCES: permission denied.\n" },
     });
     expect(shownOf(pageOf([stopped], "wrk/1/update-failed")).what).toBe(
-      "The update of mac-mini-1 to 0.4.0 failed while installing: EACCES: permission denied. It runs 0.3.0 again.",
+      "The update of mac-mini-1 to 0.4.0 failed while installing: EACCES: permission denied.",
     );
+    for (const [reports, says] of [
+      [{ version: "0.3.0" }, " It runs 0.3.0 again."],
+      [{ version: "0.4.0" }, " It runs 0.4.0."],
+      [{ version: "0.3.0", connection: "disconnected" }, ""],
+    ] as const) {
+      expect(shownOf(pageOf([{ ...failed, ...reports }], "wrk/1/update-failed")).what).toBe(
+        `The update of mac-mini-1 to 0.4.0 failed while installing: EACCES: permission denied.${says}`,
+      );
+    }
     expect(
       pageOf([worker({ drained: true, lastUpdateFailure: null })]).rows.map((row) => row.key),
     ).toEqual(["wrk_1/drained"]);

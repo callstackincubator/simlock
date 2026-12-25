@@ -44,6 +44,12 @@ export interface UpdateOutcome extends UpdateProgress {
   readonly resolved: string | null;
 }
 
+/** why: S1 as the daemon's one copy: a read is the copy in memory once the file was read, and `update` reads and replaces that copy in one turn, then writes it in call order, so no call lands between another's read and write. There is no plain write: a record read earlier would bring back what the start or an attempt has changed since. `peek` is the copy as it is now, empty until the first read ends. */
+export interface CoordinatedAutoFile extends Pick<AutoUpdateFile, "read"> {
+  update(edit: (record: AutoUpdateRecord) => AutoUpdateRecord): Promise<AutoUpdateRecord>;
+  peek(): AutoUpdateRecord;
+}
+
 type AutomaticStart = "started" | "superseded" | "cancelled";
 
 export interface UpdateCoordinator {
@@ -53,7 +59,7 @@ export interface UpdateCoordinator {
   requireInstall(options?: { readonly withWorker?: boolean }): Promise<void>;
   newerOnDisk(to: string): Promise<boolean>;
   autoState(): AutoUpdateRecord;
-  autoFile(): AutoUpdateFile;
+  autoFile(): CoordinatedAutoFile;
   automaticReady(): boolean;
   startAutomatic(
     to: string,
@@ -143,7 +149,10 @@ class Coordinator implements UpdateCoordinator {
   #restarting = false;
   #loggedOnDisk: string | undefined;
   #auto: AutoUpdateRecord = {};
+  #writes: Promise<void> = Promise.resolve();
   #autoLoaded = false;
+  #stores = 0;
+  #raw: Promise<void> | undefined;
   #committing: Promise<void> = Promise.resolve();
   readonly #autoFile: AutoUpdateFile;
   #stopped = false;
@@ -158,6 +167,8 @@ class Coordinator implements UpdateCoordinator {
       options.dataDirectory,
       options.logger,
     );
+    // why: S1 is read as soon as the coordinator exists, so a status asked for after a start shows the pause or halt the file holds before the start's own reconcile ends.
+    void this.#loadRaw();
     const leaseEnded = (): void => {
       void this.#leaseEnded();
     };
@@ -219,9 +230,21 @@ class Coordinator implements UpdateCoordinator {
     return this.#auto;
   }
 
-  // why: a gateway's rollout keeps its own keys in S1 and writes through here, so this coordinator's next write carries them and never overwrites them with an older copy.
-  autoFile(): AutoUpdateFile {
-    return { read: async () => this.#auto, write: (record) => this.#storeAuto(record) };
+  // why: a gateway's rollout and a worker's `update.*` keep their keys in S1 and write through here, on the one copy this coordinator holds, so no write carries an older copy of a key the start or an attempt has since set; the copy is read from the disk once, before any call sees it.
+  autoFile(): CoordinatedAutoFile {
+    return {
+      read: async () => {
+        await this.#loadRaw();
+        return this.#auto;
+      },
+      update: async (edit) => {
+        await this.#loadRaw();
+        const record = edit(this.#auto);
+        await this.#storeAuto(record);
+        return record;
+      },
+      peek: () => this.#auto,
+    };
   }
 
   // why: S1 is read once at start; before that `autoState()` is empty, so a failed release would read as never tried. A run, a restart or an earlier daemon's updater in progress is an update already, and a second updater would replace its run.
@@ -612,9 +635,17 @@ class Coordinator implements UpdateCoordinator {
     if (problem !== undefined) throw problem;
   }
 
+  // why: memory takes each record at once, in call order, so the file must end on the last one: two writes in flight finish in either order on a disk, and the one that lands last wins there.
   async #storeAuto(record: AutoUpdateRecord): Promise<void> {
     this.#auto = record;
-    await this.#autoFile.write(record);
+    this.#stores += 1;
+    await this.#persist(record);
+  }
+
+  #persist(record: AutoUpdateRecord): Promise<void> {
+    const written = this.#writes.then(() => this.#autoFile.write(record));
+    this.#writes = written.catch(() => undefined);
+    return written;
   }
 
   async #dropPending(): Promise<void> {
@@ -649,13 +680,23 @@ class Coordinator implements UpdateCoordinator {
     }
   }
 
+  // why: the first read of the file, memoized: it waits for the writes already queued and gives the copy its first value, and a store that came first (none can: each waits for this) would stand over it.
+  #loadRaw(): Promise<void> {
+    this.#raw ??= this.#writes.then(async () => {
+      const read = await this.#autoFile.read();
+      if (this.#stores === 0) this.#auto = read;
+    });
+    return this.#raw;
+  }
+
   async #reconcileAutoRecord(): Promise<void> {
-    const { pending, ...record } = this.#autoLoaded ? this.#auto : await this.#autoFile.read();
+    await this.#loadRaw();
+    const { pending, ...record } = this.#auto;
     // why: S1: a start on a version other than `failed.from` is a later update by hand or a rollback, so the release that failed gets another try.
     const stale = record.failed !== undefined && record.failed.from !== this.options.version;
     const kept = stale ? omitFailed(record) : record;
     this.#auto = this.#settlePending(kept, pending);
-    if (stale || pending !== undefined) await this.#autoFile.write(this.#auto);
+    if (stale || pending !== undefined) await this.#persist(this.#auto);
   }
 
   #settlePending(kept: AutoUpdateRecord, pending: AutoUpdateRecord["pending"]): AutoUpdateRecord {

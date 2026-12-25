@@ -5,6 +5,7 @@ import {
   DRIVER_DETAIL_MAX,
   platformSchema,
   statusDeviceSchema,
+  WORKER_ID_MAX,
 } from "./device-schemas.js";
 import { waitingRequestSchema } from "./lease-schemas.js";
 import { deviceModeSchema } from "./schema-parts.js";
@@ -234,6 +235,18 @@ export const inboxItemSchema = z.union([
     ...inboxItemBase,
     condition: z.enum(["quarantined", "stalled", "absent"]),
     device: inboxDeviceSchema,
+  }),
+  z.object({
+    ...inboxItemBase,
+    condition: z.literal("update halted"),
+    halt: z.object({
+      at: z.number().int().min(0),
+      message: z.string().max(2000),
+      reason: z.enum(["worker-failed", "worker-unhealthy", "gateway-failed"]),
+      to: z.string().max(64),
+      workerId: z.string().max(WORKER_ID_MAX).nullable(),
+      workerLabel: z.string().max(128).optional(),
+    }),
   }),
   z.object({
     ...inboxItemBase,
