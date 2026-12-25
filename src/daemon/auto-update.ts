@@ -209,14 +209,17 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   const windowOpen = (minute: number): boolean => inWindow(config.update.window, minute);
   const canStart = (): boolean =>
     !disposed && windowOpen(minuteNow()) && !options.operatorWorkRunning();
-  const launch = async (to: string): Promise<Stop> => {
+  const installBlocked = async (to: string): Promise<boolean> => {
     try {
       await coordinator.requireInstall();
     } catch (error: unknown) {
-      if (skipFor(to, error)) return "other";
+      if (skipFor(to, error)) return true;
       throw error;
     }
-    if (await coordinator.newerOnDisk(to)) return "other";
+    return coordinator.newerOnDisk(to);
+  };
+  const launch = async (to: string): Promise<Stop> => {
+    if (await installBlocked(to)) return "other";
     if (!canStart()) return options.operatorWorkRunning() ? "other" : undefined;
     if (!(await leasing.holdForUpdateIfIdle())) return { heldFor: to };
     let cancelled: boolean;
