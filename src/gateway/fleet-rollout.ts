@@ -777,7 +777,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       const counted = workers.views().filter(isCounted);
       // why: until then a fleet still reconnecting can look complete, or show no canary, so nothing is held, announced or started for the gateway; a worker already back counts as back since the start.
       if (clock.now() - options.startedAt < SOAK_MS) {
-        for (const view of counted.filter(isBack)) backSince.set(view.id, options.startedAt);
+        for (const { id } of counted.filter((view) => isBack(view) && !everSent.has(view.id))) {
+          backSince.set(id, options.startedAt);
+        }
         return;
       }
       const lagging = counted.filter(isBehind);

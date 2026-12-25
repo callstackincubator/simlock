@@ -193,6 +193,33 @@ describe("the fleet rollout just after a restart", () => {
   );
 });
 
+describe("the fleet rollout's canary in the gateway's first 10 minutes", () => {
+  it("soaks a worker updated in those minutes for 10 minutes from its return, not from the gateway's start", async () => {
+    const fleet = buildFleet();
+    const canary = new ScriptedWorkerClient();
+    fleet.directory.add("wrk_a", canary);
+    const protocol = { gateway: { max: 9, min: 9 }, worker: { max: 8, min: 8 } };
+    fleet.workers.incompatible("wrk_a", undefined, protocol, "0.11.0");
+    const next = addWorker(fleet, "wrk_b", "0.11.0");
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      startedAt: fleet.clock.now(),
+    });
+    await rollout.tick();
+    expect(canary.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+
+    fleet.clock.advance(8 * 60_000);
+    addWorker(fleet, "wrk_a", GATEWAY_VERSION);
+    await rollout.tick();
+    fleet.clock.advance(10 * 60_000 - 1);
+    await rollout.tick();
+    expect(next.updateInputs).toEqual([]);
+
+    fleet.clock.advance(1);
+    await rollout.tick();
+    expect(next.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+  });
+});
+
 describe("the fleet rollout's health", () => {
   it.each([
     {
