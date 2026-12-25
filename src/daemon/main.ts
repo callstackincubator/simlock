@@ -433,6 +433,7 @@ async function composeDaemon(
       optionalModules: moduleDefinitions,
       processRunner,
       processSupervisor,
+      releaseCheck: options.releaseCheck,
       settings,
       socketPath,
       state,
@@ -521,6 +522,7 @@ interface GatewayDaemonOptions {
   readonly ipc: IpcConnector & IpcListenerFactory;
   readonly logger: Logger;
   readonly npm: NpmCli;
+  readonly releaseCheck: StartDaemonOptions["releaseCheck"];
   readonly optionalModules: readonly OptionalModuleDefinition<unknown>[];
   /** why: runs the gateway's admission command (ADR 0074 §1). */
   readonly processRunner: ProcessRunner;
@@ -694,8 +696,10 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       logger: logger.child("update"),
       npm: options.npm,
       processSupervisor: options.processSupervisor,
+      releaseCheck: options.releaseCheck,
       role: "gateway",
       settings: options.settings,
+      verify: config.update.verify,
       version: options.version,
       versionCheck: options.versionCheck,
     }),

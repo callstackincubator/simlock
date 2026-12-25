@@ -112,6 +112,7 @@ Update settings apply after a daemon restart. A worker joined to a gateway never
 | `update.window` | any time | Daily local-time window in which an automatic update may start, as `HH:MM-HH:MM` in 24-hour time. A window like `22:00-02:00` crosses midnight. | Both |
 | `update.minAgeMs` | `259200000` (3 days) | Minimum release age in milliseconds, from `0` to `2592000000`. | Both |
 | `update.maxUnavailable` | `1` | How many workers a gateway takes out of service at once during fleet updates, from `1` to `100`. | Gateway |
+| `update.verify` | `true` | Check [who built a release](/simlock/docs/concepts/security-model#updates) before an update installs it. Set `false` only on a machine that cannot reach `registry.npmjs.org` and `tuf-repo-cdn.sigstore.dev`; an update then installs what your npm registry gives. Changed only on the daemon's machine, with `simlock config set`. | Both |
 
 ## Downloads
 

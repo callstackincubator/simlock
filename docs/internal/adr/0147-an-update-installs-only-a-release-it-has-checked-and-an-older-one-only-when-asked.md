@@ -1,6 +1,6 @@
 # 0147. An update installs only a release it has checked, and an older one only when asked
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-23
 - **Issue:** [#2843](https://github.com/callstackincubator/simlock/issues/2843). Messages, limits and test cases belong to that feature.
 - **Narrows:** [ADR 0042][42] §5 (what the call checks before it answers), §7 (one `npm i -g`, and an `.npmrc` in

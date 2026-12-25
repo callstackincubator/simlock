@@ -41,6 +41,7 @@ import { type IpcConnector, type IpcListenerFactory } from "../ports/link/index.
 import {
   type NpmCli,
   FakeNpmCli,
+  FakeReleaseCheck,
   FakeUpdaterLauncher,
   resolveDaemonSocketPath,
 } from "../ports/service/index.js";
@@ -363,6 +364,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
           globalRoot: [{ ok: true, output: "/opt" }],
           view: [{ ok: true, output: "2.0.0" }],
         }),
+        releaseCheck: new FakeReleaseCheck(),
         updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
       },
     );

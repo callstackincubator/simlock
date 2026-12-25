@@ -37,6 +37,7 @@ const SECURITY_FINDING_KINDS = [
   "proxy-signs-in-operators",
   "alert-destination-private",
   "node-lacks-security-fixes",
+  "update-unverified",
 ] as const;
 export type SecurityFindingKind = (typeof SECURITY_FINDING_KINDS)[number];
 

@@ -97,6 +97,8 @@ async function run(
     readonly gatewayTakenOver?: true;
     readonly copyDenied?: string;
     readonly installs?: readonly NpmOutcome[];
+    /** why: the hash the gateway's check found signed, and what npm says of the download each time it is asked. */
+    readonly signed?: { readonly sha512: string; readonly hashes: readonly NpmOutcome[] };
     readonly workerStopsLate?: true;
     /** why: a command of the user starts the worker again, on the version just installed, while the gateway stops. */
     readonly workerStartedMeanwhile?: true;
@@ -165,7 +167,10 @@ async function run(
       }
       return super.install(spec, how);
     }
-  })({ install: options.installs ?? [{ ok: true, output: "" }] });
+  })({
+    install: options.installs ?? [{ ok: true, output: "" }],
+    downloadedHash: options.signed?.hashes ?? [],
+  });
   const statesAtStart: string[] = [];
   const lines: string[] = [];
   const processes = new ScriptedProcessRunner(
@@ -198,6 +203,7 @@ async function run(
     runUpdater({
       from: "0.3.0",
       to: "0.4.0",
+      ...(options.signed === undefined ? {} : { sha512: options.signed.sha512 }),
       role: "gateway",
       pid: PID,
       npm,
@@ -488,6 +494,26 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
       });
     },
   );
+
+  it("compares the one download of both roles with the signed hash before the worker is stopped, and again when it is put back", async () => {
+    const sha512 = "ab".repeat(64);
+    const right = {
+      ok: true as const,
+      output: `sha512-${Buffer.from(sha512, "hex").toString("base64")}`,
+    };
+    const wrong = { ok: true as const, output: "sha512-AAAA" };
+
+    const refused = await run([], { signed: { sha512, hashes: [wrong] } });
+    expect(refused).toMatchObject({ exit: 1, installs: [], log: [] });
+
+    const putBack = await run([], {
+      workerStaysUp: true,
+      workerReplaced: "during the reinstall",
+      signed: { sha512, hashes: [right, wrong] },
+    });
+    expect(putBack.installs).toEqual(["simlock@0.4.0", "simlock@0.3.0"]);
+    expect(putBack.errors()).toContain("is not the one Simlock's release workflow built");
+  });
 
   it("says in both folders that the rollback itself failed, and why", async () => {
     const notInstalled = await run([{ role: "worker", code: 1 }], {

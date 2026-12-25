@@ -205,6 +205,7 @@ describe("loadConfig modes (ADR 0005)", () => {
       auto: "off",
       minAgeMs: 259_200_000,
       maxUnavailable: 1,
+      verify: true,
     });
     expect(warn).not.toHaveBeenCalled();
   });

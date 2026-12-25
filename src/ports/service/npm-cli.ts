@@ -27,6 +27,8 @@ export interface NpmCli {
   view(spec: string, signal?: AbortSignal): Promise<NpmReleaseOutcome>;
   /** why: fetches the package and all it needs into `folder`, with an npm cache of its own there, and leaves the global install and the user's cache alone. */
   download(spec: string, folder: string): Promise<NpmOutcome>;
+  /** why: ADR 0147 §2: the hash, as `sha512-<base64>`, that npm will hold `spec` to when it installs it from `folder`. `folder` is one a `download` of the same spec filled. */
+  downloadedHash(spec: string, folder: string): Promise<NpmOutcome>;
   install(spec: string, options?: NpmInstallOptions): Promise<NpmOutcome>;
   globalRoot(): Promise<NpmOutcome>;
   versions(signal?: AbortSignal): Promise<NpmJsonOutcome>;
@@ -35,7 +37,7 @@ export interface NpmCli {
 }
 
 export interface NpmCall {
-  readonly method: "view" | "download" | "install" | "globalRoot" | "versions" | "times" | "field";
+  readonly method: keyof FakeScript;
   readonly spec: string | undefined;
   /** why: the field asked for, or the folder downloaded to or installed from. */
   readonly path?: string;
@@ -44,6 +46,7 @@ export interface NpmCall {
 interface FakeScript {
   readonly view: NpmReleaseOutcome[];
   readonly download: NpmOutcome[];
+  readonly downloadedHash: NpmOutcome[];
   readonly install: NpmOutcome[];
   readonly globalRoot: NpmOutcome[];
   readonly versions: NpmJsonOutcome[];
@@ -63,6 +66,7 @@ export class FakeNpmCli implements NpmCli {
     this.#script = {
       view: [...(script.view ?? [])],
       download: [...(script.download ?? [{ ok: true, output: "" }])],
+      downloadedHash: [...(script.downloadedHash ?? [])],
       install: [...(script.install ?? [{ ok: true, output: "" }])],
       globalRoot: [...(script.globalRoot ?? [])],
       versions: [...(script.versions ?? [])],
@@ -77,6 +81,10 @@ export class FakeNpmCli implements NpmCli {
 
   async download(spec: string, folder: string): Promise<NpmOutcome> {
     return this.#answer("download", spec, folder);
+  }
+
+  async downloadedHash(spec: string, folder: string): Promise<NpmOutcome> {
+    return this.#answer("downloadedHash", spec, folder);
   }
 
   async install(spec: string, options: NpmInstallOptions = {}): Promise<NpmOutcome> {
@@ -133,8 +141,26 @@ const DATABASES_FIELD = "simlock.databases";
 // why: a flag wins over any npmrc or npm_config variable, so no setting of the user turns the scripts back on.
 const INSTALL = ["i", "-g", "--ignore-scripts"];
 
+const LOCK_ONLY = [
+  "i",
+  "--global=false",
+  "--ignore-scripts",
+  "--package-lock-only",
+  "--package-lock=true",
+  "--save=true",
+  "--dry-run=false",
+  "--lockfile-version=3",
+];
+
 // why: npm names a log in the cache it was given, and that cache is removed with the download.
 const LOG_LINE = /^npm \S+ A complete log of this run can be found in:.*$/gm;
+
+/** why: the npm of the Node that runs. The Windows installer has no `npm` symlink, only a shell wrapper Node cannot parse. */
+export async function npmScript(filesystem: Filesystem, node: string): Promise<string> {
+  const bundled = join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js");
+  if (await filesystem.exists(bundled)) return bundled;
+  return filesystem.realpath(join(dirname(node), "npm"));
+}
 
 /** why: every call is a global one (`-g`): npm then reads the user's and the global npmrc and no project's, so an `.npmrc` in the data folder, or in a project around it, says nothing (ADR 0147 §5). Tried on npm 10, 11 and 12. */
 export class NodeNpmCli implements NpmCli {
@@ -157,6 +183,18 @@ export class NodeNpmCli implements NpmCli {
     // why: only the cache is installed from. npm leaves a broken global install behind when the disk fills, so this copy, as large as the install itself, must not take the room that one needs.
     await this.options.filesystem.rm(prefix);
     return withoutLog(outcome);
+  }
+
+  // why: only npm knows which of the answers in its cache it will install from, so npm is asked: a lockfile made offline from that cache names the hash it then checks the package against as it unpacks it. `npm view` and `npm pack` read another document of the registry. The user's npmrc must not change what is written, so each setting that could is a flag.
+  async downloadedHash(spec: string, folder: string): Promise<NpmOutcome> {
+    const { filesystem } = this.options;
+    const lock = join(folder, "lock");
+    await filesystem.rm(lock);
+    await filesystem.mkdir(lock);
+    const args = [...LOCK_ONLY, "--offline", ...cacheIn(folder), "--prefix", lock, spec];
+    const outcome = withoutLog(await this.#run(args, SHORT_LIMIT_MS, SHORT));
+    if (!outcome.ok) return outcome;
+    return lockedHash(await filesystem.readFile(join(lock, "package-lock.json")));
   }
 
   async install(spec: string, options: NpmInstallOptions = {}): Promise<NpmOutcome> {
@@ -199,13 +237,6 @@ export class NodeNpmCli implements NpmCli {
     }
   }
 
-  // why: the Windows installer has no `npm` symlink, only a shell wrapper Node cannot parse.
-  async #script(node: string): Promise<string> {
-    const bundled = join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js");
-    if (await this.options.filesystem.exists(bundled)) return bundled;
-    return this.options.filesystem.realpath(join(dirname(node), "npm"));
-  }
-
   async #run(
     args: readonly string[],
     timeoutMs: number,
@@ -216,7 +247,7 @@ export class NodeNpmCli implements NpmCli {
     }: { readonly signal?: AbortSignal | undefined; readonly stop?: AbortSignal | undefined } = {},
   ): Promise<NpmOutcome> {
     const node = this.options.execPath ?? process.execPath;
-    const script = await this.#script(node);
+    const script = await npmScript(this.options.filesystem, node);
     const result = await this.options.runner.run(node, [script, ...args], {
       cwd: this.options.dataDirectory,
       timeoutMs,
@@ -237,6 +268,20 @@ function withoutLog(outcome: NpmOutcome): NpmOutcome {
   return outcome.ok
     ? outcome
     : { ok: false, message: outcome.message.replace(LOG_LINE, "").trim() };
+}
+
+// why: npm writes the package's place relative to a folder it may know by another path. A second simlock among the packages would leave open which one is installed.
+function lockedHash(contents: string): NpmOutcome {
+  const { packages } = JSON.parse(contents) as {
+    readonly packages: Readonly<Record<string, { readonly integrity?: unknown }>>;
+  };
+  const found = Object.entries(packages).filter(([place]) =>
+    /(^|\/)node_modules\/simlock$/.test(place),
+  );
+  const hash = found.length === 1 ? found[0]?.[1].integrity : undefined;
+  return typeof hash === "string"
+    ? { ok: true, output: hash }
+    : { ok: false, message: "npm gives no hash for the downloaded package" };
 }
 
 // why: npm 12 prints what a view found as a one-element array, npm 10 and 11 print it bare.

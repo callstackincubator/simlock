@@ -878,6 +878,9 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       /** why: updaters that run but hold no lock yet. */
       readonly others?: readonly { readonly pid: number; readonly line: string }[];
       readonly filesystem?: MemoryFilesystem;
+      readonly sha512?: string;
+      /** why: what npm says of the hash it holds the download to. */
+      readonly hash?: NpmOutcome;
       readonly duringInstall?: (filesystem: MemoryFilesystem) => Promise<void>;
     } = {},
   ) => {
@@ -922,7 +925,10 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
         await spec.duringInstall?.(filesystem);
         return super.install(what, options);
       }
-    })(spec.install === undefined ? {} : { install: spec.install });
+    })({
+      ...(spec.install === undefined ? {} : { install: spec.install }),
+      ...(spec.hash === undefined ? {} : { downloadedHash: [spec.hash] }),
+    });
     const start = {
       match: {
         command: process.execPath,
@@ -947,6 +953,7 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       runUpdater({
         from: "0.3.0",
         to: "0.4.0",
+        ...(spec.sha512 === undefined ? {} : { sha512: spec.sha512 }),
         role,
         pid: PID,
         npm,
@@ -976,8 +983,10 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       lockDuringInstall,
       running: running?.version,
       installs: npm.calls.filter((call) => call.method === "install").map((call) => call.spec),
+      calls: npm.calls.map((call) => `${call.method} ${call.spec ?? ""}`),
       downloads,
       sources,
+      daemonAsked: () => supervisor.isAlive(PID) === false,
       lockLeft: await filesystem.exists(LOCK),
       result: await readResult(filesystem, `${dataDirectory}/update-result.json`),
     };
@@ -1088,6 +1097,53 @@ describe("runUpdater after the user stopped the daemon that started it", () => {
       expect(writtenBeside, what).toEqual([]);
       const left = await Promise.all(folders.map((folder) => filesystem.exists(folder)));
       expect(left, what).toEqual([false, false]);
+    }
+  });
+
+  it("installs a download only when npm holds it to the very hash that was signed, and else ends at installing with the old install and the old daemon untouched", async () => {
+    const sha512 = "ab".repeat(64);
+    const base64 = Buffer.from(sha512, "hex").toString("base64");
+    const others = [{ pid: PID, line: DAEMON_LINE }];
+    const hash = (output: string) => ({ ok: true as const, output });
+
+    const signed = await orphan({ sha512, hash: hash(`sha512-${base64}`), runs: [false, true] });
+    expect(signed.calls, "the old version that is put back is not compared").toEqual([
+      "download simlock@0.4.0",
+      "downloadedHash simlock@0.4.0",
+      "install simlock@0.4.0",
+      "install simlock@0.3.0",
+    ]);
+    const unchecked = await orphan({ others });
+    expect(unchecked.calls, "with the check off npm is not asked for the hash").toEqual([
+      "download simlock@0.4.0",
+      "install simlock@0.4.0",
+    ]);
+
+    const changed = "the downloaded package is not the one Simlock's release workflow built";
+    const refusals: readonly (readonly [NpmOutcome, string])[] = [
+      [hash(`sha512-${Buffer.from("cd".repeat(64), "hex").toString("base64")}`), changed],
+      [hash(`sha512-${base64} sha512-AAAA`), changed],
+      [hash(`sha512-AAAA sha512-${base64}`), changed],
+      [hash(base64), changed],
+      [hash("sha1-AAAA"), changed],
+      [hash(""), changed],
+      [
+        { ok: false, message: "npm error code ENOTCACHED" },
+        "the downloaded package could not be compared with the one that was checked: npm error code ENOTCACHED",
+      ],
+    ];
+    for (const [answered, message] of refusals) {
+      const refused = await orphan({ sha512, others, hash: answered });
+      const what = JSON.stringify(answered);
+      expect(refused, what).toMatchObject({
+        exit: 1,
+        installs: [],
+        result: { stage: "installing", message },
+      });
+      expect(refused.lines.join(""), what).toContain(
+        JSON.stringify({ failed: { stage: "installing", message } }),
+      );
+      expect(refused.daemonAsked(), what).toBe(false);
     }
   });
 
@@ -1868,6 +1924,26 @@ describe("parseUpdaterArgs", () => {
       name: "a gateway's update",
       argv: ["--from", "0.3.0", "--to", "0.4.0-rc.1", "--pid", "7", "--gateway"],
       parsed: { from: "0.3.0", to: "0.4.0-rc.1", pid: 7, role: "gateway" },
+    },
+    {
+      name: "an update with the hash that was signed",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--sha512", "0a".repeat(64), "--pid", "7"],
+      parsed: { from: "0.3.0", to: "0.4.0", sha512: "0a".repeat(64), pid: 7, role: "worker" },
+    },
+    {
+      name: "a hash that is cut short",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--sha512", "0a".repeat(63), "--pid", "7"],
+      parsed: undefined,
+    },
+    {
+      name: "a hash that is empty",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--sha512", "", "--pid", "7"],
+      parsed: undefined,
+    },
+    {
+      name: "a restart with --sha512",
+      argv: ["--restart", "--pid", "7", "--sha512", "0a".repeat(64)],
+      parsed: undefined,
     },
     {
       name: "a gateway's update with its worker",

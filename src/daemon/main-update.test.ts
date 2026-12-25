@@ -11,6 +11,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import {
   FakeNpmCli,
+  FakeReleaseCheck,
   FakeUpdaterLauncher,
   type NpmCli,
   type NpmOutcome,
@@ -71,6 +72,39 @@ describe("startDaemon version check", () => {
   const latestOf = async (daemon: DaemonServer) =>
     ((await daemon.dispatch("status.get", {}, operator)) as { daemon: { latestVersion: unknown } })
       .daemon.latestVersion;
+
+  it("a worker and a gateway ask who built a release, or with update.verify false ask nobody and warn an operator in doctor", async () => {
+    for (const role of ["worker", "gateway"] as const) {
+      for (const verify of [true, false]) {
+        const filesystem = new MemoryFilesystem();
+        await filesystem.mkdirp("/opt/simlock");
+        const launcher = new FakeUpdaterLauncher();
+        const releaseCheck = new FakeReleaseCheck();
+        const npm = new FakeNpmCli({
+          view: [{ ok: true, output: "0.4.0" }],
+          globalRoot: [{ ok: true, output: "/opt" }],
+        });
+        const { daemon } = await startChecked(npm, {
+          role,
+          filesystem,
+          releaseCheck,
+          updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+          configOverrides: { update: { verify } },
+        });
+        await daemon.dispatch("daemon.update", {}, operator);
+
+        const what = `${role}, verify ${String(verify)}`;
+        expect(releaseCheck.checked, what).toEqual(verify ? ["0.4.0"] : []);
+        expect(launcher.launches, what).toHaveLength(1);
+        expect("sha512" in (launcher.launches[0] ?? {}), what).toBe(verify);
+        const { findings } = (await daemon.dispatch("doctor.run", {}, operator)) as {
+          findings: readonly { readonly kind: string }[];
+        };
+        const warned = findings.some(({ kind }) => kind === "update-unverified");
+        expect(warned, what).toBe(!verify);
+      }
+    }
+  });
 
   it("a start of either role that fails at the socket claim or the admin.token write leaves no timer and asks npm no more", async () => {
     class SecretRefusingFilesystem extends MemoryFilesystem {
@@ -292,6 +326,7 @@ describe("startDaemon version check", () => {
     const npm: NpmCli = {
       view: () => new Promise<NpmOutcome>((resolve) => pending.push(resolve)),
       download: () => Promise.reject(new Error("unused")),
+      downloadedHash: () => Promise.reject(new Error("unused")),
       install: () => Promise.reject(new Error("unused")),
       globalRoot: () => Promise.reject(new Error("unused")),
       versions: () => Promise.reject(new Error("unused")),

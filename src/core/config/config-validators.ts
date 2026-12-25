@@ -248,6 +248,7 @@ export function configValidators(
       window: updateWindowValue,
       minAgeMs: wholeNumberFrom(0, MAX_UPDATE_MIN_AGE_MS),
       maxUnavailable: wholeNumberFrom(1, 100),
+      verify: booleanValue,
     }),
     warmPool: objectValidator({
       ...warmPoolConfigValidator,

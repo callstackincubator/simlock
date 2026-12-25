@@ -15,6 +15,7 @@ function check(
     readonly alerts?: readonly string[];
     readonly tokens?: readonly Partial<Token>[];
     readonly node?: string;
+    readonly verify?: boolean;
   } = {},
   sessionRole: "admin" | "agent" | "viewer" = "admin",
 ) {
@@ -38,6 +39,7 @@ function check(
           url: setup.url,
         },
         http: { enabled: true, host: "127.0.0.1", ...setup.http },
+        update: { verify: setup.verify ?? true },
       },
       nodeVersion: setup.node ?? "99.0.0",
       role,
@@ -176,6 +178,26 @@ describe("securityFindings", () => {
     }
     expect(await kinds("gateway", { alerts: elsewhere })).toEqual([]);
     expect(await check("gateway", { alerts: [...elsewhere, ...local] })).toHaveLength(4);
+  });
+
+  it("update-unverified is both roles' finding while update.verify is false, for an operator alone, with the role's own commands", async () => {
+    for (const [role, program] of [
+      ["worker", "simlock"],
+      ["gateway", "simlock --gateway"],
+    ] as const) {
+      expect(await kinds(role, { verify: true })).toEqual([]);
+      expect(await kinds(role, { verify: false }, "agent")).toEqual([]);
+      const [finding, ...more] = await check(role, { verify: false });
+      expect(more).toEqual([]);
+      expect(finding).toMatchObject({
+        kind: "update-unverified",
+        message:
+          "update.verify is false, so an update installs a release without checking who built it.",
+        remedy: expect.stringContaining(
+          `on the ${role}'s machine run \`${program} config set update.verify true\` and \`${program} daemon restart\``,
+        ),
+      });
+    }
   });
 
   it("node-lacks-security-fixes is both roles' finding for a listed line below its fixed version and for a line Node no longer supports, and names the version to move to and the role's own service and plain commands", async () => {

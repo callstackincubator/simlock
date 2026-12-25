@@ -22,6 +22,7 @@ import type {
   DaemonRole,
   LaunchedUpdater,
   NpmCli,
+  ReleaseCheck,
   UpdaterLauncher,
 } from "../ports/service/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
@@ -82,6 +83,8 @@ export interface UpdateCoordinatorOptions {
   readonly npm: Pick<NpmCli, "view" | "globalRoot">;
   readonly latestVersion: () => string | null;
   readonly databases: StoredDatabases;
+  /** why: ADR 0147 §6: `null` with `update.verify` off: no server is asked and no hash compared. */
+  readonly releaseCheck: ReleaseCheck | null;
   readonly launcher: UpdaterLauncher;
   readonly settings: Pick<Settings, "fileProblem">;
   readonly leasing: UpdateHold;
@@ -140,6 +143,8 @@ interface Release {
 interface Run {
   readonly from: string;
   readonly to: string;
+  /** why: ADR 0147 §2: the hash that was signed when the update was asked for, kept over a wait for leases; `undefined` when the check is off. */
+  readonly sha512: string | undefined;
   readonly startedAt: number;
   readonly automatic: boolean;
   readonly withWorker?: boolean;
@@ -177,6 +182,9 @@ class Coordinator implements UpdateCoordinator {
   #installing: Promise<void> | undefined;
   // why: a published release never changes, and an automatic update asks about the same one at every tick, so npm is asked once.
   #release: Release | undefined;
+  // why: what our workflow signed for a version never changes, and an automatic update asks about the same one at every tick.
+  #signed: { readonly version: string; readonly sha512: string } | undefined;
+  readonly #stopping = new AbortController();
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
     this.#autoFile = createAutoUpdateFile(
@@ -216,14 +224,40 @@ class Coordinator implements UpdateCoordinator {
     return result;
   }
 
-  requireInstall(to: string, options: { readonly withWorker?: boolean } = {}): Promise<void> {
-    return this.#requireAutomatic(to, options.withWorker === true);
+  async requireInstall(to: string, options: { readonly withWorker?: boolean } = {}): Promise<void> {
+    await this.#requireAutomatic(to, options.withWorker === true);
   }
 
-  async #requireAutomatic(to: string, withWorker: boolean): Promise<void> {
+  async #requireAutomatic(to: string, withWorker: boolean): Promise<string | undefined> {
     const release = this.#release?.version === to ? this.#release : await this.#resolve(to);
     await this.#requireReadable({ ...release, version: to }, withWorker);
     await this.#requireNpmInstall(withWorker);
+    return this.#requireSigned(to);
+  }
+
+  // why: ADR 0147 §1 and §4: the last check of an update, since it takes the longest, and still before a lease is refused or an event emitted. Answers the signed hash.
+  async #requireSigned(to: string): Promise<string | undefined> {
+    const { releaseCheck, role } = this.options;
+    if (releaseCheck === null) return undefined;
+    if (this.#signed?.version === to) return this.#signed.sha512;
+    this.#refuseWhenStopped();
+    const checked = await releaseCheck.check(to, this.#stopping.signal);
+    this.#refuseWhenStopped();
+    if (checked.outcome === "verified") {
+      this.#signed = { version: to, sha512: checked.sha512 };
+      return checked.sha512;
+    }
+    if (checked.outcome === "not-verified") {
+      throw new DispatchError(
+        "UPDATE_NOT_VERIFIED",
+        `simlock ${to} is not proved to come from Simlock's own release workflow: ${checked.message}. Nothing changed.`,
+      );
+    }
+    const run = role === "gateway" ? "simlock --gateway" : "simlock";
+    throw new DispatchError(
+      "UPDATE_RESOLVE_FAILED",
+      `could not check who built simlock ${to}: ${checked.message}. If this machine cannot reach it, run ${run} config set update.verify false and ${run} daemon restart. Nothing changed.`,
+    );
   }
 
   // why: ADR 0147 §8: a release refuses to start on a part that is newer than it reads, so it is refused here, while this daemon still runs.
@@ -313,7 +347,7 @@ class Coordinator implements UpdateCoordinator {
     if (this.#run !== undefined) return "superseded";
     if (!canStart()) return "cancelled";
     const startedAt = clock.now();
-    await this.#requireAutomatic(to, withWorker);
+    const sha512 = await this.#requireAutomatic(to, withWorker);
     // why: the other role's updater holds the install too. A second one would end on its lock, and that would be remembered as this release failing.
     if ((await liveUpdater(this.options)) !== undefined) return "cancelled";
     if (!canStart()) return "cancelled";
@@ -340,6 +374,7 @@ class Coordinator implements UpdateCoordinator {
     const run: Run = {
       from,
       to,
+      sha512,
       startedAt,
       automatic: true,
       ...(withWorker ? { withWorker } : {}),
@@ -409,7 +444,8 @@ class Coordinator implements UpdateCoordinator {
     }
     await this.#requireReadable(release, false);
     await this.#requireNpmInstall(false);
-    await this.#begin(to, input.force === true);
+    const sha512 = await this.#requireSigned(to);
+    await this.#begin({ to, sha512, forced: input.force === true });
     return this.#outcome(true, to);
   }
 
@@ -479,12 +515,13 @@ class Coordinator implements UpdateCoordinator {
     }
   }
 
-  async #begin(to: string, forced: boolean): Promise<void> {
+  async #begin({ forced, sha512, to }: Pick<Run, "forced" | "sha512" | "to">): Promise<void> {
     const { clock, eventBus, version: from } = this.options;
     const leases = this.#leaseCount();
     const run: Run = {
       from,
       to,
+      sha512,
       startedAt: clock.now(),
       automatic: false,
       forced,
@@ -530,6 +567,7 @@ class Coordinator implements UpdateCoordinator {
         from: run.from,
         to: run.to,
         ...(run.withWorker === true ? { withWorker: true } : {}),
+        ...(run.sha512 === undefined ? {} : { sha512: run.sha512 }),
         role: this.options.role,
         pid: this.options.pid,
         simlockHome: this.options.simlockHome,
@@ -653,6 +691,7 @@ class Coordinator implements UpdateCoordinator {
   // why: a stop before `installing` ends the update; from there on the update outlives the daemon, so the stop waits for a launch under way. An automatic attempt's write of `pending` ends first, or the next start would read it as a crash.
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#stopping.abort();
     if (this.#poll !== undefined) this.options.clock.cancel(this.#poll);
     await this.#committing;
     await this.#installing?.catch(() => undefined);

@@ -30,6 +30,9 @@ name: Release
 #   tag is the only step that sees a write token, and publish has only the OIDC token, in the
 #   `release` environment that npm's trusted publisher is bound to, so no other workflow, job or
 #   branch can mint one.
+# - An update installs only what this file built on main (ADR 0147). Its path, the repository and the
+#   branch are named in src/ports/service/release-check/statement.ts, and every installed Simlock
+#   holds its own copy: move one of them only after a release that accepts both names.
 # - Every job works from the commit plan saw (`github.sha`), and the release commit is pushed only
 #   if main still points there, so main moving during the run cannot change what ships. The
 #   tarballs published and attached are the ones build proved.
@@ -93,12 +96,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      # why: automatic updates (#2430) merge before the check of who built a release (#2854); until
-      # update.verify is on the settings page this stops a release before anything can fail later
-      # (#2881). A dry run releases nothing. #2854's last task removes this step.
-      - name: No release without the update check
-        if: ${{ !inputs.dry_run }}
-        run: node scripts/release.mjs hold
       - name: CI passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}

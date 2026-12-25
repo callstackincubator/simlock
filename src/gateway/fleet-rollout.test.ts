@@ -1169,6 +1169,33 @@ describe("the fleet rollout's refusals", () => {
     },
   );
 
+  it("halts when a worker refuses a release nobody can prove to be ours, with the reason in its status, and goes on after a resume", async () => {
+    const fleet = buildFleet();
+    const canary = addWorker(fleet, "wrk_a", "0.11.0");
+    addWorker(fleet, "wrk_b", "0.11.0");
+    canary.updateFailWith = new SimlockError("UPDATE_NOT_VERIFIED", "domain", "npm has none", {});
+    const rollout = rolloutOver(fleet, 1, memoryFile());
+
+    await rollout.tick();
+    await rollout.tick();
+    expect(rollout.report()).toMatchObject({
+      step: "halted",
+      halted: {
+        to: GATEWAY_VERSION,
+        workerId: "wrk_a",
+        reason: "worker-failed",
+        message: expect.stringContaining("(UPDATE_NOT_VERIFIED): npm has none"),
+      },
+    });
+    expect(canary.updateInputs).toHaveLength(1);
+
+    canary.updateFailWith = undefined;
+    await rollout.resume();
+    await rollout.tick();
+    expect(rollout.status().halted).toBeNull();
+    expect(canary.updateInputs).toHaveLength(2);
+  });
+
   it("sends again next tick after a lost uplink (DAEMON_STOPPING or DAEMON_CONNECTION_LOST), halts worker-failed on INTERNAL and counts a call that times out at 90 s as sent", async () => {
     for (const code of ["DAEMON_STOPPING", "DAEMON_CONNECTION_LOST"] as const) {
       const lost = buildFleet();

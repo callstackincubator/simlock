@@ -56,6 +56,8 @@ interface UpdateRun extends RunCommon {
   readonly restart?: undefined;
   readonly from: string;
   readonly to: string;
+  /** why: ADR 0147 §2: the package's hash in hex, as the daemon found it signed before it started this; absent when the daemon did not check who built the release. */
+  readonly sha512?: string;
   /** why: ADR 0125 §10: a gateway's updater also stops, backs up and starts the worker of its install, through its own probe and data directory. */
   readonly withWorker?: { readonly probe: DaemonProbe; readonly dataDirectory: string };
 }
@@ -319,9 +321,30 @@ function installOld({ from, npm }: UpdateRun): Promise<string | undefined> {
 }
 
 // why: ADR 0147 §2: the new version goes into the global install only from its download, also when it is put back under a daemon that runs it: those are the bytes that daemon started from, and no registry can answer something else.
-function installDownloaded(options: UpdateRun): Promise<string | undefined> {
+async function installDownloaded(options: UpdateRun): Promise<string | undefined> {
   const { npm, to } = options;
+  const notSigned = await differsFromSigned(options);
+  if (notSigned !== undefined) return notSigned;
   return failureOf(npm.install(`simlock@${to}`, { downloaded: downloadFolder(options) }));
+}
+
+// why: ADR 0147 §2: npm refuses a package that has not the hash its registry named, so with that one equal to the signed one the install can only use the signed bytes. The whole text is compared: npm would take a package that fits any one of several hashes.
+async function differsFromSigned(options: UpdateRun): Promise<string | undefined> {
+  const { npm, sha512, to } = options;
+  if (sha512 === undefined) return undefined;
+  let hash = "";
+  const failure = await failureOf(
+    npm.downloadedHash(`simlock@${to}`, downloadFolder(options)).then((outcome) => {
+      if (outcome.ok) hash = outcome.output;
+      return outcome;
+    }),
+  );
+  if (failure !== undefined) {
+    return `the downloaded package could not be compared with the one that was checked: ${failure}`;
+  }
+  return hash === `sha512-${Buffer.from(sha512, "hex").toString("base64")}`
+    ? undefined
+    : "the downloaded package is not the one Simlock's release workflow built";
 }
 
 function downloadFolder({ dataDirectory }: RunCommon): string {
@@ -772,6 +795,7 @@ export type UpdaterArguments =
       readonly restart?: undefined;
       readonly from: string;
       readonly to: string;
+      readonly sha512?: string;
       readonly pid: number;
       readonly role: DaemonRole;
       readonly withWorker?: true;
@@ -784,6 +808,8 @@ export type UpdaterArguments =
     };
 
 const VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,64}$/;
+const SHA512_PATTERN = /^[0-9a-f]{128}$/;
+const VALUE_FLAGS = ["--from", "--to", "--pid", "--sha512"];
 
 function readFlags(argv: readonly string[]): {
   readonly values: Map<string, string>;
@@ -803,7 +829,7 @@ function readFlags(argv: readonly string[]): {
       restart = true;
     } else if (flag === "--with-worker") {
       withWorker = true;
-    } else if (["--from", "--to", "--pid"].includes(flag) && argv[index + 1] !== undefined) {
+    } else if (VALUE_FLAGS.includes(flag) && argv[index + 1] !== undefined) {
       values.set(flag, argv[index + 1] ?? "");
       index += 1;
     } else {
@@ -820,8 +846,8 @@ export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
     throw new Error("bad updater arguments: --pid is required");
   }
   if (restart) {
-    if (values.has("--from") || values.has("--to")) {
-      throw new Error("bad updater arguments: --restart takes neither --from nor --to");
+    if (["--from", "--to", "--sha512"].some((flag) => values.has(flag))) {
+      throw new Error("bad updater arguments: --restart takes no --from, --to or --sha512");
     }
     if (withWorker) throw new Error("bad updater arguments: --restart takes no --with-worker");
     return { restart: true, pid, role };
@@ -834,5 +860,13 @@ export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
   if (withWorker && role !== "gateway") {
     throw new Error("bad updater arguments: --with-worker is for a gateway's update");
   }
-  return { from, to, pid, role, ...(withWorker ? { withWorker } : {}) };
+  return { from, to, pid, role, ...signedHash(values), ...(withWorker ? { withWorker } : {}) };
+}
+
+// why: a hash that is there and cannot be read must end the update, never pass for one that was not given.
+function signedHash(values: ReadonlyMap<string, string>): { readonly sha512?: string } {
+  const sha512 = values.get("--sha512");
+  if (sha512 === undefined) return {};
+  if (!SHA512_PATTERN.test(sha512)) throw new Error("bad updater arguments: --sha512 is no hash");
+  return { sha512 };
 }

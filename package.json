@@ -75,6 +75,7 @@
     "prepare": "lefthook install",
     "check": "pnpm run typecheck && pnpm run typecheck:e2e && pnpm run lint && pnpm run lint:comments && pnpm run lint:tests && pnpm run format:check && pnpm run test",
     "mutate": "node scripts/mutate.mjs",
+    "release-check": "node dist/ports/service/release-check/start.js",
     "openapi": "TURBO_TELEMETRY_DISABLED=1 turbo run //#build:daemon:run && node scripts/openapi.mjs"
   },
   "dependencies": {
@@ -84,6 +85,8 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "hono": "^4.13.13",
     "jose": "6.2.18",
+    "make-fetch-happen": "15.0.6",
+    "sigstore": "4.1.1",
     "tar-stream": "3.1.7",
     "ws": "8.23.4",
     "zod": "^4.6.5"
@@ -96,6 +99,7 @@
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@playwright/test": "^1.63.0",
     "@readme/openapi-parser": "^11.0.0",
+    "@sigstore/rekor-types": "4.0.0",
     "@stryker-mutator/core": "^10.0.0",
     "@stryker-mutator/vitest-runner": "^10.0.0",
     "@tanstack/react-query": "^5.104.5",
@@ -104,6 +108,7 @@
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.8",
+    "@types/make-fetch-happen": "10.0.4",
     "@types/node": "^26.1.1",
     "@types/pngjs": "6.0.5",
     "@types/react": "^19.3.0",

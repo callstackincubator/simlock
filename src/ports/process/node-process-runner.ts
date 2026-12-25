@@ -169,7 +169,7 @@ export class NodeProcessRunner implements ProcessRunner {
       this.exitDeferralCapMs,
       this.exitGraceMs,
       windowsKillOf(
-        launch.windowsVerbatimArguments,
+        launch.windowsVerbatimArguments || options.killTree === true,
         options.killChildren === true || options.keepsTerminal === true,
         options.outlivesCaller === true,
       ),

@@ -15,7 +15,7 @@ Simlock trusts whoever holds a credential with everything that credential reache
 | --- | --- | --- |
 | `agent` token | A coding agent or CI job. | Its own leases, and the worker that holds each lease: commands on a leased device run on that worker as the user who runs the daemon. |
 | `viewer` token | A person or script that watches. | Read-only fleet state and live screens. No leases, commands or changes. |
-| `operator` token | A person or script that manages the fleet. | Every lease, worker, device, baseline, component, token and setting on the daemon that made it. Through a gateway, it can also lease and release any device on its workers, install and remove runtimes there, and read their configuration. A key that names a program (`gateway.admission.command`, `capabilities.agent-device.command`) is refused with `403 FORBIDDEN` over HTTP, over a remote session and from a gateway: set it on the daemon's machine with `simlock config set`. `/v1/agent-device` serves agent tokens and handover credentials, not operators. |
+| `operator` token | A person or script that manages the fleet. | Every lease, worker, device, baseline, component, token and setting on the daemon that made it. Through a gateway, it can also lease and release any device on its workers, install and remove runtimes there, and read their configuration. A key that names a program (`gateway.admission.command`, `capabilities.agent-device.command`), and `update.verify`, is refused with `403 FORBIDDEN` over HTTP, over a remote session and from a gateway: set it on the daemon's machine with `simlock config set`. `/v1/agent-device` serves agent tokens and handover credentials, not operators. |
 | `worker` token | One worker machine. | Joining that one worker to the gateway that made it. |
 | Handover credential | An agent you hand one lease to. | That one lease: read, renew, release and rotate it, and use its screen, input, tunnels, files and `/v1/agent-device`. It is refused `exec`, every other lease, new leases and admin routes. |
 | Sign-in proxy | Every person the proxy signs in. | The same as an operator token. |
@@ -53,6 +53,33 @@ To know how much disk a runtime or image needs, a worker reads the lists Apple a
 - A Redroid image reads neither list.
 
 The download itself is made by Xcode, `sdkmanager` or the container engine.
+
+## Updates
+
+An update installs a release only when Simlock's own release workflow built it. Before anything is downloaded, the daemon:
+
+1. Reads the release's signed statement from `registry.npmjs.org`, whatever registry your npm uses.
+2. Checks its signature with the keys of [sigstore](https://www.sigstore.dev), from `tuf-repo-cdn.sigstore.dev`, and that the signer is the release workflow on the `main` branch of Simlock's repository.
+3. Keeps the hash the statement names. The package npm then downloads must have that hash, so a mirror is fine: it can only hand over the same package.
+
+| What happens | The update |
+| --- | --- |
+| The statement is missing or wrong | Is refused with `UPDATE_NOT_VERIFIED`. |
+| One of the two servers does not answer, or not as it should | Is refused with `UPDATE_RESOLVE_FAILED`. Try again. |
+| The downloaded package has another hash | Fails at `installing`, and the old version stays. |
+
+The daemon runs on and takes leases in each case. The check takes a few seconds, 20 at most. It uses `https-proxy`, `noproxy` and `cafile` from your npm settings.
+
+On a machine that can reach only an npm mirror, turn the check off on that machine:
+
+```sh
+simlock config set update.verify false
+simlock daemon restart
+```
+
+An update then installs whatever the mirror gives, and `simlock doctor` warns about it.
+
+The check does not cover the first `npm i -g simlock` or an install by hand, the packages Simlock depends on, or the old version a failed update puts back.
 
 ## Deployment checklist
 

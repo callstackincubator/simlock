@@ -221,6 +221,7 @@ export interface AutoUpdateOptions {
   >;
   /** why: a component install or removal and a nuke hold no lease, and the update's restart would end one halfway. */
   readonly operatorWorkRunning: () => boolean;
+  readonly version: string;
 }
 
 export interface AutoUpdate {
@@ -238,20 +239,27 @@ type Stop = { readonly heldFor: string } | "other" | undefined;
 
 const TICK_INTERVAL_MS = 5 * 60_000;
 const NOW_MS = 24 * 60 * 60_000;
+// why: a tick comes every 5 minutes and with each lease that ends, and a check that cannot reach its servers takes up to 20 seconds each time.
+const UNRESOLVED_WAIT_MS = 15 * 60_000;
 
 const SKIP_REASONS: Readonly<Record<string, SkipReason>> = {
   UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
   UPDATE_SHARED_INSTALL: "shared-install",
   UPDATE_RESOLVE_FAILED: "resolve-failed",
   UPDATE_DATABASE_NEWER: "database-newer",
+  UPDATE_NOT_VERIFIED: "not-verified",
 };
+const FAILED_SKIPS: ReadonlySet<SkipReason> = new Set(["failed-before", "not-verified"]);
+const REMEDY = "waiting for a newer release or simlock update resume";
 
 export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   const { clock, config, leasing, coordinator, pick, eventBus, logger } = options;
   let lastSkip: AutoUpdateStatus["lastSkip"] = null;
-  // why: a `failed-before` skip names the failure S1 holds, so a resume that clears `failed` ends it at once, before any tick looks again.
+  // why: these skips name the failure S1 holds, so a resume that clears `failed` ends them at once, before any tick looks again.
   const shownSkip = (): AutoUpdateStatus["lastSkip"] =>
-    lastSkip?.reason === "failed-before" && coordinator.autoState().failed === undefined
+    lastSkip !== null &&
+    FAILED_SKIPS.has(lastSkip.reason) &&
+    coordinator.autoState().failed === undefined
       ? null
       : lastSkip;
   const status = (): AutoUpdateStatus =>
@@ -277,10 +285,37 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       "auto-update",
     );
   };
-  const skipFor = (to: string, error: unknown): boolean => {
+  let unresolved: { readonly to: string; readonly until: number } | undefined;
+  const waitsToResolve = (to: string): boolean =>
+    unresolved?.to === to &&
+    clock.now() < unresolved.until &&
+    coordinator.autoState().now === undefined;
+  // why: ADR 0147 §4: a release that is not ours stays that, so it is kept as one that failed; it is written before it is said, or a start in between would say it again. A write that fails keeps it in memory, and the skip is said all the same.
+  const leaveAlone = async (to: string): Promise<void> => {
+    const failed = {
+      from: options.version,
+      to,
+      stage: "installing",
+      at: clock.now(),
+      notVerified: true,
+    } as const;
+    try {
+      await coordinator.autoFile().update((record) => ({ ...record, failed }));
+    } catch (error: unknown) {
+      logger.warn("Could not write auto-update.json", { message: errorMessage(error) });
+    }
+  };
+  const skipFor = async (to: string, error: unknown): Promise<boolean> => {
     const reason = error instanceof DispatchError ? SKIP_REASONS[error.code] : undefined;
     if (reason === undefined) return false;
-    skip(to, reason, errorMessage(error));
+    // why: after a resume the release is tried afresh, and what comes of it is news again, though it is the same.
+    lastSkip = shownSkip();
+    if (reason === "not-verified") await leaveAlone(to);
+    if (reason === "resolve-failed") {
+      unresolved = { to, until: clock.now() + UNRESOLVED_WAIT_MS };
+    }
+    const more = reason === "not-verified" ? ` It is left alone: ${REMEDY}.` : "";
+    skip(to, reason, `${errorMessage(error)}${more}`);
     return true;
   };
   // why: a round is one window, or one local day with no window; it ends in a `busy` skip only when held leases stopped at least one attempt and nothing else stopped any.
@@ -310,6 +345,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     }
     busyTo = null;
     stoppedOtherwise = false;
+    unresolved = undefined;
   };
   const note = (stop: Stop): void => {
     if (stop === "other") stoppedOtherwise = true;
@@ -336,7 +372,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     try {
       await coordinator.requireInstall(to);
     } catch (error: unknown) {
-      if (skipFor(to, error)) return true;
+      if (await skipFor(to, error)) return true;
       throw error;
     }
     return coordinator.newerOnDisk(to);
@@ -354,7 +390,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     } catch (error: unknown) {
       await leasing.releaseUpdateHold();
       if (halted()) return "other";
-      if (!skipFor(to, error)) throw error;
+      if (!(await skipFor(to, error))) throw error;
       await dropNow();
       return "other";
     }
@@ -369,11 +405,12 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     }
     const failed = coordinator.autoState().failed;
     if (picked.to !== null && failed !== undefined && !isNewerVersion(picked.to, failed.to)) {
-      skip(
-        picked.to,
-        "failed-before",
-        `${failed.to} failed before (${failed.stage}); waiting for a newer release or simlock update resume`,
-      );
+      if (failed.notVerified === true) {
+        const why = `${failed.to} is not proved to come from Simlock's own release workflow`;
+        skip(picked.to, "not-verified", `${why}; ${REMEDY}`);
+      } else {
+        skip(picked.to, "failed-before", `${failed.to} failed before (${failed.stage}); ${REMEDY}`);
+      }
       return undefined;
     }
     return picked.to ?? undefined;
@@ -390,7 +427,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       await dropNow();
       return "other";
     }
-    return launch(to);
+    return waitsToResolve(to) ? "other" : launch(to);
   };
   const attempt = async (): Promise<void> => {
     if (attempting) {

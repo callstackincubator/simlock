@@ -981,6 +981,7 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         "proxy-signs-in-operators",
         "alert-destination-private",
         "node-lacks-security-fixes",
+        "update-unverified",
       ] as const
     ).map((kind) => ({ kind, message: "Found\u001b[31m.", remedy: "Fix it." }));
     const output = outputCapture();

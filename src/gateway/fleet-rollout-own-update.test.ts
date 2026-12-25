@@ -573,6 +573,58 @@ describe("the gateway's own update after a refused release (ADR 0125 §6)", () =
   });
 });
 
+describe("the gateway's own update to a release nobody can prove to be ours (ADR 0147 §4)", () => {
+  it.each(["the install check", "the start"] as const)(
+    "halts once with the reason when %s says so, checks it no more until a resume, and then goes on",
+    async (at) => {
+      const fleet = buildFleet();
+      addWorker(fleet, "wrk_a", "0.11.0");
+      const halts: unknown[] = [];
+      fleet.eventBus.subscribe("fleet.update-halted", ({ payload }) => halts.push(payload));
+      let wrong = true;
+      const asked: string[] = [];
+      const started: string[] = [];
+      const answer = (where: typeof at) => {
+        if (where !== at) return;
+        asked.push(where);
+        if (wrong) throw new SimlockError("UPDATE_NOT_VERIFIED", "domain", "npm has none", {});
+      };
+      const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+        version: "0.11.0",
+        step: () => ({ ok: true, to: "0.12.0", oldestWorker: "0.11.0" }),
+        update: {
+          requireInstall: async () => answer("the install check"),
+          start: async (to) => {
+            answer("the start");
+            started.push(to);
+            return true;
+          },
+        },
+      });
+
+      await rollout.tick();
+      await tick();
+      await rollout.tick();
+      await rollout.tick();
+      const halt = {
+        to: "0.12.0",
+        workerId: null,
+        reason: "gateway-failed",
+        message: "npm has none",
+      };
+      expect(rollout.report().halted).toMatchObject(halt);
+      expect(halts).toEqual([halt]);
+      expect(asked).toHaveLength(1);
+
+      wrong = false;
+      await rollout.resume();
+      await rollout.tick();
+      await tick();
+      expect(started).toEqual(["0.12.0"]);
+    },
+  );
+});
+
 describe("the gateway's own update and a pause during its install check (ADR 0125 §6)", () => {
   it("starts nothing and refuses nothing when the rollout is paused while the install is being checked", async () => {
     const fleet = buildFleet();

@@ -28,7 +28,13 @@ const haltedSchema = z.object({
 const recordSchema = z.looseObject({
   pending: stampSchema.optional(),
   lastUpdate: stampSchema.optional(),
-  failed: stampSchema.extend({ stage: z.enum(["installing", "restarting"]) }).optional(),
+  // why: `notVerified` marks a release that never got as far as installing, as nobody could prove who built it (ADR 0147 §4); an older simlock drops the mark and still leaves the release alone.
+  failed: stampSchema
+    .extend({
+      stage: z.enum(["installing", "restarting"]),
+      notVerified: z.literal(true).optional(),
+    })
+    .optional(),
   // why: the gateway's rollout keys (#2449): a halt, the pause, the operator's `now` and the release whose `fleet.update-finished` went out.
   halted: haltedSchema.optional(),
   paused: z.literal(true).optional(),
