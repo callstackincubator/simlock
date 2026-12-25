@@ -515,13 +515,14 @@ async function expectResultFile(
     return;
   }
   const written = JSON.parse(await filesystem.readFile(resultPath)) as { at: number };
+  const rollbackFailed = expected.stderr?.filter((line) => line.startsWith("rollback to")) ?? [];
   expect(written).toEqual({
     from: "0.3.0",
     to: "0.4.0",
     stage: expected.resultFile.stage ?? "restarting",
-    message: expected.resultFile.message,
+    message: [expected.resultFile.message, ...rollbackFailed].join("; "),
     at: expect.any(Number),
-    rolledBack: expected.resultFile.stage === undefined,
+    rolledBack: expected.resultFile.stage === undefined && rollbackFailed.length === 0,
   });
   expect(written.at).toBeGreaterThanOrEqual(EPOCH);
   expect(written.at).toBeLessThanOrEqual(clock.now());
@@ -1729,6 +1730,21 @@ describe("parseUpdaterArgs", () => {
       name: "a gateway's update",
       argv: ["--from", "0.3.0", "--to", "0.4.0-rc.1", "--pid", "7", "--gateway"],
       parsed: { from: "0.3.0", to: "0.4.0-rc.1", pid: 7, role: "gateway" },
+    },
+    {
+      name: "a gateway's update with its worker",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--pid", "7", "--gateway", "--with-worker"],
+      parsed: { from: "0.3.0", to: "0.4.0", pid: 7, role: "gateway", withWorker: true },
+    },
+    {
+      name: "--with-worker on a worker's update",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--pid", "7", "--with-worker"],
+      parsed: undefined,
+    },
+    {
+      name: "--with-worker on a gateway's restart",
+      argv: ["--restart", "--pid", "7", "--gateway", "--with-worker"],
+      parsed: undefined,
     },
     { name: "a missing --to", argv: ["--from", "0.3.0", "--pid", "7"], parsed: undefined },
     {

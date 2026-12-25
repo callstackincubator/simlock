@@ -96,6 +96,7 @@ import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
 import { ExecRuns } from "./exec-runs.js";
+import { GatewayUpdateHold } from "./gateway-update-hold.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { iosSlimming, startIosSlimming } from "./ios-slimming.js";
@@ -105,7 +106,12 @@ import {
   driversWithDefaults,
   windowSettings,
 } from "../driver-registry/index.js";
-import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
+import {
+  type InstallParts,
+  updateOptionsFor,
+  startHistory,
+  stopForRefusedHistory,
+} from "./composition-support.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
 
@@ -151,6 +157,7 @@ export interface SharedParts {
   /** why: told the history's start once the socket is claimed, so `startDaemon` can wait on it before it rewrites `config.json`. */
   readonly historyStarted: (outcome: Promise<void>) => void;
   readonly hostSystem: HostSystem;
+  readonly install: InstallParts;
   readonly idGenerator: IdGenerator;
   readonly ipc: IpcConnector & IpcListenerFactory;
   readonly logger: Logger;
@@ -193,6 +200,7 @@ export async function composeWorker(
     eventHistory,
     filesystem,
     hostSystem,
+    install,
     idGenerator,
     ipc,
     logger,
@@ -344,7 +352,9 @@ export async function composeWorker(
   const hostFacts = new HostFactsReader({
     clock,
     drivers,
+    hostName: install.hostName,
     logger: logger.child("host-facts"),
+    packageRoot: install.packageRoot,
     system: hostSystem,
   });
   void hostFacts.refresh();
@@ -719,6 +729,7 @@ export async function composeWorker(
     });
     leasing.announceQueueDepth();
   };
+  const operatorWorkRunning = (): boolean => components.busy || core.nuke.busy;
   let update: ReturnType<typeof createUpdateCoordinator> | undefined;
   let autoUpdate: AutoUpdate | undefined;
   const tokenConnections = createTokenConnections();
@@ -763,6 +774,11 @@ export async function composeWorker(
     hostFacts: () => fitHostFacts(hostFacts.current()),
     ...(hostLoad === undefined ? {} : { hostLoad, load: () => fitHostLoad(hostLoad.current()) }),
     ...(gatewayUplink === undefined ? {} : { gatewayState: () => gatewayUplink.state.current() }),
+    gatewayUpdateHold: new GatewayUpdateHold({
+      leasing,
+      updating: () => (update?.state().update ?? null) !== null,
+      operatorWorkRunning,
+    }),
     ...(memoryPressure === undefined
       ? {}
       : {
@@ -1020,7 +1036,7 @@ export async function composeWorker(
       pick: () => versionCheck.pick(),
       leasing,
       coordinator: update,
-      operatorWorkRunning: () => components.busy || core.nuke.busy,
+      operatorWorkRunning,
     });
   }
   const daemonStarted = daemon.start().finally(() => {

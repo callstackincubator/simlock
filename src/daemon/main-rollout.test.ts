@@ -97,6 +97,7 @@ async function startGateway(
     registryDown?: boolean;
     files?: Readonly<Record<string, string>>;
     npm?: FakeNpmCli;
+    otherRoleRunning?: boolean;
   } = {},
 ) {
   const launcher = new FakeUpdaterLauncher();
@@ -127,7 +128,11 @@ async function startGateway(
       logger: new NoopLogger(),
       npm,
       role: "gateway",
-      updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+      updater: {
+        launcher,
+        otherRoleRunning: async () => options.otherRoleRunning === true,
+        packageRoot: "/opt/simlock",
+      },
       version: "0.3.0",
     } as StartDaemonOptions),
   );
@@ -171,15 +176,19 @@ async function joinWorker(
     ...extra,
   });
   runningDaemons.push(worker);
+  // why: the uplink is open before the gateway's first status read of the worker lands, and a view without that read has no install to tell the worker from the gateway's own; the test goes on from the read, which the view shows as its health, so the clock it advances next never meets a worker the gateway has not yet read.
   await expect
-    .poll(async () => (await workersOf(gateway.daemon))[0]?.connection, POLL)
-    .toBe("connected");
+    .poll(async () => {
+      const [view] = await workersOf(gateway.daemon);
+      return view?.connection === "connected" && view.health !== undefined;
+    }, POLL)
+    .toBe(true);
   return worker;
 }
 
 async function workersOf(daemon: DaemonServer) {
   const { workers } = (await daemon.dispatch("worker.list", {}, operator)) as {
-    workers: { id: string; connection: string; held: boolean; version?: string }[];
+    workers: { id: string; connection: string; health?: string; held: boolean; version?: string }[];
   };
   return workers;
 }
@@ -248,6 +257,61 @@ describe("a gateway's rollout composed by startDaemon", () => {
     await expect.poll(() => asked(gateway.npm), POLL).not.toEqual([]);
     expect(asked(workerNpm)).toEqual([]);
     expect(workerNpm.calls.some((call) => call.path === "deprecated")).toBe(true);
+  });
+
+  it.each([
+    { name: "names the package root itself", root: "/opt/simlock" },
+    { name: "names a link to the package root", root: "/linked-simlock" },
+  ])(
+    "updates a gateway and the worker on its install together when the worker $name: that worker is never counted, and the one launch names it",
+    async ({ root }) => {
+      // why: the registry is down at the start, so the launch comes from the daily check alone, which steps to 0.5.0 only when the 0.2.0 worker is left out of the count (0.4.0 otherwise); the gateway's shared-install check would refuse the update were the worker not on its install.
+      const gateway = await startGateway({ otherRoleRunning: true, registryDown: true });
+      const workerFilesystem = new MemoryFilesystem();
+      await workerFilesystem.mkdirp("/opt/simlock");
+      workerFilesystem.defineSymlink("/linked-simlock", "/opt/simlock");
+      await joinWorker(gateway, "0.2.0", {
+        filesystem: workerFilesystem,
+        updater: {
+          launcher: new FakeUpdaterLauncher(),
+          otherRoleRunning: async () => true,
+          packageRoot: root,
+        },
+      });
+
+      (gateway.npm as ReleaseNpm).down = false;
+      gateway.clock.advance(DAY_MS);
+      await expect
+        .poll(() => gateway.npm.calls.some((call) => call.path === "simlock.oldestWorker"), POLL)
+        .toBe(true);
+      await flush();
+      // why: one advance to the next tick, then the clock stands still: the worker answers over a real socket, and a clock that went on with every poll would end the bounds of the gateway's calls first and close the uplink.
+      gateway.clock.advance(TICK_MS);
+      await expect
+        .poll(() => gateway.launcher.launches, POLL)
+        .toMatchObject([{ to: "0.5.0", withWorker: true }]);
+    },
+  );
+
+  it("launches no update for a worker on its install while no worker runs in the gateway's own home (B27)", async () => {
+    const gateway = await startGateway({ otherRoleRunning: false });
+    const workerFilesystem = new MemoryFilesystem();
+    await workerFilesystem.mkdirp("/opt/simlock");
+    await joinWorker(gateway, "0.2.0", {
+      filesystem: workerFilesystem,
+      updater: {
+        launcher: new FakeUpdaterLauncher(),
+        otherRoleRunning: async () => true,
+        packageRoot: "/opt/simlock",
+      },
+    });
+
+    // why: one advance to the first tick, then the clock stands still: a clock advanced on every poll runs the worker's uplink out, and a worker no longer joined is a case of its own.
+    gateway.clock.advance(DAY_MS);
+    await expect
+      .poll(async () => (await autoUpdateOf(gateway.daemon)).lastSkip, POLL)
+      .toMatchObject({ reason: "shared-install" });
+    expect(gateway.launcher.launches).toEqual([]);
   });
 
   it("carries the rollout's last skip and the last automatic update in autoUpdate, taking no step in the 5 minutes after its start", async () => {

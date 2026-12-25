@@ -580,20 +580,21 @@ describe("CLI: daemon install (#830)", () => {
     }
   });
 
-  it("daemon uninstall finds the updater of its own role in the root folder, and is not held by the other role's", async () => {
+  it("daemon uninstall finds the updater of its own role in the root folder, a gateway's that takes the worker with it included, and is not held by the other role's", async () => {
     const root = "/Users/me/.simlock";
     const outcomes = [];
-    for (const [role, updating] of [
-      ["worker", "worker"],
-      ["worker", "gateway"],
-      ["gateway", "gateway"],
+    for (const [role, updating, withWorker] of [
+      ["worker", "worker", undefined],
+      ["worker", "gateway", undefined],
+      ["worker", "gateway", true],
+      ["gateway", "gateway", undefined],
     ] as const) {
       const filesystem = new MemoryFilesystem();
       await filesystem.mkdirp(root);
       // why: this test's own pid is alive on every platform, and its command line is not read, so it may be an updater.
       await filesystem.writeFileAtomic(
         `${root}/updater.json`,
-        JSON.stringify({ pid: process.pid, role: updating, to: "0.7.0" }),
+        JSON.stringify({ pid: process.pid, role: updating, to: "0.7.0", withWorker }),
       );
       const serviceManager = new FakeServiceManager({
         state: { state: "installed", path: "/x.plist" },
@@ -639,6 +640,7 @@ describe("CLI: daemon install (#830)", () => {
     expect(outcomes).toEqual([
       { exitCode: 1, uninstalls: 0 },
       { exitCode: 0, uninstalls: 1 },
+      { exitCode: 1, uninstalls: 0 },
       { exitCode: 1, uninstalls: 0 },
     ]);
   });

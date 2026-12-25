@@ -12,6 +12,7 @@ import {
   resolveSimlockHome,
 } from "../ports/service/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
+import type { HostInfo } from "../ports/host/index.js";
 import type { IpcConnector, IpcListenerFactory } from "../ports/link/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
 import type { Logger } from "../ports/logging/index.js";
@@ -36,6 +37,24 @@ export interface UpdateOptionsParts {
   readonly versionCheck: VersionCheck;
 }
 
+/** why: what an install id hashes (ADR 0125 §10): this machine's name and the package's real path. */
+export interface InstallParts {
+  readonly hostName: string;
+  readonly packageRoot: string;
+}
+
+export const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+/** why: ADR 0125 §10: the install id hashes the real path, so a link to the package and the package itself are one install; a path that cannot be resolved stands for itself, since a daemon must start. */
+export async function installFor(
+  filesystem: Filesystem,
+  hostInfo: HostInfo,
+  packageRoot: string,
+): Promise<InstallParts> {
+  const real = await filesystem.realpath(packageRoot).catch(() => packageRoot);
+  return { hostName: hostInfo.hostName(), packageRoot: real };
+}
+
 // why: both roles share these; each adds what it holds leases with.
 export function updateOptionsFor(
   parts: UpdateOptionsParts,
@@ -58,7 +77,7 @@ export function updateOptionsFor(
           daemonDataDirectory(resolveSimlockHome(), role === "worker" ? "gateway" : "worker"),
         ),
       ),
-    packageRoot: fileURLToPath(new URL("../../", import.meta.url)),
+    packageRoot: PACKAGE_ROOT,
     pid: process.pid,
     role,
     settings: parts.settings,

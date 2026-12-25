@@ -11,6 +11,10 @@ export interface LiveUpdater {
   readonly pid: number;
   readonly role: DaemonRole;
   readonly to: string;
+  /** why: with `withWorker`, what the worker it started shows as its own update. */
+  readonly from?: string | undefined;
+  /** why: ADR 0125 §10: a gateway's updater that also stops and starts the worker of its install. */
+  readonly withWorker?: boolean | undefined;
 }
 
 export interface UpdaterLockPorts {
@@ -28,6 +32,8 @@ const lockSchema = z.object({
   pid: z.number().int().min(1),
   role: z.enum(["worker", "gateway"]),
   to: z.string(),
+  from: z.string().optional(),
+  withWorker: z.boolean().optional(),
 });
 
 function parseLock(contents: string): LiveUpdater | undefined {

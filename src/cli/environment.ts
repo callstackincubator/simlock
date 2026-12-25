@@ -466,7 +466,9 @@ function updaterLookups(
     updater: async () => {
       const { updater, supervisor } = await load();
       const live = await updater.liveUpdater({ filesystem, supervisor, simlockHome });
-      return live?.role === daemonHome.role ? live : undefined;
+      // why: ADR 0125 §10: a gateway's updater may also stop and start the worker, which makes it the worker's updater too.
+      const taken = daemonHome.role === "worker" && live?.withWorker === true;
+      return live?.role === daemonHome.role || taken ? live : undefined;
     },
   };
 }

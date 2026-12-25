@@ -323,6 +323,26 @@ describe("GatewayService", () => {
     await harness.service.stop();
   });
 
+  it("carries a worker's install id in its view, and a status without one, from a worker one release older, leaves the view connected", async () => {
+    const harness = fleet();
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    const base = statusFixture();
+    worker.status = { ...base, host: { ...base.host, install: "0123456789abcdef" } };
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() =>
+      expect(harness.service.workers.view("wrk_1")?.host?.install).toBe("0123456789abcdef"),
+    );
+
+    worker.status = base;
+    harness.clock.advance(REFRESH_MS);
+    await vi.waitFor(() =>
+      expect(harness.service.workers.view("wrk_1")?.host?.install).toBeUndefined(),
+    );
+    expect(harness.service.workers.view("wrk_1")?.connection).toBe("connected");
+    await harness.service.stop();
+  });
+
   it("shows a worker's update, last update failure and latest version from its status, and a later status without an update clears it", async () => {
     const harness = fleet();
     await harness.service.start();

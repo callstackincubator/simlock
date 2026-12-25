@@ -8,6 +8,8 @@
  * Nothing here enforces `status.get`'s size bounds; the contract's `fitHostFacts` does, where the
  * daemon serves these.
  */
+import { createHash } from "node:crypto";
+
 import type { Clock } from "../ports/clock/index.js";
 import type { HostSystem } from "../ports/host/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
@@ -24,25 +26,36 @@ export const HOST_FACTS_MAX_AGE_MS = 60_000;
  */
 const TOOL_READ_TIMEOUT_MS = 30_000;
 
+/** why: ADR 0125 §10: the first 16 hex characters of SHA-256 over the host name, a NUL and the package root's real path; two daemons that report one id run from one install. */
+export function installId(hostName: string, packageRoot: string): string {
+  return createHash("sha256").update(`${hostName}\0${packageRoot}`).digest("hex").slice(0, 16);
+}
+
 export interface HostToolVersion extends DriverToolVersion {
   readonly platform: Platform;
 }
 
 export interface HostFacts extends HostSystem {
+  readonly install?: string;
   readonly tools: readonly HostToolVersion[];
 }
 
 export interface HostFactsReaderOptions {
   readonly clock: Clock;
   readonly drivers: readonly Pick<Driver, "platform" | "toolVersions">[];
+  readonly hostName: string;
   readonly logger?: Logger;
+  /** why: the package root's real path, so two daemons of one install give one id however they were started. */
+  readonly packageRoot: string;
   readonly system: HostSystem;
 }
 
 export class HostFactsReader {
   readonly #clock: Clock;
   readonly #drivers: HostFactsReaderOptions["drivers"];
+  readonly #hostName: string;
   readonly #logger: Logger;
+  readonly #packageRoot: string;
   readonly #system: HostSystem;
   /** why: Each driver's last successful answer, so one driver's failed read keeps its own tools. */
   readonly #toolsByDriver = new Map<number, readonly HostToolVersion[]>();
@@ -52,7 +65,9 @@ export class HostFactsReader {
   constructor(options: HostFactsReaderOptions) {
     this.#clock = options.clock;
     this.#drivers = options.drivers;
+    this.#hostName = options.hostName;
     this.#logger = options.logger ?? new NoopLogger();
+    this.#packageRoot = options.packageRoot;
     this.#system = options.system;
   }
 
@@ -62,6 +77,7 @@ export class HostFactsReader {
     }
     return {
       ...this.#system,
+      install: installId(this.#hostName, this.#packageRoot),
       tools: [...this.#toolsByDriver.keys()]
         .sort((left, right) => left - right)
         .flatMap((index) => this.#toolsByDriver.get(index) ?? []),

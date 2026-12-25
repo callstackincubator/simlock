@@ -102,6 +102,7 @@ const ROLE_MATRIX: ReadonlyArray<{
     role: "admin",
   },
   { name: "relay.cancel", input: { relayId: "r-1" }, role: "admin" },
+  { name: "update.hold", input: { held: true }, role: "admin" },
   { name: "alerts.test", input: { destination: "ops" }, role: "admin" },
 ];
 
@@ -226,6 +227,7 @@ const EFFECT_MATRIX: ReadonlyArray<{
     effect: "write",
   },
   { name: "relay.cancel", input: { relayId: "r-1" }, effect: "write" },
+  { name: "update.hold", input: { held: true }, effect: "write" },
   { name: "alerts.test", input: { destination: "ops" }, effect: "write" },
 ];
 

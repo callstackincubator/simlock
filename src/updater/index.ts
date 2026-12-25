@@ -50,6 +50,8 @@ interface UpdateRun extends RunCommon {
   readonly restart?: undefined;
   readonly from: string;
   readonly to: string;
+  /** why: ADR 0125 §10: a gateway's updater also stops, backs up and starts the worker of its install, through its own probe and data directory. */
+  readonly withWorker?: { readonly probe: DaemonProbe; readonly dataDirectory: string };
 }
 
 /** why: ADR 0099 §6: stop, wait and start again, with no install, no database copy and no rollback. */
@@ -195,6 +197,12 @@ async function within<T>(clock: Clock, limitMs: number, work: Promise<T>): Promi
   }
 }
 
+// why: a daemon the user stopped has no admin.token to stop it with; the wait that follows sees whether one still runs.
+function updateProbe(clock: Clock, probe: DaemonProbe): DaemonProbe {
+  const bound = boundProbe(clock, probe);
+  return { ...bound, stop: () => bound.stop().catch(() => undefined) };
+}
+
 function boundProbe(clock: Clock, probe: DaemonProbe): DaemonProbe {
   return {
     stop: async () => {
@@ -218,18 +226,15 @@ async function writeResult(
   options: UpdateRun,
   stage: "installing" | "restarting",
   message: string,
+  {
+    dataDirectory = options.dataDirectory,
+    rolledBack = stage === "restarting",
+  }: { readonly dataDirectory?: string; readonly rolledBack?: boolean } = {},
 ): Promise<void> {
-  const { clock, dataDirectory, filesystem, from, to } = options;
+  const { clock, filesystem, from, to } = options;
   await filesystem.writeFileAtomic(
     join(dataDirectory, RESULT_FILE),
-    JSON.stringify({
-      from,
-      to,
-      stage,
-      message,
-      at: clock.now(),
-      rolledBack: stage === "restarting",
-    }),
+    JSON.stringify({ from, to, stage, message, at: clock.now(), rolledBack }),
     { mode: 0o600 },
   );
 }
@@ -283,32 +288,95 @@ async function stoppedByAnother(
   return "the daemon was stopped meanwhile";
 }
 
-async function replaceDaemon(
+// why: the worker of the gateway's install is run through the same steps as the gateway, as the worker role with its own probe and data directory.
+function workerOf(options: UpdateRun): RunCommon | undefined {
+  const { clock, withWorker } = options;
+  if (withWorker === undefined) return undefined;
+  const { dataDirectory, probe } = withWorker;
+  return { ...options, role: "worker", probe: updateProbe(clock, probe), dataDirectory };
+}
+
+// why: a spawn that fails rejects, and past the stop that must not end the updater before it has started the daemons again.
+async function install(options: UpdateRun, version: string): Promise<string | undefined> {
+  try {
+    const installed = await options.npm.install(`simlock@${version}`);
+    return installed.ok ? undefined : installed.message;
+  } catch (error: unknown) {
+    return errorMessage(error);
+  }
+}
+
+async function startAll(roles: readonly RunCommon[], version: string): Promise<string | undefined> {
+  for (const role of roles) {
+    const reason = await startDaemon(role, version);
+    if (reason !== undefined) return reason;
+  }
+  return undefined;
+}
+
+/** why: `copied` names the roles whose databases were copied, so a rollback restores only those: with no copy taken, a restore would delete the live files. `kept` is a gateway of the new version another command started. */
+interface Replaced {
+  readonly copied: readonly RunCommon[];
+  readonly kept: boolean;
+  readonly reason: string | undefined;
+}
+
+async function backUp(role: RunCommon, copied: RunCommon[]): Promise<string | undefined> {
+  try {
+    await backupDatabases(role);
+  } catch (error: unknown) {
+    return errorMessage(error);
+  }
+  copied.push(role);
+  return undefined;
+}
+
+// why: a command of the user may start the worker again on the new version while the gateway still stops, so the worker's copy is taken right after its own stop, while nothing holds its databases.
+async function copyWorker(
+  worker: RunCommon | undefined,
+): Promise<Pick<Replaced, "copied" | "reason">> {
+  const copied: RunCommon[] = [];
+  return { copied, reason: worker === undefined ? undefined : await backUp(worker, copied) };
+}
+
+async function replaceDaemons(
   options: UpdateRun,
-): Promise<{ readonly copied: boolean; readonly reason: string | undefined }> {
-  const old = watchOldDaemon(options);
-  await options.probe.stop();
-  const settled = await awaitOldDaemon(options, old, keepRunning(options.to));
-  if (settled === "keep") return { copied: false, reason: undefined };
-  if (settled !== "free") return { copied: false, reason: settled.held };
-  await backupDatabases(options);
-  return { copied: true, reason: await startDaemon(options, options.to) };
+  worker: RunCommon | undefined,
+  workerCopy: Pick<Replaced, "copied" | "reason">,
+): Promise<Replaced> {
+  const copied = [...workerCopy.copied];
+  let kept = false;
+  try {
+    const old = watchOldDaemon(options);
+    await options.probe.stop();
+    const settled = await awaitOldDaemon(options, old, keepRunning(options.to));
+    if (settled !== "free" && settled !== "keep") return { copied, kept, reason: settled.held };
+    kept = settled === "keep";
+    const roles = [...(worker === undefined ? [] : [worker]), ...(kept ? [] : [options])];
+    // why: beside a kept gateway nothing is rolled back, so there is nothing to copy for and no copy to miss.
+    const notCopied = kept ? undefined : (workerCopy.reason ?? (await backUp(options, copied)));
+    if (notCopied !== undefined) return { copied, kept, reason: notCopied };
+    return { copied, kept, reason: await startAll(roles, options.to) };
+  } catch (error: unknown) {
+    // why: every daemon is stopped by now, so whatever threw is a reason to roll back, never the end of the updater.
+    return { copied, kept, reason: errorMessage(error) };
+  }
 }
 
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   if (given.restart === true) return runRestart(given);
-  const probe = boundProbe(given.clock, given.probe);
-  const options: UpdateRun = {
-    ...given,
-    // why: a daemon the user stopped has no admin.token to stop it with; the wait that follows sees whether one still runs.
-    probe: { ...probe, stop: () => probe.stop().catch(() => undefined) },
-  };
+  const options: UpdateRun = { ...given, probe: updateProbe(given.clock, given.probe) };
   options.stdout.on("error", () => undefined);
   writeLine(options, { stage: "installing" });
-  const { ownPid: pid, role, to } = options;
+  const { from, ownPid: pid, role, to, withWorker } = options;
   let other: LiveUpdater | undefined;
   try {
-    other = await takeUpdaterLock(options, { pid, role, to });
+    other = await takeUpdaterLock(options, {
+      pid,
+      role,
+      to,
+      ...(withWorker === undefined ? {} : { from, withWorker: true }),
+    });
   } catch (error: unknown) {
     return failInstall(options, `the update lock could not be taken: ${errorMessage(error)}`);
   }
@@ -348,54 +416,190 @@ async function failInstall(options: UpdateRun, message: string): Promise<number>
 }
 
 async function installAndReplace(options: UpdateRun): Promise<number> {
-  const { npm, probe, to } = options;
-  const installed = await npm.install(`simlock@${to}`);
-  if (!installed.ok) return failInstall(options, installed.message);
+  const { to } = options;
+  const notInstalled = await install(options, to);
+  if (notInstalled !== undefined) return failInstall(options, notInstalled);
   writeLine(options, { stage: "restarting" });
-  const { copied, reason } = await replaceDaemon(options);
+  const worker = workerOf(options);
+  if (worker !== undefined) {
+    await worker.probe.stop();
+    if (!(await waitUntilStopped(worker))) return giveUpOnWorker(options, worker);
+  }
+  const roles = worker === undefined ? [options] : [worker, options];
+  const { copied, kept, reason } = await replaceDaemons(options, worker, await copyWorker(worker));
   if (reason === undefined) {
-    await options.filesystem.rm(join(options.dataDirectory, BACKUP_DIRECTORY));
+    await removeBackups(roles);
     return 0;
   }
-  if ((await probe.state()) !== undefined) {
-    await probe.stop();
-    await waitUntilStopped(options);
-  }
-  if (!(await options.filesystem.exists(options.packageRoot))) {
-    options.stderr.write(`update to ${to} ended: simlock was uninstalled\n`);
-    return 1;
-  }
-  await writeResult(options, "restarting", `${to} did not start: ${reason}`);
-  const reinstalled = await npm.install(`simlock@${options.from}`);
-  let rollbackFailure: string | undefined;
-  if (reinstalled.ok) {
-    if (await stopAnsweringDaemon(options)) {
-      // why: with no copy taken, a restore would delete the live files.
-      if (copied) await restoreDatabases(options);
-      rollbackFailure = await startDaemon(options, options.from);
-    } else {
-      rollbackFailure = "a daemon still holds the socket, so the database copy was not restored";
-    }
+  if (kept) return reportFailedWorker(options, roles, reason);
+  return rollBack(options, roles, copied, reason);
+}
+
+async function removeBackups(roles: readonly RunCommon[]): Promise<void> {
+  for (const role of roles) await role.filesystem.rm(join(role.dataDirectory, BACKUP_DIRECTORY));
+}
+
+async function uninstalled(options: UpdateRun): Promise<boolean> {
+  if (await options.filesystem.exists(options.packageRoot)) return false;
+  options.stderr.write(`update to ${options.to} ended: simlock was uninstalled\n`);
+  return true;
+}
+
+// why: the worker was asked to stop and may do so late, and nobody else would start it again.
+async function startLateWorker(
+  options: UpdateRun,
+  worker: RunCommon,
+  version: string,
+): Promise<void> {
+  if (await worker.probe.listening()) return;
+  const notStarted = await startAll([worker], version).catch(errorMessage);
+  if (notStarted === undefined) return;
+  options.stderr.write(`the worker was not started on ${version}: ${notStarted}\n`);
+}
+
+// why: a gateway or a worker another command started on the new version meanwhile runs from this install and may have migrated its databases, so the old version is not put back under it; one that started while npm did so gets its version back. `version` is the one that belongs on the disk.
+async function reinstall(
+  options: UpdateRun,
+  worker: RunCommon,
+): Promise<{ readonly version: string; readonly failure: string | undefined }> {
+  const { from, to } = options;
+  const newRuns = async (): Promise<boolean> =>
+    (await options.probe.state())?.version === to || (await worker.probe.state())?.version === to;
+  if (await newRuns()) return { version: to, failure: undefined };
+  const failure = await install(options, from);
+  if (failure !== undefined || !(await newRuns())) return { version: from, failure };
+  return { version: to, failure: await install(options, to) };
+}
+
+// why: the gateway still runs, so nothing is restored: the old version goes back on disk.
+async function giveUpOnWorker(options: UpdateRun, worker: RunCommon): Promise<number> {
+  const { from, to } = options;
+  if (await uninstalled(options)) return 1;
+  const { failure, version } = await reinstall(options, worker);
+  if (failure !== undefined) {
+    options.stderr.write(`rollback to ${from} failed: ${failure}\n`);
   } else {
-    rollbackFailure = reinstalled.message;
+    await startLateWorker(options, worker, version);
   }
-  if (rollbackFailure === undefined) {
-    await options.filesystem.rm(join(options.dataDirectory, BACKUP_DIRECTORY));
-  } else {
-    options.stderr.write(`rollback to ${options.from} failed: ${rollbackFailure}\n`);
-  }
+  const stuck = "the worker did not stop within 10 minutes";
+  const message =
+    failure === undefined ? stuck : `${stuck}, and ${version} was not installed again: ${failure}`;
+  options.stderr.write(`update to ${to} failed: ${message}\n`);
+  const rolledBack = version === from && failure === undefined;
+  await writeResult(options, "restarting", message, { rolledBack }).catch(() => undefined);
+  writeLine(options, { failed: { stage: "restarting", message } });
   return 1;
 }
 
+// why: the kept gateway may have migrated its databases to the new version and no copy from before exists, so neither it nor the install they share goes back. Only the worker is down, and both folders say so: the kept gateway reads its own once this updater has ended.
+async function reportFailedWorker(
+  options: UpdateRun,
+  roles: readonly RunCommon[],
+  reason: string,
+): Promise<number> {
+  const message = `the worker did not start on ${options.to}: ${reason}`;
+  options.stderr.write(`update to ${options.to} failed: ${message}\n`);
+  for (const { dataDirectory } of roles) {
+    await writeResult(options, "restarting", message, { dataDirectory, rolledBack: false }).catch(
+      () => undefined,
+    );
+  }
+  await removeBackups(roles).catch(() => undefined);
+  return 1;
+}
+
+async function rollBack(
+  options: UpdateRun,
+  roles: readonly RunCommon[],
+  copied: readonly RunCommon[],
+  reason: string,
+): Promise<number> {
+  const { from, to } = options;
+  // why: one role's failing step must not leave the other role down, so each step of a role is isolated and its failure is reported with the rest.
+  const failures: string[] = [];
+  const isolated = async (role: RunCommon, step: () => Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch (error: unknown) {
+      failures.push(`${role.role}: ${errorMessage(error)}`);
+    }
+  };
+  for (const role of roles) {
+    await isolated(role, async () => {
+      if ((await role.probe.state()) === undefined) return;
+      await role.probe.stop();
+      await waitUntilStopped(role);
+    });
+  }
+  if (await uninstalled(options)) return 1;
+  const notStarted = `${to} did not start: ${reason}`;
+  for (const role of roles) {
+    const { dataDirectory } = role;
+    await isolated(role, () => writeResult(options, "restarting", notStarted, { dataDirectory }));
+  }
+  const notReinstalled = await install(options, from);
+  if (notReinstalled !== undefined) failures.push(notReinstalled);
+  else {
+    for (const role of roles) {
+      await isolated(role, async () => {
+        const failure = await restoreAndStart(role, copied.includes(role), from);
+        if (failure !== undefined) failures.push(failure);
+      });
+    }
+  }
+  if (failures.length === 0) await removeBackups(roles);
+  else await reportFailedRollback(options, roles, notStarted, failures.join("; "));
+  return 1;
+}
+
+// why: the result was written before the rollback, so that the old daemon it starts finds it; one that failed must not go on saying that the old version is back.
+async function reportFailedRollback(
+  options: UpdateRun,
+  roles: readonly RunCommon[],
+  notStarted: string,
+  why: string,
+): Promise<void> {
+  const failed = `rollback to ${options.from} failed: ${why}`;
+  options.stderr.write(`${failed}\n`);
+  for (const { dataDirectory } of roles) {
+    await writeResult(options, "restarting", `${notStarted}; ${failed}`, {
+      dataDirectory,
+      rolledBack: false,
+    }).catch(() => undefined);
+  }
+}
+
+async function restoreAndStart(
+  role: RunCommon,
+  copied: boolean,
+  from: string,
+): Promise<string | undefined> {
+  if (!(await stopAnsweringDaemon(role))) {
+    return "a daemon still holds the socket, so the database copy was not restored";
+  }
+  // why: with no copy taken, a restore would delete the live files.
+  if (copied) await restoreDatabases(role);
+  return startDaemon(role, from);
+}
+
 // why: under a service manager the service may have restarted a daemon by now; its live databases must not be overwritten.
-async function stopAnsweringDaemon(options: RunUpdaterOptions): Promise<boolean> {
+async function stopAnsweringDaemon(options: RunCommon): Promise<boolean> {
   if (!(await options.probe.listening())) return true;
   await options.probe.stop();
   return waitUntilStopped(options);
 }
 
-async function backupDatabases(options: RunUpdaterOptions): Promise<void> {
-  const { dataDirectory, filesystem } = options;
+async function backupDatabases(options: RunCommon): Promise<void> {
+  try {
+    await copyDatabases(options);
+  } catch (error: unknown) {
+    throw new Error(`the ${options.role} databases were not copied: ${errorMessage(error)}`, {
+      cause: error,
+    });
+  }
+}
+
+async function copyDatabases({ dataDirectory, filesystem }: RunCommon): Promise<void> {
   // why: an earlier failed rollback leaves its copies here, and a stale -wal restored beside a newer database corrupts it.
   await filesystem.rm(join(dataDirectory, BACKUP_DIRECTORY));
   await filesystem.mkdirp(join(dataDirectory, BACKUP_DIRECTORY));
@@ -409,7 +613,7 @@ async function backupDatabases(options: RunUpdaterOptions): Promise<void> {
   }
 }
 
-async function restoreDatabases(options: RunUpdaterOptions): Promise<void> {
+async function restoreDatabases(options: RunCommon): Promise<void> {
   const { dataDirectory, filesystem } = options;
   for (const name of DATABASE_FILES) {
     const copy = join(dataDirectory, BACKUP_DIRECTORY, name);
@@ -506,8 +710,14 @@ export type UpdaterArguments =
       readonly to: string;
       readonly pid: number;
       readonly role: DaemonRole;
+      readonly withWorker?: true;
     }
-  | { readonly restart: true; readonly pid: number; readonly role: DaemonRole };
+  | {
+      readonly restart: true;
+      readonly pid: number;
+      readonly role: DaemonRole;
+      readonly withWorker?: undefined;
+    };
 
 const VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,64}$/;
 
@@ -515,16 +725,20 @@ function readFlags(argv: readonly string[]): {
   readonly values: Map<string, string>;
   readonly role: DaemonRole;
   readonly restart: boolean;
+  readonly withWorker: boolean;
 } {
   const values = new Map<string, string>();
   let role: DaemonRole = "worker";
   let restart = false;
+  let withWorker = false;
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index] ?? "";
     if (flag === "--gateway") {
       role = "gateway";
     } else if (flag === "--restart") {
       restart = true;
+    } else if (flag === "--with-worker") {
+      withWorker = true;
     } else if (["--from", "--to", "--pid"].includes(flag) && argv[index + 1] !== undefined) {
       values.set(flag, argv[index + 1] ?? "");
       index += 1;
@@ -532,11 +746,11 @@ function readFlags(argv: readonly string[]): {
       throw new Error(`bad updater arguments: ${flag}`);
     }
   }
-  return { values, role, restart };
+  return { values, role, restart, withWorker };
 }
 
 export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
-  const { values, role, restart } = readFlags(argv);
+  const { values, role, restart, withWorker } = readFlags(argv);
   const pid = Number(values.get("--pid"));
   if (!Number.isInteger(pid) || pid < 1) {
     throw new Error("bad updater arguments: --pid is required");
@@ -545,6 +759,7 @@ export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
     if (values.has("--from") || values.has("--to")) {
       throw new Error("bad updater arguments: --restart takes neither --from nor --to");
     }
+    if (withWorker) throw new Error("bad updater arguments: --restart takes no --with-worker");
     return { restart: true, pid, role };
   }
   const from = values.get("--from") ?? "";
@@ -552,5 +767,8 @@ export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
   if (!VERSION_PATTERN.test(from) || !VERSION_PATTERN.test(to)) {
     throw new Error("bad updater arguments: --from, --to and --pid are required");
   }
-  return { from, to, pid, role };
+  if (withWorker && role !== "gateway") {
+    throw new Error("bad updater arguments: --with-worker is for a gateway's update");
+  }
+  return { from, to, pid, role, ...(withWorker ? { withWorker } : {}) };
 }

@@ -12,11 +12,12 @@ import type {
 } from "./index.js";
 
 describe("simlock/admin", () => {
-  it("SimlockAdminClient as simlock/admin exports it has no relay methods", () => {
+  it("SimlockAdminClient as simlock/admin exports it has no relay or update-hold methods", () => {
     expectTypeOf<SimlockAdminClient>().not.toHaveProperty("relayRequest");
     expectTypeOf<SimlockAdminClient>().not.toHaveProperty("relayBody");
     expectTypeOf<SimlockAdminClient>().not.toHaveProperty("relayCancel");
     expectTypeOf<SimlockAdminClient>().not.toHaveProperty("openChannel");
+    expectTypeOf<SimlockAdminClient>().not.toHaveProperty("updateHold");
 
     expect(Object.keys(admin).filter((name) => /relay/i.test(name))).toEqual([]);
   });

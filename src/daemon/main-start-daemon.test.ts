@@ -847,6 +847,7 @@ describe("startDaemon", () => {
         arch: "arm64",
         os: "macOS",
         osVersion: "15.5",
+        install: expect.stringMatching(/^[0-9a-f]{16}$/),
         tools: [{ name: "emulator", platform: "android", version: "35.4.9" }],
       });
   });

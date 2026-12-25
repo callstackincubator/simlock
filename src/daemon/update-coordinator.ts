@@ -50,12 +50,16 @@ export interface UpdateCoordinator {
   request(input: UpdateInput): Promise<UpdateOutcome>;
   state(): UpdateProgress;
   restart(): Promise<void>;
-  requireInstall(): Promise<void>;
+  requireInstall(options?: { readonly withWorker?: boolean }): Promise<void>;
   newerOnDisk(to: string): Promise<boolean>;
   autoState(): AutoUpdateRecord;
   autoFile(): AutoUpdateFile;
   automaticReady(): boolean;
-  startAutomatic(to: string, canStart: () => boolean): Promise<AutomaticStart>;
+  startAutomatic(
+    to: string,
+    canStart: () => boolean,
+    options?: { readonly withWorker?: boolean },
+  ): Promise<AutomaticStart>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
   stop(): Promise<void>;
@@ -86,6 +90,8 @@ export interface UpdateCoordinatorOptions {
 const MESSAGE_MAX = 2000;
 const RESULT_FILE = "update-result.json";
 const UPDATER_POLL_MS = 2_000;
+// why: above every wait of an updater that has started this worker, its rollback included, so past it only one that hangs, or cannot be told from another program, still counts; the worker serves again then.
+const SHARED_UPDATE_LIMIT_MS = 30 * 60_000;
 
 // why: a line on the updater's pipe is wire input, so only these two shapes are read and anything else is dropped.
 const updaterLineSchema = z.union([
@@ -115,6 +121,7 @@ interface Run {
   readonly to: string;
   readonly startedAt: number;
   readonly automatic: boolean;
+  readonly withWorker?: boolean;
   forced: boolean;
   stage: UpdateState["stage"];
   leases: number;
@@ -141,6 +148,7 @@ class Coordinator implements UpdateCoordinator {
   readonly #autoFile: AutoUpdateFile;
   #stopped = false;
   #earlierUpdater: LiveUpdater | undefined;
+  #shared: Extract<UpdateState, { stage: "restarting" }> | undefined;
   #poll: TimerHandle | undefined;
   #installing: Promise<void> | undefined;
 
@@ -159,7 +167,7 @@ class Coordinator implements UpdateCoordinator {
 
   state(): UpdateProgress {
     return {
-      update: this.#run === undefined ? null : stateOf(this.#run),
+      update: this.#run === undefined ? (this.#shared ?? null) : stateOf(this.#run),
       lastUpdateFailure: this.#lastFailure,
       latestVersion: this.options.latestVersion(),
     };
@@ -180,8 +188,8 @@ class Coordinator implements UpdateCoordinator {
     return result;
   }
 
-  requireInstall(): Promise<void> {
-    return this.#requireNpmInstall();
+  requireInstall(options: { readonly withWorker?: boolean } = {}): Promise<void> {
+    return this.#requireNpmInstall(options.withWorker === true);
   }
 
   // why: a version put on disk by hand while this daemon ran is the operator's choice, and an automatic update would install an older release over it. It waits for a restart, so it is logged once and not at every tick. A file that cannot be read says nothing.
@@ -227,20 +235,30 @@ class Coordinator implements UpdateCoordinator {
   }
 
   // why: the caller already holds lease admission. A superseding run owns that hold, so only a cancelled attempt gives it back. The caller's policy can change while the install check or disk write is in flight.
-  startAutomatic(to: string, canStart: () => boolean): Promise<AutomaticStart> {
-    const result = this.#calls.then(() => this.#automatic(to, canStart));
+  startAutomatic(
+    to: string,
+    canStart: () => boolean,
+    options: { readonly withWorker?: boolean } = {},
+  ): Promise<AutomaticStart> {
+    const result = this.#calls.then(() =>
+      this.#automatic(to, canStart, options.withWorker === true),
+    );
     this.#calls = result.catch(() => undefined);
     return result;
   }
 
-  async #automatic(to: string, stillWanted: () => boolean): Promise<AutomaticStart> {
+  async #automatic(
+    to: string,
+    stillWanted: () => boolean,
+    withWorker: boolean,
+  ): Promise<AutomaticStart> {
     const { clock, eventBus, version: from } = this.options;
     const canStart = (): boolean => !this.#stopped && stillWanted();
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     if (this.#run !== undefined) return "superseded";
     if (!canStart()) return "cancelled";
     const startedAt = clock.now();
-    await this.#requireNpmInstall();
+    await this.#requireNpmInstall(withWorker);
     // why: the other role's updater holds the install too. A second one would end on its lock, and that would be remembered as this release failing.
     if ((await liveUpdater(this.options)) !== undefined) return "cancelled";
     if (!canStart()) return "cancelled";
@@ -269,6 +287,7 @@ class Coordinator implements UpdateCoordinator {
       to,
       startedAt,
       automatic: true,
+      ...(withWorker ? { withWorker } : {}),
       forced: false,
       stage: "waiting",
       leases: 0,
@@ -285,7 +304,7 @@ class Coordinator implements UpdateCoordinator {
   }
 
   async #restart(): Promise<void> {
-    if (this.#run !== undefined) {
+    if (this.#run !== undefined || this.#shared !== undefined) {
       throw new DispatchError("DAEMON_UPDATING", "The daemon is updating");
     }
     if (this.#restarting) return;
@@ -325,21 +344,22 @@ class Coordinator implements UpdateCoordinator {
     this.#refuseWhenStopped();
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     const run = this.#run;
-    if (run !== undefined) {
-      if (input.force === true && run.stage === "waiting") {
-        run.forced = true;
-        await this.#install(run);
-      }
-      return this.#outcome(false, null);
-    }
+    if (run !== undefined) await this.#forceIfAsked(run, input);
+    if (run !== undefined || this.#shared !== undefined) return this.#outcome(false, null);
     const to = await this.#resolve(input.version ?? "latest");
     const { version } = this.options;
     if (to === version || (input.version === undefined && !isNewerVersion(to, version))) {
       return { ...this.#outcome(false, to), upToDate: true };
     }
-    await this.#requireNpmInstall();
+    await this.#requireNpmInstall(false);
     await this.#begin(to, input.force === true);
     return this.#outcome(true, to);
+  }
+
+  async #forceIfAsked(run: Run, { force }: UpdateInput): Promise<void> {
+    if (force !== true || run.stage !== "waiting") return;
+    run.forced = true;
+    await this.#install(run);
   }
 
   async #resolve(spec: string): Promise<string> {
@@ -353,7 +373,8 @@ class Coordinator implements UpdateCoordinator {
     return viewed.output;
   }
 
-  async #requireNpmInstall(): Promise<void> {
+  // why: ADR 0125 §10: the updater of a gateway that takes its worker with it is the one updater of the install, so the other role running is no refusal.
+  async #requireNpmInstall(withWorker: boolean): Promise<void> {
     const { npm, filesystem, packageRoot, role, otherRoleRunning } = this.options;
     const install = await checkInstall({ npm, filesystem, packageRoot });
     if (!install.ok) {
@@ -362,7 +383,14 @@ class Coordinator implements UpdateCoordinator {
         `simlock was not installed with npm i -g (found ${install.foundPath}). Update it by hand.`,
       );
     }
-    if (await otherRoleRunning()) {
+    // why: B27 (pending the maintainer): the updater takes the worker of this daemon's own SIMLOCK_HOME, so a joined worker of the same install that runs elsewhere gives no worker to take, and the update would start one here and leave that worker alone.
+    if (withWorker && !(await otherRoleRunning())) {
+      throw new DispatchError(
+        "UPDATE_SHARED_INSTALL",
+        `no worker daemon runs in ${this.options.simlockHome}, so the worker that shares this install is not the one this update would restart`,
+      );
+    }
+    if (!withWorker && (await otherRoleRunning())) {
       const other = role === "worker" ? "gateway" : "worker";
       const flag = role === "worker" ? "--gateway " : "";
       throw new DispatchError(
@@ -422,6 +450,7 @@ class Coordinator implements UpdateCoordinator {
         entry: join(this.options.packageRoot, "dist", "updater", "main.js"),
         from: run.from,
         to: run.to,
+        ...(run.withWorker === true ? { withWorker: true } : {}),
         role: this.options.role,
         pid: this.options.pid,
         simlockHome: this.options.simlockHome,
@@ -511,8 +540,35 @@ class Coordinator implements UpdateCoordinator {
   // why: an updater an earlier daemon started may still install; it is looked for before the files are read, so a failure it writes in between is not missed.
   async readResultFile(): Promise<void> {
     const updater = await liveUpdater(this.options);
-    if (updater?.role === this.options.role) this.#earlierUpdater = updater;
+    if (updater !== undefined && this.#startsThisDaemon(updater)) this.#earlierUpdater = updater;
+    if (this.#earlierUpdater?.role === "gateway" && this.options.role === "worker") {
+      await this.#holdForShared(this.#earlierUpdater);
+    }
     await this.#settleEarlierUpdate();
+  }
+
+  #startsThisDaemon({ role, withWorker }: LiveUpdater): boolean {
+    return role === this.options.role || (this.options.role === "worker" && withWorker === true);
+  }
+
+  // why: ADR 0125 §10: that updater starts this worker before its gateway, and puts the database from before the update back when the gateway does not start: a lease granted meanwhile would be gone and its device nobody's. No request runs before the start has read this. The gateway reads it as an update, so its requests wait and are walked again once it is over.
+  async #holdForShared({ from = this.options.version, to }: LiveUpdater): Promise<void> {
+    await this.options.leasing.holdForUpdate();
+    const startedAt = this.options.clock.now();
+    this.#shared = { stage: "restarting", from, to, forced: false, startedAt };
+  }
+
+  async #endShared(): Promise<void> {
+    if (this.#shared === undefined) return;
+    this.#shared = undefined;
+    await this.options.leasing.releaseUpdateHold();
+  }
+
+  #sharedOverdue(): boolean {
+    const startedAt = this.#shared?.startedAt;
+    return (
+      startedAt !== undefined && this.options.clock.now() - startedAt >= SHARED_UPDATE_LIMIT_MS
+    );
   }
 
   // why: a stop before `installing` ends the update; from there on the update outlives the daemon, so the stop waits for a launch under way. An automatic attempt's write of `pending` ends first, or the next start would read it as a crash.
@@ -534,10 +590,12 @@ class Coordinator implements UpdateCoordinator {
   async #readAfter(earlier: LiveUpdater): Promise<void> {
     if ((await liveUpdater(this.options))?.pid === earlier.pid) {
       this.#awaitEarlierUpdater(earlier);
+      if (this.#sharedOverdue()) await this.#endShared();
       return;
     }
     if (this.#stopped) return;
     this.#earlierUpdater = undefined;
+    await this.#endShared();
     await this.#settleEarlierUpdate();
     this.#announceFailure();
   }

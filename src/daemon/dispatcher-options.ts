@@ -25,6 +25,7 @@ import type { DeviceCpuFigures } from "../core/device-cpu/index.js";
 import type { LatestPresence } from "../core/presence/index.js";
 import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { DeviceModeReader, LeaseCommands, QueueControl } from "../leasing/index.js";
+import type { GatewayUpdateHold } from "./gateway-update-hold.js";
 import type { LeaseFiles } from "../lease-files/index.js";
 import type { ModuleInputs } from "../modules/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -125,6 +126,7 @@ export interface DispatcherOptions {
   readonly load?: () => StatusLoad | undefined;
   /** why: absent on a worker with no gateway, which then says nothing about one. */
   readonly gatewayState?: () => StatusGateway;
+  readonly gatewayUpdateHold?: Pick<GatewayUpdateHold, "set">;
   readonly memoryPressure?: () => StatusMemoryPressure | undefined;
   readonly awaitReady: () => Promise<void>;
   readonly instanceId: string;
