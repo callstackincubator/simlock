@@ -388,7 +388,6 @@ describe("simlock update against a local npm registry", () => {
       pid: (await pidsHoldingSocket(env.socketPath))[0],
     });
     expect((await run(["daemon", "start"])).code).toBe(0);
-    const installed = await globalInstall();
     const { pid } = await running();
     // why: npm finds the global npmrc under the prefix, and the updater gives some calls a prefix of their own. `location=global` is a user's setting that wins over `--global=false`.
     const { npm_config_globalconfig: _named, ...unnamed } = npmEnv;
@@ -398,6 +397,7 @@ describe("simlock update against a local npm registry", () => {
     const userConfig = join(base, "location-npmrc");
     await writeFile(userConfig, "location=global\n");
     const updaterEnv = { ...unnamed, npm_config_userconfig: userConfig };
+    const installed = await globalInstall();
     // why: the updater is started as the daemon starts it, with the hash a check would have found signed.
     const updateTo = async (sha512: string) => {
       const updater = join(installedCli, "..", "..", "updater", "main.js");
