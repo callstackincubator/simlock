@@ -164,6 +164,8 @@ export interface GatewayDispatcherOptions {
   readonly autoUpdate?: () => AutoUpdateStatus;
   /** why: ADR 0125 §11; the daemon builds it from the rollout. */
   readonly updateControl?: UpdateControl;
+  /** why: the Node `doctor` judges; absent, this process's. */
+  readonly nodeVersion?: string;
   // why: ADR 0099 §2; `src/daemon` supplies it, since it alone knows the config file's path and the options the config was loaded with.
   readonly settings?: GatewaySettings;
   readonly host: AggregateStatusOptions["host"];
@@ -471,9 +473,9 @@ export class GatewayDispatcher {
         { operation: "doctor.run" },
       );
     }
-    const { config, tokens } = this.options;
+    const { config, nodeVersion, tokens } = this.options;
     return {
-      findings: await securityFindings({ config, role: "gateway", tokens }, session),
+      findings: await securityFindings({ config, nodeVersion, role: "gateway", tokens }, session),
       sources: [],
     };
   };

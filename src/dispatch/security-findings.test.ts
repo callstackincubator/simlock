@@ -14,6 +14,7 @@ function check(
     readonly url?: string;
     readonly alerts?: readonly string[];
     readonly tokens?: readonly Partial<Token>[];
+    readonly node?: string;
   } = {},
   sessionRole: "admin" | "agent" | "viewer" = "admin",
 ) {
@@ -38,6 +39,7 @@ function check(
         },
         http: { enabled: true, host: "127.0.0.1", ...setup.http },
       },
+      nodeVersion: setup.node ?? "99.0.0",
       role,
       tokens: { list: async () => tokens },
     },
@@ -176,13 +178,61 @@ describe("securityFindings", () => {
     expect(await check("gateway", { alerts: [...elsewhere, ...local] })).toHaveLength(4);
   });
 
+  it("node-lacks-security-fixes is both roles' finding for a listed line below its fixed version and for a line Node no longer supports, and names the version to move to and the role's own service and plain commands", async () => {
+    const lacks = "lacks security fixes";
+    const ended = "no longer supports";
+    const rows: readonly (readonly [string, string, string] | readonly [string])[] = [
+      ["22.23.1", lacks, "22.24.0"],
+      ["22.24.0"],
+      ["22.24.1"],
+      ["24.24.0"],
+      ["26.15.0", lacks, "26.15.1"],
+      ["26.15.1"],
+      ["26.15.1-nightly20261216abcdef0123", lacks, "26.15.1"],
+      ["26.16.0-nightly20261220abcdef0123"],
+      ["18.20.8", ended, "26.15.1"],
+      ["23.11.0", ended, "26.15.1"],
+      ["25.9.0", ended, "26.15.1"],
+      ["27.0.0"],
+      ["27.0.0-alpha.0.5.0"],
+      ["not-a-version"],
+    ];
+    for (const [role, program] of [
+      ["worker", "simlock"],
+      ["gateway", "simlock --gateway"],
+    ] as const) {
+      for (const [node, message, version] of rows) {
+        const findings = await check(role, { node });
+        const label = `${role} on ${node}`;
+        if (message === undefined) {
+          expect(findings, label).toEqual([]);
+          continue;
+        }
+        expect(findings, label).toHaveLength(1);
+        const [finding] = findings;
+        expect(finding?.kind, label).toBe("node-lacks-security-fixes");
+        expect(finding?.message, label).toContain(`Node ${node}`);
+        expect(finding?.message, label).toContain(message);
+        expect(finding?.remedy, label).toContain(
+          `On the ${role}'s machine install Node ${version} `,
+        );
+        expect(finding?.remedy.match(/`[^`]+`/g), label).toEqual([
+          `\`${program} daemon install\``,
+          `\`${program} daemon stop\``,
+          `\`${program} daemon start\``,
+        ]);
+      }
+    }
+  });
+
   it("only an admin session gets the findings", async () => {
     const setup = {
       http: { host: "0.0.0.0", proxyAuth: {} },
+      node: "26.15.0",
       tokens: [{}],
       url: "ws://gw.example.com",
     };
-    expect(await kinds("worker", setup)).toHaveLength(4);
+    expect(await kinds("worker", setup)).toHaveLength(5);
     expect(await kinds("worker", setup, "agent")).toEqual([]);
     expect(await kinds("worker", setup, "viewer")).toEqual([]);
   });

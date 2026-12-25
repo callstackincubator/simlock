@@ -89,7 +89,12 @@ export class AdminHandlers {
     if (this.options.doctor === undefined) throw new DoctorUnavailableError();
     // why: read first, so a token store that fails stops the run before `--fix` or a purge acts.
     const security = await securityFindings(
-      { config: this.options.config, role: "worker", tokens: this.options.tokens },
+      {
+        config: this.options.config,
+        nodeVersion: this.options.nodeVersion,
+        role: "worker",
+        tokens: this.options.tokens,
+      },
       session,
     );
     // why: `purgeOrphans` travels as its own flag all the way down, never folded into `fix`:

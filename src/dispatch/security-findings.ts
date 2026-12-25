@@ -4,6 +4,7 @@ import type { TokenOperations } from "../auth/index.js";
 import type { doctorReportSchema, SecurityFindingKind } from "../contract/index.js";
 import type { DispatchSession } from "./dispatch.js";
 import { hostReach } from "./host-reach.js";
+import { nodeWithoutFixes } from "./node-releases.js";
 
 type DoctorFinding = z.infer<typeof doctorReportSchema>["findings"][number];
 type SecurityFinding = Extract<DoctorFinding, { readonly kind: SecurityFindingKind }>;
@@ -27,6 +28,8 @@ export interface SecurityFindingsInput {
   readonly role: "worker" | "gateway";
   readonly config: SecurityConfig;
   readonly tokens: Pick<TokenOperations, "list"> | undefined;
+  /** why: the Node the daemon runs; absent, `process.versions.node`. A test names one, so its result does not depend on the machine's. */
+  readonly nodeVersion?: string | undefined;
 }
 
 const DOCS = "https://incubator.callstack.com/simlock/docs";
@@ -40,7 +43,7 @@ const HOST_SHOWN_MAX = 255;
  * not an agent's to know.
  */
 export async function securityFindings(
-  { config, role, tokens }: SecurityFindingsInput,
+  { config, nodeVersion = process.versions.node, role, tokens }: SecurityFindingsInput,
   session: Pick<DispatchSession, "role">,
 ): Promise<readonly SecurityFinding[]> {
   if (session.role !== "admin") return [];
@@ -50,6 +53,7 @@ export async function securityFindings(
   );
   const run = commandsOf(role);
   return [
+    ...nodeFindings(nodeVersion, role, run),
     ...(role === "worker" ? uplinkFindings(config.gateway.url, run) : []),
     ...httpFindings(config.http, role, run),
     ...tokenFindings(endless, role, run),
@@ -63,6 +67,23 @@ type Commands = (command: string) => string;
 function commandsOf(role: SecurityFindingsInput["role"]): Commands {
   const program = role === "gateway" ? "simlock --gateway" : "simlock";
   return (command) => `\`${program} ${command}\``;
+}
+
+// why: the daemon does not know whether a service starts it, so the remedy names both ways. A restart keeps the daemon's Node, so it is neither.
+function nodeFindings(
+  node: string,
+  role: SecurityFindingsInput["role"],
+  run: Commands,
+): SecurityFinding[] {
+  const found = nodeWithoutFixes(node);
+  if (found === undefined) return [];
+  return [
+    {
+      kind: "node-lacks-security-fixes",
+      message: `The daemon runs Node ${node}, ${found.reason}.`,
+      remedy: `On the ${role}'s machine install Node ${found.version} or a later release of that line. Then, with that Node, run ${run("daemon install")} if the daemon runs as a service, or else ${run("daemon stop")} and ${run("daemon start")}. See ${DOCS}/worker/daemon#move-the-daemon-to-a-newer-node`,
+    },
+  ];
 }
 
 function uplinkFindings(url: string | undefined, run: Commands): SecurityFinding[] {

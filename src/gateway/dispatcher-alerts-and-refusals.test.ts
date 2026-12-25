@@ -294,11 +294,13 @@ describe("GatewayDispatcher", () => {
     it("reports the gateway's own setup to an operator and nothing to an agent, and refuses fix and purgeOrphans", async () => {
       const { dispatcher } = harness({
         http: { enabled: true, host: "0.0.0.0", port: 4700 },
+        nodeVersion: "26.15.0",
         tokenRecords: [{ id: "tok_alex", role: "operator" }],
       });
       const report = await dispatcher.dispatch("doctor.run", {}, session());
 
       expect(report.findings.map(({ kind }) => kind)).toEqual([
+        "node-lacks-security-fixes",
         "http-exposed",
         "operator-token-never-expires",
       ]);

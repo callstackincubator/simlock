@@ -152,6 +152,11 @@
         "reason": "The production audit check CI runs (`pnpm run audit:prod`): option parsing and an allowlist shape check. Its test (src/audit-check.repo.test.ts) spawns it rather than imports it, so Fallow counts 0% coverage; the limits and their arithmetic are the ones of the .agents scripts' entry."
       },
       {
+        "files": ["scripts/node-releases-check.mjs"],
+        "maxCrap": 90,
+        "reason": "The weekly check of the Node version list: three small parsers and a report. Its test (src/node-releases-check.test.ts) spawns it rather than imports it, so Fallow counts 0% coverage and CRAP is cyclomatic squared plus cyclomatic; 90 is that of a cyclomatic-9 function, so the default cyclomatic and cognitive limits are the real ones."
+      },
+      {
         "files": ["src/agent-device/host/test-agent-device-supervisor.ts"],
         "maxCrap": 80,
         "reason": "The supervisor's tests arrange a process table, a clock, a filesystem and a scripted runner in one helper so each of its cases reads as one claim; the helper is branching setup, not logic under test."
