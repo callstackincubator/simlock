@@ -368,14 +368,14 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   const options: UpdateRun = { ...given, probe: updateProbe(given.clock, given.probe) };
   options.stdout.on("error", () => undefined);
   writeLine(options, { stage: "installing" });
-  const { ownPid: pid, role, to, withWorker } = options;
+  const { from, ownPid: pid, role, to, withWorker } = options;
   let other: LiveUpdater | undefined;
   try {
     other = await takeUpdaterLock(options, {
       pid,
       role,
       to,
-      ...(withWorker === undefined ? {} : { withWorker: true }),
+      ...(withWorker === undefined ? {} : { from, withWorker: true }),
     });
   } catch (error: unknown) {
     return failInstall(options, `the update lock could not be taken: ${errorMessage(error)}`);

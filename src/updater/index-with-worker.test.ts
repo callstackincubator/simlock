@@ -249,7 +249,7 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
     expect(both.exit, "both start").toBe(0);
     expect(both.installs).toEqual(["simlock@0.4.0"]);
     expect(both.locks, "one lock names the update of both roles").toEqual([
-      { pid: UPDATER_PID, role: "gateway", to: "0.4.0", withWorker: true },
+      { pid: UPDATER_PID, role: "gateway", to: "0.4.0", from: "0.3.0", withWorker: true },
     ]);
     expect(both.lockLeft).toBe(false);
     expect(both.log).toEqual(["stop:worker", "stop:gateway", "start:worker", "start:gateway"]);

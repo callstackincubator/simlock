@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
 import { EventBus } from "../bus/index.js";
@@ -10,6 +10,7 @@ import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeIpcTransport } from "../ports/link/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { createDaemonProbe } from "../updater/index.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { eventPayload } from "../test-support/events.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
@@ -774,6 +775,82 @@ describe("daemon.update", () => {
 });
 
 // why: a stop lands between two awaits of one call, an ordering no request over the socket can force.
+describe("a worker started by the updater it shares with its gateway (ADR 0125 §10)", () => {
+  const UPDATER = "/usr/bin/node /opt/simlock/dist/updater/main.js";
+  const lock = { pid: 555, role: "gateway", from: "0.3.0", to: "0.4.0", withWorker: true };
+  const asking = { model: "iPhone 16", osVersion: "26.5", platform: "ios" as const };
+
+  async function startedByUpdater() {
+    const supervisor = new FakeProcessSupervisor([555]);
+    supervisor.answerCommandLine(555, UPDATER);
+    const harness = await createHarness({
+      update: {
+        npm: new FakeNpmCli({ view: [{ ok: true, output: "0.5.0" }] }),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.4.0",
+        supervisor,
+        lock: JSON.stringify(lock),
+      },
+    });
+    const client = await createClient(harness.socketPath);
+    await hello(client);
+    const shown = async () =>
+      ((await client.request("status.get", {})).payload as { daemon: { update: unknown } }).daemon
+        .update;
+    return { ...harness, client, shown, supervisor };
+  }
+
+  it.each([
+    ["has ended", 2_000, ({ supervisor }) => supervisor.markDead(555)],
+    [
+      "left a pid that another program has now",
+      2_000,
+      ({ supervisor }) => supervisor.answerCommandLine(555, "/usr/bin/vim notes.txt"),
+    ],
+    [
+      "has given up its lock",
+      2_000,
+      ({ updateFilesystem }) => updateFilesystem.rm("/home/simlock/updater.json"),
+    ],
+    ["never ends", 30 * 60_000, () => undefined],
+  ] satisfies [string, number, (rig: Awaited<ReturnType<typeof startedByUpdater>>) => unknown][])(
+    "refuses new leases from its first moment, on every way in, and takes them by itself once that updater %s",
+    async (_name, withinMs, ends) => {
+      const rig = await startedByUpdater();
+      const refused = await rig.client.request("lease.request", { ...asking, requesterId: "a" });
+      expect(refused).toMatchObject({ ok: false, error: { code: "DAEMON_UPDATING" } });
+      await expect(
+        rig.daemon.dispatch(
+          "lease.request",
+          { ...asking, requesterId: "gw:one:b", noWait: true, allowDownload: false },
+          {
+            via: "uplink",
+            principal: "gateway",
+            role: "admin",
+            manageEventSubscription: () => undefined,
+          },
+        ),
+      ).rejects.toMatchObject({ name: "DaemonUpdatingError" });
+      expect(await rig.shown(), "a gateway waits for a worker that says so").toMatchObject({
+        stage: "restarting",
+        from: "0.3.0",
+        to: "0.4.0",
+      });
+
+      const released = vi.spyOn(rig.engine.leasing, "releaseUpdateHold");
+      await ends(rig);
+      await advanceUntil(rig.clock, () => released.mock.calls.length > 0, {
+        withinMs: withinMs + 60_000,
+        stepMs: Math.max(2_000, withinMs / 30),
+      });
+      expect(await rig.shown()).toBeNull();
+      await expect(
+        rig.client.request("lease.request", { ...asking, requesterId: "a" }),
+      ).resolves.toMatchObject({ ok: true });
+    },
+  );
+});
+
 describe("the update coordinator when the daemon stops", () => {
   type Gate = "lookup" | "install check" | "lease hold" | "launch";
 

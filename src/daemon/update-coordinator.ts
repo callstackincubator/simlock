@@ -90,6 +90,8 @@ export interface UpdateCoordinatorOptions {
 const MESSAGE_MAX = 2000;
 const RESULT_FILE = "update-result.json";
 const UPDATER_POLL_MS = 2_000;
+// why: above every wait of an updater that has started this worker, its rollback included, so past it only one that hangs, or cannot be told from another program, still counts; the worker serves again then.
+const SHARED_UPDATE_LIMIT_MS = 30 * 60_000;
 
 // why: a line on the updater's pipe is wire input, so only these two shapes are read and anything else is dropped.
 const updaterLineSchema = z.union([
@@ -146,6 +148,7 @@ class Coordinator implements UpdateCoordinator {
   readonly #autoFile: AutoUpdateFile;
   #stopped = false;
   #earlierUpdater: LiveUpdater | undefined;
+  #shared: Extract<UpdateState, { stage: "restarting" }> | undefined;
   #poll: TimerHandle | undefined;
   #installing: Promise<void> | undefined;
 
@@ -164,7 +167,7 @@ class Coordinator implements UpdateCoordinator {
 
   state(): UpdateProgress {
     return {
-      update: this.#run === undefined ? null : stateOf(this.#run),
+      update: this.#run === undefined ? (this.#shared ?? null) : stateOf(this.#run),
       lastUpdateFailure: this.#lastFailure,
       latestVersion: this.options.latestVersion(),
     };
@@ -301,7 +304,7 @@ class Coordinator implements UpdateCoordinator {
   }
 
   async #restart(): Promise<void> {
-    if (this.#run !== undefined) {
+    if (this.#run !== undefined || this.#shared !== undefined) {
       throw new DispatchError("DAEMON_UPDATING", "The daemon is updating");
     }
     if (this.#restarting) return;
@@ -348,6 +351,7 @@ class Coordinator implements UpdateCoordinator {
       }
       return this.#outcome(false, null);
     }
+    if (this.#shared !== undefined) return this.#outcome(false, null);
     const to = await this.#resolve(input.version ?? "latest");
     const { version } = this.options;
     if (to === version || (input.version === undefined && !isNewerVersion(to, version))) {
@@ -536,8 +540,35 @@ class Coordinator implements UpdateCoordinator {
   // why: an updater an earlier daemon started may still install; it is looked for before the files are read, so a failure it writes in between is not missed.
   async readResultFile(): Promise<void> {
     const updater = await liveUpdater(this.options);
-    if (updater?.role === this.options.role) this.#earlierUpdater = updater;
+    if (updater !== undefined && this.#startsThisDaemon(updater)) this.#earlierUpdater = updater;
+    if (this.#earlierUpdater?.role === "gateway" && this.options.role === "worker") {
+      await this.#holdForShared(this.#earlierUpdater);
+    }
     await this.#settleEarlierUpdate();
+  }
+
+  #startsThisDaemon({ role, withWorker }: LiveUpdater): boolean {
+    return role === this.options.role || (this.options.role === "worker" && withWorker === true);
+  }
+
+  // why: ADR 0125 §10: that updater starts this worker before its gateway, and puts the database from before the update back when the gateway does not start: a lease granted meanwhile would be gone and its device nobody's. No request runs before the start has read this. The gateway reads it as an update, so its requests wait and are walked again once it is over.
+  async #holdForShared({ from = this.options.version, to }: LiveUpdater): Promise<void> {
+    await this.options.leasing.holdForUpdate();
+    const startedAt = this.options.clock.now();
+    this.#shared = { stage: "restarting", from, to, forced: false, startedAt };
+  }
+
+  async #endShared(): Promise<void> {
+    if (this.#shared === undefined) return;
+    this.#shared = undefined;
+    await this.options.leasing.releaseUpdateHold();
+  }
+
+  #sharedOverdue(): boolean {
+    const startedAt = this.#shared?.startedAt;
+    return (
+      startedAt !== undefined && this.options.clock.now() - startedAt >= SHARED_UPDATE_LIMIT_MS
+    );
   }
 
   // why: a stop before `installing` ends the update; from there on the update outlives the daemon, so the stop waits for a launch under way. An automatic attempt's write of `pending` ends first, or the next start would read it as a crash.
@@ -559,10 +590,12 @@ class Coordinator implements UpdateCoordinator {
   async #readAfter(earlier: LiveUpdater): Promise<void> {
     if ((await liveUpdater(this.options))?.pid === earlier.pid) {
       this.#awaitEarlierUpdater(earlier);
+      if (this.#sharedOverdue()) await this.#endShared();
       return;
     }
     if (this.#stopped) return;
     this.#earlierUpdater = undefined;
+    await this.#endShared();
     await this.#settleEarlierUpdate();
     this.#announceFailure();
   }
