@@ -17,9 +17,11 @@ import {
   FakeDaemonLauncher,
   FakeNpmCli,
   FakeUpdaterLauncher,
+  type NpmReleaseOutcome,
   resolveDaemonSocketPath,
 } from "../ports/service/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
 import { hostFakes } from "../test-support/host-fakes.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
@@ -72,23 +74,39 @@ async function startOn(options: Partial<StartDaemonOptions>, http = true): Promi
 }
 
 const GATEWAY_VERSION = "0.14.0";
-const startGateway = (): Promise<Started> =>
-  startOn({
+async function startGateway(
+  own: { readonly launcher?: FakeUpdaterLauncher; readonly npm?: FakeNpmCli } = {},
+): Promise<Started> {
+  const filesystem = new MemoryFilesystem();
+  await filesystem.mkdirp("/opt/simlock");
+  return startOn({
     drivers: [],
-    npm: new FakeNpmCli({ view: [{ ok: true, output: GATEWAY_VERSION }] }),
+    filesystem,
+    npm: own.npm ?? new FakeNpmCli({ view: [{ ok: true, output: GATEWAY_VERSION }] }),
     role: "gateway",
+    updater: {
+      launcher: own.launcher ?? new FakeUpdaterLauncher(),
+      otherRoleRunning: async () => false,
+      packageRoot: "/opt/simlock",
+    },
     version: GATEWAY_VERSION,
   });
+}
 
 class RegistryNpm extends FakeNpmCli {
   constructor(latest: string) {
     super({ globalRoot: [{ ok: true, output: "/opt" }], view: [{ ok: true, output: latest }] });
   }
 
-  override async view(spec: string) {
+  /** why: what every release here says it reads; `undefined` is a release that says nothing. */
+  databases: unknown;
+
+  override async view(spec: string): Promise<NpmReleaseOutcome> {
     const latest = await super.view(spec);
     const version = spec.slice("simlock@".length);
-    return version === "latest" ? latest : ({ ok: true, output: version } as const);
+    if (!latest.ok) return latest;
+    const output = version === "latest" ? latest.output : version;
+    return { ok: true, output, databases: this.databases };
   }
 }
 
@@ -102,10 +120,14 @@ interface Row {
 async function startWorker(
   { running, latest = "0.15.0" }: Row,
   join?: { readonly gateway: Started; readonly allows: boolean; readonly incompatible: boolean },
-  alone: { readonly allows?: true; readonly npm?: RegistryNpm } = {},
+  alone: {
+    readonly allows?: true;
+    readonly launcher?: FakeUpdaterLauncher;
+    readonly npm?: RegistryNpm;
+  } = {},
 ) {
   const npm = alone.npm ?? new RegistryNpm(latest);
-  const launcher = new FakeUpdaterLauncher();
+  const launcher = alone.launcher ?? new FakeUpdaterLauncher();
   const filesystem = new MemoryFilesystem();
   await filesystem.mkdirp("/opt/simlock");
   const joined =
@@ -226,8 +248,12 @@ const bodyOf = ({ asked, flag }: Row) => ({
 });
 
 /** why: a refusal leaves no trace: npm was asked nothing, no update runs or was announced, and a lease is granted. */
-async function untouched({ daemon, launcher, npm }: Worker): Promise<void> {
-  expect(npm.calls).toEqual([]);
+async function untouched(worker: Worker): Promise<void> {
+  expect(worker.npm.calls).toEqual([]);
+  await servesOn(worker);
+}
+
+async function servesOn({ daemon, launcher }: Worker): Promise<void> {
   expect(launcher.launches).toEqual([]);
   const { daemon: status } = await daemon.dispatch("status.get", {}, operator);
   expect(status.update).toBeNull();
@@ -417,5 +443,122 @@ describe("a bare daemon.update, as an older gateway, an older CLI or updateDaemo
         "simlock 0.13.0 is older than the running 0.14.0. npm gave it for 0.15.0-01. Name the exact version.",
     });
     expect(worker.launcher.launches).toEqual([]);
+  });
+});
+
+type Versions = Record<string, Record<string, number>>;
+
+/** why: the versions the files on the disk hold, read as another program would. */
+async function versionsIn(directory: string): Promise<Versions> {
+  const read = async (file: string, sql: string) => {
+    const database = await new NodeSqliteOpener().open(join(directory, file), { readOnly: true });
+    try {
+      const rows = database.prepare(sql).all();
+      return Object.fromEntries(rows.map(({ part, version }) => [String(part), Number(version)]));
+    } finally {
+      database.close();
+    }
+  };
+  return {
+    "state.db": await read("state.db", "SELECT owner AS part, version FROM schema_versions"),
+    "history.db": await read("history.db", "SELECT name AS part, version FROM projection_versions"),
+  };
+}
+
+const refusalOf = (release: string, file: string, part: string, stored: number, reads: number) => ({
+  code: "UPDATE_DATABASE_NEWER",
+  message: `simlock ${release} cannot read this daemon's ${file} (${part} is at version ${String(stored)}, it reads up to ${String(reads)}). Nothing changed.`,
+});
+
+const withVersion = (
+  versions: Versions,
+  file: string,
+  part: string,
+  version: number,
+): Versions => ({
+  ...versions,
+  [file]: { ...versions[file], [part]: version },
+});
+
+describe("a release that cannot read this daemon's databases (ADR 0147 §8)", () => {
+  it.each(["worker", "gateway"] as const)(
+    "is refused on a %s for any one part its files hold at a higher version than the release reads, and is installed when it reads them all, lacks a part, or has no list that can be read",
+    async (role) => {
+      const failing = new FakeUpdaterLauncher({ exit: 1 });
+      const npm = new RegistryNpm("0.13.0");
+      const { daemon, directory } =
+        role === "worker"
+          ? await startWorker({ running: "0.14.0" }, undefined, { launcher: failing, npm })
+          : await startGateway({ launcher: failing, npm });
+      // why: a part no driver of this daemon opens, and one that is past the code's version, count as the file has them.
+      const database = await new NodeSqliteOpener().open(join(directory, "state.db"), {
+        readOnly: false,
+      });
+      database.exec(
+        "INSERT INTO schema_versions VALUES ('another-platform', 5); UPDATE schema_versions SET version = 99 WHERE owner = 'tokens'",
+      );
+      database.close();
+      const stored = await vi.waitFor(async () => {
+        const versions = await versionsIn(directory);
+        expect(versions["history.db"]).toEqual({ usage: expect.any(Number) });
+        return versions;
+      });
+      expect(stored["state.db"]).toMatchObject({ "another-platform": 5, tokens: 99 });
+      const back = () => daemon.dispatch("daemon.update", { version: "0.13.0" }, operator);
+
+      for (const [file, parts] of Object.entries(stored)) {
+        for (const [part, version] of Object.entries(parts)) {
+          npm.databases = withVersion(stored, file, part, version - 1);
+          await expect(back(), part).rejects.toMatchObject(
+            refusalOf("0.13.0", file, part, version, version - 1),
+          );
+        }
+      }
+      expect(failing.launches).toEqual([]);
+
+      const { tokens: _tokens, ...others } = stored["state.db"] ?? {};
+      const readable: readonly unknown[] = [
+        stored,
+        withVersion(stored, "state.db", "tokens", 100),
+        { ...stored, "state.db": others },
+        { "state.db": stored["state.db"] },
+        {},
+        undefined,
+        "what",
+        { "state.db": { tokens: "1" } },
+      ];
+      for (const [index, databases] of readable.entries()) {
+        npm.databases = databases;
+        await expect(back(), JSON.stringify(databases)).resolves.toMatchObject({ started: true });
+        expect(failing.launches).toHaveLength(index + 1);
+        // why: the updater here always fails, which ends the update, so one daemon takes the next.
+        await vi.waitFor(async () => {
+          const { daemon: status } = await daemon.dispatch("status.get", {}, operator);
+          expect(status.update).toBeNull();
+        });
+      }
+    },
+  );
+
+  it("is refused over the CLI, HTTP and a gateway's link with the same words, forced or not, while the daemon serves on, and the next update to a release that can read them starts", async () => {
+    const worker = await startWorker({ running: "0.14.0" }, undefined, { allows: true });
+    const stored = await versionsIn(worker.directory);
+    const registry = stored["state.db"]?.registry ?? 0;
+    const refusal = refusalOf("0.13.0", "state.db", "registry", registry, registry - 1);
+    worker.npm.databases = withVersion(stored, "state.db", "registry", registry - 1);
+    const link = await openUplink(worker.daemon);
+
+    const answered = await cli(["update", "--version", "0.13.0", "--allow-downgrade"], worker);
+    expect(answered).toMatchObject({ exit: 2, error: refusal });
+    const body = { version: "0.13.0", allowDowngrade: true };
+    expect(await post("/v1/update", body, worker)).toEqual({ result: "refused", error: refusal });
+    for (const input of [{ version: "0.13.0" }, { version: "0.13.0", force: true }]) {
+      await expect(link.wire.call("daemon.update", input)).rejects.toMatchObject(refusal);
+    }
+    await servesOn(worker);
+
+    worker.npm.databases = stored;
+    expect((await post("/v1/update", {}, worker)).result).toBe("installs");
+    expect(worker.launcher.launches).toMatchObject([{ to: "0.15.0" }]);
   });
 });

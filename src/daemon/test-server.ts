@@ -51,6 +51,7 @@ import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "..
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonServer } from "./server.js";
 import { localMinuteOfDay, startAutoUpdate } from "./auto-update.js";
+import type { StoredDatabases } from "./stored-databases.js";
 import { workerUpdateControl } from "./update-control.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
@@ -216,6 +217,7 @@ export async function createHarness(
     readonly update?: {
       readonly npm: FakeNpmCli;
       readonly launcher: FakeUpdaterLauncher;
+      readonly databases?: StoredDatabases;
       readonly version: string;
       readonly packageRoot?: string;
       readonly otherRoleRunning?: boolean | (() => boolean);
@@ -497,6 +499,7 @@ export async function createHarness(
           update: (updateCoordinator = createUpdateCoordinator({
             npm: options.update.npm,
             latestVersion: () => versionCheck?.latest() ?? null,
+            databases: options.update.databases ?? (async () => []),
             launcher: options.update.launcher,
             settings: { fileProblem: async () => undefined },
             logger: options.update.logger ?? new NoopLogger(),

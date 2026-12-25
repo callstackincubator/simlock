@@ -169,7 +169,7 @@ function printingNpm(npm12: boolean, fields: Readonly<Record<string, string>>): 
   const times = { "0.11.0": agoDays(30), "0.12.0": agoDays(9), "0.13.0": agoDays(5) };
   const printed = (value: unknown): string => JSON.stringify(npm12 ? [value] : value);
   const answer = ([spec, path]: readonly string[]): string => {
-    if (path === "version") return "0.13.0";
+    if (path === "version") return printed("0.13.0");
     if (path === "versions") return JSON.stringify(Object.keys(times));
     if (path === "time") return printed(times);
     const field = fields[`${spec} ${path}`];

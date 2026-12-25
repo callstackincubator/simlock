@@ -46,6 +46,7 @@ export {
   type NpmCli,
   type NpmJsonOutcome,
   type NpmOutcome,
+  type NpmReleaseOutcome,
 } from "./npm-cli.js";
 export {
   FakeUpdaterLauncher,

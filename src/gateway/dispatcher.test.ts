@@ -439,6 +439,12 @@ describe("GatewayDispatcher", () => {
         message: "shared",
       },
       {
+        code: "UPDATE_DATABASE_NEWER",
+        kind: "domain",
+        expected: "UPDATE_DATABASE_NEWER",
+        message: "newer",
+      },
+      {
         code: "DAEMON_CONNECTION_LOST",
         kind: "transport",
         expected: "WORKER_NOT_CONNECTED",

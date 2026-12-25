@@ -8,6 +8,7 @@ import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/servi
 import { advanceUntil } from "../test-support/advance-until.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { eventPayload } from "../test-support/events.js";
+import type { StoredDatabases } from "./stored-databases.js";
 import {
   createClient,
   createHarness,
@@ -82,6 +83,7 @@ class SpyLauncher extends FakeUpdaterLauncher {
 interface RigExtra {
   readonly view?: NpmOutcome;
   readonly packageRoot?: string;
+  readonly databases?: StoredDatabases;
   readonly otherRoleRunning?: boolean | (() => boolean);
   readonly autoUpdateFile?: string | Error;
   readonly resultFile?: string;
@@ -111,6 +113,7 @@ function optionalUpdate(extra: RigExtra) {
     ...(extra.autoUpdateFile === undefined ? {} : { autoUpdateFile: extra.autoUpdateFile }),
     ...(extra.logger === undefined ? {} : { logger: extra.logger }),
     ...extra.updater,
+    ...(extra.databases === undefined ? {} : { databases: extra.databases }),
     ...(extra.resultFile === undefined ? {} : { resultFile: extra.resultFile }),
     ...(extra.otherRoleRunning === undefined ? {} : { otherRoleRunning: extra.otherRoleRunning }),
   };
@@ -751,6 +754,65 @@ describe("a worker with update.auto on", () => {
     expect(await between.stored(), "the pending update was dropped").toEqual({});
     await expect(between.lease("next")).resolves.toMatchObject({ ok: true });
   });
+  it("skips a release that cannot read its databases once, asks npm about it once, refuses no lease for it, and installs the next release that can", async () => {
+    class ReleaseNpm extends FakeNpmCli {
+      override async view(spec: string) {
+        const tag = await super.view(spec);
+        const reads = spec === "simlock@0.13.0" ? 14 : 13;
+        const output = spec === "simlock@latest" ? "0.13.0" : spec.slice("simlock@".length);
+        return tag.ok ? { ...tag, output, databases: { "state.db": { registry: reads } } } : tag;
+      }
+    }
+    const npm = new ReleaseNpm({
+      view: [{ ok: true, output: "" }],
+      globalRoot: [{ ok: true, output: "/opt" }],
+      versions: [
+        { ok: true, value: ["0.11.0", "0.12.0"] },
+        { ok: true, value: ["0.11.0", "0.12.0", "0.13.0"] },
+      ],
+      times: [
+        {
+          ok: true,
+          value: { "0.12.0": "2026-12-11T12:00:00.000Z", "0.13.0": "2026-12-12T12:00:00.000Z" },
+        },
+      ],
+      field: [{ ok: true, value: null }],
+    });
+    const worker = await rigFor({
+      databases: async () => [
+        { file: "state.db", ofWorker: false, parts: new Map([["registry", 14]]) },
+      ],
+      npm,
+    });
+    const hold = vi.spyOn(worker.engine.leasing, "holdForUpdateIfIdle");
+    worker.clock.advance(31 * 60_000);
+    await flush();
+
+    const skip = {
+      to: "0.12.0",
+      reason: "database-newer",
+      message:
+        "simlock 0.12.0 cannot read this daemon's state.db (registry is at version 14, it reads up to 13). Nothing changed.",
+    };
+    expect(worker.skipped).toEqual([skip]);
+    expect(await worker.autoUpdate()).toMatchObject({ halted: null, lastSkip: skip });
+    expect(npm.calls.filter(({ spec }) => spec === "simlock@0.12.0")).toMatchObject([
+      { method: "field" },
+      { method: "view" },
+    ]);
+    expect(hold).not.toHaveBeenCalled();
+    expect(worker.started).toEqual([]);
+    expect(await worker.stored()).toEqual({});
+    const leaseId = leaseIdOf(await worker.lease("agent"));
+    await worker.client.request("lease.release", { leaseId });
+
+    await advanceUntil(worker.clock, () => worker.launcher.launches.length > 0, {
+      withinMs: 2 * DAY_MS,
+      stepMs: 5 * 60_000,
+    });
+    expect(worker.launcher.launches).toMatchObject([{ to: "0.13.0" }]);
+  });
+
   it("shows what an automatic update finished when the daemon starts, and holds back a release that failed", async () => {
     const finished = await rigFor({
       autoUpdateFile: JSON.stringify({ pending: { from: "0.10.0", to: "0.11.0", at: 5 } }),

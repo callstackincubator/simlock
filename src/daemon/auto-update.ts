@@ -243,6 +243,7 @@ const SKIP_REASONS: Readonly<Record<string, SkipReason>> = {
   UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
   UPDATE_SHARED_INSTALL: "shared-install",
   UPDATE_RESOLVE_FAILED: "resolve-failed",
+  UPDATE_DATABASE_NEWER: "database-newer",
 };
 
 export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
@@ -333,7 +334,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     startable(windowOpen(minuteNow())) && !options.operatorWorkRunning();
   const installBlocked = async (to: string): Promise<boolean> => {
     try {
-      await coordinator.requireInstall();
+      await coordinator.requireInstall(to);
     } catch (error: unknown) {
       if (skipFor(to, error)) return true;
       throw error;

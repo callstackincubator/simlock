@@ -11,7 +11,8 @@ import {
   resolveDaemonSocketPath,
   resolveSimlockHome,
 } from "../ports/service/index.js";
-import type { Filesystem } from "../ports/filesystem/index.js";
+import { type Filesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
 import type { HostInfo } from "../ports/host/index.js";
 import type { IpcConnector, IpcListenerFactory } from "../ports/link/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
@@ -19,6 +20,7 @@ import type { Logger } from "../ports/logging/index.js";
 import { socketHeld } from "../updater/index.js";
 import { type UpdateCoordinatorOptions } from "./update-coordinator.js";
 import type { Settings } from "./settings.js";
+import { storedDatabasesOf } from "./stored-databases.js";
 import { type VersionCheck } from "./version-check.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
@@ -68,6 +70,14 @@ export function updateOptionsFor(
     latestVersion: () => parts.versionCheck.latest(),
     logger: parts.logger,
     launcher: new NodeUpdaterLauncher(),
+    databases: storedDatabasesOf({
+      dataDirectory,
+      workerDirectory: daemonDataDirectory(resolveSimlockHome(), "worker"),
+      // why: node:sqlite reads the real disk, so the check for the file never goes through a daemon's injected filesystem
+      filesystem: new NodeFilesystem(),
+      sqlite: new NodeSqliteOpener(),
+      logger: parts.logger,
+    }),
     logPath: join(dataDirectory, "daemon.log"),
     npm: parts.npm,
     otherRoleRunning: () =>

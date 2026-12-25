@@ -66,7 +66,7 @@ export type FleetStep =
 /** why: the gateway's own update runs in the daemon's coordinator; the composition hands the rollout this narrow seam. */
 export interface GatewayOwnUpdate {
   ready(): boolean;
-  requireInstall(options?: { readonly withWorker?: boolean }): Promise<void>;
+  requireInstall(to: string, options?: { readonly withWorker?: boolean }): Promise<void>;
   /** why: true when a release newer than `to` waits on the disk for a restart, which an automatic update would undo. */
   newerOnDisk(to: string): Promise<boolean>;
   /** why: `canStart` is the rollout's own open check (window and S1's `now`); the coordinator reads it again after its install check and its pending write, and answers "cancelled" when it is false. */
@@ -183,6 +183,8 @@ const SKIPPING_CODES: Readonly<Record<string, SkipReason>> = {
   UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
   UPDATE_SHARED_INSTALL: "shared-install",
   UPDATE_RESOLVE_FAILED: "resolve-failed",
+  // why: ADR 0147 §8: what one machine's files hold says nothing about the release or the other workers, and a halt would come back after every resume.
+  UPDATE_DATABASE_NEWER: "database-newer",
   // why: ADR 0142 §8: the worker already runs a newer release than its view says, so nothing failed and its next read shows it ahead.
   UPDATE_DOWNGRADE: "workers-behind",
 };
@@ -501,13 +503,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   // why: a refused install is not asked again in the round: each check runs npm, and a tick runs on every view change.
   let installRefused = false;
-  // why: the refusal is that of the update asked for, alone or with that joined worker, so one refused while the worker was away is asked again once it is back.
-  let refusedFor: { readonly joined: string | undefined } | undefined;
+  // why: the refusal is that of the update asked for, that release alone or with that joined worker, so a newer release is asked for, and one refused while the worker was away is asked again once it is back.
+  let refusedFor: { readonly to: string; readonly joined: string | undefined } | undefined;
   const skipFor = (to: string, error: unknown, joined: WorkerView | undefined): void => {
     const reason = SKIPPING_CODES[codeOf(error) ?? ""];
     if (reason === undefined) return;
     installRefused = true;
-    refusedFor = { joined: joined?.id };
+    refusedFor = { to, joined: joined?.id };
     skip(to, reason, errorMessage(error), () => installRefused);
   };
   // why: with a worker counted, the step the daily check kept for an empty fleet gives way to its nearer release when the first serves no worker as old as the gateway's.
@@ -631,10 +633,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     skip(to, "busy", message, () => skipped.get(id) === "busy" || !isOpen());
   };
   const installAllowed = async (to: string, joined: WorkerView | undefined): Promise<boolean> => {
-    if (refusedFor !== undefined && refusedFor.joined === joined?.id) return false;
+    if (refusedFor?.to === to && refusedFor.joined === joined?.id) return false;
     if (await options.update.newerOnDisk(to)) return false;
     try {
-      await options.update.requireInstall(joined === undefined ? undefined : { withWorker: true });
+      await options.update.requireInstall(
+        to,
+        joined === undefined ? undefined : { withWorker: true },
+      );
       installRefused = false;
       return true;
     } catch (error: unknown) {

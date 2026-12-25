@@ -122,6 +122,21 @@ describe("scripts/release.mjs bump", () => {
     }
   });
 
+  it("keeps simlock.databases, which an update reads from npm", () => {
+    const cwd = scratch({ [RECORD_PATH]: closedRecord });
+    const path = join(cwd, "package.json");
+    const databases = { "state.db": { registry: 14 }, "history.db": { usage: 1 } };
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...manifest, simlock: { databases } }));
+
+    expect(run(cwd, ["bump", "0.4.0"]).status).toBe(0);
+
+    expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
+      simlock: { databases, oldestWorker: "0.4.0" },
+      version: "0.4.0",
+    });
+  });
+
   it("refuses a version that is not three numbers", () => {
     const cwd = scratch({});
     expect(run(cwd, ["bump", "v0.4.0"]).status).toBe(1);

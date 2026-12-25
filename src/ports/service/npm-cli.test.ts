@@ -24,11 +24,15 @@ if (rest.includes("simlock@noisy")) {
   process.stderr.write("a".repeat(1000) + "b".repeat(2000));
   process.exit(1);
 }
-process.stdout.write(JSON.stringify({ argv: process.argv.slice(2), script: process.argv[1], cwd: process.cwd() }) + "\\n");
+const seen = { argv: process.argv.slice(2), script: process.argv[1], cwd: process.cwd() };
+const isRelease = rest.includes("simlock.databases");
+process.stdout.write(JSON.stringify(isRelease ? { version: "0.4.0", "simlock.databases": seen } : seen) + "\\n");
 `;
 
 // why: Windows runs a program only by a name that ends in `.exe`.
 const NODE = process.platform === "win32" ? "node.exe" : "node";
+
+const VIEW_ARGS = ["view", "simlock@0.4.0", "version", "simlock.databases", "--json"];
 
 const trees: string[] = [];
 
@@ -98,8 +102,12 @@ describe("NodeNpmCli", () => {
   it("runs npm with the daemon's Node, in its data directory, and an install with npm's install scripts off", async () => {
     const { npm, dataDirectory, script } = await stubNpm();
 
+    expect(await npm.view("simlock@0.4.0")).toEqual({
+      ok: true,
+      output: "0.4.0",
+      databases: { argv: VIEW_ARGS, script, cwd: dataDirectory },
+    });
     const calls = [
-      { outcome: await npm.view("simlock@0.4.0"), argv: ["view", "simlock@0.4.0", "version"] },
       {
         outcome: await npm.install("simlock@0.4.0"),
         argv: ["i", "-g", "--ignore-scripts", "simlock@0.4.0"],
@@ -117,15 +125,10 @@ describe("NodeNpmCli", () => {
   it("runs npm-cli.js from node_modules beside Node when npm there is the installer's shell wrapper", async () => {
     const { npm, dataDirectory, script } = await windowsLayoutNpm();
 
-    const outcomes = [
-      await npm.view("simlock@0.4.0"),
-      await npm.install("simlock@0.4.0"),
-      await npm.globalRoot(),
-    ];
+    const outcomes = [await npm.install("simlock@0.4.0"), await npm.globalRoot()];
 
     expect(outcomes).toEqual(
       [
-        ["view", "simlock@0.4.0", "version"],
         ["i", "-g", "--ignore-scripts", "simlock@0.4.0"],
         ["root", "-g"],
       ].map((argv) => ({ ok: true, output: JSON.stringify({ argv, script, cwd: dataDirectory }) })),
@@ -148,6 +151,44 @@ describe("NodeNpmCli", () => {
         ["view", "simlock@0.11.0", "simlock.oldestWorker", "--json"],
       ].map((argv) => ({ ok: true, value: { argv, script, cwd: dataDirectory } })),
     );
+  });
+
+  // why: what npm 10.9.11, 11.21.3 and 12.2.3 printed for `npm view simlock@<spec> version simlock.databases --json` against a local registry; 10 and 11 print the same. A release with no list and one whose mirror left the unknown field out look alike.
+  it("reads a release's version and its database list as npm 10, 11 and 12 print them, and keeps npm's own words for a version that does not exist", async () => {
+    const databases = { "state.db": { registry: 13, tokens: 2 }, "history.db": { usage: 3 } };
+    const release = { version: "0.13.0", "simlock.databases": databases };
+    const unreadable = { version: "0.15.0", "simlock.databases": "what" };
+    const missing = `npm error code E404
+npm error 404 No match found for version 9.9.9
+npm error 404
+npm error 404  The requested resource 'undefined@9.9.9' could not be found or you do not have permission to access it.`;
+    const cases = [
+      { printed: release, read: { ok: true, output: "0.13.0", databases } },
+      { printed: "0.12.0", read: { ok: true, output: "0.12.0" } },
+      { printed: unreadable, read: { ok: true, output: "0.15.0", databases: "what" } },
+    ].flatMap(({ printed, read }) => [
+      { code: 0, stdout: JSON.stringify(printed, null, 2), stderr: "", read },
+      { code: 0, stdout: JSON.stringify([printed], null, 2), stderr: "", read },
+    ]);
+    const none = { ok: false, message: "npm named no version" };
+    const rows = [
+      ...cases,
+      { code: 0, stdout: "", stderr: "", read: none },
+      { code: 0, stdout: JSON.stringify(databases), stderr: "", read: none },
+      {
+        code: 1,
+        stdout: JSON.stringify({ error: { code: "E404", summary: "No match found" } }),
+        stderr: `${missing}\n`,
+        read: { ok: false, message: missing },
+      },
+    ];
+    for (const { read, ...result } of rows) {
+      const runner = new ScriptedProcessRunner([
+        { match: { command: /node(\.exe)?$/, args: [/npm-cli\.js$/, ...VIEW_ARGS] }, result },
+      ]);
+      const { npm } = await stubNpm(runner);
+      expect(await npm.view("simlock@0.4.0"), result.stdout).toEqual(read);
+    }
   });
 
   it("answers an empty npm reply as null and a reply that is not JSON as a failure, each bounded to 30 seconds and given the caller's abort signal", async () => {
@@ -222,11 +263,7 @@ describe("NodeNpmCli", () => {
   it("kills npm at its limit and says so", async () => {
     const hung = { code: null, stdout: "", stderr: "" };
     const runner = new ScriptedProcessRunner(
-      [
-        ["view", "simlock@0.4.0", "version"],
-        ["i", "-g", "--ignore-scripts", "simlock@0.4.0"],
-        ["root", "-g"],
-      ].map((args) => ({
+      [VIEW_ARGS, ["i", "-g", "--ignore-scripts", "simlock@0.4.0"], ["root", "-g"]].map((args) => ({
         match: { command: /node(\.exe)?$/, args: [/npm-cli\.js$/, ...args] },
         result: hung,
       })),

@@ -89,7 +89,7 @@ async function scenario(
     },
     update: {
       ready: () => !controls.running,
-      requireInstall: async (options) => {
+      requireInstall: async (_to, options) => {
         controls.onInstall?.();
         if (controls.refuse || (sharedInstall && options?.withWorker !== true)) {
           throw new SimlockError(

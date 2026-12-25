@@ -502,6 +502,7 @@ describe("the gateway's own update, refused (ADR 0125 §6)", () => {
     { at: "requireInstall", code: "UPDATE_UNSUPPORTED_INSTALL", skip: "unsupported-install" },
     { at: "requireInstall", code: "UPDATE_SHARED_INSTALL", skip: "shared-install" },
     { at: "start", code: "UPDATE_RESOLVE_FAILED", skip: "resolve-failed" },
+    { at: "requireInstall", code: "UPDATE_DATABASE_NEWER", skip: "database-newer" },
     { at: "start", code: "DAEMON_STOPPING", skip: undefined },
   ] as const)(
     "$code from $at: skip $skip, and the refusal ends so a request queues again",
@@ -536,6 +537,40 @@ describe("the gateway's own update, refused (ADR 0125 §6)", () => {
       expect(queued.state).toBe("pending");
     },
   );
+});
+
+describe("the gateway's own update after a refused release (ADR 0125 §6)", () => {
+  it("tries a newer release in the same round, and asks for the refused one only once", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const asked: string[] = [];
+    const started: string[] = [];
+    let to = "0.12.0";
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      version: "0.11.0",
+      step: () => ({ ok: true, to, oldestWorker: "0.11.0" }),
+      update: {
+        requireInstall: async (release) => {
+          asked.push(release);
+          if (release === "0.12.0") {
+            throw new SimlockError("UPDATE_DATABASE_NEWER", "domain", "refused", {});
+          }
+        },
+        start: async (release) => {
+          started.push(release);
+          return true;
+        },
+      },
+    });
+
+    await rollout.tick();
+    await rollout.tick();
+    to = "0.13.0";
+    await rollout.tick();
+    await tick();
+
+    expect({ asked, started }).toEqual({ asked: ["0.12.0", "0.13.0"], started: ["0.13.0"] });
+  });
 });
 
 describe("the gateway's own update and a pause during its install check (ADR 0125 §6)", () => {
