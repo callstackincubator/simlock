@@ -43,7 +43,7 @@ describe("usage projection: versions", () => {
           database.prepare("INSERT INTO kept (id) VALUES (?)").run(envelope.id);
         }
       },
-      prune: () => undefined,
+      prune: () => false,
       rebuild: () => undefined,
     }),
     migrations,
@@ -130,7 +130,7 @@ describe("usage projection: rebuild", () => {
         apply: () => {
           if (!check) turns.push(turn);
         },
-        prune: () => undefined,
+        prune: () => false,
         rebuild: () => undefined,
       }),
       migrations: [],
@@ -384,6 +384,49 @@ describe("usage projection: rebuild", () => {
 });
 
 describe("usage projection: prune", () => {
+  it("the hourly prune deletes at most 100 usage rows older than metrics.retention in one turn of the event loop, from every table and key, and keeps the rest", async () => {
+    const rigged = await rig({ metricsRetention: DAY });
+    const cutoff = T0 + HOUR - DAY;
+    // why: 150 old rows and one at the cutoff for each table, and for each of two workers and two platforms of the minute rows.
+    const numbers = "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 150)";
+    const at = `${cutoff} - i * ${MIN}`;
+    await execOn(
+      rigged.path,
+      `${numbers} INSERT INTO request_rows (requestId, requester, platform, requestedAt, probe) SELECT 'r' || i, 'alice', 'ios', ${at}, 0 FROM n`,
+      `${numbers} INSERT INTO device_fact_rows (at, kind) SELECT ${at}, 'boot' FROM n`,
+      `${numbers} INSERT INTO gaps (at) SELECT ${at} FROM n`,
+      `${numbers} INSERT INTO held_leases (workerId, leaseId, platform, at) SELECT 'w1', 'l' || i, 'ios', ${at} FROM n`,
+      ...["", "w1"].flatMap((worker) =>
+        ["all", "ios"].map(
+          (platform) =>
+            `${numbers} INSERT INTO minute_rows (workerId, platform, minute, knownMs) SELECT '${worker}', '${platform}', ${at}, 0 FROM n`,
+        ),
+      ),
+    );
+    const tables = ["request_rows", "device_fact_rows", "gaps", "held_leases", "minute_rows"];
+    const total = () =>
+      count(
+        rigged,
+        `SELECT ${tables.map((table) => `(SELECT count(*) FROM ${table})`).join(" + ")} AS n`,
+      );
+
+    const seeded = await total();
+    let left = seeded;
+    let most = 0;
+    rigged.clock.advance(HOUR - 1);
+    for (const step of [1, ...Array.from({ length: 20 }, () => 15)]) {
+      rigged.clock.advance(step);
+      const now = await total();
+      most = Math.max(most, left - now);
+      left = now;
+    }
+    await rigged.history.stop();
+
+    expect(seeded).toBe(8 * 151);
+    expect(most).toBe(100);
+    expect(left).toBe(8);
+  });
+
   it("prune deletes request, minute, device fact and held lease rows older than metrics.retention and keeps one at the cutoff, at start and one hour later", async () => {
     const retention = 10 * DAY;
     const cutoff = T0;

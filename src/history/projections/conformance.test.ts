@@ -163,7 +163,7 @@ describe("the history projection conformance suite", () => {
         const insert = database.prepare("INSERT INTO counted (id) VALUES (?)");
         return {
           apply: (envelope) => void insert.run(envelope.id),
-          prune: () => undefined,
+          prune: () => false,
           rebuild: () => database.exec("DELETE FROM counted"),
         };
       },

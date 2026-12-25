@@ -133,6 +133,7 @@ export function recordingProjection(): {
       },
       prune: (now) => {
         pruned.push(now);
+        return false;
       },
     })),
     pruned,

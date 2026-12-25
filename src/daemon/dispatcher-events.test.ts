@@ -216,7 +216,7 @@ describe("Dispatcher: events.replay paging", () => {
       apply: () => {
         throw new Error("projection broke");
       },
-      prune: () => undefined,
+      prune: () => false,
     }));
     const notWriting = await pagedRig(1, { projections: [failing] });
     expect(notWriting.rig.history.status().writing).toBe(false);

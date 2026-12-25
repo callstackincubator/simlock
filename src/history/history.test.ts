@@ -193,7 +193,7 @@ describe("createEventHistory", () => {
             throw new Error("projection failed");
           }
         },
-        prune: () => undefined,
+        prune: () => false,
       };
     });
     const history = rigged.history({ projections: [definition] });
@@ -359,7 +359,7 @@ describe("createEventHistory", () => {
           throw new Error("projection failed");
         }
       },
-      prune: () => undefined,
+      prune: () => false,
     }));
     const stopped = halted.history({ projections: [definition] });
     await stopped.start();

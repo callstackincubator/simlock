@@ -129,7 +129,7 @@ describe("the relay cursor stores", () => {
     const dataDirectory = await directory();
     const rebuilding: HistoryProjectionDefinition = {
       check: () => false,
-      create: () => ({ apply: () => undefined, prune: () => undefined, rebuild: () => undefined }),
+      create: () => ({ apply: () => undefined, prune: () => false, rebuild: () => undefined }),
       migrations: [],
       name: "rebuilding",
       version: 0,
@@ -169,7 +169,7 @@ describe("the relay cursor stores", () => {
     const refusedDirectory = await directory();
     const versioned = (version: number): HistoryProjectionDefinition => ({
       check: () => true,
-      create: () => ({ apply: () => undefined, prune: () => undefined, rebuild: () => undefined }),
+      create: () => ({ apply: () => undefined, prune: () => false, rebuild: () => undefined }),
       migrations: [],
       name: "versioned",
       version,

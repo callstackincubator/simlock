@@ -36,6 +36,10 @@ export { HISTORY_PROJECTIONS, openUsageReads } from "./projections/index.js";
 export type { DeviceFactRow, MinuteBucket, RequestRow } from "./projections/index.js";
 
 const PRUNE_INTERVAL_MS = 3_600_000;
+const PRUNE_PAUSE_MS = 15;
+const PRUNE_STEP_ROWS = 100;
+// why: nothing runs between two steps at start, so larger ones only finish sooner.
+const START_PRUNE_STEP_ROWS = 1_000;
 
 export interface HistoryProjectionDefinition {
   readonly name: string;
@@ -47,7 +51,8 @@ export interface HistoryProjectionDefinition {
 
 export interface ProjectionHandle {
   apply(envelope: EventEnvelope): void;
-  prune(now: number): void;
+  /** why: removes at most `maxRows` rows, so one call never holds the event loop for long; true asks for another call. */
+  prune(now: number, maxRows: number): boolean;
   rebuild(oldestEventAt: number | undefined): void;
 }
 
@@ -261,9 +266,11 @@ class EventHistory implements EventHistoryHandle {
         this.#write(envelope);
       }
     }
-    this.#prune();
+    // why: without pauses, so whoever waits for `opened()` and the rebuild both read a pruned file
+    const steps = this.#pruneSteps(database, START_PRUNE_STEP_ROWS);
+    while (this.#pruneStep(steps));
     if (rebuilding.length > 0) await this.#rebuild(database, rebuilding);
-    this.#arm();
+    this.#arm(database);
   }
 
   #indexWorkers(database: SqliteDatabase): void {
@@ -480,43 +487,55 @@ class EventHistory implements EventHistoryHandle {
     }
   }
 
-  #prune(): void {
-    const database = this.#database;
-    if (database === undefined) return;
+  #pruneSteps(database: SqliteDatabase, stepRows: number): ReturnType<typeof pruneHistory> {
+    return pruneHistory(database, {
+      busyTimeoutMs: this.#options.busyTimeoutMs ?? BUSY_TIMEOUT_MS,
+      maxBytes: this.#options.config.maxBytes,
+      now: this.#options.clock.now(),
+      onRemoved: (bytes) => {
+        this.#stored -= bytes;
+      },
+      projections: this.#projectors
+        .filter(({ projector }) => !this.#suspended.has(projector))
+        .map(({ projector }) => projector),
+      retention: this.#options.config.retention,
+      stepRows,
+      storedBytes: () => this.#stored,
+    });
+  }
+
+  #pruneStep(steps: ReturnType<typeof pruneHistory>): boolean {
     try {
-      this.#stored = pruneHistory(
-        database,
-        {
-          maxBytes: this.#options.config.maxBytes,
-          now: this.#options.clock.now(),
-          projections: this.#projectors
-            .filter(({ projector }) => !this.#suspended.has(projector))
-            .map(({ projector }) => projector),
-          retention: this.#options.config.retention,
-        },
-        this.#stored,
-      );
+      return steps.next().done !== true;
     } catch (error: unknown) {
       this.#options.logger.warn("History prune failed; the next try is in an hour", {
         error: describe(error),
         path: this.#path,
       });
-      // why: a delete that committed before the failure already changed what is stored
-      try {
-        this.#stored = totalEventBytes(database);
-      } catch {
-        // why: the next prune runs on the old count; a write recounts nothing
-      }
+      return false;
     }
   }
 
-  #arm(): void {
+  #pruneInTurns(database: SqliteDatabase, steps: ReturnType<typeof pruneHistory>): void {
+    if (this.#pruneStep(steps)) {
+      this.#after(PRUNE_PAUSE_MS, () => this.#pruneInTurns(database, steps));
+    } else {
+      this.#arm(database);
+    }
+  }
+
+  #arm(database: SqliteDatabase): void {
+    this.#after(PRUNE_INTERVAL_MS, () =>
+      this.#pruneInTurns(database, this.#pruneSteps(database, PRUNE_STEP_ROWS)),
+    );
+  }
+
+  // why: the hour and the pauses share the one timer, so two prunes never overlap and `stop()` ends either wait
+  #after(delayMs: number, next: () => void): void {
     if (this.#stopped) return;
-    this.#timer = this.#options.clock.setTimer(PRUNE_INTERVAL_MS, () => {
+    this.#timer = this.#options.clock.setTimer(delayMs, () => {
       this.#timer = undefined;
-      if (this.#stopped) return;
-      this.#prune();
-      this.#arm();
+      if (!this.#stopped) next();
     });
   }
 }
