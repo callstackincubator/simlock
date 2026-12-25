@@ -63,7 +63,7 @@ On macOS, `simlock doctor` also prints `Warning: service <name> runs Node <older
 
 ### Findings about settings and tokens
 
-`doctor` also warns about settings and tokens that let more reach the daemon than you may want. On a gateway, `simlock --gateway doctor` checks the gateway's own settings and tokens and asks no worker. On macOS it also compares the Node of the gateway's service with the command's, [as on a worker](#check-the-machine-with-doctor); that line names `simlock --gateway daemon install`.
+`doctor` also warns about settings and tokens that let more reach the daemon than you may want, and about a daemon whose Node lacks security fixes. On a gateway, `simlock --gateway doctor` checks the gateway's own settings, tokens and Node and asks no worker. On macOS it also compares the Node of the gateway's service with the command's, [as on a worker](#check-the-machine-with-doctor); that line names `simlock --gateway daemon install`.
 
 ```text
 Warning [http-exposed] The HTTP API and console listen on 0.0.0.0, not only on this machine, and Simlock does no TLS. On the gateway's machine run `simlock --gateway config set http.host 127.0.0.1` and `simlock --gateway daemon restart`, and let other machines in through an HTTPS proxy. See https://incubator.callstack.com/simlock/docs/gateway/setup#2-put-https-in-front
@@ -76,6 +76,7 @@ Warning [http-exposed] The HTTP API and console listen on 0.0.0.0, not only on t
 | `operator-token-never-expires` | Both | One or more operator tokens were made without `--expires-in`. The message names up to ten by id, with the label if there is one, then says how many more there are. | Make a new one with `--expires-in`, then [revoke the old one](/simlock/docs/gateway/access#revoke-a-token). |
 | `proxy-signs-in-operators` | Both | `http.proxyAuth` is set, so every person the sign-in proxy lets in is an operator. The warning stays while proxy sign-in is on. | Let only operators past the proxy, in its own access policy. See the [deployment checklist](/simlock/docs/concepts/security-model#deployment-checklist). |
 | `alert-destination-private` | Gateway | An alert destination's URL holds a loopback, link-local or private address. Host names are not looked up. | None, if you run the receiver there. If not, [set the right URL](/simlock/docs/gateway/alerts#add-a-destination). |
+| `node-lacks-security-fixes` | Both | The daemon runs a Node without the security fixes of a newer release, or one of a line Node no longer supports. The list of fixed versions comes with each Simlock release, so update Simlock to hear of newer fixes. The daemon runs on. | [Move the daemon to a newer Node](/simlock/docs/worker/daemon#move-the-daemon-to-a-newer-node). |
 
 - Each finding carries a `message` and a `remedy`. None changes the exit code, and `--fix` leaves them all.
 - Only an operator, or the user who runs the daemon, sees them. An agent's report leaves them out.

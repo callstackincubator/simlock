@@ -137,6 +137,8 @@ export interface DispatcherOptions {
   readonly updateControl?: UpdateControl;
   // why: ADR 0099 §2; optional so a test that reads no settings builds none, and `settings.get` then answers `INTERNAL`.
   readonly settings?: Settings;
+  /** why: the Node `doctor` judges; absent, this process's. */
+  readonly nodeVersion?: string;
 }
 
 /**

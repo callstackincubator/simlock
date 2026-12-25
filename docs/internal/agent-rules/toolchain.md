@@ -122,6 +122,15 @@ with Docker only; agents never run it, CI does (the "Real proxy" workflow, on a
 pull request that changes source, and weekly). One run per machine: ports 4180,
 5556 and 4700 are fixed, and the setup fails naming one that is busy.
 
+## The list of Node versions with security fixes
+
+`simlock doctor` judges the daemon's Node by `src/dispatch/node-releases.json`
+(ADR 0147 §10), which a person keeps. The "Node releases" workflow runs
+`scripts/node-releases-check.mjs` weekly and opens one `request:new` issue
+when Node has published something newer; the issue says what to change.
+`node scripts/node-releases-check.mjs` runs the same check by hand and
+posts nothing. Its header says what each field of the list means.
+
 ## The screen capture programs
 
 `pnpm build` runs `scripts/build-capture.mjs`: it copies the vendored scrcpy

@@ -949,6 +949,7 @@ describe("Dispatcher: role rejection", () => {
         },
       ],
       http: { enabled: true, host: "0.0.0.0", port: 4700 },
+      nodeVersion: "26.15.0",
     });
     await tokens.create("operator", "alex");
     const kindsFor = async (role: "admin" | "agent") =>
@@ -960,6 +961,7 @@ describe("Dispatcher: role rejection", () => {
     expect(forAgent).toContain("driver-unavailable");
     expect(await kindsFor("admin")).toEqual([
       ...forAgent,
+      "node-lacks-security-fixes",
       "http-exposed",
       "operator-token-never-expires",
     ]);
