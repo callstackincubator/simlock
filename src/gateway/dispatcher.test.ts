@@ -384,6 +384,35 @@ describe("GatewayDispatcher", () => {
     });
   });
 
+  it("worker.update that gave up on a worker sends it no update when the worker's version comes after that", async () => {
+    const { clock, dispatcher, directory, workers } = harness();
+    workers.connected("wrk_1", "mac-mini-1", "0.3.0");
+    let answerQuery = (): void => {};
+    class LateClient extends ScriptedWorkerClient {
+      override async updateDaemon(input: Parameters<ScriptedWorkerClient["updateDaemon"]>[0]) {
+        const answer = await super.updateDaemon(input);
+        if (input?.query === true) await new Promise<void>((resolve) => (answerQuery = resolve));
+        return answer;
+      }
+    }
+    const client = new LateClient();
+    directory.add("wrk_1", client);
+
+    const call = dispatcher.dispatch(
+      "worker.update",
+      { version: "0.4.0", workerId: "wrk_1" },
+      session(),
+    );
+    const refused = expect(call).rejects.toMatchObject({ code: "WORKER_NOT_CONNECTED" });
+    await vi.waitFor(() => expect(client.updateInputs).toHaveLength(1));
+    clock.advance(90_000);
+    await refused;
+    answerQuery();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(client.updateInputs).toEqual([{ query: true }]);
+  });
+
   it("worker.update answers what the worker refused with its own code, and a link that closes mid-call with WORKER_NOT_CONNECTED", async () => {
     const { dispatcher, directory, workers } = harness();
     workers.connected("wrk_1", "mac-mini-1", "0.3.0");

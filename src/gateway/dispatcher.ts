@@ -620,6 +620,7 @@ export class GatewayDispatcher {
   #workerUpdate: Handler<"worker.update"> = async (input) => {
     const { client, target } = this.#connectedWorker(input.workerId);
     const { allowDowngrade, workerId, ...request } = input;
+    let waiting = true;
     const updated = async () => {
       const checked = await checkDowngrade(
         request,
@@ -628,6 +629,8 @@ export class GatewayDispatcher {
         WORKER_DOWNGRADE_REMEDY,
       );
       if ("refusal" in checked) throw new DispatchError("UPDATE_DOWNGRADE", checked.refusal);
+      // why: the caller was told that the worker did not answer, so no update may start after that.
+      if (!waiting) throw new DispatchError("WORKER_NOT_CONNECTED", "The caller gave up");
       return client.updateDaemon(checked.request);
     };
     const answer = await this.#withinUplinkBound(
@@ -635,7 +638,7 @@ export class GatewayDispatcher {
         throw relayedUpdateError(error, workerId);
       }),
       workerId,
-    );
+    ).finally(() => (waiting = false));
     this.options.workers.refreshUpdate(workerId, answer);
     await target.refresh();
     return { ...answer, workerId };

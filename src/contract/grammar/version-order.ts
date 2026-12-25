@@ -41,15 +41,12 @@ export function olderVersionMessage(version: string, running: string, remedy: st
 /**
  * why: ADR 0147 §7: `daemon.update` keeps its frozen input, so whoever sends it asks the daemon first and
  * refuses an older version itself. A call that meets a running update follows it, whatever it names: it is
- * sent with that update's version, so one that fails meanwhile never leaves the older version to be installed.
+ * sent with the running version, so an update that fails meanwhile leaves nothing older to be installed.
  */
 export async function checkDowngrade<Request extends { readonly version?: string | undefined }>(
   request: Request,
   allowDowngrade: boolean | undefined,
-  query: () => Promise<{
-    readonly version: string;
-    readonly update: { readonly to: string } | null;
-  }>,
+  query: () => Promise<{ readonly version: string; readonly update: object | null }>,
   remedy: string,
 ): Promise<{ readonly refusal: string } | { readonly request: Request }> {
   const { version } = request;
@@ -58,5 +55,5 @@ export async function checkDowngrade<Request extends { readonly version?: string
   if (!isNewerVersion(running, version)) return { request };
   return update === null
     ? { refusal: olderVersionMessage(version, running, remedy) }
-    : { request: { ...request, version: update.to } };
+    : { request: { ...request, version: running } };
 }

@@ -33,13 +33,13 @@ describe("isNewerVersion", () => {
 });
 
 describe("checkDowngrade", () => {
-  it("sends a call that names an older version during an update with that update's version, forced or not", async () => {
-    const query = async () => ({ version: "0.14.0", update: { to: "0.15.0" } });
+  it("sends a call that names an older version during an update with the running version, forced or not", async () => {
+    const query = async () => ({ version: "0.14.0", update: {} });
 
     for (const force of [undefined, true]) {
       await expect(
         checkDowngrade({ version: "0.13.0", force }, undefined, query, "Add the flag."),
-      ).resolves.toEqual({ request: { version: "0.15.0", force } });
+      ).resolves.toEqual({ request: { version: "0.14.0", force } });
     }
   });
 });
