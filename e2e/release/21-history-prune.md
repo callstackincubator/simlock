@@ -8,7 +8,7 @@ of its own and may run beside them.
 
 ## Setup
 
-1. `P=~/.simlock-rc-prune` does not exist yet; else BLOCKED. With `SIMLOCK_HOME=$P`: `$SL --gateway config set http.port 4726`, `time $SL --gateway daemon start`.
+1. `P=~/.simlock-rc-prune` does not exist yet; else BLOCKED. Every `$SL` of this brief runs with `SIMLOCK_HOME=$P`. `$SL --gateway config set http.port 4726`, `time $SL --gateway daemon start`.
 
 ## Steps
 
