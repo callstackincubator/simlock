@@ -160,6 +160,7 @@ interface SettleCase {
   readonly settledAfterMs: number;
   /** why: every read of the process table fails, so nothing is ever observed. */
   readonly readsFail?: boolean;
+  readonly slowReads?: boolean;
   /** why: the settle's copy holds no app database to keep. */
   readonly noDatabase?: boolean;
   /** why: what `launchctl list` in the copy answers by time; the same running jobs when a case says nothing. */
@@ -258,6 +259,15 @@ const settleCases: readonly SettleCase[] = [
     name: "every process-table read fails: skipped, and the 900 s cap still ends the wait",
     reason: "cap",
     readsFail: true,
+    noDatabase: true,
+    settledAfterMs: 900_000,
+    world: simlockWorld,
+  },
+  {
+    copyCpu: quiet,
+    name: "every process-table read is slow: none is dated late and taken for a quiet copy, and the 900 s cap ends the wait",
+    reason: "cap",
+    slowReads: true,
     noDatabase: true,
     settledAfterMs: 900_000,
     world: simlockWorld,
@@ -377,8 +387,17 @@ async function settleWorld({ world, noDatabase, launchctl, sandboxed }: SettleCa
 describe("iOS simulators settleSeed", () => {
   it("replaces a quick seed with its settled copy: cloned as a provision clones, booted, read until idle, saved as the new seed, the quick seed deleted in its turn", async () => {
     for (const settleCase of settleCases) {
-      const { name, world, copyCpu, reason, settledAfterMs, readsFail, noDatabase, warns } =
-        settleCase;
+      const {
+        name,
+        world,
+        copyCpu,
+        reason,
+        settledAfterMs,
+        readsFail,
+        slowReads,
+        noDatabase,
+        warns,
+      } = settleCase;
       const {
         clock,
         database,
@@ -393,6 +412,7 @@ describe("iOS simulators settleSeed", () => {
         runner,
         table,
       } = await settleWorld(settleCase);
+      table.slow = slowReads === true;
       const settle = driver.settleSeed?.(quickSourceId, { signal: new AbortController().signal });
       expect(settle, "an iOS driver given a process table settles seeds").toBeDefined();
       const offered: Driver = driver;

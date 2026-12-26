@@ -1351,6 +1351,7 @@ describe("Seeds", () => {
         processResult(binaries.adb, ["devices"], "List of devices attached\n"),
         processResult(binaries.adb, ["devices"], `List of devices attached\n${serial}\tdevice\n`),
         seedStages().probe,
+        seedStages().probe,
         seedStages().kill,
         processResult(binaries.adb, ["devices"], "List of devices attached\n"),
       ]);
@@ -1438,6 +1439,7 @@ describe("Seeds", () => {
 
       const restarted = await reopened(harness, [
         processResult(binaries.adb, ["devices"], `List of devices attached\n${serial}\tdevice\n`),
+        stage.probe,
         stage.probe,
         stage.kill,
         processResult(binaries.adb, ["devices"], "List of devices attached\n"),

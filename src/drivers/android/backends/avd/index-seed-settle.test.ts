@@ -111,6 +111,7 @@ const cases: readonly {
   readonly network: number | undefined;
   readonly settledAfterMs: number;
   readonly jobs?: (nowMs: number) => string | undefined;
+  readonly slowReads?: boolean;
   readonly warns?: string;
 }[] = [
   {
@@ -218,6 +219,16 @@ const cases: readonly {
     network: 100,
     settledAfterMs: 80_000,
   },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
+    capAfterReadyMs: 300_000,
+    reason: "cap",
+    name: "every process-table read is slow: none is dated late and taken for a quiet copy, so saved at the limit",
+    network: 100,
+    slowReads: true,
+    settledAfterMs: 300_000,
+  },
 ];
 
 /** why: the settle of a source, as core asks for it. */
@@ -236,6 +247,7 @@ describe("the avd backend settleSeed", () => {
     for (const scenario of cases) {
       const world = await quickSeedWorld();
       world.host.defaultNetwork = scenario.network;
+      world.table.slow = scenario.slowReads === true;
       const callsBefore = world.runner.calls.length;
       const saved = () =>
         world.runner.calls

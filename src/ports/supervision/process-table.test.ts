@@ -8,24 +8,25 @@ import { ScriptedProcessRunner } from "../process/testing.js";
 
 const PS_ARGS = ["-axo", "pid=,ppid=,time=,command="];
 
-function table(platform: NodeJS.Platform, result: ProcessResult) {
-  const runner = new ScriptedProcessRunner([
-    {
+function table(platform: NodeJS.Platform, ...results: readonly ProcessResult[]) {
+  const runner = new ScriptedProcessRunner(
+    results.map((result) => ({
       match: {
         args: platform === "win32" ? [/./, /./, /./, /Win32_Process/] : PS_ARGS,
         command: platform === "win32" ? "powershell.exe" : "ps",
       },
       result,
-    },
-  ]);
+    })),
+  );
   return { runner, table: new NodeProcessTable({ platform, processRunner: runner }) };
 }
 
+const timedOut: ProcessResult = { code: null, endedBy: "timeout", stderr: "", stdout: "" };
 const ok = (stdout: string): ProcessResult => ({ code: 0, stderr: "", stdout });
 
 describe("NodeProcessTable", () => {
   it("reads every ps time format as seconds, keeps the command whole and skips a line it cannot read", async () => {
-    const { table: processes, runner } = table(
+    const { table: processes } = table(
       "darwin",
       ok(
         [
@@ -51,7 +52,6 @@ describe("NodeProcessTable", () => {
       { command: "sim", cpuSeconds: 3723, pid: 300, ppid: 200 },
       { command: "long", cpuSeconds: 176_523, pid: 400, ppid: 300 },
     ]);
-    expect(runner.calls[0]?.options.timeoutMs).toBe(5_000);
   });
 
   it("reads a PowerShell answer captured on a real Windows host in 100-nanosecond units, with a process that has no command line", async () => {
@@ -80,10 +80,49 @@ describe("NodeProcessTable", () => {
     expect(runner.calls[0]?.options.timeoutMs).toBe(15_000);
   });
 
-  it.each([
-    ["a read that timed out", { code: null, endedBy: "timeout" as const, stderr: "", stdout: "" }],
-    ["a non-zero exit", { code: 1, stderr: "boom", stdout: "" }],
-  ])("throws on %s, so the caller counts no reading", async (_name, result) => {
-    await expect(table("darwin", result).table.list()).rejects.toThrow(/process table/);
+  it("tries ps twice for 30 s each, or once for 5 s when asked for a quick read, and throws when no try gave a table: only a timeout is tried again", async () => {
+    const listed = ok("  1  0 0:01.00 /sbin/launchd");
+    const failed: ProcessResult = { code: 1, stderr: "boom", stdout: "" };
+    const aborted: ProcessResult = { ...timedOut, endedBy: "aborted" };
+    const cases = [
+      { limits: [30_000], name: "read at once", results: [listed] },
+      { limits: [30_000, 30_000], name: "one timeout", results: [timedOut, listed] },
+      {
+        limits: [30_000, 30_000],
+        name: "two timeouts",
+        results: [timedOut, timedOut, listed],
+        throws: "could not read the process table: timeout",
+      },
+      {
+        limits: [30_000],
+        name: "a non-zero exit",
+        results: [failed, listed],
+        throws: "could not read the process table: exit 1",
+      },
+      {
+        limits: [30_000],
+        name: "an ended read",
+        results: [aborted, listed],
+        throws: "could not read the process table: aborted",
+      },
+      { limits: [5_000], name: "quick, read at once", quick: true, results: [listed] },
+      {
+        limits: [5_000],
+        name: "quick, a timeout",
+        quick: true,
+        results: [timedOut, listed],
+        throws: "could not read the process table: timeout",
+      },
+    ];
+    for (const { limits, name, quick, results, throws } of cases) {
+      const { runner, table: processes } = table("darwin", ...results);
+      const read = processes.list(quick === undefined ? undefined : { quick });
+      if (throws === undefined) await expect(read, name).resolves.toHaveLength(1);
+      else await expect(read, name).rejects.toThrow(throws);
+      expect(
+        runner.calls.map((call) => call.options.timeoutMs),
+        name,
+      ).toEqual(limits);
+    }
   });
 });

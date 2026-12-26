@@ -18,4 +18,5 @@ export {
   NodeProcessTable,
   type ProcessEntry,
   type ProcessTable,
+  type ProcessTableListOptions,
 } from "./process-table.js";

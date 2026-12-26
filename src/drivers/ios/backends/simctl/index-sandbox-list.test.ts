@@ -82,5 +82,31 @@ describe.skipIf(process.platform === "win32")(
         [stopped, undefined],
       ]);
     });
+
+    // why: the startup listing has 60 s for every simulator together, so one patient read would lose the whole platform on a starved Mac (#2925). A read the kernel holds ends only with the hold, whatever its limit.
+    it("gives a starved process-table read only the quick try: a running simulator is then listed with no word on its sandbox", async () => {
+      const filesystem = new MemoryFilesystem();
+      await plantBootFiles(filesystem);
+      const table = new FakeProcessTable();
+      plantProcesses(table);
+      table.slow = true;
+      const listing = JSON.stringify({
+        devices: { [driverData.runtimeId]: [{ name: "one", state: "Booted", udid }] },
+      });
+      const runner = new ScriptedProcessRunner([
+        ...platformCalls(),
+        { match: simctl("list", "-j", "devices"), result: done(listing) },
+        catalogListed(),
+        lsofCalls(500),
+        checkCall(),
+      ]);
+      const driver = await startSandboxed(runner, { processTable: table }, filesystem);
+
+      const reality = await driver.listManaged();
+
+      expect(
+        reality.devices.map(({ deviceId, runState, sandboxed }) => [deviceId, runState, sandboxed]),
+      ).toEqual([[udid, "running", undefined]]);
+    });
   },
 );

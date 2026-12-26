@@ -5,18 +5,21 @@ import { describe, expect, it } from "vitest";
 import { DriverCrashError } from "../../../../driver-api/index.js";
 import { FakeClock } from "../../../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../../../ports/filesystem/index.js";
+import type { ProcessRunner } from "../../../../ports/process/index.js";
 import { ScriptedProcessRunner } from "../../../../ports/process/testing.js";
-import { FakeProcessTable } from "../../../../ports/supervision/index.js";
+import { FakeProcessTable, NodeProcessTable } from "../../../../ports/supervision/index.js";
 import {
   baseProfile,
   bootScript,
   catalogListed,
   checkCall,
   compileValues,
+  deviceFolder,
   done,
   jail,
   jailDirectory,
   jailFolder,
+  launchdProgram,
   lsofCalls,
   plantBootFiles,
   plantProcesses,
@@ -41,6 +44,26 @@ import { deviceRoot, driverData, simctl } from "../../test-slim.js";
 
 const copyUdid = "00000000-0000-0000-0000-000000000002";
 const prepareFull = { mode: "full", purpose: "prepare" } as const;
+
+/** why: the real table over a `ps` whose first read takes `firstMs` and every later one `laterMs`; a read past its limit ends as the runner ends it. */
+function tableReadIn(firstMs: number, laterMs: number): NodeProcessTable {
+  let takesMs = firstMs;
+  const processRunner: Pick<ProcessRunner, "run"> = {
+    run: async (_command, _args, { timeoutMs }) => {
+      const timedOut = takesMs > timeoutMs;
+      takesMs = laterMs;
+      return timedOut
+        ? { code: null, endedBy: "timeout", stderr: "", stdout: "" }
+        : done(
+            `500 1 0:01.00 ${launchdProgram} ${deviceFolder}/data\n501 500 0:00.10 /System/backboardd\n`,
+          );
+    },
+  };
+  return new NodeProcessTable({
+    platform: "darwin",
+    processRunner: processRunner as ProcessRunner,
+  });
+}
 
 // why: the sandbox is macOS-only (ADR 0103): Windows never runs a sandboxed driver, and these fixtures name POSIX paths a Windows host reads differently.
 describe.skipIf(process.platform === "win32")(
@@ -270,6 +293,40 @@ describe.skipIf(process.platform === "win32")(
         expect(argv.some((args) => args.join(" ") === shutdown.join(" "))).toBe(shutDown);
       },
     );
+
+    // why: 129 s is the longest read measured on a real Mac, beside one booting simulator, and the next one took 70 ms; under load alone a read took 15.2 s (#2925).
+    it.each([
+      ["a held read of 129 s, then a fast one", 129_000, 70],
+      ["reads of 15.2 s", 15_200, 15_200],
+    ])("slow process-table reads do not fail the boot: %s", async (_case, firstMs, laterMs) => {
+      const filesystem = new MemoryFilesystem();
+      await plantBootFiles(filesystem);
+      const runner = new ScriptedProcessRunner(bootScript());
+      const processTable = tableReadIn(firstMs, laterMs);
+      const driver = await startSandboxed(runner, { processTable }, filesystem);
+
+      await driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+
+      expect(driver.jailRootPid(udid)).toBe(500);
+    });
+
+    it("a process table that is never read fails the boot: the simulator is shut down and never recorded as sandboxed", async () => {
+      const filesystem = new MemoryFilesystem();
+      await plantBootFiles(filesystem);
+      const runner = new ScriptedProcessRunner([
+        ...bootScript({ lsof: "none" }),
+        { match: simctl("shutdown", udid) },
+      ]);
+      const processTable = tableReadIn(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
+      const driver = await startSandboxed(runner, { processTable }, filesystem);
+
+      await expect(
+        driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull),
+      ).rejects.toThrow("could not read the process table: timeout");
+
+      expect(driver.jailRootPid(udid)).toBeUndefined();
+      expect(runner.calls.at(-1)?.args).toEqual(shutdown);
+    });
 
     it("a recover boot that fails the check shuts the simulator down and rethrows the error for the health monitor to retry", async () => {
       const filesystem = new MemoryFilesystem();
