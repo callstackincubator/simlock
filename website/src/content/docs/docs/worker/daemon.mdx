@@ -479,7 +479,7 @@ The older version starts without your devices, leases, saved baselines, enrolled
 
 <Steps>
 
-1. If a gateway updates this worker, set `update.auto` to `off` on the gateway. If the worker updates itself, set it to `off` here. Otherwise the next automatic update brings the newer version back.
+1. If a gateway updates this worker, set `update.auto` to `off` on the gateway and run `simlock --gateway daemon restart` there. If the worker updates itself, set it to `off` here. Otherwise the next automatic update brings the newer version back. If `simlock status` says `Updating to`, wait until that update has ended: an update that installs goes on after `daemon stop` and starts the daemon again.
 
 2. Stop the daemon, then move the database away and keep a copy of your settings. After a crash, the newest records are in files beside `state.db`, so move them together:
 
@@ -490,7 +490,7 @@ The older version starts without your devices, leases, saved baselines, enrolled
    cp ~/.simlock/config.json ~/.simlock/newer/
    ```
 
-3. If there is a `config.json.before-<version>` for a version newer than the one you go back to, copy it over `config.json`. With several, take the one with the lowest such version. It lacks what you changed since, so compare it with `newer/config.json`.
+3. If there is a `config.json.before-<version>` for a version newer than the one you go back to, copy it over `config.json`. With several, take the one with the lowest such version. It lacks what you changed since, so compare it with `newer/config.json`, and check that `update.auto` is not `latest` or `patch` in it.
 
 4. Install the older version and start it:
 
