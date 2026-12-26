@@ -1396,6 +1396,12 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
     expect(gateway.url).toBe("http://127.0.0.1:4999");
   });
 
+  /** why: a wait inside a change ends with what became of the change, and every other one with what was silent. */
+  function saysHowToCheck(said: string, at: string): void {
+    if (said.includes("change under way")) return;
+    expect(said, at).toMatch(/To check.*daemon status/);
+  }
+
   async function stopWhenHung(
     { answers, argv: flags = BOTH, hangs, make }: Scenario,
     how: string,
@@ -1416,11 +1422,7 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
     const at = `${how}, connection ${String(from)}: ${said}`;
     expect([1, 130], at).toContain(code);
     expect(said, at).toMatch(code === 130 ? /Stopped\./ : /The worker did not join/);
-    // why: a wait inside a change ends with what became of the change, and every other one with what was silent.
-    if (answers === undefined && code === 130 && !said.includes("change under way")) {
-      expect(said, at).toContain("To check");
-      expect(said, at).toContain("daemon status");
-    }
+    if (answers === undefined && code === 130) saysHowToCheck(said, at);
     // why: any of these left over keeps a real process from ending.
     expect([mac.unanswered, mac.clock.pendingTimerCount], at).toEqual([0, 0]);
     expect(mac.signals.listenerCount("SIGTERM"), at).toBe(0);
