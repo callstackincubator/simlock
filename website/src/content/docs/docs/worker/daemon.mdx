@@ -471,7 +471,7 @@ A newer Simlock can change `state.db` so that an older one cannot read it. The o
 registry in /Users/dana/.simlock/state.db is at version 14; this Simlock knows up to 13. Upgrade Simlock, or move state.db away.
 ```
 
-Simlock 0.12.0 and older cannot read the `state.db` of any later version. Try `simlock update --version <version> --allow-downgrade` first. It goes back by itself when the older version can read the database, and otherwise answers `UPDATE_DATABASE_NEWER` and changes nothing. To go back all the same, start the older version with an empty database.
+Simlock 0.12.0 and older cannot read the `state.db` of any later version. Try `simlock update --version <version> --allow-downgrade` first. When the older version can read the database, that is all you need. Otherwise it answers `UPDATE_DATABASE_NEWER`, or, for 0.12.0 and older, installs that version and puts the present one back when it does not start. To go back all the same, start the older version with an empty database.
 
 <Aside type="caution">
 Without `state.db` Simlock forgets every device, lease, saved baseline, enrolled phone and HTTP token. Baselines cannot be used again, and step 5 deletes them. Release every lease first, and tell the agents using this machine.
