@@ -43,17 +43,10 @@ export function baselineRows(
 ): readonly BaselineRow[] {
   const rows = entries.map((entry): BaselineRow => {
     const worker = workerOf(entry, workers);
-    const model = entry.imageTag === undefined ? entry.model : `${entry.model} / ${entry.imageTag}`;
     const named = platformName(entry.platform);
     return {
       built: `${formatAgo(now - Date.parse(entry.savedAt))}`,
-      detail: [
-        model,
-        `${named} ${entry.osVersion}`,
-        `v${entry.version}`,
-        entry.mode,
-        ...(entry.note === undefined || entry.note === "" ? [] : [entry.note]),
-      ].join(" · "),
+      detail: detailOf(entry),
       key: `${entry.workerId ?? ""}/${entry.name}`,
       name: entry.name,
       platform: entry.platform,
@@ -73,6 +66,20 @@ export function baselineRows(
       a.name.localeCompare(b.name) ||
       (a.worker ?? "").localeCompare(b.worker ?? ""),
   );
+}
+
+function detailOf({
+  imageTag,
+  mode,
+  model,
+  note = "",
+  osVersion,
+  platform,
+  version,
+}: BaselineEntry): string {
+  const device = imageTag === undefined ? model : `${model} / ${imageTag}`;
+  const parts = [device, `${platformName(platform)} ${osVersion}`, `v${version}`, mode, note];
+  return parts.filter((part) => part !== "").join(" · ");
 }
 
 function platformOrder(platform: string): number {
