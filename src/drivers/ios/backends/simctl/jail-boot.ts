@@ -234,7 +234,7 @@ export class JailBoot {
     const root = catalog.runtimes.find((runtime) => runtime.identifier === runtimeId)?.runtimeRoot;
     if (root === undefined) return undefined;
     const program = await this.#options.filesystem.realpath(join(root, "sbin", "launchd_sim"));
-    // why: one listing reads the table once per running simulator, and startup gives the whole listing 60 s; an unread table is no evidence here, so it is not waited for.
+    // why: one listing reads the table once per running simulator, and startup gives the whole listing 60 s; an unread table is no evidence here, so a starved read gets the quick try only. That limit does not bound a read the kernel holds, which ends with the hold.
     const checked = await this.#check(udid, program, { quick: true });
     if (checked?.outcome.kind !== "finished") return undefined;
     const outcome = checked.outcome;

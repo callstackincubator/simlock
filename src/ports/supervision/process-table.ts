@@ -9,7 +9,7 @@ export interface ProcessEntry {
 }
 
 export interface ProcessTableListOptions {
-  /** why: one short try instead of the patient read, for a caller that dates the reading (a late one would misstate CPU over time) or that takes no answer as no evidence and must not wait for one. */
+  /** why: one short try instead of the patient read, for a caller that dates the reading (a late one would misstate CPU over time) or that takes no answer as no evidence. It bounds a starved read, not one the kernel holds: that one ends only with the hold, whatever the limit (#2925). */
   readonly quick?: boolean;
 }
 

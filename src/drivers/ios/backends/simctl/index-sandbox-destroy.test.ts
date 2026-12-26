@@ -96,4 +96,30 @@ describe("a sandboxed worker's destroy (ADR 0103 section 2)", () => {
       );
     },
   );
+
+  it("deletes nothing while the process table cannot be read, since a copy it cannot list would outlive the simulator, and deletes on a read that is only slow", async () => {
+    const filesystem = new FaultyFilesystem();
+    await plantBootFiles(filesystem);
+    const table = new FakeProcessTable();
+    const runner = new ScriptedProcessRunner([
+      ...platformCalls(),
+      { match: simctl("shutdown", udid) },
+      { match: simctl("delete", udid) },
+    ]);
+    const driver = await startSandboxed(runner, { processTable: table }, filesystem);
+    const device = { address: udid, deviceId: udid, driverData };
+    const started = runner.calls.length;
+
+    table.failNext(new Error("could not read the process table: timeout"));
+    await expect(driver.destroy(device)).rejects.toThrow("could not read the process table");
+    expect(runner.calls.slice(started)).toEqual([]);
+
+    table.set([]);
+    table.slow = true;
+    await expect(driver.destroy(device)).resolves.toBeUndefined();
+    expect(runner.calls.slice(started).map((call) => call.args)).toEqual([
+      simctl("shutdown", udid).args,
+      simctl("delete", udid).args,
+    ]);
+  });
 });

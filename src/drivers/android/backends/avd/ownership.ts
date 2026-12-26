@@ -7,6 +7,8 @@ import type { AndroidDriverData } from "./data.js";
 
 export const OWNERSHIP_PROBE_TIMEOUT_MS = 5_000;
 
+export type SerialOwner = "own" | "other" | "unknown";
+
 export interface OwnershipOptions {
   readonly adb: string;
   readonly adbTools: AdbTools;
@@ -32,14 +34,13 @@ export class Ownership {
    * answer is "not ours" (fail closed), so nothing is sent.
    */
   async serialIsOwn(data: AndroidDriverData): Promise<boolean> {
-    try {
-      return await this.isOwnPath(
-        await this.avdPathOf(data.serial),
-        this.#options.adbTools.avdFolder(data),
-      );
-    } catch {
-      return false;
-    }
+    return (await this.ownerOf(data)) === "own";
+  }
+
+  /** why: a stop that must also know what to wait for tells an emulator proven to be another's (`other`) from one that did not say (`unknown`); only `own` permits a mutation. */
+  async ownerOf(data: AndroidDriverData): Promise<SerialOwner> {
+    const answered = await this.avdPathOf(data.serial).catch(() => "");
+    return this.#compare(answered, this.#options.adbTools.avdFolder(data));
   }
 
   /** why: a save powers the emulator off by its serial, so one that is not the device's own stops the save. */
@@ -105,20 +106,25 @@ export class Ownership {
   }
 
   async isOwnPath(answered: string, expected: string): Promise<boolean> {
-    return answered === expected || (await this.sameDirectory(answered, expected));
+    return (await this.#compare(answered, expected)) === "own";
   }
 
   async sameDirectory(left: string, right: string): Promise<boolean> {
-    if (left === right) return true;
-    if (!isAbsolute(left)) return false;
+    return (await this.#compare(left, right)) === "own";
+  }
+
+  /** why: an answer that names no folder, or a folder that cannot be resolved, proves neither. */
+  async #compare(answered: string, expected: string): Promise<SerialOwner> {
+    if (answered === expected) return "own";
+    if (!isAbsolute(answered)) return "unknown";
     try {
-      const [realLeft, realRight] = await Promise.all([
-        this.#options.filesystem.realpath(left),
-        this.#options.filesystem.realpath(right),
+      const [realAnswered, realExpected] = await Promise.all([
+        this.#options.filesystem.realpath(answered),
+        this.#options.filesystem.realpath(expected),
       ]);
-      return realLeft === realRight;
+      return realAnswered === realExpected ? "own" : "other";
     } catch {
-      return false;
+      return "unknown";
     }
   }
 }

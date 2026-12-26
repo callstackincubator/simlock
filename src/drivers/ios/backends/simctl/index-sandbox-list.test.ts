@@ -83,8 +83,8 @@ describe.skipIf(process.platform === "win32")(
       ]);
     });
 
-    // why: the startup listing has 60 s for every simulator together, so a patient read of each would lose the whole platform (#2925).
-    it("waits for no slow process-table read: a running simulator is listed with no word on its sandbox", async () => {
+    // why: the startup listing has 60 s for every simulator together, so one patient read would lose the whole platform on a starved Mac (#2925). A read the kernel holds ends only with the hold, whatever its limit.
+    it("gives a starved process-table read only the quick try: a running simulator is then listed with no word on its sandbox", async () => {
       const filesystem = new MemoryFilesystem();
       await plantBootFiles(filesystem);
       const table = new FakeProcessTable();

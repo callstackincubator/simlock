@@ -41,6 +41,8 @@ const EARLY_POLL_INTERVAL_MS = 100;
 const EARLY_POLL_WINDOW_MS = 5_000;
 // why: how long an emulator that was asked to stop may take to exit, whatever the boot deadline is.
 const EMULATOR_EXIT_TIMEOUT_MS = 180_000;
+// why: a busy host can lose one 5 s answer of a healthy emulator, and one that is exiting stays listed for a moment; past these the stop fails rather than guess.
+const OWNER_PROBES = 5;
 // why: how long the process Node holds for an emulator may outlive the emulator once adb stopped listing it (see `shutdown`); the `emulator -kill` helpers sleep 20 s.
 const WRAPPER_GRACE_MS = 30_000;
 // why: After this long without an answer from a serial, the emulator's own registration is
@@ -91,8 +93,8 @@ export interface EmulatorOptions {
 export class Emulator {
   readonly #options: EmulatorOptions;
   readonly #registrar: AdbRegistrar;
-  /** why: a refused delete leaves its pids here by AVD folder, so the retry, which finds no serial in adb, waits for them too. */
-  readonly #refused = new Map<string, readonly number[]>();
+  /** why: the pids a stop with no handle recorded, by AVD folder, until they are seen gone: a stop that fails leaves them, so the retry, which may find no serial in adb, waits for them too. */
+  readonly #unexited = new Map<string, readonly number[]>();
   #acceptsCrashReportMode: Promise<readonly string[]> | undefined;
   #version: { readonly answer: Promise<string>; readonly binary: string } | undefined;
 
@@ -169,47 +171,75 @@ export class Emulator {
   async stopUnowned(data: AndroidDriverData): Promise<void> {
     const { settledSerials } = await this.#options.adbTools.scanSerials();
     const serials = await this.#options.ownership.serialsRunningAvd(data, settledSerials);
-    const watched = await this.#pidsOf(
+    await this.#stopWithoutHandle(data, serials);
+  }
+
+  /** why: `serials` were proven to be the device's own, but the process table can take over a minute to read (#2925), so each is proven again right before its `emu kill`. */
+  async #stopWithoutHandle(data: AndroidDriverData, serials: readonly string[]): Promise<void> {
+    await this.#recordPids(
       data,
       serials.map((serial) => Number(/^emulator-(\d+)$/.exec(serial)?.[1])),
     );
+    const killed: string[] = [];
     for (const serial of serials) {
-      // why: the process table can take over a minute to read (#2925), so the proof before it is too old to kill on; a serial that changed hands is sent nothing and the wait below decides.
-      if (!(await this.#options.ownership.serialIsOwn({ ...data, serial }))) continue;
-      await this.#options.processRunner.run(this.#options.adb, ["-s", serial, "emu", "kill"], {
-        env: this.#options.adbTools.env(),
-        timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
-      });
+      if (await this.#killOnceProven(data, serial)) killed.push(serial);
     }
-    await this.#waitForEmulatorsToExit(data, serials, watched);
+    await this.#waitForEmulatorsToExit(data, killed);
+  }
+
+  /** why: answers whether `emu kill` was sent, so its serial is waited for. A serial another emulator took, or that left adb, says nothing more of this device, whose recorded pids alone are then waited for. */
+  async #killOnceProven(data: AndroidDriverData, serial: string): Promise<boolean> {
+    for (let probe = 1; ; probe += 1) {
+      const owner = await this.#options.ownership.ownerOf({ ...data, serial });
+      if (owner === "own") {
+        await this.#sendKill(serial);
+        return true;
+      }
+      if (owner === "other") return false;
+      const scan = await this.#options.adbTools.scanSerials();
+      // why: a serial in transition is not named, so any may be this one.
+      if (!scan.settledSerials.includes(serial) && !scan.unattributableTransitionalSerial) {
+        return false;
+      }
+      if (probe >= OWNER_PROBES) {
+        throw new DriverCrashError(
+          `Refusing to stop ${deviceIdOf(data)}: could not tell which AVD the emulator on ${serial} runs`,
+        );
+      }
+      await this.#options.adbTools.delay(PORT_POLL_INTERVAL_MS);
+    }
+  }
+
+  async #sendKill(serial: string): Promise<void> {
+    await this.#options.processRunner.run(this.#options.adb, ["-s", serial, "emu", "kill"], {
+      env: this.#options.adbTools.env(),
+      timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
+    });
   }
 
   /** why: with no process handle adb dropping a serial is not the emulator's exit, since the serial can leave before the process ends (#2358): the folder waits for the `qemu-system` pids recorded before `emu kill` too, and a table that cannot be read counts as running. */
-  async #pidsOf(data: AndroidDriverData, ports: readonly number[]): Promise<readonly number[]> {
+  async #recordPids(data: AndroidDriverData, ports: readonly number[]): Promise<void> {
     const table = this.#options.processTable;
-    if (table === undefined || ports.length === 0) return [];
+    if (table === undefined || ports.length === 0) return;
     const processes = await table.list().catch((error: unknown) => {
       throw new DriverCrashError(
         `Refusing to delete ${deviceIdOf(data)}: the process table could not be read: ${errorMessage(error)}`,
       );
     });
-    return ports.flatMap((port) => emulatorPidsOnPort(processes, port));
+    const folder = this.#options.adbTools.avdFolder(data);
+    const recorded = ports.flatMap((port) => emulatorPidsOnPort(processes, port));
+    this.#unexited.set(folder, [...new Set([...(this.#unexited.get(folder) ?? []), ...recorded])]);
   }
 
-  async #waitForEmulatorsToExit(
-    data: AndroidDriverData,
-    serials: string[],
-    recorded: readonly number[],
-  ): Promise<void> {
+  async #waitForEmulatorsToExit(data: AndroidDriverData, serials: string[]): Promise<void> {
     const folder = this.#options.adbTools.avdFolder(data);
-    const watched = [...new Set([...(this.#refused.get(folder) ?? []), ...recorded])];
-    this.#refused.set(folder, watched);
+    const watched = this.#unexited.get(folder);
     const startedAt = this.#options.clock.now();
     let remaining = serials;
     while (true) {
       remaining = remaining.length > 0 ? await this.#stillAttached(remaining) : [];
       if (remaining.length === 0 && !(await anyRunning(this.#options.processTable, watched))) {
-        this.#refused.delete(folder);
+        this.#unexited.delete(folder);
         return;
       }
       if (this.#options.clock.now() - startedAt >= EMULATOR_EXIT_TIMEOUT_MS) {
@@ -572,14 +602,17 @@ export class Emulator {
     handle: ProcessHandle | undefined,
     signal?: AbortSignal,
   ): Promise<void> {
-    const killed = await this.#killIfOwn(data, signal, handle === undefined);
+    signal?.throwIfAborted();
     if (handle === undefined) {
       // why: an emulator of an earlier daemon has no handle to wait on, and adb lists its serial for
       // a moment after the kill. The `destroy` that follows asks every listed serial for its AVD
       // path, and one that no longer answers refuses the delete (#1759).
-      if (killed !== undefined) await this.#waitForEmulatorsToExit(data, [data.serial], killed);
+      if (data.port > 0 && (await this.#options.ownership.serialIsOwn(data))) {
+        await this.#stopWithoutHandle(data, [data.serial]);
+      }
       return;
     }
+    const killed = await this.#killIfOwn(data, signal);
 
     // why: on Windows the handle is a `conhost.exe` wrapper (#1759), which lives while any process
     // on its console does: the `emulator -kill` helpers for 20 s after qemu is gone, and for as long
@@ -588,7 +621,7 @@ export class Emulator {
     let exited = await this.waitForExit(handle, WRAPPER_GRACE_MS);
     // why: `adb devices` is a command, so a stop that landed in the grace starts none.
     if (!exited) signal?.throwIfAborted();
-    if (!exited && !(killed !== undefined && (await this.#serialLeft(data)))) {
+    if (!exited && !(killed && (await this.#serialLeft(data)))) {
       signal?.throwIfAborted();
       exited = await this.waitForExit(handle, EMULATOR_EXIT_TIMEOUT_MS - WRAPPER_GRACE_MS);
     }
@@ -598,25 +631,13 @@ export class Emulator {
     }
   }
 
-  /** why: the pids to wait for (read before `emu kill`, for a device with no handle), or undefined when the serial was not the device's own to begin with; the probe and the kill are commands, so a stop that lands before either starts none. */
-  async #killIfOwn(
-    data: AndroidDriverData,
-    signal: AbortSignal | undefined,
-    watch: boolean,
-  ): Promise<readonly number[] | undefined> {
-    if (data.port <= 0) return undefined;
+  /** why: answers whether `emu kill` was sent; it is a command, so a stop that lands during the ownership probe starts none. */
+  async #killIfOwn(data: AndroidDriverData, signal: AbortSignal | undefined): Promise<boolean> {
+    if (data.port <= 0) return false;
+    if (!(await this.#options.ownership.serialIsOwn(data))) return false;
     signal?.throwIfAborted();
-    if (!(await this.#options.ownership.serialIsOwn(data))) return undefined;
-    signal?.throwIfAborted();
-    const watched = watch ? await this.#pidsOf(data, [data.port]) : [];
-    // why: the process table can take over a minute to read (#2925), so the proof before it is too old to kill on; a serial that changed hands is sent nothing, and the recorded pids are waited for.
-    if (watch && !(await this.#options.ownership.serialIsOwn(data))) return watched;
-    signal?.throwIfAborted();
-    await this.#options.processRunner.run(this.#options.adb, ["-s", data.serial, "emu", "kill"], {
-      env: this.#options.adbTools.env(),
-      timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
-    });
-    return watched;
+    await this.#sendKill(data.serial);
+    return true;
   }
 
   /** why: a wait on work that has no signal of its own (the shared flag probe) ends with the signal's reason as soon as it aborts. */
