@@ -13,6 +13,7 @@
  * exactly the kind of thing worth proving survives an actual HTTP round trip rather than a
  * fabricated request object.
  */
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { connect, createServer as createTcpServer, type AddressInfo } from "node:net";
 
@@ -29,6 +30,7 @@ import type {
 } from "../link/index.js";
 import { UplinkError } from "../link/index.js";
 import {
+  UPLINK_CLOSE_TIMEOUT_MS,
   UPLINK_MAX_MESSAGE_BYTES,
   UPLINK_PING_INTERVAL_MS,
   WebSocketUplinkConnector,
@@ -444,6 +446,71 @@ describe("WebSocketUplinkConnector liveness", () => {
 
     expect(gateway.pings()).toBe(4);
     expect(worker.closed).toBe(false);
+  });
+});
+
+/** why: a peer whose process hangs: its kernel takes every byte, and nothing answers a frame, the close frame included. */
+async function startSilentGateway(): Promise<{ url: string; ended: Promise<void> }> {
+  let end: () => void = () => undefined;
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  server = createServer();
+  server.on("upgrade", (request, socket) => {
+    const accept = createHash("sha1")
+      .update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest("base64");
+    socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+    openConnections.push({ close: () => socket.destroy() });
+    socket.on("error", () => end());
+    socket.on("end", () => end());
+    socket.resume();
+  });
+  await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return { ended, url: `ws://127.0.0.1:${port}` };
+}
+
+describe("WebSocketUplinkConnection close", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("drops the socket of a peer that never answers the close, UPLINK_CLOSE_TIMEOUT_MS after it", async () => {
+    const gateway = await startSilentGateway();
+    const worker = await new WebSocketUplinkConnector().connect(dialOptions(gateway.url));
+    let dropped = false;
+    void gateway.ended.then(() => {
+      dropped = true;
+    });
+    const realSetTimeout = setTimeout;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    await worker.close();
+    await vi.advanceTimersByTimeAsync(UPLINK_CLOSE_TIMEOUT_MS - 1);
+    // why: the timers are fake but the socket is real, so a drop that came too early needs real time to reach the peer.
+    await new Promise<void>((resolve) => realSetTimeout(resolve, 100));
+    expect(dropped).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    await gateway.ended;
+  });
+
+  it("says goodbye to a live peer, and leaves no timer that would hold the process", async () => {
+    const gateway = await startGateway(true);
+    const worker = await new WebSocketUplinkConnector().connect(dialOptions(gateway.url));
+    const peerClosed = new Promise<void>((resolve) => {
+      gateway.peers[0]?.once("close", () => resolve());
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    await worker.close();
+
+    await peerClosed;
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0));
   });
 });
 
