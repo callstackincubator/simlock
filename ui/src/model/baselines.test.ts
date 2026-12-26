@@ -36,8 +36,14 @@ describe("baselineRows", () => {
   it("orders iOS before Android, then by name and worker, and words each row in the console's formats", () => {
     const rows = baselineRows(
       [
-        entry({ imageTag: "google_apis", sizeBytes: 4.5 * 2 ** 30, workerId: "w2" }),
         entry({
+          imageTag: "google_apis",
+          note: "signed in as demo",
+          sizeBytes: 4.5 * 2 ** 30,
+          workerId: "w2",
+        }),
+        entry({
+          mode: "slim",
           name: "login",
           platform: "ios",
           model: "iPhone 17",
@@ -58,11 +64,11 @@ describe("baselineRows", () => {
     ]);
     expect(rows[3]).toMatchObject({
       built: "2 h ago",
-      detail: "Pixel 9 / google_apis · Android 36",
+      detail: "Pixel 9 / google_apis · Android 36 · v2 · full · signed in as demo",
       size: "4.5 GiB",
       state: "ready",
     });
-    expect(rows[0]).toMatchObject({ detail: "iPhone 17 · iOS 27.0", size: "—" });
+    expect(rows[0]).toMatchObject({ detail: "iPhone 17 · iOS 27.0 · v2 · slim", size: "—" });
     expect(rows[2]?.size).toBe("300 MiB");
   });
 

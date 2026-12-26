@@ -26,7 +26,7 @@ export interface BaselineRow {
   readonly name: string;
   readonly platform: string;
   readonly platformName: string;
-  // why: the model and runtime the baseline was saved on, as one muted line.
+  // why: what the baseline was saved on, its version and mode, and the note last, since one muted line is cut at its end.
   readonly detail: string;
   readonly sizeBytes?: number;
   readonly size: string;
@@ -47,7 +47,13 @@ export function baselineRows(
     const named = platformName(entry.platform);
     return {
       built: `${formatAgo(now - Date.parse(entry.savedAt))}`,
-      detail: `${model} · ${named} ${entry.osVersion}`,
+      detail: [
+        model,
+        `${named} ${entry.osVersion}`,
+        `v${entry.version}`,
+        entry.mode,
+        ...(entry.note === undefined || entry.note === "" ? [] : [entry.note]),
+      ].join(" · "),
       key: `${entry.workerId ?? ""}/${entry.name}`,
       name: entry.name,
       platform: entry.platform,

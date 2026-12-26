@@ -144,10 +144,16 @@ const baselines = baselineNames.map((name, index) => ({
   platform: index < 4 ? "ios" : "android",
   model: index < 4 ? "iPhone 16" : "Pixel 8",
   osVersion: index < 4 ? "18.4" : "15",
-  mode: "full",
+  mode: index === 1 ? "slim" : "full",
   savedAt: new Date(NOW - (index + 1) * 3_600_000).toISOString(),
   sizeBytes: (index + 3) * 2 ** 30,
   ...(index === 3 ? { staleReason: "Runtime was replaced" } : {}),
+  // why: longer than the column at any width, so a picture shows where the line is cut.
+  ...(index === 1
+    ? {
+        note: "Signed in as the demo user, onboarding skipped, French locale, notifications allowed and every feature flag of the spring release turned on for the checkout flow",
+      }
+    : {}),
 }));
 
 const events = Array.from({ length: 60 }, (_, index) => ({
