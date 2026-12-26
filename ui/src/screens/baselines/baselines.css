@@ -109,6 +109,14 @@
     display: none;
   }
 
+  /* why: a touch screen shows no title, so nothing may be cut here. */
+  .baseline-name,
+  .baseline-detail,
+  .baseline-worker {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
   .baseline-filters .search-field-wrap {
     width: 100%;
   }
