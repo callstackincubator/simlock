@@ -10,7 +10,7 @@ Slim iOS simulators are now made by [simslim](https://github.com/MobAI-App/simsl
 
 The slim settings have new names: `ios.slim.categories`, the categories to turn off, is now `ios.slim.except`, the categories to leave on, and `ios.slim.include` is now `ios.slim.keep`. The update carries your settings over.
 
-This version changes `state.db`, and Simlock 0.12.0 and older cannot read it afterwards. [Going back](https://incubator.callstack.com/simlock/docs/worker/daemon#go-back-to-an-older-version) means starting with an empty one, which forgets devices, leases, saved baselines, enrolled phones and HTTP tokens.
+This version changes a worker's `state.db`, and Simlock 0.12.0 and older cannot read it afterwards. [Going back](https://incubator.callstack.com/simlock/docs/worker/daemon#go-back-to-an-older-version) means starting with an empty one, which forgets devices, leases, saved baselines, enrolled phones and HTTP tokens.
 
 The `device.slimmed` event no longer has `labelCount`, `signature` and `unknownLabels`, and now has `simslimVersion`. Events stored before the update keep their old fields.
 

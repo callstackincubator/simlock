@@ -465,47 +465,63 @@ Set `update.auto` to `latest` or `patch` and a worker that runs alone on its mac
 
 ### Go back to an older version
 
-A newer Simlock can change `state.db` so that an older one cannot read it. The older one then does not start, and leaves the file as it is:
+A newer Simlock can change a worker's `state.db` so that an older one cannot read it. The older one then does not start, and leaves the file as it is:
 
 ```text
 registry in /Users/dana/.simlock/state.db is at version 14; this Simlock knows up to 13. Upgrade Simlock, or move state.db away.
 ```
 
-Simlock 0.12.0 and older cannot read the `state.db` of any later version. Try `simlock update --version <version> --allow-downgrade` first. When the older version can read the database, that is all you need. Otherwise it answers `UPDATE_DATABASE_NEWER`, or, for 0.12.0 and older, installs that version and puts the present one back when it does not start. To go back all the same, start the older version with an empty database.
+Simlock 0.12.0 and older cannot read a worker's `state.db` of any later version. Try `simlock update --version <version> --allow-downgrade` first. When the older version can read the database, that is all you need. Otherwise it answers `UPDATE_DATABASE_NEWER`, or, for 0.12.0 and older, installs that version and puts the present one back when it does not start. To go back all the same, start the older version with an empty database.
 
 <Aside type="caution">
-Without `state.db` Simlock forgets every device, lease, saved baseline, enrolled phone and HTTP token. Baselines cannot be used again, and step 5 deletes them. Release every lease first, and tell the agents using this machine.
+The older version starts without your devices, leases, saved baselines, enrolled phones and HTTP tokens. Release every lease first, and tell the agents using this machine. The devices and baselines stay on disk until you delete them in step 6.
 </Aside>
 
 <Steps>
 
-1. Stop the daemon and move the database away:
+1. If a gateway updates this worker, set `update.auto` to `off` on the gateway. If the worker updates itself, set it to `off` here. Otherwise the next automatic update brings the newer version back.
+
+2. Stop the daemon, then move the database away and keep a copy of your settings. After a crash, the newest records are in files beside `state.db`, so move them together:
 
    ```sh
    simlock daemon stop
-   mv ~/.simlock/state.db ~/.simlock/state.db.newer
+   mkdir ~/.simlock/newer
+   mv ~/.simlock/state.db* ~/.simlock/newer/
+   cp ~/.simlock/config.json ~/.simlock/newer/
    ```
 
-2. If `config.json.before-<version>` is there, [put it back](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
+3. If there is a `config.json.before-<version>` for a version newer than the one you go back to, copy it over `config.json`. With several, take the one with the lowest such version. It lacks what you changed since, so compare it with `newer/config.json`.
 
-3. Install the older version and start it:
+4. Install the older version and start it:
 
    ```sh
    npm i -g simlock@<version>
    simlock daemon start
    ```
 
-4. If the log names `history.db` with the same message, stop the daemon, move that file away too, and start again. It holds only past events and usage.
+5. If it does not start and names `history.db` with a message like the one above, stop the daemon, run `mv ~/.simlock/history.db* ~/.simlock/newer/`, and start again. The file holds only past events and usage.
 
-5. Delete the devices nobody has on record any more: [Delete orphaned devices](/simlock/docs/worker/free-disk#delete-orphaned-devices). Skip this step if you may go forward again with the old database.
+6. Unless you may go forward again, [delete the devices and baselines](/simlock/docs/worker/free-disk#delete-orphaned-devices) that the older version has no record of.
 
-6. [Enrol your phones](/simlock/docs/worker/enrol-phones) and create your HTTP tokens again.
+7. [Enrol your phones](/simlock/docs/worker/enrol-phones) and create your HTTP tokens again.
 
 </Steps>
 
 **Check:** `simlock status` shows the older version.
 
-To go forward again with everything you had, stop the daemon, install the newer version, and move `state.db.newer` back to `state.db` before you start it. What the older version recorded in the meantime is lost.
+To go forward again with your old records, which drops what the older version recorded:
+
+```sh
+simlock daemon stop
+npm i -g simlock
+rm -f ~/.simlock/state.db*
+mv ~/.simlock/newer/* ~/.simlock/
+simlock daemon start
+```
+
+If you moved `history.db` too, remove `~/.simlock/history.db*` before the `mv`. Devices the older version made are orphans then: [delete them](/simlock/docs/worker/free-disk#delete-orphaned-devices).
+
+**On a gateway**, start the older version before you move anything: 0.12.0 reads the gateway database of the release after it. Only when it refuses, follow the steps with `~/.simlock/gateway` in place of `~/.simlock`, `--gateway` in each command, and no step 6 or phones. The gateway then knows no token, so [make each worker's join token again](/simlock/docs/gateway/add-a-worker). A worker and a gateway on one machine share the installed version, so stop both and go back with both.
 
 ### From a version that used `state.json`
 
