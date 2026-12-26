@@ -7,7 +7,11 @@ import {
   type Logger,
   NoopLogger,
 } from "../../ports/logging/index.js";
-import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
+import {
+  FakeProcessTable,
+  type ProcessEntry,
+  type ProcessTableListOptions,
+} from "../../ports/supervision/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { businessEvent } from "../../test-support/events.js";
 import { FakeClock } from "../../ports/clock/index.js";
@@ -41,10 +45,10 @@ class ProbeTable extends FakeProcessTable {
     return release;
   }
 
-  override async list() {
+  override async list(options?: ProcessTableListOptions) {
     this.reads += 1;
     await this.#gate;
-    return super.list();
+    return super.list(options);
   }
 }
 
@@ -303,7 +307,8 @@ describe("createDeviceCpu", () => {
     await apply(harness, ids, { after: 15 });
     expect(cpu.current(phone)).toEqual({ cores: 1, firstMinuteSeconds: 30 });
 
-    harness.table.failNext(new Error("ps timed out"));
+    // why: a reading is dated by its start, so one too slow for a quick read is dropped, never misdated (#2925).
+    harness.table.slow = true;
     await apply(harness, ids, { after: 15 });
     expect(cpu.current(phone)).toEqual({ firstMinuteSeconds: 30 });
   });

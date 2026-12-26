@@ -752,8 +752,8 @@ export class Seeds {
     for (;;) {
       signal.throwIfAborted();
       throwIfExited();
-      // why: a read that fails counts as no reading (the `ProcessTable` port), so the cap still ends the wait.
-      const processes = await processTable.list().catch(() => undefined);
+      // why: quick, since the reading is dated by its end and a late one would show a busy copy as quiet; a read that fails is no reading, so the cap still ends the wait.
+      const processes = await processTable.list({ quick: true }).catch(() => undefined);
       if (processes !== undefined) watch.observe(processes, this.#clock.now());
       await watch.readSignal(this.#clock.now());
       const state = watch.state(this.#clock.now());

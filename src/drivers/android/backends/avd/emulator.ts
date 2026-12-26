@@ -174,6 +174,8 @@ export class Emulator {
       serials.map((serial) => Number(/^emulator-(\d+)$/.exec(serial)?.[1])),
     );
     for (const serial of serials) {
+      // why: the process table can take over a minute to read (#2925), so the proof before it is too old to kill on; a serial that changed hands is sent nothing and the wait below decides.
+      if (!(await this.#options.ownership.serialIsOwn({ ...data, serial }))) continue;
       await this.#options.processRunner.run(this.#options.adb, ["-s", serial, "emu", "kill"], {
         env: this.#options.adbTools.env(),
         timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
@@ -596,7 +598,7 @@ export class Emulator {
     }
   }
 
-  /** why: the pids it watches when `emu kill` was sent (read before it, for a device with no handle), else undefined; the probe and the kill are commands, so a stop that lands before either starts none. */
+  /** why: the pids to wait for (read before `emu kill`, for a device with no handle), or undefined when the serial was not the device's own to begin with; the probe and the kill are commands, so a stop that lands before either starts none. */
   async #killIfOwn(
     data: AndroidDriverData,
     signal: AbortSignal | undefined,
@@ -607,6 +609,9 @@ export class Emulator {
     if (!(await this.#options.ownership.serialIsOwn(data))) return undefined;
     signal?.throwIfAborted();
     const watched = watch ? await this.#pidsOf(data, [data.port]) : [];
+    // why: the process table can take over a minute to read (#2925), so the proof before it is too old to kill on; a serial that changed hands is sent nothing, and the recorded pids are waited for.
+    if (watch && !(await this.#options.ownership.serialIsOwn(data))) return watched;
+    signal?.throwIfAborted();
     await this.#options.processRunner.run(this.#options.adb, ["-s", data.serial, "emu", "kill"], {
       env: this.#options.adbTools.env(),
       timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,

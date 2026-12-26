@@ -82,5 +82,31 @@ describe.skipIf(process.platform === "win32")(
         [stopped, undefined],
       ]);
     });
+
+    // why: the startup listing has 60 s for every simulator together, so a patient read of each would lose the whole platform (#2925).
+    it("waits for no slow process-table read: a running simulator is listed with no word on its sandbox", async () => {
+      const filesystem = new MemoryFilesystem();
+      await plantBootFiles(filesystem);
+      const table = new FakeProcessTable();
+      plantProcesses(table);
+      table.slow = true;
+      const listing = JSON.stringify({
+        devices: { [driverData.runtimeId]: [{ name: "one", state: "Booted", udid }] },
+      });
+      const runner = new ScriptedProcessRunner([
+        ...platformCalls(),
+        { match: simctl("list", "-j", "devices"), result: done(listing) },
+        catalogListed(),
+        lsofCalls(500),
+        checkCall(),
+      ]);
+      const driver = await startSandboxed(runner, { processTable: table }, filesystem);
+
+      const reality = await driver.listManaged();
+
+      expect(
+        reality.devices.map(({ deviceId, runState, sandboxed }) => [deviceId, runState, sandboxed]),
+      ).toEqual([[udid, "running", undefined]]);
+    });
   },
 );

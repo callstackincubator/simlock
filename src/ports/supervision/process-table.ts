@@ -8,9 +8,14 @@ export interface ProcessEntry {
   readonly command: string;
 }
 
+export interface ProcessTableListOptions {
+  /** why: one short try instead of the patient read, for a caller that dates the reading (a late one would misstate CPU over time) or that takes no answer as no evidence and must not wait for one. */
+  readonly quick?: boolean;
+}
+
 export interface ProcessTable {
-  /** why: one read of every process on the host; a read that times out or fails throws, so the caller counts no reading. */
-  list(): Promise<readonly ProcessEntry[]>;
+  /** why: every process on the host; a table that could not be read throws, so the caller never takes it for an empty one. */
+  list(options?: ProcessTableListOptions): Promise<readonly ProcessEntry[]>;
 }
 
 class ProcessTableReadError extends Error {
@@ -26,7 +31,9 @@ export interface NodeProcessTableOptions {
 }
 
 const PS_ARGS = ["-axo", "pid=,ppid=,time=,command="];
-const PS_TIMEOUT_MS = 5_000;
+// why: a Mac booting simulators starves one read for 15 s, and can hold every running `ps` in the kernel for two minutes; a held one ends only with the hold, so the second try starts on a table that reads again (#2925).
+const PS_TRIES_MS = [30_000, 30_000];
+const PS_QUICK_TRIES_MS = [5_000];
 // why: Win32_Process reports kernel and user time in 100-nanosecond units; the query prints one `pid ppid time command` line each.
 const POWERSHELL_ARGS = [
   "-NoProfile",
@@ -34,7 +41,7 @@ const POWERSHELL_ARGS = [
   "-Command",
   "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([long]$_.KernelModeTime + [long]$_.UserModeTime) $($_.CommandLine)\" }",
 ];
-const POWERSHELL_TIMEOUT_MS = 15_000;
+const POWERSHELL_TRIES_MS = [15_000];
 const HUNDRED_NANOSECONDS_PER_SECOND = 10_000_000;
 
 const LINE = /^\s*(\d+)\s+(\d+)\s+(\S+)\s?(.*)$/;
@@ -43,16 +50,21 @@ const PS_TIME = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/;
 export class NodeProcessTable implements ProcessTable {
   constructor(private readonly options: NodeProcessTableOptions) {}
 
-  async list(): Promise<readonly ProcessEntry[]> {
+  async list({ quick = false }: ProcessTableListOptions = {}): Promise<readonly ProcessEntry[]> {
     const windows = this.options.platform === "win32";
-    const result = await this.options.processRunner.run(
-      windows ? "powershell.exe" : "ps",
-      windows ? POWERSHELL_ARGS : PS_ARGS,
-      { timeoutMs: windows ? POWERSHELL_TIMEOUT_MS : PS_TIMEOUT_MS },
-    );
-    if (result.endedBy !== undefined) throw new ProcessTableReadError(result.endedBy);
-    if (result.code !== 0) throw new ProcessTableReadError(`exit ${String(result.code)}`);
-    return parseEntries(result.stdout, windows ? windowsSeconds : psSeconds);
+    const psTries = quick ? PS_QUICK_TRIES_MS : PS_TRIES_MS;
+    for (const timeoutMs of windows ? POWERSHELL_TRIES_MS : psTries) {
+      const result = await this.options.processRunner.run(
+        windows ? "powershell.exe" : "ps",
+        windows ? POWERSHELL_ARGS : PS_ARGS,
+        { timeoutMs },
+      );
+      if (result.endedBy === "timeout") continue;
+      if (result.endedBy !== undefined) throw new ProcessTableReadError(result.endedBy);
+      if (result.code !== 0) throw new ProcessTableReadError(`exit ${String(result.code)}`);
+      return parseEntries(result.stdout, windows ? windowsSeconds : psSeconds);
+    }
+    throw new ProcessTableReadError("timeout");
   }
 }
 
@@ -90,6 +102,8 @@ function psSeconds(text: string | undefined): number | undefined {
 export class FakeProcessTable implements ProcessTable {
   #entries: readonly ProcessEntry[] = [];
   #failure: Error | undefined;
+  /** why: a busy host, whose reads outlast a quick try and not a patient one. */
+  slow = false;
 
   set(entries: readonly ProcessEntry[]): void {
     this.#entries = entries;
@@ -100,8 +114,11 @@ export class FakeProcessTable implements ProcessTable {
     this.#failure = error;
   }
 
-  list(): Promise<readonly ProcessEntry[]> {
+  list(options: ProcessTableListOptions = {}): Promise<readonly ProcessEntry[]> {
     if (this.#failure !== undefined) return Promise.reject(this.#failure);
+    if (this.slow && options.quick === true) {
+      return Promise.reject(new ProcessTableReadError("timeout"));
+    }
     return Promise.resolve(this.#entries);
   }
 }
