@@ -102,6 +102,10 @@ simlock daemon start
 
 An older version may not know a new name. Started on the rewritten file, it ignores that key and logs `Unknown config key`.
 
+The copy lacks every setting you changed since the update, so keep the present file too.
+
+An older version may also refuse the worker's database, with a message that ends in `Upgrade Simlock, or move state.db away`. The settings copy does not help then: [Go back to an older version](/simlock/docs/worker/daemon#go-back-to-an-older-version).
+
 ## See the values the daemon uses
 
 ```sh
