@@ -1,4 +1,7 @@
-"""TCP relay that can leave a link half open: half-open-relay.py <listen port> <host> <port>.
+"""TCP relay that can leave a link half open: half-open-relay.py <listen port> <host> <port> [<listen host>].
+
+The listen host is 127.0.0.1 unless given; ::1 lets the relay hold the gateway's own port number
+beside a gateway on 127.0.0.1, which `ws://localhost:<port>` then reaches first.
 
 SIGUSR1 closes the far side of every link it has and keeps the near side open and silent, as a
 network that drops packets does. A link made after that works again. SIGTERM ends the relay.
@@ -10,6 +13,7 @@ import sys
 import threading
 
 listen_port, host, port = int(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+listen_host = sys.argv[4] if len(sys.argv) > 4 else "127.0.0.1"
 links = []
 
 
@@ -41,7 +45,8 @@ def silence(*_):
 
 
 signal.signal(signal.SIGUSR1, silence)
-server = socket.create_server(("127.0.0.1", listen_port))
+family = socket.AF_INET6 if ":" in listen_host else socket.AF_INET
+server = socket.create_server((listen_host, listen_port), family=family)
 print("ready", flush=True)
 while True:
     near, _ = server.accept()

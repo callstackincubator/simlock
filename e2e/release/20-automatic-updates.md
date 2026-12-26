@@ -14,7 +14,7 @@ install itself is in `01-upgrade.md` and the fast tests.
 ## Steps
 
 1. `$G --gateway update status`; `... update pause`; `... update now`; `... update resume`.
-2. `config set update.window 99:00`; `config set update.auto newest`; `config set update.auto latest`; `config set update.window 22:00-02:00`;
+2. With `$G --gateway`: `config set update.window 99:00`; `config set update.auto newest`; `config set update.auto latest`; `config set update.window 22:00-02:00`;
    `$G --gateway daemon restart`; `$G --gateway update status`; `$G --gateway status`.
 3. `$G --gateway update pause`; `$G --gateway daemon restart`; `$G --gateway update status --json`; `... update resume --json`; `... update now --json`.
 4. Wait 2 min. `npm ls -g simlock`; `$G --gateway status`; `grep -c '"level":"error"' $RUN/auto-home/gateway/daemon.log`.
