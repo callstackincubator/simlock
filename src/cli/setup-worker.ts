@@ -22,9 +22,9 @@ import {
   serviceAccess,
   startDaemon,
   stopRunningDaemon,
-  untilWaitsEnd,
+  lookAtDaemon,
   uninstallService,
-  waitForRestartEnd,
+  waitForOtherRestart,
   type ServiceAccess,
 } from "./daemon-service.js";
 import { asDaemonRefusal } from "./errors.js";
@@ -113,11 +113,11 @@ interface WorkerNow {
 }
 
 function readWorker(context: CommandContext): Promise<WorkerNow> {
-  return untilWaitsEnd(
-    context.environment,
+  return lookAtDaemon(
+    context,
     () =>
       "The worker had not answered when the wait for it ended, and was not restarted after that.",
-    () => askWorker(context),
+    askWorker,
   );
 }
 
@@ -353,7 +353,7 @@ export async function refreshWorker(
     return { outcome: "done", ...restarted };
   }
   // why: the plan may be as old as a question a person thought about, and a restart that runs brings another daemon.
-  await waitForRestartEnd(context.environment);
+  await waitForOtherRestart(context);
   const late = await readBusy(context);
   if (late !== undefined) return leftAlone(plan, late);
   await holdingSignals(context.environment, async ({ waits }) => {

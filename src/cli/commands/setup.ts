@@ -8,7 +8,13 @@ import {
 } from "../../instructions/index.js";
 import { ServiceFailedError } from "../../ports/service/index.js";
 import { commandArgs, UsageError } from "../args.js";
-import { atBootAccount, noticeTo, userForHint } from "../daemon-service.js";
+import {
+  atBootAccount,
+  noticeTo,
+  lookAtDaemon,
+  userForHint,
+  waitingUntil,
+} from "../daemon-service.js";
 import { escapeControl } from "../escape.js";
 import { mcpCommand, sharedMcpNotice } from "../installed-command.js";
 import { INTERRUPTED_EXIT_CODE, InterruptedError } from "../interrupted.js";
@@ -391,7 +397,12 @@ async function prepareJoin(
 async function leaveJoin(context: CommandContext): Promise<StepResult | undefined> {
   const { url } = await readJoin(context);
   if (url === undefined) return undefined;
-  return { outcome: "unchanged", reason: leftJoined(url, await gatewayNow(context)) };
+  const now = await lookAtDaemon(
+    context,
+    () => "The worker had not said whether its gateway has it when the wait for it ended.",
+    gatewayNow,
+  );
+  return { outcome: "unchanged", reason: leftJoined(url, now) };
 }
 
 async function joinStep(
@@ -467,11 +478,17 @@ async function machineStep(
           (error: unknown) => failed(context, error),
         );
   try {
-    const check = await checkMachine(context, { listVersions: true });
+    const check = await lookAtDaemon(
+      context,
+      () => "The worker had not said what this machine has when the wait for it ended.",
+      (now) => checkMachine(now, { listVersions: true }),
+      () => "The worker has not said yet what this machine has.",
+    );
     writeDoctorFindings(context.environment, check.report);
     return { result, check };
   } catch (error: unknown) {
-    return { result: result.outcome === "failed" ? result : await failed(context, error) };
+    const why = await failed(context, error);
+    return { result: result.outcome === "failed" ? result : why };
   }
 }
 
@@ -623,6 +640,11 @@ async function runAs(flags: SetupFlags, context: CommandContext): Promise<number
   return installs.stopped ? INTERRUPTED_EXIT_CODE : exitCodeOf(report);
 }
 
+/** why: both are asked in one look, and either can be the one that does not answer. */
+const EITHER_SILENT =
+  "The worker or the gateway had not answered when the wait for them ended. For the gateway, run simlock --gateway daemon status. For the worker:";
+const EITHER_SLOW = "The worker or the gateway has not answered yet.";
+
 /** why: a worker in use ends the command here, before anything changed, unless the join and the service it has are the ones asked for. */
 async function prepareOwnJoin(
   own: OwnJoin,
@@ -674,7 +696,12 @@ async function ownWorkerSteps(
 
 async function ownJoinStep(own: OwnJoin, running: RunningGateway): Promise<StepResult> {
   const { present, worker } = own;
-  const plan = await planOwnJoin(own, running);
+  const plan = await lookAtDaemon(
+    worker,
+    () => EITHER_SILENT,
+    (now) => planOwnJoin(own, running, now.environment.waitsEnd),
+    () => EITHER_SLOW,
+  );
   let at = running.url;
   return joinThrough(worker, present, {
     connected: () => `Connected to this machine's gateway at ${shownAddress(at)}.`,
@@ -748,7 +775,18 @@ async function ownJoinOf(
   if (as !== "gateway+worker") return undefined;
   const worker = await contextOf(context, "worker");
   await workerAccess(worker).checkConfig();
-  return prepareOwnJoin(await readOwnJoin(worker, gateway, before, label), before, start);
+  const own = await lookAtDaemon(
+    worker,
+    () => EITHER_SILENT,
+    (now) => {
+      const { waitsEnd } = now.environment;
+      const asked = waitsEnd === undefined ? gateway : waitingUntil(gateway, waitsEnd);
+      return readOwnJoin(now, asked, before, label);
+    },
+    () => EITHER_SLOW,
+  );
+  // why: a later step has a stop of its own.
+  return prepareOwnJoin({ ...own, worker, gateway }, before, start);
 }
 
 async function runAsGateway(as: Use, flags: SetupFlags, context: CommandContext): Promise<number> {
