@@ -3,6 +3,9 @@
 - **Status:** Accepted. §3 is narrowed by [ADR
   0025](0025-simlock-ships-android-profiles-and-a-model-pairs-only-with-images-that-fit.md):
   on Android a model pairs only with levels that have an image that fits it.
+  §3 is narrowed again by [#2916](https://github.com/callstackincubator/simlock/issues/2916): an Android
+  image built for another CPU is neither listed nor counted, since
+  `resolveSpec` no longer takes one.
 - **Date:** 2026-10-01
 - **Issue:** [#171](https://github.com/callstackincubator/simlock/issues/171)
 - **Supersedes:** nothing. Narrows [ADR

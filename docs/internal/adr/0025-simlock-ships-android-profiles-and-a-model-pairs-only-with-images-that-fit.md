@@ -1,6 +1,6 @@
 # 0025. Simlock ships Android device profiles, and a model pairs only with images that fit it
 
-- **Status:** Accepted
+- **Status:** Accepted. §3 and §4 are narrowed by [#2916](https://github.com/callstackincubator/simlock/issues/2916): only images the machine can run (its own ABI, on x86_64 also 32-bit `x86`) are listed, counted or picked, and a level with only other images is `downloadable`
 - **Date:** 2026-10-12
 - **Issue:** [#485](https://github.com/callstackincubator/simlock/issues/485)
 - **Supersedes:** nothing. Amends [ADR

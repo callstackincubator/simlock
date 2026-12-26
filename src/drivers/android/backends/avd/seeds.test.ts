@@ -87,23 +87,24 @@ describe("Seeds", () => {
       );
     });
 
-    it("creates a tagged device from a foreign ABI's image when that is the only image of the tag", async () => {
-      const { driver, runner } = await taggedHarness([
+    it("makes no device of a resolved spec once the only image left for it is built for another CPU, and says so", async () => {
+      const { driver, filesystem, runner } = await taggedHarness([
         ["34", "google_apis", "arm64-v8a"],
-        ["34", "google_apis_playstore", "x86_64"],
+        ["34", "google_apis", "x86_64"],
       ]);
-
       const spec = await driver.resolveSpec({
-        imageTag: "google_apis_playstore",
         model: "Pixel 5",
         osVersion: "34",
         platform: "android",
       });
-      await driver.provision(spec);
+      await filesystem.rm(`${sdk}/system-images/android-34/google_apis/arm64-v8a`);
 
-      expect(createdFromPackage(runner)).toBe(
-        "system-images;android-34;google_apis_playstore;x86_64",
-      );
+      await expect(driver.provision(spec)).rejects.toMatchObject({
+        component: "34",
+        message: expect.stringContaining("built for another CPU (x86_64)"),
+        name: "RuntimeMissingError",
+      });
+      expect(createdFromPackage(runner)).toBeUndefined();
     });
 
     it("fails provisioning a tagged spec whose image went missing after it resolved, offering no download", async () => {

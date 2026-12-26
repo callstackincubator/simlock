@@ -44,7 +44,7 @@ If a platform's tools are missing on the worker, the lease fails with `NO_DRIVER
    ```
 
    - A model marked `(no paired runtime)` cannot be leased until an OS it supports is installed.
-   - On Android the catalog also lists the installed system images (API level, tag and CPU type) and other names a model goes by, such as its AVD id.
+   - On Android the catalog also lists the installed system images this machine's CPU can run (API level, tag and CPU type) and other names a model goes by, such as its AVD id.
    - `--json` prints the same data as one JSON line.
 
 2. Lease it, with the options from the sections below:
@@ -146,8 +146,9 @@ The grant reports them beside the mode, on any device but a physical one:
 simlock lease --platform android --device "Pixel 8" --image-tag google_apis_playstore
 ```
 
-- Without `--image-tag`, you get the `google_apis` image for the worker's CPU when it is installed, or another installed image for that API level, never an automated test device image.
+- Without `--image-tag`, you get the `google_apis` image for the worker's CPU when it is installed, or another installed image its CPU can run for that API level, never an automated test device image.
 - With `--image-tag` and no `--os`, you get the newest API level that has an image with that tag. With neither, you get the newest level that has an image other than an automated test device image.
+- An image built for another CPU never serves a lease, with a tag or without. Its API level counts as not installed.
 - An image tag never downloads. If no image with that tag fits the API level and model, the lease fails with `RUNTIME_MISSING`.
 - Play Store images refuse `adb root` and `adb remount`. If you need them, pass `--image-tag google_apis`.
 
@@ -163,7 +164,7 @@ A name that is not a tag of a running way fails with `CAPABILITY_MISSING`. An im
 
 ### When the worker sets a default image tag
 
-When an operator sets `android.defaultImageTag`, a lease with no `--image-tag` is first tried as if it named that tag, for an image built for the worker's own CPU, and never downloads.
+When an operator sets `android.defaultImageTag`, a lease with no `--image-tag` is first tried as if it named that tag, for an image the worker's CPU can run, and never downloads.
 
 - With no `--os`, it gets the newest API level that has an image of that tag, which can be older than the newest level installed.
 - `--os 37` is tried at 37 first.

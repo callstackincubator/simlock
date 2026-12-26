@@ -275,7 +275,3 @@ async function discoverSdk(options: AndroidDriverOptions): Promise<AndroidSdkPat
   if (location.adbOnly !== undefined) return location.adbOnly;
   throw new SdkMissingError(location.searched);
 }
-
-export function hostAbiFor(architecture: string): string {
-  return architecture === "arm64" ? "arm64-v8a" : "x86_64";
-}

@@ -36,7 +36,11 @@ const copyHome = join(avdDirectory, "simlock_one");
 function reopened(
   harness: Awaited<ReturnType<typeof seedHarness>>,
   expectations: readonly ScriptedProcessExpectation[],
-  options: { readonly clock?: FakeClock; readonly emulator?: AndroidEmulatorLaunchOptions } = {},
+  options: {
+    readonly clock?: FakeClock;
+    readonly emulator?: AndroidEmulatorLaunchOptions;
+    readonly hostAbi?: string;
+  } = {},
 ) {
   const runner = new EmulatorExitingRunner([...expectations]);
   const part = createPart(harness.filesystem, runner, {
@@ -220,6 +224,11 @@ describe("Seeds", () => {
           reason: `system image ${packageName} is not installed`,
         },
         {
+          emulatorVersion: original,
+          hostAbi: "x86_64",
+          reason: `system image ${packageName} is built for another CPU`,
+        },
+        {
           emulatorVersion: "Android emulator version 36.2.0",
           reason: `emulator changed from ${original} to Android emulator version 36.2.0`,
         },
@@ -243,7 +252,10 @@ describe("Seeds", () => {
         const changed = await reopened(
           harness,
           [processResult(binaries.emulator, ["-version"], stale.emulatorVersion)],
-          "emulator" in stale ? { emulator: stale.emulator } : {},
+          {
+            ...("emulator" in stale ? { emulator: stale.emulator } : {}),
+            ...("hostAbi" in stale ? { hostAbi: stale.hostAbi } : {}),
+          },
         );
         await expect(changed.seeds.listSources()).resolves.toMatchObject([
           { id: "seed_two", staleReason: stale.reason },

@@ -293,6 +293,9 @@ export class Seeds {
     let reason: string | undefined;
     if (image === undefined) {
       reason = `system image ${packageName} is not installed`;
+    } else if (this.#systemImages.runnable([image]).length === 0) {
+      // why: #2916: a device root brought over from a machine of another CPU holds sources whose copies cannot boot here.
+      reason = `system image ${packageName} is built for another CPU`;
     } else if (`${image.path}@${image.version}` !== row.imageIdentity) {
       reason = `system image ${packageName} changed from revision ${revisionOf(row.imageIdentity)} to ${image.version}`;
     } else if (emulatorVersion !== undefined && emulatorVersion !== row.emulatorVersion) {

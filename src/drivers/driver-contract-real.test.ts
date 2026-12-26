@@ -15,7 +15,8 @@ import { NodeSqliteOpener, type SqliteDatabase } from "../ports/storage/index.js
 import { NodeTcpProbe } from "../ports/tcp/index.js";
 import { SystemClock } from "../ports/clock/index.js";
 import { requireNightlyReservation } from "../test-support/nightly-reservation.js";
-import { androidSourceDataOwner, hostAbiFor } from "./android/index.js";
+import { androidSourceDataOwner } from "./android/index.js";
+import { hostAbiFor } from "../shared/android-abi/index.js";
 import { androidDriverOver } from "./android/testing.js";
 import { iosSourceDataOwner } from "./ios/index.js";
 import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";

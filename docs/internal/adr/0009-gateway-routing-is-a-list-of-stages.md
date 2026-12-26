@@ -1,6 +1,6 @@
 # 0009. Gateway routing is a list of stages, and a request that cannot be served fails at once
 
-- **Status:** Accepted — partly implemented: §6's `defaultRuntime` rule; §3's download line, §4's row 4 and the walk that rejects there, and its Consequence narrowed by 0115; §2 narrowed by 0121; §5 narrowed by [0126](0126-a-gateway-serves-workers-one-release-older.md)
+- **Status:** Accepted — partly implemented: §6's `defaultRuntime` rule; §3's download line, §4's row 4 and the walk that rejects there, and its Consequence narrowed by 0115; §2 narrowed by 0121; §5 narrowed by [0126](0126-a-gateway-serves-workers-one-release-older.md); the Consequence on a foreign-ABI image narrowed by [#2916](https://github.com/callstackincubator/simlock/issues/2916): a worker no longer lists one, so it makes no worker able to serve
 - **Date:** 2026-10-01
 - **Issue:** [#173](https://github.com/callstackincubator/simlock/issues/173)
 - **Supersedes:** nothing. Narrows [ADR

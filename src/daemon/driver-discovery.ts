@@ -21,7 +21,6 @@ import {
   AdbServerUnavailableError,
   createAndroidServices,
   ANDROID_PASSTHROUGH_TOOLS,
-  hostAbiFor,
   SdkMissingError,
   type AndroidDriverDiagnostic,
   type AndroidSection,
@@ -63,6 +62,7 @@ import {
   type TcpProbe,
 } from "../ports/tcp/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
+import { hostAbiFor } from "../shared/android-abi/index.js";
 import { deviceIdFields, registryIdOf, type RegistryDevices } from "./driver-device-id.js";
 import { logSilenceFailure, logSlimSkipped, logWindowFailure } from "./ios-driver-logging.js";
 

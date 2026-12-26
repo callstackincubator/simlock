@@ -96,7 +96,7 @@ xcrun simctl runtime add "$HOME/Downloads/iOS_17.5_Simulator_Runtime.dmg"
    simlock component install android 35
    ```
 
-   On Android, Simlock installs the `google_apis` image for the machine's CPU. Progress prints on stderr, the result on stdout:
+   On Android, Simlock installs the `google_apis` image for the machine's CPU, also when the level has an image for another CPU only. Progress prints on stderr, the result on stdout:
 
    ```text
    {"stage":"waiting"}
@@ -191,7 +191,7 @@ simlock component list --platform android
 {"components":[{"platform":"android","version":"35","variant":"google_apis/arm64-v8a","sizeBytes":4201234567,"installedBySimlock":true,"installedAt":1790864071200,"devices":2,"foreignDevices":0}]}
 ```
 
-It lists every runtime and image on the machine, whoever installed it.
+It lists every runtime and image on the machine, whoever installed it. An Android image built for another CPU is listed too, but no lease takes it and `simlock catalog` leaves it out.
 
 | Field | Meaning |
 | --- | --- |

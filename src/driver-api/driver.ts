@@ -33,7 +33,7 @@ export interface ExactDeviceRequest {
   /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on a request that names none. */
   readonly backend?: string;
   readonly except?: readonly string[];
-  /** why: set only by leasing's attempt with a worker's default image tag, never from the wire; the Android driver then counts only images built for its host CPU (ADR 0078 §2). */
+  /** why: set only by leasing's attempt with a worker's default image tag, never from the wire; Redroid, which has no image tags, then refuses it as a missing runtime, so leasing tries the request as it came (ADR 0078 §2). */
   readonly defaultTag?: true;
 }
 
