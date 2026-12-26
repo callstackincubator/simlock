@@ -319,7 +319,7 @@ $env:SIMLOCK_HOME = "D:\simlock"
 | --- | --- |
 | `config.json` | Your settings. See [Change a setting](/simlock/docs/worker/change-a-setting). |
 | `config.json.before-<version>` | Your settings as they were before the daemon of that version renamed a setting in the file. Delete it when you no longer need it: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting). |
-| `state.db` | Devices, leases, enrolled phones, what the warm pool learned, and HTTP tokens. |
+| `state.db` | Devices, leases, saved baselines, enrolled phones, what the warm pool learned, and HTTP tokens. |
 | `history.db` | The event history and usage figures behind `simlock events` and `simlock stats`. |
 | `daemon.log`, `daemon.log.1` | The daemon's log, and one older file. |
 | `service` | macOS, with the service installed: the `simlock-daemon` program and `service.json`, which names the Node it starts. `simlock daemon install` writes both. |
@@ -406,7 +406,7 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 
 If you run `simlock daemon stop` before the install begins, for example while the update waits for leases, the update ends. Once it installs, it goes on without the daemon: it starts the new version, or puts the old one back if the new one does not start. If the install fails, the daemon stays stopped. If you start the daemon again during the install, it takes leases as usual, and they survive the restart at the end. A second `stop` then prints `An update to 0.7.0 is running and will start the daemon again.`
 
-A release that renames a setting makes the new daemon rewrite `config.json` once it runs, and keep the old file beside it. To go back to an older version, put that file back first: [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
+A release that renames a setting makes the new daemon rewrite `config.json` once it runs, and keep the old file beside it. To go back to an older version, put that file back first, and check that the older version can read the database: [Go back to an older version](#go-back-to-an-older-version).
 
 `--version 0.7.0` installs that exact version. To install one older than the running one, add `--allow-downgrade`; without it the command stops with `UPDATE_DOWNGRADE`. A version that cannot read the daemon's databases is refused either way. Admins can also update over HTTP with `POST /v1/update`. To update workers behind a gateway, see [Maintain workers](/simlock/docs/gateway/maintain-workers).
 
@@ -462,6 +462,50 @@ Set `update.auto` to `latest` or `patch` and a worker that runs alone on its mac
 </Steps>
 
 **Check:** `simlock doctor` prints no `Missing` line, and `simlock status` shows the new version. Leases on running devices survive the upgrade. If the daemon runs as a service, run `simlock daemon install` again when the Node or Simlock path changed, and on macOS once after upgrading from a version whose service Login Items lists as `env` or `node`.
+
+### Go back to an older version
+
+A newer Simlock can change `state.db` so that an older one cannot read it. The older one then does not start, and leaves the file as it is:
+
+```text
+registry in /Users/dana/.simlock/state.db is at version 14; this Simlock knows up to 13. Upgrade Simlock, or move state.db away.
+```
+
+Simlock 0.12.0 and older cannot read the `state.db` of any later version. Try `simlock update --version <version> --allow-downgrade` first. It goes back by itself when the older version can read the database, and otherwise answers `UPDATE_DATABASE_NEWER` and changes nothing. To go back all the same, start the older version with an empty database.
+
+<Aside type="caution">
+Without `state.db` Simlock forgets every device, lease, saved baseline, enrolled phone and HTTP token. Baselines cannot be used again, and step 5 deletes them. Release every lease first, and tell the agents using this machine.
+</Aside>
+
+<Steps>
+
+1. Stop the daemon and move the database away:
+
+   ```sh
+   simlock daemon stop
+   mv ~/.simlock/state.db ~/.simlock/state.db.newer
+   ```
+
+2. If `config.json.before-<version>` is there, [put it back](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
+
+3. Install the older version and start it:
+
+   ```sh
+   npm i -g simlock@<version>
+   simlock daemon start
+   ```
+
+4. If the log names `history.db` with the same message, stop the daemon, move that file away too, and start again. It holds only past events and usage.
+
+5. Delete the devices nobody has on record any more: [Delete orphaned devices](/simlock/docs/worker/free-disk#delete-orphaned-devices). Skip this step if you may go forward again with the old database.
+
+6. [Enrol your phones](/simlock/docs/worker/enrol-phones) and create your HTTP tokens again.
+
+</Steps>
+
+**Check:** `simlock status` shows the older version.
+
+To go forward again with everything you had, stop the daemon, install the newer version, and move `state.db.newer` back to `state.db` before you start it. What the older version recorded in the meantime is lost.
 
 ### From a version that used `state.json`
 

@@ -102,7 +102,7 @@ Warning [http-exposed] The HTTP API and console listen on 0.0.0.0, not only on t
 | `state.db is locked by another process` | Another daemon for the same data folder still runs. | Stop it with `simlock daemon stop`, then try again. |
 | `another Simlock worker runs for this user` | A worker from another `SIMLOCK_HOME` runs. The message prints the command that stops it. | Run that command. One worker per user. |
 | `state.db is damaged (...)` | The state file is damaged. | Move `state.db` somewhere else and start again. Simlock forgets every device and lease it had on record; the devices stay on disk. Then [delete orphans](#orphaned-devices). |
-| `... is at version 7; this Simlock knows up to 6` | A newer Simlock wrote the state. | Install the newer version again, or move `state.db` away. |
+| `... is at version 7; this Simlock knows up to 6` | A newer Simlock wrote the state. | Install the newer version again. To stay on the older one, see [Go back to an older version](/simlock/docs/worker/daemon#go-back-to-an-older-version). |
 | `node:sqlite is not available; Simlock needs Node 22.13 or later.` | Node is too old. | Upgrade Node. |
 | `Timed out starting simlock daemon` | The daemon did not answer within 20 seconds. | Read `simlock daemon logs` for the line that says why. |
 | An error about the HTTP address or port | Another program listens on `http.port`, or `http.host` is not an address of this machine. | Pick another port or address, or stop that program. |
