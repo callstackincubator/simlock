@@ -642,7 +642,7 @@ async function runAs(flags: SetupFlags, context: CommandContext): Promise<number
 
 /** why: both are asked in one look, and either can be the one that does not answer. */
 const EITHER_SILENT =
-  "The worker or the gateway had not answered when the wait for them ended. If simlock --gateway daemon status answers, it was the worker.";
+  "The worker or the gateway had not answered when the wait for them ended. If simlock --gateway daemon status does not answer, read simlock --gateway daemon logs; otherwise check the worker.";
 const EITHER_SLOW = "The worker or the gateway has not answered yet.";
 
 /** why: a worker in use ends the command here, before anything changed, unless the join and the service it has are the ones asked for. */

@@ -486,14 +486,31 @@ describe("WebSocketUplinkConnection close", () => {
     void gateway.ended.then(() => {
       dropped = true;
     });
+    const realSetTimeout = setTimeout;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     await worker.close();
     await vi.advanceTimersByTimeAsync(UPLINK_CLOSE_TIMEOUT_MS - 1);
+    // why: the timers are fake but the socket is real, so a drop that came too early needs real time to reach the peer.
+    await new Promise<void>((resolve) => realSetTimeout(resolve, 100));
     expect(dropped).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
 
     await gateway.ended;
+  });
+
+  it("says goodbye to a live peer, and leaves no timer that would hold the process", async () => {
+    const gateway = await startGateway(true);
+    const worker = await new WebSocketUplinkConnector().connect(dialOptions(gateway.url));
+    const peerClosed = new Promise<void>((resolve) => {
+      gateway.peers[0]?.once("close", () => resolve());
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    await worker.close();
+
+    await peerClosed;
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0));
   });
 });
 
