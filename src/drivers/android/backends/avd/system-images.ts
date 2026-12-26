@@ -22,7 +22,7 @@ import { avdBackendDefinition } from "./definition.js";
 import { type DeviceProfile } from "../../device-profile-source.js";
 import { apiRangeMisfit, fits, isAtdImage, misfitReason } from "../../image-fit.js";
 import { type AndroidSdkPaths, packageRevision } from "../../sdk-paths.js";
-import { runsAbi } from "../../../../shared/android-abi/index.js";
+import { runnableAbis, runsAbi } from "../../../../shared/android-abi/index.js";
 import { errorMessage, withStop } from "../../../../shared/error-message/index.js";
 
 // why: `sdkmanager --licenses` prompts once per outstanding license with a bare `y/N`. Answering
@@ -116,10 +116,7 @@ export class SystemImages {
     } else if (considered.length === 0) {
       reason =
         (level === undefined ? undefined : apiRangeMisfit(profile, level)) ??
-        this.#builtForAnotherCpu(
-          atLevel,
-          downloadable ? systemImagePackage(level, "google_apis", this.#hostAbi) : undefined,
-        ) ??
+        this.#builtForAnotherCpu(images, level) ??
         `Android ${level} is not installed`;
     } else {
       reason = misfitReason(profile, considered) ?? "none of the installed images fit it";
@@ -134,24 +131,28 @@ export class SystemImages {
     level: string | undefined,
     imageTag: string,
   ): AndroidImageTagMissingError {
-    const tagged = images.filter(
-      (image) => image.tag === imageTag && (level === undefined || image.apiLevel === level),
-    );
+    const tagged = images.filter((image) => image.tag === imageTag);
     return new AndroidImageTagMissingError(
       level ?? "default",
       imageTag,
-      this.#builtForAnotherCpu(tagged, undefined),
+      this.#builtForAnotherCpu(tagged, level),
     );
   }
 
+  /** why: undefined unless every image at the level, by the spelling a request selects, is for another CPU. It names CPU types and no package, since the SDK may not offer the level for this CPU. */
   #builtForAnotherCpu(
     images: readonly SystemImage[],
-    needed: string | undefined,
+    requested: string | undefined,
   ): string | undefined {
-    const foreign = images.filter((image) => !runsAbi(this.#hostAbi, image.abi));
-    if (foreign.length === 0) return undefined;
-    const abis = [...new Set(foreign.map((image) => image.abi))].sort().join(", ");
-    return `the installed ones are built for another CPU (${abis}), and this machine needs ${needed ?? `${this.#hostAbi} ones`}`;
+    const level = zeroMinorFallback(
+      requested,
+      images.map((image) => image.apiLevel),
+    );
+    const atLevel = images.filter((image) => level === undefined || image.apiLevel === level);
+    if (atLevel.length === 0 || this.runnable(atLevel).length > 0) return undefined;
+    const abis = [...new Set(atLevel.map((image) => image.abi))].sort().join(", ");
+    const needed = runnableAbis(this.#hostAbi).join(" or ");
+    return `the installed ones are built for another CPU (${abis}), and this machine needs ${needed} ones`;
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
@@ -535,6 +536,18 @@ export class AndroidImageTagMissingError extends RuntimeMissingError {
       `No ${imageTag} system image is installed for ${where}` +
       (reason === undefined ? "" : `: ${reason}`);
   }
+}
+
+/** why: ADR 0015 §2 (#2489): a driver cannot import the contract, so this is a copy of `zeroMinorSpelling` that `zero-minor-parity.test.ts` holds equal. The SDK lists API 37 as `37.0`; a bare level no installed level spells literally selects its zero-minor spelling, and never `37.1`. */
+export function zeroMinorFallback(
+  requested: string | undefined,
+  levels: readonly string[],
+): string | undefined {
+  if (requested === undefined || levels.includes(requested) || !/^\d+$/.test(requested)) {
+    return requested;
+  }
+  const zeroMinor = `${requested}.0`;
+  return levels.includes(zeroMinor) ? zeroMinor : requested;
 }
 
 export function installedApiLevels(images: readonly SystemImage[]): string[] {

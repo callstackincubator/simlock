@@ -64,11 +64,11 @@ describe("Seeds", () => {
 
   describe("image tag", () => {
     it("creates a tagged device from the host ABI's image when the tag is installed for two ABIs", async () => {
-      // why: On an x86_64 host the foreign arm64-v8a image is listed first, so taking the first image
-      // of the tag would pick it.
+      // why: An x86_64 host runs both, and the 32-bit image is listed first, so taking the first
+      // image of the tag would pick it.
       const { driver, runner } = await taggedHarness(
         [
-          ["34", "google_apis_playstore", "arm64-v8a"],
+          ["34", "google_apis_playstore", "x86"],
           ["34", "google_apis_playstore", "x86_64"],
         ],
         "x86_64",
@@ -87,25 +87,32 @@ describe("Seeds", () => {
       );
     });
 
-    it("makes no device of a resolved spec once the only image left for it is built for another CPU, and says so", async () => {
-      const { driver, filesystem, runner } = await taggedHarness([
-        ["34", "google_apis", "arm64-v8a"],
-        ["34", "google_apis", "x86_64"],
-      ]);
-      const spec = await driver.resolveSpec({
-        model: "Pixel 5",
-        osVersion: "34",
-        platform: "android",
-      });
-      await filesystem.rm(`${sdk}/system-images/android-34/google_apis/arm64-v8a`);
+    it.each([
+      [{}, "34", "No installed system image fits Pixel 5 at Android 34"],
+      [{ imageTag: "google_apis" }, undefined, "No google_apis system image is installed for"],
+    ])(
+      "makes no device of a spec resolved with %j once the only image left for it is built for another CPU, and says so",
+      async (tag, component, refusal) => {
+        const { driver, filesystem, runner } = await taggedHarness([
+          ["34", "google_apis", "arm64-v8a"],
+          ["34", "google_apis", "x86_64"],
+        ]);
+        const spec = await driver.resolveSpec({
+          ...tag,
+          model: "Pixel 5",
+          osVersion: "34",
+          platform: "android",
+        });
+        await filesystem.rm(`${sdk}/system-images/android-34/google_apis/arm64-v8a`);
 
-      await expect(driver.provision(spec)).rejects.toMatchObject({
-        component: "34",
-        message: expect.stringContaining("built for another CPU (x86_64)"),
-        name: "RuntimeMissingError",
-      });
-      expect(createdFromPackage(runner)).toBeUndefined();
-    });
+        const failure = await driver.provision(spec).catch((error: unknown) => error);
+
+        expect(failure).toMatchObject({ component, name: "RuntimeMissingError" });
+        expect((failure as Error).message).toContain(refusal);
+        expect((failure as Error).message).toContain("built for another CPU (x86_64)");
+        expect(createdFromPackage(runner)).toBeUndefined();
+      },
+    );
 
     it("fails provisioning a tagged spec whose image went missing after it resolved, offering no download", async () => {
       const { driver, filesystem, runner } = await taggedHarness([

@@ -1,10 +1,11 @@
-import { arch, hostname, release, type } from "node:os";
+import { hostname, release, type } from "node:os";
 
 import type { ProcessRunner } from "../process/index.js";
 
 export interface HostSystem {
   readonly os: string;
   readonly osVersion: string;
+  /** why: Node's name for the machine's CPU, which on a Mac is not always the one Node was built for. */
   readonly arch: string;
 }
 
@@ -15,13 +16,15 @@ export interface HostInfo {
   read(): Promise<HostSystem>;
 }
 
-/** why: Bounds the one `sw_vers` call (architecture rule 11). It answers in milliseconds. */
-const SW_VERS_TIMEOUT_MS = 5_000;
+/** why: Bounds each call, `sw_vers` and `sysctl` (architecture rule 11). They answer in milliseconds. */
+const CALL_TIMEOUT_MS = 5_000;
 
 export interface NodeHostInfoOptions {
   readonly processRunner: ProcessRunner;
   /** why: `process.platform`; injected so the macOS path can be tested anywhere. */
   readonly platform: NodeJS.Platform;
+  /** why: `process.arch`: the CPU Node was built for. */
+  readonly arch: string;
 }
 
 /**
@@ -36,20 +39,37 @@ export class NodeHostInfo implements HostInfo {
   }
 
   async read(): Promise<HostSystem> {
-    const fallback: HostSystem = { arch: arch(), os: type(), osVersion: release() };
-    if (this.options.platform !== "darwin") return fallback;
+    const { arch, platform } = this.options;
+    const kernel = { os: type(), osVersion: release() };
+    if (platform !== "darwin") return { arch, ...kernel };
+    const [product, macArch] = await Promise.all([this.#macosProduct(), this.#macArch()]);
+    return { arch: macArch, ...(product ?? kernel) };
+  }
+
+  async #macosProduct(): Promise<Pick<HostSystem, "os" | "osVersion"> | undefined> {
+    const output = await this.#output("sw_vers", []);
+    if (output === undefined) return undefined;
+    const os = swVersField(output, "ProductName");
+    const osVersion = swVersField(output, "ProductVersion");
+    return os === undefined || osVersion === undefined ? undefined : { os, osVersion };
+  }
+
+  /** why: #2916: an x64 Node under Rosetta reports `x64` on an Apple silicon Mac, and the emulator there boots arm64 images only. An Intel Mac prints 0 or has no such key. */
+  async #macArch(): Promise<string> {
+    const { arch } = this.options;
+    if (arch !== "x64") return arch;
+    const appleSilicon = await this.#output("sysctl", ["-n", "hw.optional.arm64"]);
+    return appleSilicon?.trim() === "1" ? "arm64" : arch;
+  }
+
+  async #output(command: string, args: readonly string[]): Promise<string | undefined> {
     try {
-      const result = await this.options.processRunner.run("sw_vers", [], {
-        timeoutMs: SW_VERS_TIMEOUT_MS,
+      const result = await this.options.processRunner.run(command, args, {
+        timeoutMs: CALL_TIMEOUT_MS,
       });
-      if (result.code !== 0) return fallback;
-      const os = swVersField(result.stdout, "ProductName");
-      const osVersion = swVersField(result.stdout, "ProductVersion");
-      return os === undefined || osVersion === undefined
-        ? fallback
-        : { arch: fallback.arch, os, osVersion };
+      return result.code === 0 ? result.stdout : undefined;
     } catch {
-      return fallback;
+      return undefined;
     }
   }
 }
