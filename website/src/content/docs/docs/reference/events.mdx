@@ -25,7 +25,7 @@ One answer holds at most 16 MB of events, about 35,000 of them. `simlock events 
 
 1. Ask for `/v1/events?limit=500`. Each page lists its events oldest first.
 2. Ask for `/v1/events?limit=500&before=<id>`, with the `id` of the first event you got.
-3. Stop at the time you want, or at an empty page.
+3. Stop at the time you want, at an empty page, or at `HISTORY_NOT_KEPT`: the history no longer has the event you named, so it has none older.
 
 In the Node client, pass `limit` and `beforeId` to `replayEvents`.
 
@@ -38,7 +38,7 @@ A client that stops reading is cut off, so that its unread events do not fill th
 | `/v1/events/stream`, or the events of a lease or a lease request | More than 32 MB waits, or nothing could be sent for 60 seconds. The connection breaks without a last event. |
 | `subscribeEvents` in the Node client, or `simlock events --follow` | More than 32 MB of events waits. The connection closes, and `onConnectionLost` is called. |
 
-A client that reads slowly is not cut off while it stays below 32 MB. After a cut, open the stream again and read what you missed from `/v1/events`, which may list some events twice: compare their `id`. The console does this by itself.
+A client that keeps up is never cut off. One that reads slowly can be, even below 32 MB: the network takes data in large steps, so when much waits, reading only a little each minute can count as nothing sent. After a cut, open the stream again and read what you missed from `/v1/events`, which may list some events twice: compare their `id`. The console does this by itself.
 
 Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. A gateway records its own fleet events (**Own**) and relays worker events with `workerId` added to `payload` (**Relayed**). History retention is set under [Logging and history](/simlock/docs/reference/configuration#logging-and-history).
 

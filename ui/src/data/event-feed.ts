@@ -22,6 +22,15 @@ import {
 const RETRY_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000] as const;
 const RETRY_INTERVAL_MS = 10_000;
 
+// why: the largest page the daemon answers.
+const FILL_PAGE = 500;
+
+// why: the history drops its oldest events first, so when it no longer has the one just read it has nothing older either.
+function endOfHistory(error: unknown): readonly ConsoleEvent[] {
+  if (error instanceof ApiError && error.code === "HISTORY_NOT_KEPT") return [];
+  throw error;
+}
+
 // why: a feed of one worker's events asks the daemon for that worker alone in every read, and keeps of
 // the stream only the events that belong to it.
 interface FeedScope {
@@ -119,6 +128,12 @@ export class EventFeed {
     const opens = this.#opens;
     this.#read(`since=${since}`)
       .then(readReplay)
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === "HISTORY_RANGE_TOO_LARGE") {
+          return this.#readNewest();
+        }
+        throw error;
+      })
       .then(
         (events) => {
           this.#loading = false;
@@ -148,6 +163,20 @@ export class EventFeed {
           if (this.#showsHistory && this.#events.length === 0) this.loadOlder();
         },
       );
+  }
+
+  // why: the daemon refuses a time range too large for one answer, so the list is filled in pages from the newest event back, as far as it holds; stopping sooner could leave a hole that scrolling back never fills.
+  async #readNewest(): Promise<readonly ConsoleEvent[]> {
+    let events: readonly ConsoleEvent[] = [];
+    let query = `limit=${FILL_PAGE}`;
+    while (this.#active && events.length < MAX_EVENTS) {
+      const page = await this.#read(query).then(readReplay).catch(endOfHistory);
+      const oldest = page[0];
+      if (oldest === undefined) break;
+      events = [...page, ...events];
+      query = `before=${encodeURIComponent(oldest.id)}&limit=${FILL_PAGE}`;
+    }
+    return events;
   }
 
   readonly history = (): HistoryState => this.#history;

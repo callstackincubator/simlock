@@ -25,6 +25,7 @@ import {
   readSseFrames,
 } from "./test-app.js";
 import { makeDevice, makeLease, waitForDispatch } from "./test-fakes.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("a person the sign-in proxy signed in", () => {
   const signedInAt = 1_000;
@@ -203,6 +204,46 @@ describe("a person the sign-in proxy signed in", () => {
       await flush();
 
       expect(stream.ended()).toBe(true);
+    });
+
+    it.each(openers)(
+      "%s fails once its client has read nothing for minutes",
+      async (_route, open) => {
+        const harness = harnessFor(proxyPerson(signedInAt + 60 * 60_000));
+        const reader = (await open(harness)).body?.getReader();
+        const failed = expect(reader?.closed).rejects.toThrow("stopped reading");
+
+        await passWhileRead(harness.clock, 3 * 60_000);
+
+        await failed;
+      },
+    );
+
+    it("GET /v1/events/stream whose person's sign-in expired while its client was stuck holds no later event and still fails after 60 seconds", async () => {
+      const harness = harnessFor(proxyPerson(signedInAt + 31_000));
+      const [, open] = openers[0] as (typeof openers)[number];
+      const reader = (await open(harness)).body?.getReader();
+      let failed = false;
+      reader?.closed.catch(() => (failed = true));
+      const emit = (reason: string) =>
+        harness.eventBus.emit(
+          "daemon.stopping",
+          eventPayload("daemon.stopping", { reason }),
+          "test",
+        );
+      for (let count = 0; count < 20; count += 1) emit("live");
+      await flush();
+      await passWhileRead(harness.clock, 31_000);
+
+      const megabyte = "n".repeat(1024 * 1024);
+      for (let count = 0; count < 40; count += 1) emit(megabyte);
+      await flush();
+      expect(failed).toBe(false);
+      await passWhileRead(harness.clock, 30_000);
+
+      expect(failed).toBe(true);
+      const warnings = harness.logSink.records.filter((record) => record.level === "warn");
+      expect(warnings).toMatchObject([{ fields: { path: "/v1/events/stream", reason: "stuck" } }]);
     });
 
     it("does not end a stream opened with a token", async () => {

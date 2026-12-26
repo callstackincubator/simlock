@@ -48,28 +48,27 @@ export class ConnectionPushes {
     this.#eventSubscriptionSeq += 1;
     const subscriptionId = `sub_${this.#eventSubscriptionSeq}`;
     connection.subscriptionId = subscriptionId;
-    let unreadBytes = 0;
     connection.unsubscribeEvents = this.options.eventBus.subscribeAll((event) => {
       const line = this.#eventLine(subscriptionId, event);
       const bytes = Buffer.byteLength(line);
-      if (unreadBytes + bytes > MAX_UNREAD_EVENT_BYTES) {
-        this.#cutOff(connection, unreadBytes);
+      if (connection.unreadEventBytes + bytes > MAX_UNREAD_EVENT_BYTES) {
+        this.#cutOff(connection);
         return;
       }
-      unreadBytes += bytes;
+      connection.unreadEventBytes += bytes;
       void writeLine(connection.socket, line).then(() => {
-        unreadBytes -= bytes;
+        connection.unreadEventBytes -= bytes;
       });
     });
     return subscriptionId;
   }
 
   // why: the whole connection closes, since a subscription that only fell silent would look like a quiet daemon; the client connects again and reads what it missed from the history.
-  #cutOff(connection: Connection, unreadBytes: number): void {
+  #cutOff(connection: Connection): void {
     this.manageEventSubscription(connection, false);
     this.options.logger.warn("Closed a connection that does not read its events", {
       principal: connection.principal,
-      unreadBytes,
+      unreadBytes: connection.unreadEventBytes,
     });
     void connection.socket.close().catch(() => undefined);
   }

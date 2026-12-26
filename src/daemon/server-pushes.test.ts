@@ -529,6 +529,37 @@ describe("DaemonServer", () => {
     connection.releaseAll();
   });
 
+  it("closes a connection with more than 32 MB of events unread although it subscribed again in between", async () => {
+    const connection = new BlockingConnection();
+    const closed = vi.spyOn(connection, "close");
+    const harness = await createHarness({ host: new SingleConnectionHost(connection) });
+    await connection.request(
+      { clientVersion: "test", protocolVersion: DAEMON_PROTOCOL_VERSION },
+      "hello",
+    );
+    const reason = "n".repeat(1024 * 1024);
+    const emit = (times: number) => {
+      for (let count = 0; count < times; count += 1) {
+        harness.eventBus.emit(
+          "daemon.stopping",
+          eventPayload("daemon.stopping", { reason }),
+          "test",
+        );
+      }
+    };
+    await connection.request({}, "events.subscribe", "first");
+    connection.block();
+    emit(20);
+    await connection.request({}, "events.subscribe", "second");
+    emit(11);
+    expect(closed).not.toHaveBeenCalled();
+
+    emit(2);
+
+    expect(closed).toHaveBeenCalledTimes(1);
+    connection.releaseAll();
+  });
+
   type EventBus = Awaited<ReturnType<typeof createHarness>>["eventBus"];
 
   it.each([

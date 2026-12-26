@@ -70,6 +70,15 @@ export function pipeSse(
     // revoked or the client cut off: that end awaits nothing, and drops the writes still queued.
     const finish = () => resolveDone();
     let dropped = false;
+    let resolveDropped!: () => void;
+    const droppedWrites = new Promise<void>((resolve) => {
+      resolveDropped = resolve;
+    });
+    const drop = () => {
+      dropped = true;
+      resolveDropped();
+      finish();
+    };
     const unsettled = new Set<() => void>();
 
     // why: serializes writes: `send` can be invoked synchronously (an immediate current-state
@@ -88,8 +97,7 @@ export function pipeSse(
         requesterId: identity.principal,
         waitingBytes,
       });
-      dropped = true;
-      finish();
+      drop();
       cutBody();
     });
     if (source.cutOffUnread === true) unread.add(0, writeChain);
@@ -132,20 +140,17 @@ export function pipeSse(
 
     const cancelEnd = endsAt === undefined ? undefined : setTimerAt(clock, endsAt, finish);
 
-    const untrack = tokenConnections.track(identity, () => {
-      dropped = true;
-      finish();
-    });
+    const untrack = tokenConnections.track(identity, drop);
 
     const unsubscribe = source.subscribe(send, finish);
     await done;
     clock.cancel(keepaliveTimer);
-    unread.stop();
     cancelEnd?.();
-    untrack();
-    // why: a client that stopped reading never lets the queued writes finish, and a revoked token is owed none of them.
-    if (!dropped) await writeChain;
     unsubscribe();
+    // why: a client that stopped reading never lets the queued writes finish, so the unread watch and a revoke can still end this wait.
+    if (!dropped) await Promise.race([writeChain, droppedWrites]);
+    unread.stop();
+    untrack();
     for (const release of unsettled) release();
   });
   if (source.cutOffUnread !== true) return response;

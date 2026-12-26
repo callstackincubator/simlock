@@ -358,6 +358,67 @@ describe("the event feed", () => {
   });
 });
 
+describe("a time range the daemon refuses as too large for one answer", () => {
+  const tooLarge = new ApiError(422, "HISTORY_RANGE_TOO_LARGE", "Too many events");
+
+  function busyLog(count: number) {
+    const log = Array.from({ length: count }, (_, index) => envelope(index + 1, T0 + index));
+    const pages = (path: ApiPath): Promise<unknown> => {
+      const query = new URLSearchParams(path.split("?")[1]);
+      if (query.has("since")) return Promise.reject(tooLarge);
+      const before = query.get("before");
+      const end = before === null ? log.length : log.findIndex((event) => event.id === before);
+      return Promise.resolve({
+        events: log.slice(Math.max(0, end - Number(query.get("limit"))), end),
+      });
+    };
+    return { log, pages };
+  }
+  const newestFirst = (log: readonly ReturnType<typeof envelope>[]) =>
+    log.map((event) => event.id).toReversed();
+
+  it("after a long time away the feed holds the newest 10,000 events with none missing between, no error, and a later short gap is asked for alone", async () => {
+    const { log, pages } = busyLog(MAX_EVENTS + 1_200);
+    const view = openView(log.slice(0, 5));
+    await settle();
+    expect(view.ids()).toHaveLength(5);
+
+    view.replayWith(pages);
+    view.visibility.set(true);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    view.visibility.set(false);
+    await settle();
+    await vi.waitFor(() => expect(view.ids()).toHaveLength(MAX_EVENTS));
+
+    expect(view.ids()).toEqual(newestFirst(log.slice(-MAX_EVENTS)));
+    expect(view.feed.snapshot().error).toBeUndefined();
+
+    const sent = view.replays.length;
+    const later = envelope(1, Date.now() + 1_000);
+    view.replayWith([later]);
+    view.visibility.set(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    view.visibility.set(false);
+    await settle();
+
+    expect(view.replays.slice(sent)).toEqual([expect.stringMatching(/since=[1-5]s$/)]);
+    expect(view.ids()[0]).toBe(later.id);
+  });
+
+  it("a history that drops its oldest events while the feed reads back ends the list there", async () => {
+    const { log, pages } = busyLog(700);
+    const gone = new ApiError(422, "HISTORY_NOT_KEPT", "Not kept");
+    const view = openView((path) =>
+      path.includes("before=") ? Promise.reject(gone) : pages(path),
+    );
+    await settle();
+    await vi.waitFor(() => expect(view.ids()).toHaveLength(500));
+
+    expect(view.ids()).toEqual(newestFirst(log.slice(-500)));
+    expect(view.feed.snapshot().error).toBeUndefined();
+  });
+});
+
 describe("the event feed's loads", () => {
   it("a closed feed shows no refusal and sends no retry that would arrive after", async () => {
     const refused = openView(() => Promise.reject(new ApiError(500, "INTERNAL", "Internal error")));

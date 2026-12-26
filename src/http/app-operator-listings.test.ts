@@ -314,6 +314,27 @@ describe("operator-only listing routes", () => {
       ]);
     });
 
+    it("GET /v1/events/stream stays open for a client that reads, however much it is sent in total", async () => {
+      const stream = await openStream();
+      const megabyte = "n".repeat(1024 * 1024);
+      let read = 0;
+      void (async () => {
+        for (;;) {
+          const { done, value } = await stream.reader.read();
+          if (done) return;
+          read += value.length;
+        }
+      })().catch(() => undefined);
+
+      for (let count = 0; count < 40; count += 1) {
+        stream.emit(megabyte);
+        await settle();
+      }
+
+      expect(read).toBeGreaterThan(40 * megabyte.length);
+      expect(await stream.state()).toBe("open");
+    });
+
     it("GET /v1/events/stream fails once no write has got through for 60 seconds, and stays open for a client that reads a little in each minute or is paused with nothing waiting", async () => {
       const stream = await openStream();
       expect(await stream.state()).toBe("open");

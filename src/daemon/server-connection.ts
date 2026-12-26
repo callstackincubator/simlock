@@ -86,6 +86,8 @@ export interface Connection {
    * first. */
   protocolMismatch: { readonly message: string; readonly details: unknown } | undefined;
   unsubscribeEvents: (() => void) | undefined;
+  /** why: counted for the connection, not the subscription, since a new `events.subscribe` leaves the old one's events still waiting on the same socket. */
+  unreadEventBytes: number;
   /** why: Set while this connection has an active `events.subscribe`; correlates `event` pushes
    * (ADR 0003 §8). Minted per-subscription from `ConnectionPushes`' `#eventSubscriptionSeq` rather than injected --
    * `DaemonServer` has no `IdGenerator` dependency today, and this only needs to be unique per
