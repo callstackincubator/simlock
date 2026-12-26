@@ -79,7 +79,7 @@ function detailOf({
 }: BaselineEntry): string {
   const device = imageTag === undefined ? model : `${model} / ${imageTag}`;
   const parts = [device, `${platformName(platform)} ${osVersion}`, `v${version}`, mode, note];
-  return parts.filter((part) => part !== "").join(" · ");
+  return parts.filter((part) => part.trim() !== "").join(" · ");
 }
 
 function platformOrder(platform: string): number {

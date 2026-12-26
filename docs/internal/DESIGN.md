@@ -365,7 +365,7 @@ Use All / Stale / Ready and an equally styled **Prepare baseline** link to
 in place of the reference's Building filter and Build baseline action.
 The muted line under the name reads model · OS · `v<version>` · mode · note, the
 note last because the line is cut at its end; the row keeps its geometry. Under
-768 px, where no hover shows the whole of it, the line wraps instead (the
+768 px, where no hover shows the whole of it, name, line and worker wrap instead (the
 maintainer asked for the fields, 2026-12-26).
 Only ready/stale list data is supported (`src/contract/device-schemas.ts:119-135`);
 the harness replaces the fictitious building row with a ready row as a DATA
