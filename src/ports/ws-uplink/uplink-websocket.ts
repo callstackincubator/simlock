@@ -47,6 +47,9 @@ export const UPLINK_PING_INTERVAL_MS = 15_000;
  * (about 75s on macOS) before the next backoff step. */
 const UPLINK_HANDSHAKE_TIMEOUT_MS = 10_000;
 
+/** why: `ws` waits 30 s for a silent peer's close frame, and the open socket keeps a stopped daemon's process for as long. */
+export const UPLINK_CLOSE_TIMEOUT_MS = 2_000;
+
 function rawBytes(data: RawData): Buffer {
   if (Array.isArray(data)) return Buffer.concat(data);
   return Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
@@ -162,7 +165,10 @@ class WebSocketUplinkConnection implements UplinkTransportConnection {
 
   async close(): Promise<void> {
     if (this.#closed) return;
-    this.#socket.close();
+    const socket = this.#socket;
+    const timer = setTimeout(() => socket.terminate(), UPLINK_CLOSE_TIMEOUT_MS);
+    socket.once("close", () => clearTimeout(timer));
+    socket.close();
     this.#markClosed();
   }
 
