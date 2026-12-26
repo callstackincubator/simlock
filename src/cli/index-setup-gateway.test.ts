@@ -1396,6 +1396,11 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
     expect(gateway.url).toBe("http://127.0.0.1:4999");
   });
 
+  const STARTS = {
+    worker: "simlock daemon start",
+    gateway: "simlock --gateway daemon start",
+  };
+
   /** why: a wait inside a change ends with what became of the change, and every other one with what was silent. */
   function saysHowToCheck(said: string, at: string): void {
     if (said.includes("change under way")) return;
@@ -1426,8 +1431,7 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
     // why: any of these left over keeps a real process from ending.
     expect([mac.unanswered, mac.clock.pendingTimerCount], at).toEqual([0, 0]);
     expect(mac.signals.listenerCount("SIGTERM"), at).toBe(0);
-    const start = `simlock ${hangs === "worker" ? "" : "--gateway "}daemon start`;
-    expect((await hung.running()) || said.includes(start), at).toBe(true);
+    expect((await hung.running()) || said.includes(STARTS[hangs]), at).toBe(true);
     return "ended";
   }
 
