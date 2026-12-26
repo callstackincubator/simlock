@@ -47,6 +47,8 @@ Passthrough and tunnel:
 Events and history:
 
 - `events --follow`: subscribe, then replay, then print buffered pushes not already replayed (by `eventKey`).
+- A range the daemon refuses as `HISTORY_RANGE_TOO_LARGE` is read in pages; nothing prints before the last page came.
+- `--follow` ends with `DAEMON_CONNECTION_LOST` when its connection does; it never reconnects.
 - `--since` without `--follow` never launches a daemon; with none it reads `history.db` itself, read-only.
 - `stats` computes no figure: it prints what `usage.get` answers.
 

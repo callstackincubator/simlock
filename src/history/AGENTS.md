@@ -31,6 +31,7 @@ Writes:
 Reads:
 
 - Every read orders by timestamp, seq, rowid; a row whose id fails `EVENT_ID_PATTERN` is skipped.
+- `replay` with `sinceTs` rejects with `HistoryRangeTooLargeError` past 16 MB of stored events, before it reads one; it never answers a part, nor falls back to the ring for it.
 - `replayPage` never throws: it answers `not-kept`, `unavailable`, or the ring's newest.
 - `openHistoryReader` reads a missing file as empty; an unreadable one throws.
 

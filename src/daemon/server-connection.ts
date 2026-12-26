@@ -148,6 +148,10 @@ export function errorStack(error: unknown): string | undefined {
  * take the daemon down, failing every lease request still waiting.
  */
 export function writeFrame(socket: IpcConnection, frame: unknown): Promise<void> {
+  return writeLine(socket, serializeFrame(frame));
+}
+
+export function writeLine(socket: IpcConnection, line: string): Promise<void> {
   if (socket.closed) return Promise.resolve();
-  return socket.write(serializeFrame(frame)).catch(() => undefined);
+  return socket.write(line).catch(() => undefined);
 }

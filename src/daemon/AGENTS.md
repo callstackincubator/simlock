@@ -37,6 +37,7 @@ Connections:
 - No protocol overlap leaves the connection open: every request but `daemon.stop` and `daemon.update` gets `PROTOCOL_VERSION_UNSUPPORTED`.
 - A closed connection silences its pushes and ends a passthrough's hold (below); the request, the lease and a running command go on.
 - A `driver.passthrough` with a `requesterId` holds every lease of that requester id in use until its connection closes (`DispatchSession.connectionClosed`, ADR 0094 §2).
+- A subscriber with over 32 MB of events unread (`server-pushes.ts`) loses its whole connection, the uplink too: a joined worker dials again and the gateway catches up. No event is dropped on a connection that stays open.
 - `lease-lost` skips the connection that asked for that release.
 
 Settings (ADR 0099):

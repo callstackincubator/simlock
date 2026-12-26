@@ -17,6 +17,29 @@ simlock events --follow     # recent events, then live updates
 
 Add `--gateway` for fleet events. Over HTTP, read `/v1/events` or stream `/v1/events/stream` (SSE). In the console, open **Activity** ([Web console](/simlock/docs/reference/console)).
 
+`simlock events --follow` ends with `DAEMON_CONNECTION_LOST` when the daemon stops or closes the connection. Start it again with `--since` to see what you missed.
+
+### Read a long history
+
+One answer holds at most 16 MB of events, about 35,000 of them. `simlock events --since` has no such limit. `GET /v1/events?since=` and `replayEvents({ sinceTs })` answer `HISTORY_RANGE_TOO_LARGE` for more, so read those in pages, newest first:
+
+1. Ask for `/v1/events?limit=500`. Each page lists its events oldest first.
+2. Ask for `/v1/events?limit=500&before=<id>`, with the `id` of the first event you got.
+3. Stop at the time you want, or at an empty page.
+
+In the Node client, pass `limit` and `beforeId` to `replayEvents`.
+
+### Keep reading a stream
+
+A client that stops reading is cut off, so that its unread events do not fill the daemon's memory:
+
+| You read | It is cut off when |
+| --- | --- |
+| `/v1/events/stream`, or the events of a lease or a lease request | More than 32 MB waits, or nothing could be sent for 60 seconds. The connection breaks without a last event. |
+| `subscribeEvents` in the Node client, or `simlock events --follow` | More than 32 MB of events waits. The connection closes, and `onConnectionLost` is called. |
+
+A client that reads slowly is not cut off while it stays below 32 MB. After a cut, open the stream again and read what you missed from `/v1/events`, which may list some events twice: compare their `id`. The console does this by itself.
+
 Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. A gateway records its own fleet events (**Own**) and relays worker events with `workerId` added to `payload` (**Relayed**). History retention is set under [Logging and history](/simlock/docs/reference/configuration#logging-and-history).
 
 ## Leases

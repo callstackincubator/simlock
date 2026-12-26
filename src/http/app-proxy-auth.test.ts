@@ -183,14 +183,21 @@ describe("a person the sign-in proxy signed in", () => {
       ],
     ];
 
+    // why: one jump would run a minute of keepalives before the reader's turn, and look like a client that stopped reading.
+    async function passWhileRead(clock: FakeClock, milliseconds: number): Promise<void> {
+      for (let left = milliseconds; left > 0; left -= 15_000) {
+        clock.advance(Math.min(left, 15_000));
+        await flush();
+      }
+    }
+
     it.each(openers)("%s ends at the person's expiresAt, not before", async (_route, open) => {
       const harness = harnessFor(proxyPerson(signedInAt + 2 * 60_000));
       const stream = watchEnd(await open(harness));
       await flush();
       expect(stream.ended()).toBe(false);
 
-      harness.clock.advance(2 * 60_000 - 1);
-      await flush();
+      await passWhileRead(harness.clock, 2 * 60_000 - 1);
       expect(stream.ended()).toBe(false);
       harness.clock.advance(1);
       await flush();
@@ -208,8 +215,7 @@ describe("a person the sign-in proxy signed in", () => {
         await harness.app.request("/v1/leases/lse_1/events", { headers: agentAuth }),
       );
 
-      harness.clock.advance(60 * 60_000);
-      await flush();
+      await passWhileRead(harness.clock, 60 * 60_000);
 
       expect(stream.ended()).toBe(false);
     });

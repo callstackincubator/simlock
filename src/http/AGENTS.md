@@ -44,6 +44,7 @@ Lease requests:
 Streams:
 
 - The exec and component-install streams open on `onStarted`; a failure before that is a plain error response.
+- A stream whose source sets `cutOffUnread` (the event stream, a lease's events, a lease request's) is cut off when its writes are stuck for 60 s or over 32 MB wait (ADR 0146 §5): its body errors, and `server.ts` destroys the socket, since a close would wait for the client. A test that jumps a `FakeClock` past that in one step starves its own reader.
 - `OutputRelay`: the write promise is the backpressure. Once the client is gone the command runs on and nothing is kept (`OutputRelay.bufferedCount` is asserted).
 - `LeaseNoticeBuffer` takes the lease's health facts from the daemon's `OwnerRoutedFacts`, pushes them live to SSE listeners and keeps them until the lease's renew drains them into `notices`. `lease_lost` clears the lease.
 
