@@ -1,15 +1,16 @@
 # Automatic updates and what doctor warns about
 
-Needs: the worker joined to the gateway from 11, npm's registry. Docs: `reference/cli.mdx` ("Automatic updates"), `worker/daemon.mdx`, `gateway/maintain-workers.mdx`, `troubleshooting/worker.mdx`.
+Needs: worker home, gateway home, npm's registry. Docs: `reference/cli.mdx` ("Automatic updates"), `worker/daemon.mdx`, `gateway/maintain-workers.mdx`, `troubleshooting/worker.mdx`.
 Fast tests (do not widen): `e2e/update/update.e2e.test.ts`, `e2e/update/release-check.e2e.test.ts`.
 
-A build no newer than npm's latest has nothing to install. This brief proves the switches and that nothing is installed; the
+A build no older than npm's latest has nothing to install. This brief proves the switches and that nothing is installed; the
 install itself is in `01-upgrade.md` and the fast tests.
 
 ## Setup
 
 1. In one shell with `npm_config_prefix=$RUN/auto`, `SIMLOCK_HOME=$RUN/auto-home`, `G=$RUN/auto/bin/simlock`, from /tmp:
    `npm install -g --ignore-scripts <archive>`, `$G --gateway config set http.port 4722`, `$G --gateway daemon start`.
+2. Start the gateway of `$GATEWAY` and join `$WORKER` to it with a new join token, as `gateway/add-a-worker.mdx` says.
 
 ## Steps
 
@@ -20,7 +21,7 @@ install itself is in `01-upgrade.md` and the fast tests.
 4. Wait 2 min. `npm ls -g simlock`; `$G --gateway status`; `grep -c '"level":"error"' $RUN/auto-home/gateway/daemon.log`.
 5. `$G --gateway config set update.verify false`; restart; `$G --gateway doctor`; set it back, restart, `$G --gateway doctor`; `node --version`.
 6. On the joined worker (`SIMLOCK_HOME=$WORKER`): `$SL config set update.auto latest`, `$SL daemon restart`, `$SL update status`, `$SL update pause`.
-   Set `update.auto` back to `off` and restart.
+   Set `update.auto` back to `off`, remove the worker's `gateway` keys and restart it; revoke the token and stop the gateway of `$GATEWAY`.
 7. `$SL component list --available` and `--json` on the worker. `$G --gateway daemon stop`.
 
 ## Must see

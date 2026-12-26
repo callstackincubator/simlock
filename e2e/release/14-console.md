@@ -18,7 +18,7 @@ Fast tests (do not widen): `ui/src/screens/leases/leases.test.tsx`.
 
 ## Must see
 
-- Step 1: `rc-console` with the version, mode, platform, model, OS, size and note that `$SL baseline list` gives, and no sideways scroll.
+- Step 1: `rc-console` with the version, mode, platform, model, OS, size (GiB here, GB in the CLI) and note that `$SL baseline list` gives, and no sideways scroll.
   The search keeps the row.
 - Step 2: The drawer and the device page name the baseline and its version.
 - Step 3: Frames arrive.

@@ -1,4 +1,4 @@
-"""Runs a command, signals it once, and says how it ended: stop-after.py <INT|TERM> <seconds> <command...>.
+"""Runs a command, signals it once, and says how it ended: stop-after.py <INT|TERM|HUP> <seconds> <command...>.
 
 A shell's `&` starts a command with SIGINT ignored, so a test of Ctrl-C needs its own parent.
 """
