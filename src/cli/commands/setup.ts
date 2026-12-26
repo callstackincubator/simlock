@@ -482,12 +482,13 @@ async function machineStep(
       context,
       () => "The worker had not said what this machine has when the wait for it ended.",
       (now) => checkMachine(now, { listVersions: true }),
-      () => "The worker still checks this machine.",
+      () => "The worker has not said yet what this machine has.",
     );
     writeDoctorFindings(context.environment, check.report);
     return { result, check };
   } catch (error: unknown) {
-    return { result: result.outcome === "failed" ? result : await failed(context, error) };
+    const why = await failed(context, error);
+    return { result: result.outcome === "failed" ? result : why };
   }
 }
 
@@ -640,7 +641,8 @@ async function runAs(flags: SetupFlags, context: CommandContext): Promise<number
 }
 
 /** why: both are asked in one look, and either can be the one that does not answer. */
-const EITHER_SILENT = "The worker or the gateway had not answered when the wait for them ended.";
+const EITHER_SILENT =
+  "The worker or the gateway had not answered when the wait for them ended. For the gateway, run simlock --gateway daemon status. For the worker:";
 const EITHER_SLOW = "The worker or the gateway has not answered yet.";
 
 /** why: a worker in use ends the command here, before anything changed, unless the join and the service it has are the ones asked for. */

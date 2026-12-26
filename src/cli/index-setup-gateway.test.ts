@@ -1337,6 +1337,7 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
   interface Scenario {
     readonly make: () => ReturnType<typeof machine>;
     readonly answers?: readonly ScriptedAnswer[];
+    readonly argv?: readonly string[];
     readonly hows: readonly string[];
     readonly hangs: "worker" | "gateway";
   }
@@ -1395,12 +1396,16 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
     expect(gateway.url).toBe("http://127.0.0.1:4999");
   });
 
-  async function stopWhenHung({ answers, hangs, make }: Scenario, how: string, from: number) {
+  async function stopWhenHung(
+    { answers, argv: flags = BOTH, hangs, make }: Scenario,
+    how: string,
+    from: number,
+  ) {
     const { gateway, mac } = await make();
     const hung = hangs === "worker" ? mac : gateway;
     hung.dials = 0;
     hung.hangsFrom = from;
-    const argv = answers === undefined ? BOTH : ["setup"];
+    const argv = answers === undefined ? flags : ["setup"];
     const { code, said, silences } = await stopAtSilence(mac, how, {
       argv,
       answers,
@@ -1411,6 +1416,11 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
     const at = `${how}, connection ${String(from)}: ${said}`;
     expect([1, 130], at).toContain(code);
     expect(said, at).toMatch(code === 130 ? /Stopped\./ : /The worker did not join/);
+    // why: a wait inside a change ends with what became of the change, and every other one with what was silent.
+    if (answers === undefined && code === 130 && !said.includes("change under way")) {
+      expect(said, at).toContain("To check");
+      expect(said, at).toContain("daemon status");
+    }
     // why: any of these left over keeps a real process from ending.
     expect([mac.unanswered, mac.clock.pendingTimerCount], at).toEqual([0, 0]);
     expect(mac.signals.listenerCount("SIGTERM"), at).toBe(0);
@@ -1428,6 +1438,19 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
     ["a gateway whose service is taken away", serviceGoes],
     ["a worker, at a signal with flags", { make: bothThere, hows: ["SIGTERM"], hangs: "worker" }],
     ["a gateway, at a signal with flags", { make: bothThere, hows: ["SIGTERM"], hangs: "gateway" }],
+    [
+      "a joined worker, at a signal with flags for it alone",
+      {
+        make: () => withWorker(JOINED),
+        argv: ["setup", "--as", "worker"],
+        hows: ["SIGTERM"],
+        hangs: "worker",
+      },
+    ],
+    [
+      "a joined worker, at a signal with flags for both",
+      { make: () => withWorker(JOINED), hows: ["SIGTERM"], hangs: "worker" },
+    ],
   ])(
     "ends setup within 60 s from whichever connection on %s hangs, closes every connection, and names the command that starts what is down",
     async (_what, scenario) => {

@@ -141,10 +141,12 @@ export async function lookAtDaemon<T>(
   for (const signal of HELD_SIGNALS) signals.on(signal, stop);
   try {
     const looking = waitingUntil(context, controller.signal);
-    const value = await untilWaitsEnd(looking.environment, known, () => look(looking));
-    // why: the signal was taken from the process, so it still ends the command when the answer came first.
-    if (controller.signal.aborted) throw new InterruptedError();
-    return value;
+    return await untilWaitsEnd(looking.environment, known, async () => {
+      const value = await look(looking);
+      // why: the signal was taken from the process, so it ends the command also when a look answers with less than it asked for.
+      goOnWaiting(looking.environment);
+      return value;
+    });
   } finally {
     for (const signal of HELD_SIGNALS) signals.off(signal, stop);
     clock.cancel(slow);
@@ -260,25 +262,38 @@ async function stopOnce(
 }
 
 /** why: a restart's helper starts a daemon after the stop it asked for, so a stop beside it would be undone. */
-export async function waitForRestartEnd(
+async function waitForRestartEnd(
   environment: CliEnvironment,
   onRestart?: () => void,
 ): Promise<void> {
   const { clock, sleep } = environment;
   const deadline = clock.now() + RESTART_END_LIMIT_MS;
   let told = false;
-  await untilWaitsEnd(
-    environment,
-    (role) => `Another restart of the ${role} still ran when the wait for it ended.`,
-    async () => {
-      while ((await restartRuns(environment)) && clock.now() < deadline) {
-        goOnWaiting(environment);
-        if (!told) onRestart?.();
-        told = true;
-        await sleep(RESTART_POLL_MS);
-      }
-    },
+  await untilWaitsEnd(environment, stillRestarts, async () => {
+    while ((await restartRuns(environment)) && clock.now() < deadline) {
+      goOnWaiting(environment);
+      if (!told) onRestart?.();
+      told = true;
+      await sleep(RESTART_POLL_MS);
+    }
+  });
+}
+
+/** why: outside any change, so a signal ends it at once, and it can last for minutes. */
+export async function waitForOtherRestart(
+  context: CommandContext,
+  onRestart?: () => void,
+): Promise<void> {
+  await lookAtDaemon(
+    context,
+    stillRestarts,
+    ({ environment }) => waitForRestartEnd(environment, onRestart),
+    (role) => `Another restart of the ${role} runs.`,
   );
+}
+
+function stillRestarts(role: string): string {
+  return `Another restart of the ${role} still ran when the wait for it ended.`;
 }
 
 async function restartRuns({ service }: CliEnvironment): Promise<boolean> {
@@ -388,7 +403,7 @@ async function changingService<T>(
   const { environment, token } = context;
   const { restoring } = await import("../ports/service/index.js");
   // why: the last check must see the daemon the restart brings, and Ctrl-C may still end this wait at once.
-  await waitForRestartEnd(environment, onRestart);
+  await waitForOtherRestart(context, onRestart);
   const onWait = noticeTo(environment);
   const told = { ...options, onWait };
   let begun = false;
