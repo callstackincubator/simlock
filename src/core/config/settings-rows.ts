@@ -21,6 +21,7 @@ export const SECRET_SETTING_KEYS: readonly string[] = [
 /** why: what a machine runs is said on that machine alone (ADR 0099 §5, ADR 0147 §6), so no call from elsewhere changes these; each has the words that say why. */
 export const MACHINE_ONLY_SETTINGS: Readonly<Record<string, string>> = {
   "gateway.admission.command": "names a program the daemon runs",
+  "lease.admission.command": "names a program the daemon runs",
   "capabilities.agent-device.command": "names a program the daemon runs",
   "update.verify": "says whether an update checks who built the release",
 };
@@ -172,11 +173,16 @@ function allCandidates(input: SettingsRowsInput): Candidate[] {
   return [...candidates, ...extras.sort((left, right) => (left.key < right.key ? -1 : 1))];
 }
 
+/** why: ADR 0129: a gateway reads `gateway.admission`, never the worker's own `lease.admission`. */
+const WORKER_ONLY_KEYS: Readonly<Record<string, readonly string[]>> = {
+  gateway: WORKER_ONLY_GATEWAY_KEYS,
+  lease: ["admission"],
+};
+
 function gatewayReads(key: string, modules: SettingsRowsInput["modules"]): boolean {
   const [section, name, field] = key.split(".");
   if (section === undefined || !GATEWAY_CONFIG_KEYS.includes(section)) return false;
-  if (section === "gateway") return !WORKER_ONLY_GATEWAY_KEYS.includes(name ?? "");
-  if (section !== "capabilities") return true;
+  if (section !== "capabilities") return !WORKER_ONLY_KEYS[section]?.includes(name ?? "");
   const entry = modules.find((module) => module.name === name);
   return entry !== undefined && (field === "enabled" || entry.gatewayKeys.includes(field ?? ""));
 }

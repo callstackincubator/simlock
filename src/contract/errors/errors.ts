@@ -60,9 +60,9 @@ export interface ErrorDetailsMap {
   /** why: `lease.request` named a `leaseId` whose lease ended within `lease.endedIdRetentionMs`
    * (ADR 0074 §4); `endedAt` is when, in milliseconds since the epoch. The request is stored nowhere. */
   LEASE_ENDED: { readonly leaseId: string; readonly endedAt: number };
-  /** why: the gateway's admission command (ADR 0074 §1) refused the request; `reason` is the command's own, 1 to 500 characters. */
+  /** why: the admission command (ADR 0074 §1, ADR 0129) refused the request; `reason` is the command's own, 1 to 500 characters. */
   ADMISSION_DENIED: { readonly reason: string };
-  /** why: the gateway's admission command could not decide, and the gateway fails closed; `cause` names why, at most 600 characters. */
+  /** why: the admission command could not decide, and the daemon fails closed; `cause` names why, at most 600 characters. */
   ADMISSION_FAILED: { readonly cause: string };
   NO_DRIVER: { readonly platform: Platform };
   CAPABILITY_MISSING: { readonly capabilities: readonly string[] };
@@ -807,12 +807,12 @@ export function leaseEndedError(leaseId: string, endedAt: number): SimlockError<
   );
 }
 
-/** why: the gateway's refusals by its admission command (ADR 0074 §1), worded once. */
+/** why: the refusals by an admission command, a gateway's (ADR 0074 §1) or a worker's (ADR 0129), worded once. */
 export function admissionDeniedError(reason: string): SimlockError<"ADMISSION_DENIED"> {
   return new SimlockError(
     "ADMISSION_DENIED",
     "domain",
-    `The gateway's admission policy refused this request: ${reason}`,
+    `The admission policy refused this request: ${reason}`,
     { reason },
   );
 }
@@ -821,7 +821,7 @@ export function admissionFailedError(cause: string): SimlockError<"ADMISSION_FAI
   return new SimlockError(
     "ADMISSION_FAILED",
     "domain",
-    `The gateway's admission policy could not decide on this request (${cause})`,
+    `The admission policy could not decide on this request (${cause})`,
     { cause },
   );
 }

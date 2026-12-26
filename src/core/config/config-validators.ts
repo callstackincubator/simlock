@@ -277,6 +277,10 @@ export function configValidators(
       maxPerRequester: maxPerRequesterValidator,
       endWaitMs: endWaitValidator,
       idleAfterMs: idleAfterValidator,
+      admission: objectValidator({
+        command: admissionCommandValidator,
+        timeoutMs: admissionTimeoutValidator,
+      }),
     }),
     exec: objectValidator({ timeoutMs: positiveNumber }),
     diskPressure: objectValidator({ freeBytesThreshold: nonNegativeNumber }),

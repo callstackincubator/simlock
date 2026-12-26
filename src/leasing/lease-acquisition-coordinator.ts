@@ -24,7 +24,7 @@ import { type AcquisitionWaiter, noTiming } from "./acquisition-waiter.js";
 import { AcquisitionWorkflow } from "./acquisition-workflow.js";
 import { emitLeaseRefusal } from "./lease-refusal.js";
 import { type LeaseRequestOptions } from "./wait-queue.js";
-import { RequestCancelledError } from "./errors/index.js";
+import { LeaseRequestForbiddenError, RequestCancelledError } from "./errors/index.js";
 import { WaiterOutcomes } from "./waiter-outcomes.js";
 
 export type { LeaseRequestOptions } from "./wait-queue.js";
@@ -252,17 +252,23 @@ export class LeaseAcquisitionCoordinator implements AcquisitionMaintenance {
    * why: a `new` or `queued` waiter is safe to reject: `new` is still resolving its spec, with no device
    * work, and `#nextPlan` skips a rejected waiter. `processing` means device work already claimed
    * it, which `cancelAll` owns tearing down. A physical waiter's only in-flight step is a presence
-   * read, so it is cancellable in any live state.
+   * read, so it is cancellable in any live state. A given `ownerId` is checked here, inside the
+   * decision, because `lease.cancel`'s `authorize` hook ran before a request still on the
+   * admission command had a waiter to look up.
    */
   async cancelPending(
     requesterId: string,
     platform?: Platform,
+    ownerId?: string,
   ): Promise<"cancelled" | "not-found" | "not-cancellable"> {
     return this.options.decisions.run(async () => {
       const waiter = this.options.queue.findPendingWaiter(requesterId, platform) as
         | AcquisitionWaiter
         | undefined;
       if (waiter === undefined) return "not-found";
+      if (ownerId !== undefined && waiter.options.ownerId !== ownerId) {
+        throw new LeaseRequestForbiddenError(waiter.id);
+      }
       if (waiter.state === "processing" && waiter.request.physical !== true) {
         return "not-cancellable";
       }

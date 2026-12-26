@@ -1,4 +1,4 @@
-import type { AdmissionOptions } from "./admission.js";
+import type { AdmissionOptions } from "../dispatch/index.js";
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { EventBus } from "../bus/index.js";
 import type { LeaseRecord } from "../admin/index.js";
