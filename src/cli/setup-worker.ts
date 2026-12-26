@@ -22,7 +22,7 @@ import {
   serviceAccess,
   startDaemon,
   stopRunningDaemon,
-  untilWaitsEnd,
+  lookAtDaemon,
   uninstallService,
   waitForRestartEnd,
   type ServiceAccess,
@@ -113,11 +113,11 @@ interface WorkerNow {
 }
 
 function readWorker(context: CommandContext): Promise<WorkerNow> {
-  return untilWaitsEnd(
-    context.environment,
+  return lookAtDaemon(
+    context,
     () =>
       "The worker had not answered when the wait for it ended, and was not restarted after that.",
-    () => askWorker(context),
+    askWorker,
   );
 }
 

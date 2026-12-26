@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { FakeTerminal, type ScriptedAnswer } from "../ports/host/index.js";
 import { FakeServiceManager } from "../ports/service/index.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { BOOT_PLIST, HOME, LOGIN_PLIST, stopAtSilence, TestMac, USE } from "./test-setup.js";
 
 type Step =
@@ -782,6 +783,32 @@ describe.skipIf(process.platform === "win32")("a signal while a service is chang
       expect(listeners(mac)).toEqual([0, 0, 0]);
     },
   );
+
+  it("ends setup by flags from its first look at a silent worker on, says so while it waits, and changes nothing", async () => {
+    for (const how of ["SIGHUP", "SIGINT", "SIGTERM"]) {
+      const mac = await macFrom("login");
+      const before = await mac.files();
+      mac.looks = 0;
+      mac.silentFrom = 1;
+      const { code, said } = await stopAtSilence(mac, how, { argv: AS_WORKER, withinMs: 30_000 });
+      expect(code, how).toBe(130);
+      expect(said, how).toContain("The worker had not answered when the wait for it ended");
+      expect(said, how).toContain(CHECK);
+      expect(await mac.files(), how).toEqual(before);
+      expect([mac.unanswered, mac.clock.pendingTimerCount, ...listeners(mac)], how).toEqual([
+        0, 0, 0, 0, 0,
+      ]);
+    }
+
+    const mac = await macFrom("login");
+    mac.looks = 0;
+    mac.silentFrom = 1;
+    // why: nobody stops it before it has said that it waits.
+    mac.onSilence = () => void mac.clock.setTimer(8_000, () => void mac.signals.emit("SIGINT"));
+    const ended = mac.run(AS_WORKER);
+    await advanceUntil(mac.clock, ended, { withinMs: 30_000, stepMs: 500 });
+    expect((await ended).stderr).toContain("The worker has not answered yet. Still waiting");
+  });
 
   it("ends daemon install and daemon uninstall in time too, with the service as it was", async () => {
     for (const command of ["install", "uninstall"]) {

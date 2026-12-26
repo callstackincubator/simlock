@@ -29,6 +29,8 @@ const RESTART_END_LIMIT_MS = 15 * 60_000;
 
 /** why: after a stop a worker that answers mostly ends or starts within this, and one that answers nothing must not hold the command. */
 const STOPPED_WAIT_MS = 10_000;
+/** why: a daemon that answers does so well within this, and a command that says nothing for longer looks broken. */
+const SLOW_LOOK_MS = 5_000;
 
 type Client = Awaited<ReturnType<typeof connectDaemonClient>>;
 export type RunningUpdate = Awaited<ReturnType<Client["updateDaemon"]>>["update"];
@@ -100,7 +102,7 @@ export function waitingUntil(context: CommandContext, stopped: AbortSignal): Com
 }
 
 /** why: a wait that a stop ended says what was reached, and nothing about the daemon that is not known. */
-export async function untilWaitsEnd<T>(
+async function untilWaitsEnd<T>(
   { daemonHome, waitsEnd }: CliEnvironment,
   known: (role: string) => string,
   wait: () => Promise<T>,
@@ -116,6 +118,36 @@ export async function untilWaitsEnd<T>(
         `${known(role)} To check: ${daemonCommand(role, "status")}. If it does not run, start it: ${daemonCommand(role, "start")}. If it does not answer: ${daemonCommand(role, "logs")}`,
       ),
     });
+  }
+}
+
+/** why: a look at a daemon outside any change, where a signal would otherwise end the process with no word. A look whose waits have a stop already keeps that one alone, since a change gives its waits some time after a stop. */
+export async function lookAtDaemon<T>(
+  context: CommandContext,
+  known: (role: string) => string,
+  look: (context: CommandContext) => Promise<T>,
+  slowly = (role: string): string => `The ${role} has not answered yet.`,
+): Promise<T> {
+  const { environment } = context;
+  if (environment.waitsEnd !== undefined) {
+    return untilWaitsEnd(environment, known, () => look(context));
+  }
+  const { clock, daemonHome, signals } = environment;
+  const controller = new AbortController();
+  const stop = (): void => controller.abort();
+  const slow = clock.setTimer(SLOW_LOOK_MS, () =>
+    noticeTo(environment)(`${slowly(daemonHome.role)} Still waiting; Ctrl-C ends the wait.`),
+  );
+  for (const signal of HELD_SIGNALS) signals.on(signal, stop);
+  try {
+    const looking = waitingUntil(context, controller.signal);
+    const value = await untilWaitsEnd(looking.environment, known, () => look(looking));
+    // why: the signal was taken from the process, so it still ends the command when the answer came first.
+    if (controller.signal.aborted) throw new InterruptedError();
+    return value;
+  } finally {
+    for (const signal of HELD_SIGNALS) signals.off(signal, stop);
+    clock.cancel(slow);
   }
 }
 

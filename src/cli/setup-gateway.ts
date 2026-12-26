@@ -18,7 +18,7 @@ import {
   startDaemon,
   stopRunningDaemon,
   uninstallService,
-  untilWaitsEnd,
+  lookAtDaemon,
   type ServiceAccess,
 } from "./daemon-service.js";
 import { followUp } from "./follow-up.js";
@@ -97,10 +97,10 @@ export function lookAtGateway(
   gateway: CommandContext,
   before = "",
 ): Promise<GatewayAddress | undefined> {
-  return untilWaitsEnd(
-    gateway.environment,
+  return lookAtDaemon(
+    gateway,
     () => `${before}The gateway had not answered when the wait for it ended.`,
-    () => askAddress(gateway),
+    askAddress,
   );
 }
 

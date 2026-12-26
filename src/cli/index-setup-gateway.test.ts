@@ -1436,9 +1436,11 @@ describe.skipIf(process.platform === "win32")("a stop while a worker or a gatewa
         for (let from = 1; ; from += 1) {
           const end = await stopWhenHung(scenario, how, from);
           if (end === "never silent") break;
-          if (end !== "killed") ends.push(end);
+          ends.push(end);
         }
         expect(ends.length, how).toBeGreaterThan(2);
+        // why: a signal nobody holds ends the process with no word of what was reached. The wizard's own stop is a key.
+        if (scenario.answers === undefined) expect(ends, how).not.toContain("killed");
       }
     },
   );
