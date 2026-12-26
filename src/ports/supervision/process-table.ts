@@ -51,18 +51,21 @@ export class NodeProcessTable implements ProcessTable {
   constructor(private readonly options: NodeProcessTableOptions) {}
 
   async list({ quick = false }: ProcessTableListOptions = {}): Promise<readonly ProcessEntry[]> {
-    const windows = this.options.platform === "win32";
-    const psTries = quick ? PS_QUICK_TRIES_MS : PS_TRIES_MS;
-    for (const timeoutMs of windows ? POWERSHELL_TRIES_MS : psTries) {
-      const result = await this.options.processRunner.run(
-        windows ? "powershell.exe" : "ps",
-        windows ? POWERSHELL_ARGS : PS_ARGS,
-        { timeoutMs },
-      );
+    if (this.options.platform === "win32") {
+      const stdout = await this.#read("powershell.exe", POWERSHELL_ARGS, POWERSHELL_TRIES_MS);
+      return parseEntries(stdout, windowsSeconds);
+    }
+    const stdout = await this.#read("ps", PS_ARGS, quick ? PS_QUICK_TRIES_MS : PS_TRIES_MS);
+    return parseEntries(stdout, psSeconds);
+  }
+
+  async #read(command: string, args: string[], triesMs: readonly number[]): Promise<string> {
+    for (const timeoutMs of triesMs) {
+      const result = await this.options.processRunner.run(command, args, { timeoutMs });
       if (result.endedBy === "timeout") continue;
       if (result.endedBy !== undefined) throw new ProcessTableReadError(result.endedBy);
       if (result.code !== 0) throw new ProcessTableReadError(`exit ${String(result.code)}`);
-      return parseEntries(result.stdout, windows ? windowsSeconds : psSeconds);
+      return result.stdout;
     }
     throw new ProcessTableReadError("timeout");
   }
