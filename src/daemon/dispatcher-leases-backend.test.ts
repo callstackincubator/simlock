@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { baselinesOwner, registryOwner } from "../core/index.js";
 import {
   createDriver,
   defaultSetListed,
@@ -137,9 +136,6 @@ async function updatedIosWorker(
            VALUES ('app', 1, 'ios', 'iPhone 16', '26.5', 'full', '2026-11-02T13:40:00.000Z', 'src-app')`,
         )
         .run();
-      // why: the steps an update runs on a state.db that holds these rows with no backend (ADR 0131 S1 and S2).
-      state.database.exec(registryOwner.migrations.at(-1)!);
-      state.database.exec(baselinesOwner.migrations.at(-1)!);
     },
   });
   return { ...worker, runner };

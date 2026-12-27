@@ -66,7 +66,7 @@ describe("createLeasing a grant and its request's result", () => {
 
   it("answers a repeat under the same key with the lease after the daemon stopped between the grant and the request book's settle write", async () => {
     const before = await createHarness();
-    await seedReady(before);
+    await seedReady(before, { ...request, backend: "simctl", physical: false });
     vi.spyOn(before.registry, "settleLeaseRequest").mockRejectedValue(new Error("disk gone"));
     const grant = await before.engine.request(request, asker);
     await flush();

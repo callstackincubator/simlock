@@ -51,11 +51,12 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
     --allow-downgrade`, `$G --gateway status`, then `$G update --gateway --version 0.12.0 --allow-downgrade` for at most
     3 minutes, `npm ls -g simlock` and `cat $RUN/update-home/gateway/daemon.log`. End with `$G --gateway daemon stop`.
 13. Go back to `$PREVIOUS` as `worker/daemon.mdx` ("Go back to an older version") says, with `$OLD` in place of the npm install. First
-    `$SL baseline save rc-back --lease <id>` on an iOS lease, release every lease, `$SL daemon stop`, put the settings copy back, keep
-    `shasum $WORKER/state.db`, and `$OLD daemon start` with `state.db` still there; the `shasum` again. Then follow the page's steps but the deletion of
-    orphans, with `$OLD status`, `$OLD doctor` and `$OLD config get limits.maxRunning` (`capacity.config.limits.maxRunning` when
-    `$PREVIOUS` has the new names). Go forward again as its last paragraph says, `$SL status`, `$SL baseline list`,
-    `$SL lease --platform ios --baseline rc-back`; release it and remove `rc-back`.
+    `$SL baseline save rc-back --lease <id>` on an iOS lease, lease one more iOS simulator and keep it, `$SL daemon stop`, put the settings
+    copy back and `$OLD daemon start` with `state.db` still there. `$OLD status`, `$OLD doctor`, `$OLD component list`, `$OLD baseline list`,
+    `$OLD config get limits.maxRunning` (`capacity.config.limits.maxRunning` when `$PREVIOUS` has the new names), and
+    `$OLD lease --platform ios --baseline rc-back`; release both leases. Where the page says that `$PREVIOUS` cannot read the database,
+    it must refuse instead: compare `shasum $WORKER/state.db` before and after, then follow the page's steps but the deletion of orphans. Go forward again,
+    `$SL status`, `$SL baseline list`, `$SL lease --platform ios --baseline rc-back`; release it and remove `rc-back`.
 
 ## Must see
 
@@ -82,9 +83,10 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
 - Step 12: 0.4.0 exits 2 with `UPDATE_NOT_VERIFIED`, and the gateway goes on running the new build. 0.12.0 prints
   `Installing simlock@0.12.0`, and `npm ls` names it. It may refuse to start on a newer `state.db`, and an unpublished
   build cannot be put back from npm then: the log says both, and neither is a failure.
-- Step 13: Without the move `$OLD` refuses with the message the page shows, exit 1, and `state.db` is byte for byte as before. After it, `$OLD` runs
-  with the settings of step 2 (`limits.maxRunning` 3) and nothing the page does not name is lost. Back on `$SL` the devices, seeds and
-  `rc-back` are there again and a lease from `rc-back` is granted.
+- Step 13: `$OLD` runs on the same `state.db` with the settings of step 2 (`limits.maxRunning` 3). The kept lease, the devices, seeds and
+  `rc-back` are there, `component list` counts the leased simulator on its runtime, and a lease from `rc-back` is granted. Where the page says it cannot read the
+  database, it refuses with the page's message, exit 1, `state.db` byte for byte as before, and nothing the page does not name is lost after the steps.
+  Back on `$SL` the devices, seeds and `rc-back` are there again and a lease from `rc-back` is granted.
 
 ## Failure
 

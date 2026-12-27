@@ -17,6 +17,7 @@ import {
 import { NoDriverError } from "./errors/index.js";
 import type { ReclaimCoordinator, SavedSource } from "./reclaim-coordinator.js";
 import type { Registry, ReleasedLease } from "./registry.js";
+import { backendColumn, backendFromColumn } from "./registry-schema.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
 import { DeviceBusyError } from "./errors/index.js";
 import type { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
@@ -55,7 +56,7 @@ function savedPayload(entry: BaselineEntry) {
 
 /** why: one baseline version as a lease request reads it: the spec a copy has and the source it is copied from. */
 export interface CurrentBaseline {
-  /** why: the backend that saved the baseline's source, which a lease from it runs on; an iOS baseline names `simctl`, and one saved before the update has it from the baselines step that filled it. */
+  /** why: the backend that saved the baseline's source, which a lease from it runs on; an iOS baseline names `simctl`, which its row leaves out (`backendColumn`). */
   readonly backend?: string;
   readonly imageTag?: string;
   readonly mode: "slim" | "full";
@@ -269,15 +270,21 @@ export class BaselineService {
       .prepare("SELECT * FROM baselines WHERE name = ? ORDER BY version DESC LIMIT 1")
       .get(name);
     if (row === undefined) return undefined;
+    const platform = String(row.platform) as Platform;
+    const backend = backendFromColumn(
+      platform,
+      false,
+      row.backend === null ? undefined : String(row.backend),
+    );
     return {
       mode: String(row.mode) as CurrentBaseline["mode"],
       model: String(row.model),
       name,
       osVersion: String(row.os_version),
-      platform: String(row.platform) as Platform,
+      platform,
       sourceId: String(row.source_id),
       version: Number(row.version),
-      ...(row.backend === null ? {} : { backend: String(row.backend) }),
+      ...(backend === undefined ? {} : { backend }),
       ...(row.image_tag === null ? {} : { imageTag: String(row.image_tag) }),
       ...(row.stale_reason === null ? {} : { staleReason: String(row.stale_reason) }),
     };
@@ -628,7 +635,7 @@ export class BaselineService {
         request.note ?? null,
         savedAt,
         saved.sourceId,
-        device.spec.backend ?? null,
+        backendColumn(device.spec.platform, false, device.spec.backend),
       );
     return {
       mode: device.mode,

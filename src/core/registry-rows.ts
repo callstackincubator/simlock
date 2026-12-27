@@ -23,6 +23,7 @@ import {
   type LeaseTiming,
 } from "./domain/index.js";
 import type { ComponentRecord } from "./registry.js";
+import { backendColumn, backendFromColumn } from "./registry-schema.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { RegistryLoadError } from "./errors/index.js";
 
@@ -297,15 +298,11 @@ function deviceValues(device: DeviceRecord): SqliteValue[] {
 }
 
 function kindColumns(device: DeviceRecord): SqliteValue[] {
+  const backend = backendColumn(device.spec.platform, device.physical, device.spec.backend);
   if (device.physical) {
-    return [
-      device.hardwareSerial ?? null,
-      tagsText(device.tags),
-      null,
-      device.spec.backend ?? null,
-    ];
+    return [device.hardwareSerial ?? null, tagsText(device.tags), null, backend];
   }
-  return [null, null, commaList(device.needs), device.spec.backend ?? null];
+  return [null, null, commaList(device.needs), backend];
 }
 
 function commaList(names: readonly string[] | undefined): string | null {
@@ -546,6 +543,7 @@ function deviceFromRow(
   };
   const model = reader.text("model");
   const osVersion = reader.text("os_version");
+  const backend = backendFromColumn(platform, physical, reader.optText("backend"));
   if (physical) {
     return {
       ...shared,
@@ -562,7 +560,7 @@ function deviceFromRow(
         osVersion,
         physical: true,
         platform,
-        ...present("backend", reader.optText("backend")),
+        ...present("backend", backend),
       },
       state: reader.oneOf("state", PHYSICAL_STATES),
     };
@@ -577,7 +575,7 @@ function deviceFromRow(
     physical: false,
     spec: {
       ...baselineOf(reader),
-      ...present("backend", reader.optText("backend")),
+      ...present("backend", backend),
       ...present("imageTag", reader.optText("image_tag")),
       ...present("mode", reader.optOneOf("spec_mode", ["slim"] as const)),
       model,

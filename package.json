@@ -150,13 +150,13 @@
       "state.db": {
         "android-device-data": 3,
         "android-source-data": 4,
-        "baselines": 3,
+        "baselines": 2,
         "drained-workers": 1,
         "ended-lease-ids": 1,
         "ios-device-data": 2,
         "ios-source-data": 7,
         "lease_handovers": 1,
-        "registry": 14,
+        "registry": 13,
         "relay-cursors": 1,
         "tokens": 4,
         "warm-pool": 3

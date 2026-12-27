@@ -12,6 +12,7 @@ import { physicalInput, seededWorld, spec, totalChanges } from "./test-registry.
 import { businessEvent, eventPayload } from "../test-support/events.js";
 
 const physicalSpec = {
+  backend: "devicectl",
   class: "phone",
   model: "iPhone 15 Pro",
   osVersion: "18.4",
@@ -36,16 +37,16 @@ describe("Registry: physical devices (ADR 0022 §1)", () => {
     ]);
   });
 
-  it("keeps the backend a phone was enrolled with through a reload, and none for a record enrolled without", async () => {
+  it("keeps the backend a phone was enrolled with through a reload, the platform's own and another", async () => {
     const { enroll, reload } = await seededWorld();
     await enroll("iphone", { backend: "devicectl" });
-    await enroll("older");
+    await enroll("lab", { backend: "lab" });
 
     const devices = (await reload()).snapshot.devices;
 
     expect(devices.map((device) => [device.id, device.spec.backend])).toEqual([
       ["dev_iphone", "devicectl"],
-      ["dev_older", undefined],
+      ["dev_lab", "lab"],
     ]);
   });
 
