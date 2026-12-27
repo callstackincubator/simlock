@@ -135,7 +135,7 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
 
   async function readOnce(): Promise<void> {
     const at = options.clock.now();
-    const processes = await options.processTable.list();
+    const processes = await options.processTable.list({ quick: true });
     if (disposed) return;
     for (const device of options.registry.snapshot.virtualDevices) {
       const state = watched.get(device.id);

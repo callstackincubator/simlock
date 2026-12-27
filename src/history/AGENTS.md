@@ -31,6 +31,7 @@ Writes:
 Reads:
 
 - Every read orders by timestamp, seq, rowid; a row whose id fails `EVENT_ID_PATTERN` is skipped.
+- `replay` with `sinceTs` rejects past `MAX_REPLAY_BYTES`; it never answers a part.
 - `replayPage` never throws: it answers `not-kept`, `unavailable`, or the ring's newest.
 - `openHistoryReader` reads a missing file as empty; an unreadable one throws.
 

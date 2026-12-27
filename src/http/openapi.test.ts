@@ -323,7 +323,7 @@ describe("buildOpenApiDocument", () => {
     ).toEqual({
       "delete /v1/workers/{id} 409": ["WORKER_CONNECTED"],
       "delete /v1/workers/{id}/drain 404": ["UNKNOWN_WORKER"],
-      "get /v1/events 422": ["HISTORY_NOT_KEPT"],
+      "get /v1/events 422": ["HISTORY_NOT_KEPT", "HISTORY_RANGE_TOO_LARGE"],
       "get /v1/events 503": ["HISTORY_UNAVAILABLE", "DAEMON_STOPPING", "DAEMON_STARTUP_FAILED"],
       "post /v1/components/install 403": ["DOWNLOADS_DISABLED", "FORBIDDEN"],
       "post /v1/components/install 404": ["UNKNOWN_WORKER"],

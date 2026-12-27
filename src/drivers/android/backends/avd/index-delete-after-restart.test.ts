@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { FakeClock } from "../../../../ports/clock/index.js";
+import type { ProcessResult, ProcessRunner } from "../../../../ports/process/index.js";
 import type { ProcessEntry } from "../../../../ports/supervision/index.js";
 import { advanceUntil } from "../../../../test-support/advance-until.js";
 import { promiseState } from "../../../../test-support/promise-state.js";
@@ -33,11 +34,14 @@ const lasting = [
 ];
 
 /** why: the daemon after a restart: a driver with no process handle, on a clock of its own so the old driver's timers stay where that daemon died. */
-async function restarted(world: SeedWorld) {
+async function restarted(
+  world: SeedWorld,
+  runner: (host: ProcessRunner) => ProcessRunner = (host) => host,
+) {
   expect(world.host.pathAnswering(serial), "the emulator outlived the daemon").toBeDefined();
   world.table.set([qemu, ...lasting]);
   const clock = new FakeClock();
-  const driver = await createDriver(world.filesystem, world.host.runner(), {
+  const driver = await createDriver(world.filesystem, runner(world.host.runner()), {
     clock,
     database: world.database,
     processTable: world.table,
@@ -45,12 +49,12 @@ async function restarted(world: SeedWorld) {
   return { clock, driver };
 }
 
-async function runningDevice() {
+async function runningDevice(runner?: (host: ProcessRunner) => ProcessRunner) {
   const world = await seedWorld();
   const device = await world.driver.makeReady(await world.driver.provision(world.spec));
   expect(device.address).toBe(serial);
   return {
-    ...(await restarted(world)),
+    ...(await restarted(world, runner)),
     device,
     folder: join(avdDirectory, device.deviceId),
     world,
@@ -190,6 +194,132 @@ describe("the avd backend deletes after a restart", () => {
     );
     await expect(removing).rejects.toThrow("did not exit");
   });
+
+  describe.each(["shutdown", "destroy"] as const)(
+    "%s, when the serial answers otherwise once the process table was read (#2925)",
+    (verb) => {
+      const foreign = "/users/own/.android/avd/Pixel.avd";
+      const answered = (stdout: string) => ({ code: 0, stderr: "", stdout });
+      const unanswered = { code: null, endedBy: "timeout" as const, stderr: "", stdout: "" };
+
+      /** why: a read can take over a minute on a busy Mac, so `probe` and `listed` say what adb answers after the first one; `undefined` leaves it to the host. */
+      async function afterTheRead(answers: {
+        readonly probe: () => ProcessResult | undefined;
+        readonly listed?: () => string | undefined;
+      }) {
+        let read = false;
+        const kills: string[] = [];
+        const running = await runningDevice((host) => ({
+          run: async (command, args, options) => {
+            const sent = args.slice(2).join(" ");
+            if (sent === "emu kill") kills.push(args.join(" "));
+            const probed = read && sent === "emu avd path" ? answers.probe() : undefined;
+            const listed = read && args.join(" ") === "devices" ? answers.listed?.() : undefined;
+            if (listed !== undefined) return answered(`List of devices attached\n${listed}`);
+            return probed ?? host.run(command, args, options);
+          },
+          spawn: (...call) => host.spawn(...call),
+          spawnStreaming: (...call) => host.spawnStreaming(...call),
+        }));
+        const { clock, device, driver, folder, world } = running;
+        await world.filesystem.mkdirp(foreign);
+        const list = world.table.list.bind(world.table);
+        world.table.list = async (options) => {
+          const entries = await list(options);
+          read = true;
+          return entries;
+        };
+        return {
+          ending: () => driver[verb](device),
+          folderKept: () => world.filesystem.exists(folder),
+          kills,
+          processGone: () => world.table.set(lasting),
+          retry: () => driver.destroy(device),
+          runs: (ended: () => boolean, withinMs: number) =>
+            advanceUntil(clock, ended, { stepMs: 1_000, withinMs }),
+          waits: async (milliseconds: number) => {
+            const until = clock.now() + milliseconds;
+            await advanceUntil(clock, () => clock.now() >= until, {
+              stepMs: 1_000,
+              withinMs: milliseconds,
+            });
+          },
+        };
+      }
+
+      it.each([
+        ["another emulator took it", { probe: () => answered(`${foreign}\nOK\n`) }],
+        ["its emulator left adb", { listed: () => "", probe: () => unanswered }],
+      ])("%s: sends no `emu kill`, and waits for its own process only", async (_case, answers) => {
+        const device = await afterTheRead(answers);
+        const ending = device.ending();
+        const state = promiseState(ending);
+
+        await device.waits(10_000);
+        expect(state.state, "its own process still runs").toBe("pending");
+        expect(await device.folderKept()).toBe(true);
+
+        device.processGone();
+        await device.runs(() => state.state !== "pending", 5_000);
+        await expect(ending).resolves.toBeUndefined();
+        expect(device.kills).toEqual([]);
+        expect(await device.folderKept()).toBe(verb === "shutdown");
+      });
+
+      it.each([
+        ["", undefined],
+        [" while adb lists it offline", "emulator-5586\toffline\n"],
+      ])(
+        "its own emulator misses one probe%s: it is asked again, stopped once and waited for",
+        async (_case, listed) => {
+          let misses = 1;
+          const device = await afterTheRead({
+            listed: () => (device.kills.length === 0 ? listed : undefined),
+            probe: () => (misses-- > 0 ? unanswered : undefined),
+          });
+          const ending = device.ending();
+          const state = promiseState(ending);
+
+          await device.runs(() => device.kills.length > 0, 10_000);
+          device.processGone();
+          await device.runs(() => state.state !== "pending", 5_000);
+
+          await expect(ending).resolves.toBeUndefined();
+          expect(device.kills).toEqual(["-s emulator-5586 emu kill"]);
+        },
+      );
+
+      it.each([
+        ["never answers", unanswered],
+        ["names a folder that cannot be resolved", answered("/unreadable/simlock.avd\nOK\n")],
+        ["answers an error", answered("KO: not ready\n")],
+      ])(
+        "it %s: fails within 30 s with no `emu kill`, and a retry that finds no serial still waits for its process",
+        async (_case, probe) => {
+          let listed: string | undefined;
+          const device = await afterTheRead({ listed: () => listed, probe: () => probe });
+          const ending = device.ending();
+          const state = promiseState(ending);
+
+          await device.runs(() => state.state !== "pending", 30_000);
+          await expect(ending).rejects.toThrow(
+            "could not tell which AVD the emulator on emulator-5586 runs",
+          );
+          expect(await device.folderKept()).toBe(true);
+
+          listed = "";
+          const retry = device.retry();
+          const retried = promiseState(retry);
+          await device.waits(10_000);
+          expect(retried.state, "its process still runs").toBe("pending");
+          device.processGone();
+          await device.runs(() => retried.state !== "pending", 5_000);
+          await expect(retry).resolves.toBeUndefined();
+          expect(device.kills).toEqual([]);
+        },
+      );
+    },
+  );
 
   it("deletes the AVD folder of a device whose emulator is gone from the process table", async () => {
     const { clock, device, driver, folder, world } = await runningDevice();

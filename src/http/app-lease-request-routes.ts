@@ -79,6 +79,7 @@ export function registerLeaseRequestRoutes(
       c,
       deps,
       {
+        cutOffUnread: true,
         subscribe(send, end) {
           const current = tracker.get(id) ?? initial;
           send({ data: serializeRequest(current), event: current.state.stage });

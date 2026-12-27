@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DispatchError, runDispatch } from "../dispatch/index.js";
 import { agentAuth, buildHarness, operatorAuth, readSseFrames, settle } from "./test-app.js";
 import { makeDevice, makeLease } from "./test-fakes.js";
@@ -259,5 +259,98 @@ describe("operator-only listing routes", () => {
     await reader.cancel();
 
     expect(writtenBeforeCancel).toMatch(/^(:[^\n]*|retry: ?\d+)\n\n$/);
+  });
+
+  describe("an event stream its client stopped reading", () => {
+    async function openStream() {
+      const harness = buildHarness();
+      harness.dispatcher.handlers["events.subscribe"] = (_input, session) => ({
+        subscribed: true,
+        subscriptionId: session.manageEventSubscription(true),
+      });
+      const response = await harness.app.request("/v1/events/stream", { headers: operatorAuth });
+      const reader = response.body?.getReader();
+      if (reader === undefined) throw new Error("response has no body");
+      let state: "open" | "failed" | "ended" = "open";
+      reader.closed.then(
+        () => (state = "ended"),
+        () => (state = "failed"),
+      );
+      const subscribers = vi.spyOn(harness.eventBus, "subscribeAll");
+      const emit = (reason: string) =>
+        harness.eventBus.emit(
+          "daemon.stopping",
+          eventPayload("daemon.stopping", { reason }),
+          "test",
+        );
+      await settle();
+      return {
+        ...harness,
+        emit,
+        reader,
+        state: async () => {
+          await settle();
+          return state;
+        },
+        subscribers,
+        warnings: () =>
+          harness.logSink.records
+            .filter((record) => record.level === "warn")
+            .map(({ fields }) => fields),
+      };
+    }
+
+    it("GET /v1/events/stream fails once more than 32 MB wait for its client, before any time has passed, and names the caller in the log", async () => {
+      const stream = await openStream();
+      const megabyte = "n".repeat(1024 * 1024);
+
+      for (let count = 0; count < 31; count += 1) stream.emit(megabyte);
+      expect(await stream.state()).toBe("open");
+      for (let count = 0; count < 2; count += 1) stream.emit(megabyte);
+
+      expect(await stream.state()).toBe("failed");
+      expect(stream.warnings()).toMatchObject([
+        { path: "/v1/events/stream", requesterId: "tok_operator" },
+      ]);
+    });
+
+    it("GET /v1/events/stream stays open for a client that reads, however much it is sent in total", async () => {
+      const stream = await openStream();
+      const megabyte = "n".repeat(1024 * 1024);
+      let read = 0;
+      void (async () => {
+        for (;;) {
+          const { done, value } = await stream.reader.read();
+          if (done) return;
+          read += value.length;
+        }
+      })().catch(() => undefined);
+
+      for (let count = 0; count < 40; count += 1) {
+        stream.emit(megabyte);
+        await settle();
+      }
+
+      expect(read).toBeGreaterThan(40 * megabyte.length);
+      expect(await stream.state()).toBe("open");
+    });
+
+    it("GET /v1/events/stream fails once no write has got through for 60 seconds, and stays open for a client that reads a little in each minute or is paused with nothing waiting", async () => {
+      const stream = await openStream();
+      expect(await stream.state()).toBe("open");
+      for (let count = 0; count < 20; count += 1) stream.emit("live");
+      for (let minute = 0; minute < 3; minute += 1) {
+        stream.clock.advance(50_000);
+        await stream.reader.read();
+        expect(await stream.state()).toBe("open");
+      }
+
+      stream.clock.advance(59_000);
+      expect(await stream.state()).toBe("open");
+      stream.clock.advance(1_000);
+
+      expect(await stream.state()).toBe("failed");
+      expect(stream.warnings()).toHaveLength(1);
+    });
   });
 });

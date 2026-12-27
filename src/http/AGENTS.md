@@ -11,18 +11,18 @@ Dispatch:
 - No role or `authorize` check here. The exceptions: the cross-site check on a proxy-signed identity (`requireAuth`), the path gate for a handover identity (`requireAuth`), the lease lookup of a module's lease route and of the lease file routes, and request ownership (`requireOwnRequest`): a stored request is read or cancelled by its owner or an operator, else 403.
 - `app.ts` is a pure request → response function; the console lives in `server.ts`.
 - Never imports drivers or gateway. No lint rule holds this.
-- The listener starts right after the socket claim, before startup convergence. Early requests park in the dispatcher.
+- The listener starts right after the socket claim, before converge. Early requests park in the dispatcher.
 
 Auth and answers:
 
-- `requireAuth` runs on every route but `GET /v1/healthz`, mounts and module lease routes included. Who the caller is, is `src/auth`'s answer; a `worker` join token gets 403 on every route.
+- `requireAuth` runs on every route but `GET /v1/healthz`, mounts and module lease routes included. A `worker` join token gets 403 on every route.
 - A proxy-signed (`ambient`) identity on any method but GET, HEAD or OPTIONS needs `Sec-Fetch-Site: same-origin` exactly, else 403 `FORBIDDEN`. So does a WebSocket upgrade. Tokens are exempt.
 - A subscription stream (a request's events, a lease's events, the event stream) opened by an identity with `expiresAt` ends then, and so does a screen stream. Exec and component-install streams take no deadline.
 - `TokenConnections` is the one record of what a token holds open, a handover's under its owner's token. A new long-lived answer or socket must `track` itself; a module's body does through `identity.onRevoked`. Lease files and agent-device calls do not.
-- No secret or hash in a body: `token.list`'s output schema has neither. The secret is shown once, by `token.create`.
+- No secret or hash in a body: `token.list`'s output schema has neither.
 - An error nothing recognizes answers `INTERNAL`, "Internal error", and is logged; its own message never leaves.
-- The ETag step buffers a body to hash it, so it runs only on a JSON answer under `/v1` that is not a mount's. A stream's or a mount's body is never read.
-- The `request` log line carries `code` on an answer `errorResponse` wrote, which records it on the context. The log step reads no body, so a mount's own answer and a worker's answer relayed by a gateway log their status alone.
+- The ETag step buffers a body to hash it, so it runs only on a JSON answer under `/v1` that is not a mount's.
+- The `request` log line carries `code` on an answer `errorResponse` wrote, which records it on the context. A mount's answer and one a gateway relays log their status alone.
 - `emptyBodyAsNone` runs before the validator on a route whose body is optional: an empty body is read as none, whatever the content type.
 - After an answer sent before its request body ended (any status or method), `server.ts` reads and drops the rest for up to `UNREAD_BODY_LINGER_MS`, then destroys the socket if more still comes. It holds off `destroySoon`, by which Node and the adapter would close sooner. No other bound: `requestTimeout` is off.
 
@@ -44,11 +44,12 @@ Lease requests:
 Streams:
 
 - The exec and component-install streams open on `onStarted`; a failure before that is a plain error response.
-- `OutputRelay`: the write promise is the backpressure. Once the client is gone the command runs on and nothing is kept (`OutputRelay.bufferedCount` is asserted).
+- A `cutOffUnread` stream nobody reads errors, and `server.ts` destroys its socket (ADR 0146 §5). A `FakeClock` jumped far in one step looks like that.
+- `OutputRelay`: the write promise is the backpressure. Once the client is gone the command runs on and nothing is kept.
 - `LeaseNoticeBuffer` takes the lease's health facts from the daemon's `OwnerRoutedFacts`, pushes them live to SSE listeners and keeps them until the lease's renew drains them into `notices`. `lease_lost` clears the lease.
 
 ## Known gaps
 
 - **The notice buffer is the last frontend-held state.** It is in memory and resets on a daemon restart, so a polling client loses the health facts it had not drained. It needs a durable record of why a lease ended first.
-- **Single-lease reads answer 404, not 403, for an unowned lease.** `GET /v1/leases/{id}` and its `/events` dispatch `lease.get`, which answers `UNKNOWN_LEASE` for a lease that is not there and for one the caller does not own alike. Renew and release dispatch directly and answer 403.
+- **Single-lease reads answer 404, not 403, for an unowned lease.** `GET /v1/leases/{id}` and its `/events` dispatch `lease.get`, which answers `UNKNOWN_LEASE` for both. Renew and release dispatch directly and answer 403.
 - **Error codes outside the contract union.** `UNKNOWN_LEASE_REQUEST` and `REQUEST_NOT_CANCELLABLE` (`errors.ts`) have no `ERROR_TABLE` row, so a typed client sees `UNKNOWN_DAEMON_ERROR`.

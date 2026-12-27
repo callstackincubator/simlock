@@ -10,6 +10,7 @@ import { Hono } from "hono";
 
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
+import { UnreadStreamError } from "./sse.js";
 
 /**
  * why: Where `pnpm build` writes the console (ADR 0011 §2): `dist/ui`, beside this module's own
@@ -289,6 +290,10 @@ function abortOnBodyError(response: Response, env: unknown): Response {
   const outgoing = (env as { outgoing?: { socket?: Socket | null } } | undefined)?.outgoing;
   if (body === null || outgoing === undefined) return response;
   const reader = body.getReader();
+  // why: a client that stopped reading pulls no more, so only `closed` tells this one in time, and only a destroyed socket lets go of what it was sent.
+  reader.closed.catch((error: unknown) => {
+    if (error instanceof UnreadStreamError) outgoing.socket?.destroy();
+  });
   const guarded = new ReadableStream<Uint8Array>({
     cancel: (reason) => reader.cancel(reason),
     pull: async (controller) => {

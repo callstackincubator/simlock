@@ -94,6 +94,17 @@ export function envelopeSize(json: string): number {
   return Buffer.byteLength(json, "utf8");
 }
 
+export function sizeOfEventsSince(
+  database: SqliteDatabase,
+  sinceTs: number,
+  workerId?: string,
+): number {
+  const row = database
+    .prepare(`SELECT SUM(size) AS total FROM events WHERE timestamp > ?${filtered(workerId)}`)
+    .get(...withWorker(workerId, [sinceTs]));
+  return Number(row?.total ?? 0);
+}
+
 export function selectEventsSince(
   database: SqliteDatabase,
   sinceTs: number,

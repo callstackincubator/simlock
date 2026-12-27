@@ -484,6 +484,7 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
       c,
       deps,
       {
+        cutOffUnread: true,
         subscribe(send) {
           unsubscribeBus = deps.eventBus.subscribeAll((envelope) => {
             send({ data: envelope, event: envelope.event });

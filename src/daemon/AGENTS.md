@@ -7,7 +7,7 @@ Flows: [startup](../../docs/internal/flows/startup.md), [device.exec](../../docs
 
 Dispatch:
 
-- One `Dispatcher` instance serves the socket, the uplink and HTTP; HTTP calls `DaemonServer.dispatch` in process.
+- One `Dispatcher` instance serves the socket, the uplink and HTTP.
 - Handlers never see raw input or check roles: `runDispatch` (`src/dispatch/dispatch.ts`) does both first.
 - The `authorize` hook lets an unknown lease id pass, so the handler answers `UNKNOWN_LEASE`, not `FORBIDDEN`.
 - `worker.drain`, `worker.undrain` (ADR 0122) and `update.hold` (ADR 0125) answer only the gateway's uplink; the worker stores nothing.
@@ -35,8 +35,9 @@ Connections:
 - Role and principal are fixed at `hello` for the connection's life. The uplink connection is `admin` by acceptance; a session (`acceptSession`, ADR 0081) has its token's role, principal, name and `via` from the upgrade, so its `hello` names no principal that counts and a credential is refused; otherwise admin comes only from a credential at `hello`, never from the socket itself.
 - `token.revoke` closes what the token opened (http's `TokenConnections`); its leases go on.
 - No protocol overlap leaves the connection open: every request but `daemon.stop` and `daemon.update` gets `PROTOCOL_VERSION_UNSUPPORTED`.
-- A closed connection silences its pushes and ends a passthrough's hold (below); the request, the lease and a running command go on.
+- A closed connection silences its pushes and ends a passthrough's hold; the request, the lease and a running command go on.
 - A `driver.passthrough` with a `requesterId` holds every lease of that requester id in use until its connection closes (`DispatchSession.connectionClosed`, ADR 0094 §2).
+- A subscriber that leaves more than `MAX_UNREAD_EVENT_BYTES` unread loses its whole connection, the uplink too.
 - `lease-lost` skips the connection that asked for that release.
 
 Settings (ADR 0099):

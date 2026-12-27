@@ -104,7 +104,7 @@ simlock events --since 1h --follow
 | --- | --- |
 | none | The events the daemon holds in memory: the last 1,000 (`eventBuffer.capacity`) since it started. Empty after a restart. |
 | `--since <duration>` | Events from the history on disk, which survives restarts and crashes. A duration is a number with `ms`, `s`, `m`, `h` or `d`, such as `30m` or `2d`; a bare number is milliseconds. Works with the daemon stopped, and does not start one. |
-| `--follow` | New events until Ctrl-C. With `--since`, the history first, then live events, with nothing missed or printed twice. |
+| `--follow` | New events until Ctrl-C, or until the daemon stops: then the command fails with `DAEMON_CONNECTION_LOST`. With `--since`, the history first, then live events, with nothing missed or printed twice. |
 
 While following, each live event prints wrapped in an object with a `subscriptionId`, the event under `event`. Events replayed from history print bare. To watch every refused lease:
 

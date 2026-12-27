@@ -348,7 +348,7 @@ export const leaseRequestEventsRoute = declareRoute({
   summary: "Stream a lease request's stages",
   role: "agent",
   notes:
-    "Its owner or an operator. A stream of messages, one per stage, each carrying the request; it ends at granted, failed or cancelled.",
+    "Its owner or an operator. A stream of messages, one per stage, each carrying the request; it ends at granted, failed or cancelled. A stream whose client reads nothing for 60 seconds while messages wait, or that has more than 32 MB waiting, is cut off without its end.",
   request: { params: leaseParamsSchema },
   stream: sseMessage({
     queued: leaseRequestViewSchema,
@@ -405,7 +405,7 @@ export const leaseEventsRoute = declareRoute({
   summary: "Stream a lease's health notices",
   role: "agent",
   notes:
-    "A lease the caller does not own answers 404. A stream of messages; it ends on lease_lost.",
+    "A lease the caller does not own answers 404. A stream of messages; it ends on lease_lost. A stream whose client reads nothing for 60 seconds while messages wait, or that has more than 32 MB waiting, is cut off without its end.",
   request: { params: leaseParamsSchema },
   stream: sseMessage({
     device_unhealthy: deviceUnhealthySchema,

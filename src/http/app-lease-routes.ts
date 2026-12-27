@@ -229,6 +229,7 @@ export function registerLeaseRoutes(
       c,
       deps,
       {
+        cutOffUnread: true,
         subscribe(send, end) {
           return notices.subscribe(
             lease.id,

@@ -328,6 +328,103 @@ describe("CLI: events history", () => {
     expect(fileRead).toBe(false);
   });
 
+  describe("a range the daemon refuses as too large for one answer", () => {
+    const all = Array.from({ length: 1_200 }, (_, index) => envelope(index + 1, index + 1));
+    const pagedClient = () =>
+      fakeClient({
+        replayEvents: async (input = {}) => {
+          if (input.sinceTs !== undefined) {
+            throw new SimlockError("HISTORY_RANGE_TOO_LARGE", "domain", "too large", {});
+          }
+          const end =
+            input.beforeId === undefined
+              ? all.length
+              : all.findIndex((event) => event.id === input.beforeId);
+          return all.slice(Math.max(0, end - (input.limit ?? 100)), end);
+        },
+      });
+
+    it("events --since reads it in pages and prints every event once, oldest first, up to the time asked for or to the start of the history", async () => {
+      for (const [now, first] of [
+        [hour + 100, 101],
+        [hour, 1],
+      ] as const) {
+        const output = outputCapture();
+        const exitCode = await runCli(
+          ["events", "--since", "1h"],
+          output.environmentWith({
+            clock: new FakeClock(now),
+            connectExistingAdmin: async () => pagedClient(),
+          }),
+        );
+
+        expect(exitCode).toBe(0);
+        expect(printed(output.stdout)).toEqual(all.slice(first - 1));
+      }
+    });
+
+    it("events --since prints what it read when the history drops its oldest events meanwhile, and fails printing no event when a later page cannot be read", async () => {
+      for (const [code, exit, count] of [
+        ["HISTORY_NOT_KEPT", 0, 500],
+        ["HISTORY_UNAVAILABLE", 1, 0],
+      ] as const) {
+        const output = outputCapture();
+        const client = pagedClient();
+        const exitCode = await runCli(
+          ["events", "--since", "1h"],
+          output.environmentWith({
+            clock: new FakeClock(hour),
+            connectExistingAdmin: async () => ({
+              ...client,
+              replayEvents: async (input = {}) => {
+                if (input.beforeId === undefined) return client.replayEvents(input);
+                throw code === "HISTORY_NOT_KEPT"
+                  ? new SimlockError(code, "domain", "gone", { oldestTs: 1 })
+                  : new SimlockError(code, "domain", "not read", {});
+              },
+            }),
+          }),
+        );
+
+        expect(exitCode).toBe(exit);
+        expect(printed(output.stdout)).toHaveLength(count);
+      }
+    });
+  });
+
+  it("events --follow ends with DAEMON_CONNECTION_LOST and what to do when the daemon closes the connection, instead of waiting for events that cannot come", async () => {
+    const output = outputCapture();
+    let lose: (() => void) | undefined;
+    const runPromise = runCli(
+      ["events", "--follow"],
+      output.environmentWith({
+        connectAdmin: async () =>
+          fakeClient({
+            onConnectionLost: (listener) => {
+              lose = () =>
+                listener(new SimlockError("DAEMON_CONNECTION_LOST", "transport", "closed", {}));
+              return () => {};
+            },
+          }),
+        signals: new EventEmitter() as unknown as CliEnvironment["signals"],
+      }),
+    );
+    await settle();
+    lose?.();
+
+    const ended = await Promise.race([
+      runPromise,
+      new Promise<"still waiting">((resolve) => setTimeout(() => resolve("still waiting"), 500)),
+    ]);
+    expect(ended).toBe(1);
+    expect(printed(output.stderr).at(-1)).toMatchObject({
+      error: {
+        code: "DAEMON_CONNECTION_LOST",
+        message: expect.stringContaining("simlock events --since"),
+      },
+    });
+  });
+
   it("simlock events --follow prints an event pushed during the replay once", async () => {
     const output = outputCapture();
     const signals = new EventEmitter();

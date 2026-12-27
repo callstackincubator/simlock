@@ -9,6 +9,7 @@ import {
   descendants,
   type ProcessSupervisor,
   type ProcessTable,
+  type ProcessTableListOptions,
 } from "../../../../ports/supervision/index.js";
 import { runCommand, type ProcessOutcome } from "../../command-run.js";
 import type { IosDriverOptions } from "../../services.js";
@@ -154,7 +155,7 @@ export class JailBoot {
 
   /** why: ADR 0103 §2: a simulator is granted only after `simlock-jail check` says its root `launchd_sim` and every process under it run sandboxed. */
   async verify(udid: string, boot: JailedBoot): Promise<void> {
-    const checked = await this.#check(udid, boot.program);
+    const checked = await this.#check(udid, boot.program, { quick: false });
     if (checked === undefined) {
       throw new DriverCrashError(`the sandbox did not take on ${udid}: no launchd_sim found`);
     }
@@ -185,8 +186,9 @@ export class JailBoot {
   async #check(
     udid: string,
     program: string,
+    read: ProcessTableListOptions,
   ): Promise<{ readonly outcome: ProcessOutcome; readonly root: number } | undefined> {
-    const entries = (await this.#options.processTable?.list()) ?? [];
+    const entries = (await this.#options.processTable?.list(read)) ?? [];
     const candidates = rootCandidates(entries, join(this.#options.deviceRoot, udid));
     const root = await this.#root(candidates, program);
     if (root === undefined) return undefined;
@@ -232,7 +234,8 @@ export class JailBoot {
     const root = catalog.runtimes.find((runtime) => runtime.identifier === runtimeId)?.runtimeRoot;
     if (root === undefined) return undefined;
     const program = await this.#options.filesystem.realpath(join(root, "sbin", "launchd_sim"));
-    const checked = await this.#check(udid, program);
+    // why: one listing reads the table once per running simulator, and startup gives the whole listing 60 s; an unread table is no evidence here, so a starved read gets the quick try only. That limit does not bound a read the kernel holds, which ends with the hold.
+    const checked = await this.#check(udid, program, { quick: true });
     if (checked?.outcome.kind !== "finished") return undefined;
     const outcome = checked.outcome;
     if (outcome.result.code === 0) {

@@ -16,7 +16,9 @@ import { fakeAuth, tokenIdentity } from "../auth/testing.js";
 import { createHttpApp } from "./app.js";
 import { CONSOLE_CONTENT_SECURITY_POLICY, HttpGateway, withConsole } from "./server.js";
 import { FakeDispatcher, FakeRegistry, noLeaseFiles, sequenceIdGenerator } from "./test-fakes.js";
+import { buildHarness, operatorAuth, readSseFrames } from "./test-app.js";
 import { createTokenConnections } from "./token-connections.js";
+import { eventPayload } from "../test-support/events.js";
 
 const PAGE = '<!doctype html><title>Simlock</title><div id="root"></div>';
 const SCRIPT = "console.log('console');";
@@ -247,6 +249,43 @@ describe("HttpGateway", () => {
       expect(await api.text()).toBe("api");
       expect(warnings()).toEqual([]);
     } finally {
+      await gateway.stop();
+    }
+  });
+
+  it("a client that stopped reading a busy event stream has its connection closed, and one opened after it is served", async () => {
+    const { app, dispatcher, eventBus } = buildHarness();
+    dispatcher.handlers["events.subscribe"] = (_input, session) => ({
+      subscribed: true,
+      subscriptionId: session.manageEventSubscription(true),
+    });
+    const accepted: Socket[] = [];
+    const { gateway, port } = await started(
+      await emptyRoot(),
+      (server) => server.on("connection", (socket: Socket) => accepted.push(socket)),
+      (request) => app.fetch(request),
+    );
+    const client = connect({ host: "127.0.0.1", port });
+    client.on("error", () => undefined);
+    try {
+      const ask = `GET /v1/events/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: ${operatorAuth.authorization}\r\n\r\n`;
+      client.write(ask);
+      await new Promise((resolve) => client.once("data", resolve));
+      client.pause();
+      const reason = "n".repeat(1024 * 1024);
+      for (let count = 0; count < 40; count += 1) {
+        eventBus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason }), "test");
+      }
+      await vi.waitFor(() => expect(accepted[0]?.destroyed).toBe(true));
+
+      const next = await fetch(`http://127.0.0.1:${port}/v1/events/stream`, {
+        headers: operatorAuth,
+      });
+      const frames = readSseFrames(next, 1);
+      eventBus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "live" }), "test");
+      expect((await frames)[0]?.event).toBe("daemon.stopping");
+    } finally {
+      client.destroy();
       await gateway.stop();
     }
   });
