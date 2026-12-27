@@ -3,7 +3,11 @@ import type { BackendDefinition } from "../../../../driver-api/index.js";
 import { booleanValue } from "../../../../shared/validation/index.js";
 
 // why: ADR 0131 §5: phones on the default adb server: a backend with no virtual part, so `android.virtualDevices` never lists it and its id is no tag; a phone's record shows it.
-export const adbBackendDefinition: BackendDefinition = { id: "adb", platform: "android" };
+export const adbBackendDefinition: BackendDefinition = {
+  id: "adb",
+  platform: "android",
+  unnamedInRows: true,
+};
 
 /** why: the phone backend's own key of the `android` section. */
 export interface AdbDriverConfig {

@@ -49,6 +49,7 @@ import {
   writeLeaseRequest,
 } from "./registry-rows.js";
 import { presentFields } from "./domain/index.js";
+import { type StoredBackends, storedBackends } from "./stored-backend.js";
 import { RegistryEventError, UnknownDeviceError, UnknownLeaseError } from "./errors/index.js";
 import type {
   ComponentRecord,
@@ -101,7 +102,12 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
   #components: readonly ComponentRecord[] = [];
   readonly #commitListeners: (() => void)[] = [];
 
-  private constructor(private readonly options: Required<RegistryOptions>) {}
+  /** why: the baselines' rows leave a backend's name out by the same rule as the devices'. */
+  readonly storedBackends: StoredBackends;
+
+  private constructor(private readonly options: Required<RegistryOptions>) {
+    this.storedBackends = storedBackends(options.deviceData);
+  }
 
   static async load(options: RegistryOptions): Promise<Registry> {
     const registry = new Registry({

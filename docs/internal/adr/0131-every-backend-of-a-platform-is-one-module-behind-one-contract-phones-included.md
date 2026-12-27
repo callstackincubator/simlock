@@ -151,7 +151,8 @@ id named in code outside its folder and the registration lists.
   `ios.virtualDevices` also takes a list, doctor also finds emulators left
   on a worker that no longer lists `avd`, and doctor says when Android's
   devices could not be listed.
-- Stored iOS and phone records gain a backend id.
+- iOS and phone records gain a backend id when they are read. Their stored
+  rows leave it out, as 0.12.0 does, so that version can still read them.
 - The contract and its shared tests come first. Android and iOS then move
   in parallel, phones first on each: the phone parts are small, and moving
   them leaves only one kind of device in the class that remains.

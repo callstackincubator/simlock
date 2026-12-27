@@ -252,6 +252,8 @@ export async function buildDispatcher(
       "defaultImageTags" | "defaultModes" | "logger" | "modelPreferences"
     >;
     readonly physicalDevices?: readonly SeededPhysicalDevice[];
+    /** why: the tables a test needs for rows that name no backend (`namingDeviceDataTables`). */
+    readonly deviceData?: Parameters<typeof loadTestRegistry>[0]["deviceData"];
     /** why: rows a test writes to `state.db` before the registry loads. */
     readonly seedState?: (state: StateDatabase) => void;
     /** why: the `state.db` of an earlier build, for a test that restarts the daemon on it. */
@@ -277,6 +279,7 @@ export async function buildDispatcher(
   overrides.seedState?.(state);
   const registry = await loadTestRegistry({
     clock,
+    deviceData: overrides.deviceData,
     eventBus,
     idGenerator: sequence(),
     state,

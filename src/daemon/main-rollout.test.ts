@@ -306,7 +306,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
     onTestFinished(() => void vi.unstubAllEnvs());
     const npm = new ReleaseNpm();
     // why: a gateway's own state.db has no registry, so only the worker's file can refuse this.
-    npm.databases = { "state.db": { registry: 13 } };
+    npm.databases = { "state.db": { registry: 12 } };
     const gateway = await startGateway({ npm, otherRoleRunning: true });
     const workerFilesystem = new MemoryFilesystem();
     await workerFilesystem.mkdirp("/opt/simlock");
@@ -327,7 +327,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
       .toMatchObject({
         reason: "database-newer",
         message: expect.stringMatching(
-          /^simlock 0\.\d\.0 cannot read the state\.db of the worker that shares this install \(registry is at version 14, it reads up to 13\)\. Nothing changed\.$/,
+          /^simlock 0\.\d\.0 cannot read the state\.db of the worker that shares this install \(registry is at version 13, it reads up to 12\)\. Nothing changed\.$/,
         ),
       });
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ halted: null });
@@ -341,7 +341,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
     vi.stubEnv("SIMLOCK_HOME", home);
     onTestFinished(() => void vi.unstubAllEnvs());
     const npm = new ReleaseNpm();
-    npm.databases = { "state.db": { registry: 13 } };
+    npm.databases = { "state.db": { registry: 12 } };
     const gateway = await startGateway({ npm, otherRoleRunning: false });
     const workerFilesystem = new MemoryFilesystem();
     await workerFilesystem.mkdirp("/opt/simlock");

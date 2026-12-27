@@ -23,6 +23,7 @@ import {
   type LeaseTiming,
 } from "./domain/index.js";
 import type { ComponentRecord } from "./registry.js";
+import { type StoredBackends, storedBackends } from "./stored-backend.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { RegistryLoadError } from "./errors/index.js";
 
@@ -272,7 +273,7 @@ function baselineColumns(device: DeviceRecord): SqliteValue[] {
   return [device.spec.baseline?.name ?? null, device.spec.baseline?.version ?? null];
 }
 
-function deviceValues(device: DeviceRecord): SqliteValue[] {
+function deviceValues(device: DeviceRecord, backends: StoredBackends): SqliteValue[] {
   return [
     device.id,
     device.spec.platform,
@@ -292,20 +293,16 @@ function deviceValues(device: DeviceRecord): SqliteValue[] {
     ...physicalColumns(device),
     ...baselineColumns(device),
     commaList(device.except),
-    ...kindColumns(device),
+    ...kindColumns(device, backends),
   ];
 }
 
-function kindColumns(device: DeviceRecord): SqliteValue[] {
+function kindColumns(device: DeviceRecord, backends: StoredBackends): SqliteValue[] {
+  const backend = backends.toRow(device.spec.platform, device.physical, device.spec.backend);
   if (device.physical) {
-    return [
-      device.hardwareSerial ?? null,
-      tagsText(device.tags),
-      null,
-      device.spec.backend ?? null,
-    ];
+    return [device.hardwareSerial ?? null, tagsText(device.tags), null, backend];
   }
-  return [null, null, commaList(device.needs), device.spec.backend ?? null];
+  return [null, null, commaList(device.needs), backend];
 }
 
 function commaList(names: readonly string[] | undefined): string | null {
@@ -322,7 +319,7 @@ export function writeDevice(
   device: DeviceRecord,
   deviceData: ReadonlyMap<Platform, DeviceDataTable>,
 ): void {
-  database.prepare(UPSERT_DEVICE).run(...deviceValues(device));
+  database.prepare(UPSERT_DEVICE).run(...deviceValues(device, storedBackends(deviceData)));
   if (device.physical) {
     database.prepare("DELETE FROM device_enrolled_apps WHERE device_id = ?").run(device.id);
     device.enrolledApps.forEach((app, position) => {
@@ -546,6 +543,7 @@ function deviceFromRow(
   };
   const model = reader.text("model");
   const osVersion = reader.text("os_version");
+  const backend = storedBackends(deviceData).fromRow(platform, physical, reader.optText("backend"));
   if (physical) {
     return {
       ...shared,
@@ -562,7 +560,7 @@ function deviceFromRow(
         osVersion,
         physical: true,
         platform,
-        ...present("backend", reader.optText("backend")),
+        ...present("backend", backend),
       },
       state: reader.oneOf("state", PHYSICAL_STATES),
     };
@@ -577,7 +575,7 @@ function deviceFromRow(
     physical: false,
     spec: {
       ...baselineOf(reader),
-      ...present("backend", reader.optText("backend")),
+      ...present("backend", backend),
       ...present("imageTag", reader.optText("image_tag")),
       ...present("mode", reader.optOneOf("spec_mode", ["slim"] as const)),
       model,

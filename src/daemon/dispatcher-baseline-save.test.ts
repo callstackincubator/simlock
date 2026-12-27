@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { openTestState } from "../core/testing.js";
+import { namingDeviceDataTables, openTestState } from "../core/testing.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
@@ -99,6 +99,36 @@ describe("Dispatcher: baseline.save", () => {
       message:
         "baseline android-test is image tag google_apis_playstore, the request asks for google_apis",
     });
+  });
+});
+
+describe("Dispatcher: baseline.save of a simulator", () => {
+  it("leaves simctl out of the baseline's row, as 0.12.0 does, and still leases a simctl simulator from it", async () => {
+    const { dispatcher, state } = await buildDispatcher({
+      deviceData: namingDeviceDataTables,
+      driverOptions: { backend: "simctl" },
+    });
+    const { lease } = await dispatcher.dispatch(
+      "lease.request",
+      { model: "iPhone 16", osVersion: "26.5", platform: "ios" },
+      session(),
+    );
+    await dispatcher.dispatch(
+      "baseline.save",
+      { leaseId: lease.id, name: "app" },
+      session({ role: "admin" }),
+    );
+
+    const granted = await dispatcher.dispatch(
+      "lease.request",
+      { baseline: "app", platform: "ios" },
+      session(),
+    );
+
+    expect(state.database.prepare("SELECT backend FROM baselines").all()).toEqual([
+      { backend: null },
+    ]);
+    expect(granted.device.spec).toMatchObject({ backend: "simctl", baseline: { name: "app" } });
   });
 });
 

@@ -1,4 +1,4 @@
-import type { BackendDeviceData, DeviceDataTable } from "../../driver-api/index.js";
+import type { BackendModule, DeviceDataTable } from "../../driver-api/index.js";
 import { platformDeviceDataTable } from "../platform/index.js";
 
 const IOS_DEVICE_DATA_MIGRATIONS: readonly string[] = [
@@ -17,10 +17,10 @@ const IOS_DEVICE_DATA_MIGRATIONS: readonly string[] = [
 
 /** why: S3: the one `ios-device-data` table, whose rows are read and written by the module that owns each, so a backend the build adds brings its own data; the platform keeps the migrations and the name it had. */
 export function iosDeviceDataTableOf(
-  modules: readonly { readonly data?: BackendDeviceData }[],
+  modules: readonly Pick<BackendModule, "data" | "definition">[],
 ): DeviceDataTable {
   return platformDeviceDataTable({
-    data: modules.flatMap((module) => (module.data ? [module.data] : [])),
+    modules,
     migrations: IOS_DEVICE_DATA_MIGRATIONS,
     name: "ios-device-data",
     platform: "ios",

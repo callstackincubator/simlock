@@ -8,7 +8,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { fakeDeviceDataTable } from "../driver-api/testing.js";
-import { loadTestRegistry, openTestState } from "./testing.js";
+import { loadTestRegistry, namingDeviceDataTables, openTestState } from "./testing.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
 import { baselinesOwner, Registry, registryOwner, warmPoolOwner } from "./index.js";
 import { RegistryLoadError } from "./errors/index.js";
@@ -574,7 +574,7 @@ describe("Registry: state.db rows", () => {
   });
 });
 
-describe("Registry: the backend migration", () => {
+describe("Registry: the backend of a stored row", () => {
   const directories: string[] = [];
   afterEach(async () => {
     await Promise.all(
@@ -596,7 +596,7 @@ describe("Registry: the backend migration", () => {
       upgradeStep: "",
     });
 
-  it("a state.db from before backends gives every device and baseline its backend: Android virtual rows avd, simulators simctl, iPhones devicectl, Android phones adb, deleted rows too, and leaves a row that holds one", async () => {
+  it("a state.db from before backends gives every device its backend: Android virtual rows avd, simulators simctl, iPhones devicectl, Android phones adb, deleted rows too, and a row that holds one its own; a rewritten row and an iOS baseline's still name none, as in 0.12.0", async () => {
     const directory = await mkdtemp(join(tmpdir(), "simlock-backend-migration-"));
     directories.push(directory);
     const before = await openAt(directory, [
@@ -645,11 +645,10 @@ describe("Registry: the backend migration", () => {
     }
     before.close();
 
-    // why: the owners of the version before this one, which gave Android's virtual rows their backend: a row that holds one is what S1 must leave as it is.
     const previous = await openAt(directory, [
-      { ...registryOwner, migrations: registryOwner.migrations.slice(0, 13), version: 13 },
+      registryOwner,
       warmPoolOwner,
-      { ...baselinesOwner, migrations: baselinesOwner.migrations.slice(0, 2), version: 2 },
+      baselinesOwner,
       fakeDeviceDataTable,
     ]);
     previous.database
@@ -666,6 +665,7 @@ describe("Registry: the backend migration", () => {
     const clock = new FakeClock(1_000);
     const registry = await loadTestRegistry({
       clock,
+      deviceData: namingDeviceDataTables,
       eventBus: new EventBus(clock),
       idGenerator: { generate: () => "unused" },
       state: after,
@@ -686,8 +686,11 @@ describe("Registry: the backend migration", () => {
       after.database.prepare("SELECT name, backend FROM baselines ORDER BY name").all(),
     ).toEqual([
       { backend: "avd", name: "android-base" },
-      { backend: "simctl", name: "ios-base" },
+      { backend: null, name: "ios-base" },
     ]);
+    for (const deviceId of ["ios-virtual", "ios-physical", "android-physical"]) {
+      await registry.markForeignStateDetected(deviceId, 5);
+    }
     after.close();
 
     const again = await openAt(directory, [
@@ -697,12 +700,12 @@ describe("Registry: the backend migration", () => {
       fakeDeviceDataTable,
     ]);
     expect(again.database.prepare("SELECT id, backend FROM devices ORDER BY id").all()).toEqual([
-      { backend: "adb", id: "android-physical" },
+      { backend: null, id: "android-physical" },
       { backend: "redroid", id: "android-redroid" },
       { backend: "avd", id: "android-virtual" },
-      { backend: "simctl", id: "ios-deleted" },
-      { backend: "devicectl", id: "ios-physical" },
-      { backend: "simctl", id: "ios-virtual" },
+      { backend: null, id: "ios-deleted" },
+      { backend: null, id: "ios-physical" },
+      { backend: null, id: "ios-virtual" },
     ]);
     again.close();
   });

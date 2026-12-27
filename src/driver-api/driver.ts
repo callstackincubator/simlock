@@ -22,6 +22,8 @@ import type {
 export interface DeviceDataTable extends SqliteSchemaOwner {
   write(database: SqliteDatabase, deviceId: string, driverData: unknown): void;
   read(database: SqliteDatabase, deviceId: string): unknown;
+  /** why: ADR 0131 §4: the backend a stored device or baseline of the platform belongs to when its row names none (`BackendDefinition.unnamedInRows`). */
+  readonly unnamedBackends?: { readonly physical?: string; readonly virtual?: string };
 }
 
 export interface ExactDeviceRequest {
