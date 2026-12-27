@@ -10,7 +10,7 @@ Fast tests (do not widen): `src/daemon/main.test.ts`, `src/core/config/config.te
 2. `config set ios.full.bootTimeoutMs 1000`, restart. Lease an iOS kind with no seed yet (`--class tablet`).
    `$SL events --since 5m`; `$SL status`; `$SL doctor`. Lease the same kind again.
 3. `config set warmPool.enabled false` and `android.bootTimeoutMs 1000`, restart. Lease Android.
-   `pgrep -fl emulator`.
+   `pgrep -fl qemu-system` at once, `pgrep -fl emulator` after 30 s (the emulators' shared `netsimd` lives about 15 s longer).
 4. Restore both timeouts. `config set lease.requestRetentionMs 30000`, then
    `config set devices.deletedRetentionMs 30000` (it may not be lower), restart. Lease and release
    iOS; `$SL status --json`; leave the worker idle and poll `status --json` for 90 s.

@@ -6,7 +6,7 @@ Fast tests (do not widen): `e2e/gateway-smoke.test.ts`, `e2e/gateway-fleet.test.
 ## Setup
 
 1. Gateway home `$GATEWAY`, `http.port 4720`, `http.host` this Mac's LAN IP (`ipconfig getifaddr en0`), set with `$SL --gateway config set`. Then `$SL setup --as gateway --public-url https://gateway.invalid --new-join-token rc --json`.
-2. Take the join token from that report. Set the worker's `tags: ["rc-tag"]`. First `$SL setup --as worker --join <url> --join-token-file <a file with a wrong token>`, then in a terminal `$SL setup`, use 2, with the right token.
+2. Take the join token from that report. Set the worker's `tags: ["rc-tag"]`, and `capabilities.agent-device.enabled true` on both: joining turns its default off. First `$SL setup --as worker --join <url> --join-token-file <a file with a wrong token>`, then in a terminal `$SL setup`, use 2, with the right token.
 3. Leave a baseline on the worker: lease iOS, `baseline save rc-gw --lease <id>`.
 
 ## Steps
