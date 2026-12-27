@@ -44,6 +44,7 @@ import {
   RequesterAlreadyLeasedError,
   ReplayedLeaseRequestError,
 } from "../leasing/errors/index.js";
+import { HistoryRangeTooLargeError } from "../history/index.js";
 import { ExecOutputDeliveryStalledError } from "../ports/process/index.js";
 import { ERROR_TABLE, type SimlockErrorCode } from "../contract/errors/index.js";
 import { DoctorUnavailableError, NukeUnavailableError } from "./dispatcher.js";
@@ -93,6 +94,9 @@ export function classifyError(error: unknown): SimlockErrorCode | undefined {
   }
   if (error instanceof IdempotencyConflictError) {
     return "IDEMPOTENCY_CONFLICT";
+  }
+  if (error instanceof HistoryRangeTooLargeError) {
+    return "HISTORY_RANGE_TOO_LARGE";
   }
   if (error instanceof LeaseIdTakenError) {
     return "LEASE_ID_TAKEN";

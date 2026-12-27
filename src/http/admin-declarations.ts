@@ -331,10 +331,10 @@ export const eventsRoute = declareRoute({
   summary: "Replay stored events, newest page first",
   role: "viewer",
   notes:
-    "`since` is a duration such as 5m; `before` and `limit` page back through the history and cannot be used with `since`. `worker` keeps only the events of that worker (1 to 128 characters); a gateway never returns a `worker.rejected` for it, and a worker answers only its own id.",
+    "`since` is a duration such as 5m; `before` and `limit` page back through the history and cannot be used with `since`. A `since` that reaches more than 16 MB of events gets `HISTORY_RANGE_TOO_LARGE`: read those in pages. `worker` keeps only the events of that worker (1 to 128 characters); a gateway never returns a `worker.rejected` for it, and a worker answers only its own id.",
   request: { query: eventsQuerySchema },
   reply: z.object({ events: OPERATIONS["events.replay"].output }),
-  errors: { 422: ["HISTORY_NOT_KEPT"], 503: ["HISTORY_UNAVAILABLE"] },
+  errors: { 422: ["HISTORY_NOT_KEPT", "HISTORY_RANGE_TOO_LARGE"], 503: ["HISTORY_UNAVAILABLE"] },
   errorExtras: { 422: { fields: { oldestTs: z.number().optional() } } },
 });
 
@@ -345,7 +345,7 @@ export const eventsStreamRoute = declareRoute({
   summary: "Stream every event as it happens",
   role: "viewer",
   notes:
-    "A stream of messages, one per event: `event` is the event's name and `data` its envelope, whose `payload` is an open object. Each event's payload is in the Events reference, /simlock/docs/reference/events.",
+    "A stream of messages, one per event: `event` is the event's name and `data` its envelope, whose `payload` is an open object. Each event's payload is in the Events reference, /simlock/docs/reference/events. A stream whose client reads nothing for 60 seconds while events wait, or that has more than 32 MB waiting, is cut off without its end: open it again and read what was missed from `GET /v1/events`.",
   stream: z.object({ data: eventEnvelopeSchema, event: z.string() }),
 });
 

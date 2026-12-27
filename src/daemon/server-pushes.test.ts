@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
@@ -498,6 +498,66 @@ describe("DaemonServer", () => {
     } finally {
       process.off("unhandledRejection", recordUnhandled);
     }
+  });
+
+  it("closes a subscriber with more than 32 MB of events unread and sends it none of the later ones, while one behind by 20,000 ordinary events stays and gets them all", async () => {
+    const connection = new BlockingConnection();
+    const closed = vi.spyOn(connection, "close");
+    const harness = await createHarness({ host: new SingleConnectionHost(connection) });
+    await connection.request(
+      { clientVersion: "test", protocolVersion: DAEMON_PROTOCOL_VERSION },
+      "hello",
+    );
+    await connection.request({}, "events.subscribe");
+    const emit = (reason: string) =>
+      harness.eventBus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason }), "test");
+    const sent = () => connection.frames.filter((frame) => frame.push === "event").length;
+
+    connection.block();
+    for (let count = 0; count < 20_000; count += 1) emit("n".repeat(200));
+    expect({ closes: closed.mock.calls.length, sent: sent() }).toEqual({ closes: 0, sent: 20_000 });
+    connection.releaseAll();
+    await flush();
+
+    connection.block();
+    const megabyte = "n".repeat(1024 * 1024);
+    for (let count = 0; count < 31; count += 1) emit(megabyte);
+    expect({ closes: closed.mock.calls.length, sent: sent() }).toEqual({ closes: 0, sent: 20_031 });
+    for (let count = 0; count < 20; count += 1) emit(megabyte);
+
+    expect({ closes: closed.mock.calls.length, sent: sent() }).toEqual({ closes: 1, sent: 20_031 });
+    connection.releaseAll();
+  });
+
+  it("closes a connection with more than 32 MB of events unread although it subscribed again in between", async () => {
+    const connection = new BlockingConnection();
+    const closed = vi.spyOn(connection, "close");
+    const harness = await createHarness({ host: new SingleConnectionHost(connection) });
+    await connection.request(
+      { clientVersion: "test", protocolVersion: DAEMON_PROTOCOL_VERSION },
+      "hello",
+    );
+    const reason = "n".repeat(1024 * 1024);
+    const emit = (times: number) => {
+      for (let count = 0; count < times; count += 1) {
+        harness.eventBus.emit(
+          "daemon.stopping",
+          eventPayload("daemon.stopping", { reason }),
+          "test",
+        );
+      }
+    };
+    await connection.request({}, "events.subscribe", "first");
+    connection.block();
+    emit(20);
+    await connection.request({}, "events.subscribe", "second");
+    emit(11);
+    expect(closed).not.toHaveBeenCalled();
+
+    emit(2);
+
+    expect(closed).toHaveBeenCalledTimes(1);
+    connection.releaseAll();
   });
 
   type EventBus = Awaited<ReturnType<typeof createHarness>>["eventBus"];

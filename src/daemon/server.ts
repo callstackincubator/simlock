@@ -566,6 +566,7 @@ export class DaemonServer {
       selfInitiatedReleases: new Set(),
       socket,
       subscriptionId: undefined,
+      unreadEventBytes: 0,
       unsubscribeEvents: undefined,
     };
     this.#connections.add(connection);

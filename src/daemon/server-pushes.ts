@@ -5,11 +5,11 @@ import {
   type SeedProgress,
 } from "../contract/relay/index.js";
 import type { LeaseProgress } from "../core/domain/index.js";
-import type { RequestId } from "../daemon-protocol/index.js";
+import { type RequestId, serializeFrame } from "../daemon-protocol/index.js";
 import type { IpcConnection } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { SeedKind } from "../dispatch/index.js";
-import { type Connection, parseOutput, writeFrame } from "./server-connection.js";
+import { type Connection, parseOutput, writeFrame, writeLine } from "./server-connection.js";
 
 // why: a handover session shares its owner's principal but is held to one lease (ADR 0098 §2), named by its id and grant time, so a push about another lease, or a later lease with the same id, never reaches it.
 function reachesLease(
@@ -20,6 +20,9 @@ function reachesLease(
   const scope = connection.session?.scope;
   return scope === undefined || (scope.leaseId === leaseId && scope.grantedAt === grantedAt);
 }
+
+// why: the bound ADR 0146 §5 sets for the HTTP event stream, for the same bursts: the 20,000 events a worker's catch-up may bring at once are 8 MB, so a subscriber that reads at all stays far below it.
+const MAX_UNREAD_EVENT_BYTES = 32 * 1024 * 1024;
 
 interface ConnectionPushesOptions {
   readonly connections: ReadonlySet<Connection>;
@@ -46,9 +49,28 @@ export class ConnectionPushes {
     const subscriptionId = `sub_${this.#eventSubscriptionSeq}`;
     connection.subscriptionId = subscriptionId;
     connection.unsubscribeEvents = this.options.eventBus.subscribeAll((event) => {
-      void this.#pushEvent(connection.socket, subscriptionId, event);
+      const line = this.#eventLine(subscriptionId, event);
+      const bytes = Buffer.byteLength(line);
+      if (connection.unreadEventBytes + bytes > MAX_UNREAD_EVENT_BYTES) {
+        this.#cutOff(connection);
+        return;
+      }
+      connection.unreadEventBytes += bytes;
+      void writeLine(connection.socket, line).then(() => {
+        connection.unreadEventBytes -= bytes;
+      });
     });
     return subscriptionId;
+  }
+
+  // why: the whole connection closes, since a subscription that only fell silent would look like a quiet daemon; the client connects again and reads what it missed from the history.
+  #cutOff(connection: Connection): void {
+    this.manageEventSubscription(connection, false);
+    this.options.logger.warn("Closed a connection that does not read its events", {
+      principal: connection.principal,
+      unreadBytes: connection.unreadEventBytes,
+    });
+    void connection.socket.close().catch(() => undefined);
   }
 
   relayHead(
@@ -166,12 +188,8 @@ export class ConnectionPushes {
     });
   }
 
-  async #pushEvent(
-    socket: IpcConnection,
-    subscriptionId: string,
-    event: EventEnvelope,
-  ): Promise<void> {
-    await writeFrame(socket, {
+  #eventLine(subscriptionId: string, event: EventEnvelope): string {
+    return serializeFrame({
       push: "event",
       payload: parseOutput(
         this.options.logger,

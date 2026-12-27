@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type EventEnvelope } from "../bus/index.js";
 import { plainProjection, removeUsageRigs, T0, usageRig } from "../history/testing.js";
 import { Dispatcher } from "./dispatcher.js";
+import { classifyError } from "./error-code.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 import { eventPayload } from "../test-support/events.js";
 
@@ -226,6 +227,28 @@ describe("Dispatcher: events.replay paging", () => {
         target.dispatch("events.replay", { beforeId: "evt_any", limit: 2 }, admin),
       ).rejects.toMatchObject({ code: "HISTORY_UNAVAILABLE" });
     }
+  });
+
+  it("events.replay with sinceTs answers a range of up to 16 MB whole, and refuses a longer one as HISTORY_RANGE_TOO_LARGE instead of answering part of it or the memory's events, while pages still read it", async () => {
+    const { dispatcher, rig } = await pagedRig(0);
+    const emit = (row: number) => {
+      rig.at(T0 + row);
+      rig.emit(
+        "daemon.stopping",
+        eventPayload("daemon.stopping", { reason: `r${row}${"n".repeat(1024 * 1024)}` }),
+      );
+    };
+    for (let row = 1; row <= 16; row += 1) emit(row);
+    const since = (sinceTs: number) =>
+      dispatcher.dispatch("events.replay", { sinceTs }, admin).then(
+        (events) => events.length,
+        (error: unknown) => classifyError(error),
+      );
+
+    expect(await since(T0 + 1)).toBe(15);
+    expect(await since(T0)).toBe("HISTORY_RANGE_TOO_LARGE");
+    const page = await dispatcher.dispatch("events.replay", { limit: 40 }, admin);
+    expect(page).toHaveLength(16);
   });
 
   it("events.replay with limit alone returns the newest n events, oldest first, through the worker dispatcher", async () => {

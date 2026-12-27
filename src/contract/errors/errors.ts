@@ -181,6 +181,8 @@ export interface ErrorDetailsMap {
   FILE_BUSY: { readonly name: string };
   DOCTOR_UNAVAILABLE: Record<string, never>;
   HISTORY_NOT_KEPT: { readonly oldestTs: number };
+  /** why: the events since a time are more than one answer may hold, so the caller pages instead. */
+  HISTORY_RANGE_TOO_LARGE: Record<string, never>;
   HISTORY_UNAVAILABLE: Record<string, never>;
   NUKE_UNAVAILABLE: Record<string, never>;
   DAEMON_UPDATING: Record<string, never>;
@@ -668,6 +670,12 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
     httpStatus: 409,
   },
   HISTORY_NOT_KEPT: { code: "HISTORY_NOT_KEPT", kind: "domain", cliExitCode: 12, httpStatus: 422 },
+  HISTORY_RANGE_TOO_LARGE: {
+    code: "HISTORY_RANGE_TOO_LARGE",
+    kind: "domain",
+    cliExitCode: 2,
+    httpStatus: 422,
+  },
   HISTORY_UNAVAILABLE: {
     code: "HISTORY_UNAVAILABLE",
     kind: "domain",

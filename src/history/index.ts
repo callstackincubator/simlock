@@ -22,6 +22,7 @@ import {
   selectEventsSince,
   selectNewestEvents,
   selectOldestTimestamp,
+  sizeOfEventsSince,
 } from "./database.js";
 import { HISTORY_DB_NAME } from "./names.js";
 import { pruneHistory, totalEventBytes } from "./prune.js";
@@ -40,6 +41,18 @@ const PRUNE_PAUSE_MS = 15;
 const PRUNE_STEP_ROWS = 100;
 // why: nothing runs between two steps at start, so larger ones only finish sooner.
 const START_PRUNE_STEP_ROWS = 1_000;
+
+// why: an answer is built whole and takes many times its size in memory: eight callers at once with this much each peak at about 470 MB of heap. It is about 35,000 events of the usual 450 bytes, three times what the console keeps.
+const MAX_REPLAY_BYTES = 16 * 1024 * 1024;
+
+export class HistoryRangeTooLargeError extends Error {
+  constructor() {
+    super(
+      `The events in that range are more than the ${MAX_REPLAY_BYTES / 1024 / 1024} MB one answer may hold. Ask for a shorter range, or read them in pages, newest first: ask with a limit of up to 500 and no time, then again with the id of the oldest event you got (\`before\` over HTTP, \`beforeId\` in the Node client).`,
+    );
+    this.name = "HistoryRangeTooLargeError";
+  }
+}
 
 export interface HistoryProjectionDefinition {
   readonly name: string;
@@ -75,6 +88,7 @@ export type EventsPageRead =
   | { readonly kind: "unavailable" };
 
 export interface EventHistoryHandle {
+  /** why: rejects with `HistoryRangeTooLargeError` for a range too large for one answer, never with a part of it. */
   replay(input?: {
     readonly sinceTs?: number;
     readonly workerId?: string;
@@ -176,8 +190,12 @@ class EventHistory implements EventHistoryHandle {
       return ofWorker(bus.replay({ sinceTs: input.sinceTs }));
     }
     try {
+      if (sizeOfEventsSince(database, input.sinceTs, input.workerId) > MAX_REPLAY_BYTES) {
+        throw new HistoryRangeTooLargeError();
+      }
       return selectEventsSince(database, input.sinceTs, input.workerId);
     } catch (error: unknown) {
+      if (error instanceof HistoryRangeTooLargeError) throw error;
       logger.warn("History read failed; replaying from memory", {
         error: describe(error),
         path: this.#path,
