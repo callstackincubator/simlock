@@ -68,7 +68,7 @@ describe("createLeasing: a baseline is a pool key", () => {
     await saveBaseline(harness, "checkout", 1);
     await saveBaseline(harness, "checkout", 2);
     await saveBaseline(harness, "login", 1);
-    const device = await seedReady(harness, { ...idle, backend: "simctl" });
+    const device = await seedReady(harness, idle);
 
     const grant = await harness.engine.request(ask, { ownerId: "o", requesterId: "r" });
 

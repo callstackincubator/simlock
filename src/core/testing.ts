@@ -106,6 +106,15 @@ export const fakeDeviceDataTables: ReadonlyMap<Platform, DeviceDataTable> = new 
   ["ios", fakeDeviceDataTable],
 ]);
 
+/** why: the fake tables with what the production ones declare of rows that name no backend; a fake driver with no backends uses the plain ones, whose devices keep none. */
+export const namingDeviceDataTables: ReadonlyMap<Platform, DeviceDataTable> = new Map([
+  ["android", { ...fakeDeviceDataTable, unnamedBackends: { physical: "adb" } }],
+  [
+    "ios",
+    { ...fakeDeviceDataTable, unnamedBackends: { physical: "devicectl", virtual: "simctl" } },
+  ],
+]);
+
 export function openTestState(): Promise<StateDatabase> {
   return openMemoryState([registryOwner, warmPoolOwner, baselinesOwner, fakeDeviceDataTable]);
 }
@@ -121,11 +130,13 @@ export function testStateOf(registry: Registry): StateDatabase {
 
 export async function loadTestRegistry(
   options: Omit<RegistryOptions, "deviceData" | "state"> & {
+    readonly deviceData?: RegistryOptions["deviceData"] | undefined;
     readonly state?: StateDatabase | undefined;
   },
 ): Promise<Registry> {
   const state = options.state ?? (await openTestState());
-  const registry = await Registry.load({ ...options, deviceData: fakeDeviceDataTables, state });
+  const deviceData = options.deviceData ?? fakeDeviceDataTables;
+  const registry = await Registry.load({ ...options, deviceData, state });
   registryStates.set(registry, state);
   return registry;
 }

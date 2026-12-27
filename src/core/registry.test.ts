@@ -522,7 +522,6 @@ describe("Registry", () => {
       const apps = ["com.b", "com.a", "com.c"];
       const physicalInput = {
         apps,
-        backend: "devicectl",
         class: "tablet",
         driverDeviceId: "udid-1",
         model: "iPad",

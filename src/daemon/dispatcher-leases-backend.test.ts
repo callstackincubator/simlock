@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { namingDeviceDataTables } from "../core/testing.js";
 import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {
@@ -58,7 +59,7 @@ describe("Dispatcher: a virtual device's backend", () => {
 
 const SIMULATOR_UDID = "00000000-0000-0000-0000-0000000000a1";
 
-/** why: a worker's dispatcher over the real iOS platform driver on a scripted `simctl`, with one ready simulator and one enrolled iPhone that an update left in `state.db` with no backend: the update's own migration step runs on them. */
+/** why: a worker's dispatcher over the real iOS platform driver on a scripted `simctl`, with one ready simulator and one enrolled iPhone whose rows in `state.db` name no backend, as 0.12.0 wrote them. */
 async function updatedIosWorker(
   options: {
     readonly listed?: readonly string[];
@@ -96,6 +97,7 @@ async function updatedIosWorker(
   });
   android.setPhysicalPresence("R58M123ABC", true);
   const worker = await buildDispatcher({
+    deviceData: namingDeviceDataTables,
     extraDrivers: [inFakeDeviceData(built.driver), android],
     seedState: (state) => {
       const insert = state.database.prepare(

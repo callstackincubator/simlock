@@ -15,6 +15,7 @@ export const simctlBackendDefinition: BackendDefinition = {
   default: true,
   id: "simctl",
   platform: "ios",
+  unnamedInRows: true,
   virtual: {
     components: {
       idFor: (version) => version,

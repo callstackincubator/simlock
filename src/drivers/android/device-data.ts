@@ -1,12 +1,12 @@
-import type { BackendDeviceData, DeviceDataTable } from "../../driver-api/index.js";
+import type { BackendModule, DeviceDataTable } from "../../driver-api/index.js";
 import { platformDeviceDataTable } from "../platform/index.js";
 
 /** why: S3: the one `android-device-data` table, whose rows are read and written by the module that owns each, so a module the build adds brings its own data. */
 export function androidDeviceDataTableOf(
-  modules: readonly { readonly data?: BackendDeviceData }[],
+  modules: readonly Pick<BackendModule, "data" | "definition">[],
 ): DeviceDataTable {
   return platformDeviceDataTable({
-    data: modules.flatMap((module) => (module.data ? [module.data] : [])),
+    modules,
     migrations: [
       `CREATE TABLE android_device_data (
        device_id TEXT PRIMARY KEY,

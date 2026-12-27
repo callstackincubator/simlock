@@ -16,6 +16,13 @@ import { openStateDatabase } from "../state/index.js";
 import { productionDeviceDataTables } from "./driver-discovery.js";
 import { removeDirectory } from "../test-support/remove-directory.js";
 
+it("the production tables declare the backends whose rows 0.12.0 left unnamed: simctl, devicectl and adb, and no virtual one on Android", () => {
+  const tables = productionDeviceDataTables();
+
+  expect(tables.get("ios")?.unnamedBackends).toEqual({ physical: "devicectl", virtual: "simctl" });
+  expect(tables.get("android")?.unnamedBackends).toEqual({ physical: "adb" });
+});
+
 describe("the production device-data tables", () => {
   it("a registry restarted on one state.db returns an iOS and an Android device's driverData unchanged", async () => {
     const directory = await mkdtemp(join(tmpdir(), "simlock-device-data-"));

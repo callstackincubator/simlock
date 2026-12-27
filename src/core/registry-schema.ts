@@ -1,4 +1,3 @@
-import type { Platform } from "../driver-api/index.js";
 import type { SqliteSchemaOwner } from "../ports/storage/index.js";
 
 const REGISTRY_V1 = `
@@ -174,30 +173,6 @@ const REGISTRY_V13 = `
 ALTER TABLE devices ADD COLUMN backend TEXT;
 UPDATE devices SET backend = 'avd' WHERE platform = 'android' AND physical = 0;
 `;
-
-/** why: the backend a row with no `backend` value belongs to. Simlock 0.12.0 stores none for simulators and phones; an Android virtual row has named its own since version 13. */
-function unnamedBackend(platform: Platform, physical: boolean): string | undefined {
-  if (platform === "ios") return physical ? "devicectl" : "simctl";
-  return physical ? "adb" : undefined;
-}
-
-/** why: the value a row holds for a backend: none where `backendFromColumn` answers it, so 0.12.0 reads the row as one of its own after a downgrade. A named row would be left out of its count of the devices on a runtime, and it would remove a runtime in use. */
-export function backendColumn(
-  platform: Platform,
-  physical: boolean,
-  backend: string | undefined,
-): string | null {
-  return backend === undefined || backend === unnamedBackend(platform, physical) ? null : backend;
-}
-
-/** why: ADR 0131: every device and baseline names its backend once read, whichever version wrote the row. */
-export function backendFromColumn(
-  platform: Platform,
-  physical: boolean,
-  stored: string | undefined,
-): string | undefined {
-  return stored ?? unnamedBackend(platform, physical);
-}
 
 export const registryOwner: SqliteSchemaOwner = {
   migrations: [

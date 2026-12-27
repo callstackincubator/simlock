@@ -735,7 +735,7 @@ describe("ReclaimCoordinator for a physical device the platform no longer lists 
       harness.driver.calls
         .filter((call) => call.operation === "listPresentPhysical")
         .map((call) => call.arguments[0]),
-    ).toEqual([[{ backend: "devicectl", driverDeviceId: PHYSICAL_ID, hardwareSerial: "SER-1" }]]);
+    ).toEqual([[{ driverDeviceId: PHYSICAL_ID, hardwareSerial: "SER-1" }]]);
   });
 
   it("a physical device's purge that fails while present after its lease is handed to quarantine as purge-failed", async () => {

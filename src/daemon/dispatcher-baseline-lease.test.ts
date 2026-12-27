@@ -42,7 +42,6 @@ describe("Dispatcher: lease.request naming a baseline", () => {
     );
 
     expect(grant.device.spec).toEqual({
-      backend: "simctl",
       baseline: { name: "checkout", version: 1 },
       model: "iPhone 17 Pro",
       osVersion: "26.5",

@@ -8,7 +8,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { fakeDeviceDataTable } from "../driver-api/testing.js";
-import { loadTestRegistry, openTestState } from "./testing.js";
+import { loadTestRegistry, namingDeviceDataTables, openTestState } from "./testing.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
 import { baselinesOwner, Registry, registryOwner, warmPoolOwner } from "./index.js";
 import { RegistryLoadError } from "./errors/index.js";
@@ -83,7 +83,7 @@ describe("Registry: state.db rows", () => {
     ]);
   });
 
-  it("a device's backend is stored in its row and read back after a restart, and a simulator's simctl is left out of the row, where 0.12.0 stores none", async () => {
+  it("a device's backend is stored in its row and read back after a restart, and a device with none reads back none", async () => {
     const { open, registry, state } = await world();
     const withBackend = await registry.registerDevice({
       driverData: { fakeDeviceId: "fk-1" },
@@ -91,7 +91,7 @@ describe("Registry: state.db rows", () => {
       provisionDuration: 0,
       spec: { ...spec, backend: "redroid" },
     });
-    const simulator = await registry.registerDevice({
+    const without = await registry.registerDevice({
       driverData: { fakeDeviceId: "fk-2" },
       driverDeviceId: "drv-2",
       provisionDuration: 0,
@@ -100,14 +100,14 @@ describe("Registry: state.db rows", () => {
 
     expect(state.database.prepare("SELECT id, backend FROM devices ORDER BY id").all()).toEqual([
       { backend: "redroid", id: withBackend.id },
-      { backend: null, id: simulator.id },
+      { backend: null, id: without.id },
     ]);
     const reloaded = await open({ generate: () => "unused" });
     expect(
       Object.fromEntries(
         reloaded.snapshot.devices.map((device) => [device.id, device.spec.backend]),
       ),
-    ).toEqual({ [withBackend.id]: "redroid", [simulator.id]: "simctl" });
+    ).toEqual({ [withBackend.id]: "redroid", [without.id]: undefined });
   });
 
   it("a renew with a fractional ttl is stored and read back unchanged", async () => {
@@ -596,7 +596,7 @@ describe("Registry: the backend of a stored row", () => {
       upgradeStep: "",
     });
 
-  it("a state.db from before backends gives every device and baseline its backend: Android virtual rows avd, simulators simctl, iPhones devicectl, Android phones adb, deleted rows too, and writes no name to disk that 0.12.0 would not", async () => {
+  it("a state.db from before backends gives every device its backend: Android virtual rows avd, simulators simctl, iPhones devicectl, Android phones adb, deleted rows too, and a row that holds one its own; a rewritten row and an iOS baseline's still name none, as in 0.12.0", async () => {
     const directory = await mkdtemp(join(tmpdir(), "simlock-backend-migration-"));
     directories.push(directory);
     const before = await openAt(directory, [
@@ -665,6 +665,7 @@ describe("Registry: the backend of a stored row", () => {
     const clock = new FakeClock(1_000);
     const registry = await loadTestRegistry({
       clock,
+      deviceData: namingDeviceDataTables,
       eventBus: new EventBus(clock),
       idGenerator: { generate: () => "unused" },
       state: after,
@@ -687,6 +688,9 @@ describe("Registry: the backend of a stored row", () => {
       { backend: "avd", name: "android-base" },
       { backend: null, name: "ios-base" },
     ]);
+    for (const deviceId of ["ios-virtual", "ios-physical", "android-physical"]) {
+      await registry.markForeignStateDetected(deviceId, 5);
+    }
     after.close();
 
     const again = await openAt(directory, [

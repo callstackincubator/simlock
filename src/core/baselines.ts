@@ -17,7 +17,6 @@ import {
 import { NoDriverError } from "./errors/index.js";
 import type { ReclaimCoordinator, SavedSource } from "./reclaim-coordinator.js";
 import type { Registry, ReleasedLease } from "./registry.js";
-import { backendColumn, backendFromColumn } from "./registry-schema.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
 import { DeviceBusyError } from "./errors/index.js";
 import type { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
@@ -56,7 +55,7 @@ function savedPayload(entry: BaselineEntry) {
 
 /** why: one baseline version as a lease request reads it: the spec a copy has and the source it is copied from. */
 export interface CurrentBaseline {
-  /** why: the backend that saved the baseline's source, which a lease from it runs on; an iOS baseline names `simctl`, which its row leaves out (`backendColumn`). */
+  /** why: the backend that saved the baseline's source, which a lease from it runs on; its row may leave the name out (`StoredBackends`). */
   readonly backend?: string;
   readonly imageTag?: string;
   readonly mode: "slim" | "full";
@@ -97,7 +96,9 @@ export interface BaselineServiceOptions {
   readonly lifecycle: Pick<ManagedDeviceLifecycle, "dispose">;
   readonly logger?: Logger | undefined;
   readonly reclaim: Pick<ReclaimCoordinator, "retireSaved">;
-  readonly registry: { readonly snapshot: Pick<Registry["snapshot"], "leases" | "virtualDevices"> };
+  readonly registry: Pick<Registry, "storedBackends"> & {
+    readonly snapshot: Pick<Registry["snapshot"], "leases" | "virtualDevices">;
+  };
   readonly state: StateDatabase;
 }
 
@@ -271,7 +272,7 @@ export class BaselineService {
       .get(name);
     if (row === undefined) return undefined;
     const platform = String(row.platform) as Platform;
-    const backend = backendFromColumn(
+    const backend = this.options.registry.storedBackends.fromRow(
       platform,
       false,
       row.backend === null ? undefined : String(row.backend),
@@ -635,7 +636,11 @@ export class BaselineService {
         request.note ?? null,
         savedAt,
         saved.sourceId,
-        backendColumn(device.spec.platform, false, device.spec.backend),
+        this.options.registry.storedBackends.toRow(
+          device.spec.platform,
+          false,
+          device.spec.backend,
+        ),
       );
     return {
       mode: device.mode,

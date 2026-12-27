@@ -7,7 +7,6 @@ import { businessEvent } from "../test-support/events.js";
 
 export const spec: VirtualSpec = {
   physical: false,
-  backend: "simctl",
   model: "iPhone 16",
   osVersion: "26.5",
   platform: "ios",
@@ -18,7 +17,6 @@ export function totalChanges(state: StateDatabase): unknown {
 }
 
 export const physicalInput = {
-  backend: "devicectl" as string,
   apps: ["com.example.one", "com.example.two"],
   class: "phone",
   driverDeviceId: "00008110-001A2B3C4D5E" as string,
@@ -49,6 +47,7 @@ export async function seededWorld() {
   const enroll = (
     name: string,
     overrides: Partial<typeof physicalInput> & {
+      backend?: string;
       hardwareSerial?: string;
       tags?: readonly string[];
     } = {},
