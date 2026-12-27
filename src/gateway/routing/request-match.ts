@@ -21,6 +21,7 @@ import {
   pairedRuntimes,
   untaggedRuntimes,
 } from "../../contract/catalog/index.js";
+import { hostAbiFor, runsAbi } from "../../shared/android-abi/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
 
@@ -164,11 +165,11 @@ function withDefaultImageTag(
   const asCame = { request, catalog };
   const defaultImageTag = appliedDefaultTag(catalog, request);
   if (defaultImageTag === undefined) return asCame;
-  const abi = worker.host === undefined ? undefined : hostAbiOf(worker.host.arch);
+  const abi = worker.host === undefined ? undefined : hostAbiFor(worker.host.arch);
   const hostCatalog =
     abi === undefined
       ? catalog
-      : { ...catalog, images: (catalog.images ?? []).filter((image) => image.abi === abi) };
+      : { ...catalog, images: (catalog.images ?? []).filter((image) => runsAbi(abi, image.abi)) };
   const tagged = { ...request, imageTag: defaultImageTag };
   return servingModel(hostCatalog, tagged) === undefined
     ? asCame
@@ -180,11 +181,6 @@ function appliedDefaultTag(catalog: PlatformEntry, request: RoutableRequest): st
   if (request.platform !== "android" || request.imageTag !== undefined) return undefined;
   if (request.baseline !== undefined) return undefined;
   return request.backend?.imageTags === false ? undefined : catalog.defaultImageTag;
-}
-
-/** why: the worker's `hostAbiFor` (src/drivers/android/index.ts), which the gateway cannot import: arm64 runs `arm64-v8a` images, any other CPU `x86_64`. */
-function hostAbiOf(arch: string): string {
-  return arch === "arm64" ? "arm64-v8a" : "x86_64";
 }
 
 function osRequirement(

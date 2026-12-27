@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { zeroMinorSpelling } from "../../../../contract/grammar/index.js";
-import { zeroMinorFallback } from "./catalog.js";
+import { zeroMinorFallback } from "./system-images.js";
 
 // why: the driver cannot import the contract, so its copy of the bare-level rule is held equal to the contract's here (architecture rule 10).
 describe("zeroMinorSpelling", () => {

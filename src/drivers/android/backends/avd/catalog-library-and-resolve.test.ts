@@ -452,6 +452,80 @@ describe("Catalog", () => {
     });
   });
 
+  describe("an image built for another CPU", () => {
+    it("is never resolved to: a level with no other image is refused as one a download fixes, naming the CPU types this machine can run, and with no level named the newest level this machine can run is taken", async () => {
+      const { refusal, resolve } = await fitHarness([
+        ["34", "google_apis", "arm64-v8a"],
+        ["35", "google_apis", "x86_64"],
+        ["35", "google_apis_playstore", "x86"],
+        ["36", "android-tv", "x86_64"],
+      ]);
+      const foreign = (abis: string) => `the installed ones are built for another CPU (${abis})`;
+
+      expect(await resolve("Pixel 6")).toMatchObject({ osVersion: "34" });
+      expect(await refusal("Pixel 6", "35")).toMatchObject({
+        component: "35",
+        downloadable: true,
+        message: `No installed system image fits Pixel 6 at Android 35: ${foreign("x86, x86_64")}, and this machine needs arm64-v8a ones`,
+      });
+      expect(await refusal("Television (1080p)", "36")).toMatchObject({
+        component: undefined,
+        downloadable: false,
+        message: `No installed system image fits Television (1080p) at Android 36: ${foreign("x86_64")}, and this machine needs arm64-v8a ones`,
+      });
+    });
+
+    it("is named as the reason for a bare level that only its .0 spelling is installed of, with a tag and without, and not when this machine has an image of that spelling", async () => {
+      const foreignOnly = await fitHarness([["37.0", "google_apis", "x86_64"]]);
+      const both = await fitHarness([
+        ["37.0", "google_apis", "x86_64"],
+        ["37.0", "android-tv", "arm64-v8a"],
+      ]);
+      const foreign = "built for another CPU (x86_64)";
+
+      for (const tag of [undefined, "google_apis"]) {
+        expect(await foreignOnly.refusal("Pixel 9", "37", tag)).toMatchObject({
+          message: expect.stringContaining(foreign),
+        });
+      }
+      expect(await both.refusal("Pixel 9", "37")).toMatchObject({
+        message: expect.not.stringContaining("another CPU"),
+      });
+    });
+
+    it("names both CPU types an x86_64 machine runs, and no package, which the SDK may not offer", async () => {
+      const { refusal } = await fitHarness([["27", "google_apis", "arm64-v8a"]], {
+        hostAbi: "x86_64",
+        listing: pixelDevices,
+      });
+
+      expect(await refusal("Pixel 5", "27")).toMatchObject({
+        message:
+          "No installed system image fits Pixel 5 at Android 27: the installed ones are built for another CPU (arm64-v8a), and this machine needs x86_64 or x86 ones",
+      });
+    });
+
+    it("is not the reason given at a level the model does not take, since the right CPU's image would not fit either", async () => {
+      const { refusal } = await fitHarness([["34", "google_apis", "x86_64"]]);
+
+      expect(await refusal("Pixel 9", "34")).toMatchObject({
+        downloadable: false,
+        message:
+          "No installed system image fits Pixel 9 at Android 34: it needs Android 35 or newer",
+      });
+    });
+
+    it("leaves a machine that has no other image with none, for a request naming no level", async () => {
+      const { refusal } = await fitHarness([["35", "google_apis", "x86_64"]]);
+
+      expect(await refusal("Pixel 6")).toMatchObject({
+        downloadable: false,
+        message:
+          "No installed system image fits Pixel 6: the installed ones are built for another CPU (x86_64), and this machine needs arm64-v8a ones",
+      });
+    });
+  });
+
   describe("an automated test device image beside others", () => {
     const atdOnly = "only automated test device images (aosp_atd) do; name one with --image-tag";
 

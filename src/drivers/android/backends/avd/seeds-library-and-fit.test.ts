@@ -288,36 +288,42 @@ describe("Seeds", () => {
       [
         "host-native google_apis",
         [
-          ["35", "default", "arm64-v8a"],
-          ["35", "google_apis", "x86_64"],
-          ["35", "google_apis", "arm64-v8a"],
-        ] as const,
-        "system-images;android-35;google_apis;arm64-v8a",
-      ],
-      [
-        "host-native",
-        [
-          ["35", "google_apis", "x86_64"],
-          ["35", "default", "arm64-v8a"],
-        ] as const,
-        "system-images;android-35;default;arm64-v8a",
-      ],
-      [
-        "google_apis",
-        [
           ["35", "default", "x86_64"],
+          ["35", "google_apis", "x86"],
           ["35", "google_apis", "x86_64"],
         ] as const,
         "system-images;android-35;google_apis;x86_64",
       ],
-      ["any", [["35", "default", "x86_64"]] as const, "system-images;android-35;default;x86_64"],
-    ])("follows today's order among fitting images: %s first", async (_name, images, expected) => {
-      const { createdPackage, driver, resolve } = await fitHarness(images);
+      [
+        "host-native",
+        [
+          ["35", "google_apis", "x86"],
+          ["35", "default", "x86_64"],
+        ] as const,
+        "system-images;android-35;default;x86_64",
+      ],
+      [
+        "32-bit google_apis",
+        [
+          ["35", "default", "x86"],
+          ["35", "google_apis", "x86"],
+        ] as const,
+        "system-images;android-35;google_apis;x86",
+      ],
+      ["any 32-bit", [["35", "default", "x86"]] as const, "system-images;android-35;default;x86"],
+    ])(
+      "follows the order among fitting images an x86_64 host runs, never an arm64 one: %s first",
+      async (_name, images, expected) => {
+        const { createdPackage, driver, resolve } = await fitHarness(
+          [["35", "google_apis", "arm64-v8a"], ...images],
+          { hostAbi: "x86_64" },
+        );
 
-      await driver.provision(await resolve("Pixel 5", "35"));
+        await driver.provision(await resolve("Pixel 5", "35"));
 
-      expect(createdPackage()).toBe(expected);
-    });
+        expect(createdPackage()).toBe(expected);
+      },
+    );
 
     it("throws RUNTIME_MISSING when no fitting image is left, and creates nothing from a misfit one", async () => {
       const { driver, filesystem, resolve, runner } = await fitHarness([

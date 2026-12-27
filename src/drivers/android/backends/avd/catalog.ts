@@ -26,10 +26,10 @@ import { fits, isAtdImage } from "../../image-fit.js";
 import { LibraryDeviceProfileSource } from "../../profiles/index.js";
 import { SdkDeviceDefinitions } from "./sdk-device-definitions.js";
 import {
-  AndroidImageTagMissingError,
   compareApiLevels,
   installedApiLevels,
   type SystemImages,
+  zeroMinorFallback,
 } from "./system-images.js";
 
 /** why: the fields of the driver's options that say where `devices.xml` is and how to read it. */
@@ -48,7 +48,10 @@ export interface CatalogOptions extends ProfileSourceInputs {
   readonly onDiagnostic: ((diagnostic: DeviceProfileSourceDiagnostic) => void) | undefined;
   readonly processRunner: ProcessRunner;
   readonly sdkRoot: string;
-  readonly systemImages: Pick<SystemImages, "builtForHost" | "installedImages" | "noFittingImage">;
+  readonly systemImages: Pick<
+    SystemImages,
+    "imageTagMissing" | "installedImages" | "noFittingImage" | "runnable"
+  >;
 }
 
 /** why: the part of `AvdBackend` (ADR 0063) that owns the profile registry, the resolved-profile cache `resolveSpec` writes and the kept `avdmanager list device` answer. */
@@ -92,14 +95,7 @@ export class Catalog {
     const profile = await this.#deviceProfiles.resolve(request.model);
     const images = await this.#systemImages.installedImages();
     if (request.imageTag !== undefined) {
-      const candidates =
-        request.defaultTag === true ? this.#systemImages.builtForHost(images) : images;
-      const apiLevel = this.#taggedApiLevel(
-        profile,
-        candidates,
-        request.imageTag,
-        request.osVersion,
-      );
+      const apiLevel = this.#taggedApiLevel(profile, images, request.imageTag, request.osVersion);
       this.#resolvedProfiles.set(profile.name.toLocaleLowerCase(), profile);
       return {
         backend: avdBackendDefinition.id,
@@ -113,7 +109,7 @@ export class Catalog {
 
     const levels = fittingApiLevels(
       profile,
-      images.filter((image) => !isAtdImage(image)),
+      this.#systemImages.runnable(images).filter((image) => !isAtdImage(image)),
     );
     const apiLevel = zeroMinorFallback(request.osVersion, levels) ?? levels.at(-1);
     if (apiLevel === undefined || !levels.includes(apiLevel)) {
@@ -131,12 +127,14 @@ export class Catalog {
   }
 
   async listCatalog(): Promise<DriverCatalogEntry> {
-    const [{ catalog, modelProfiles }, images, deprecation] = await Promise.all([
+    const [{ catalog, modelProfiles }, installed, deprecation] = await Promise.all([
       this.#deviceProfiles.catalogWithProfiles(),
       this.#systemImages.installedImages(),
       this.#sdkDefinitions.deprecation(),
     ]);
     const { customModels, modelAliases, modelClasses, models } = catalog;
+    // why: a level or a tag listed here is one a lease can take and a gateway routes by, so an image `resolveSpec` never takes is left out (ADR 0008 §3).
+    const images = this.#systemImages.runnable(installed);
     const runtimes = installedApiLevels(images);
     const tagOnlyRuntimes = Object.fromEntries(
       models.flatMap((model) => {
@@ -201,14 +199,14 @@ export class Catalog {
     imageTag: string,
     requested: string | undefined,
   ): string {
-    const ofTag = images.filter((image) => image.tag === imageTag);
+    const ofTag = this.#systemImages.runnable(images).filter((image) => image.tag === imageTag);
     const wanted = zeroMinorFallback(
       requested,
       ofTag.map((image) => image.apiLevel),
     );
     const tagged = ofTag.filter((image) => wanted === undefined || image.apiLevel === wanted);
     if (tagged.length === 0) {
-      throw new AndroidImageTagMissingError(requested ?? "default", imageTag);
+      throw this.#systemImages.imageTagMissing(images, requested, imageTag);
     }
     const levels = fittingApiLevels(profile, tagged);
     const apiLevel = wanted ?? levels.at(-1);
@@ -233,18 +231,6 @@ function modelDetail(
   const id = profile.kind === "library" ? profile.id : profile.avdmanagerId;
   const legacy = profile.kind === "builtin" && profile.custom ? undefined : deprecation?.get(id);
   return legacy === undefined ? { id } : { id, legacy };
-}
-
-/** why: ADR 0015 §2 (#2489): a driver cannot import the contract, so this is a copy of `zeroMinorSpelling` that `zero-minor-parity.test.ts` holds equal. The SDK lists API 37 as `37.0`; a bare level no installed level spells literally selects its zero-minor spelling, and never `37.1`. */
-export function zeroMinorFallback(
-  requested: string | undefined,
-  levels: readonly string[],
-): string | undefined {
-  if (requested === undefined || levels.includes(requested) || !/^\d+$/.test(requested)) {
-    return requested;
-  }
-  const zeroMinor = `${requested}.0`;
-  return levels.includes(zeroMinor) ? zeroMinor : requested;
 }
 
 function fittingApiLevels(profile: DeviceProfile, images: readonly SystemImage[]): string[] {

@@ -1,6 +1,6 @@
 # 0078. An Android worker tries its default image tag first, and a lease falls back to none
 
-- **Status:** Accepted. §2 is narrowed by [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md): its two attempts run inside one backend, not across backends.
+- **Status:** Accepted. §2 is narrowed by [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md): its two attempts run inside one backend, not across backends. §2 is also narrowed by [#2916](https://github.com/callstackincubator/simlock/issues/2916): an explicit `--image-tag` no longer falls back to another CPU's image, and on x86_64 a 32-bit `x86` image counts too.
 - **Date:** 2026-11-16
 - **Issue:** [#1590](https://github.com/callstackincubator/simlock/issues/1590) (request [#1220](https://github.com/callstackincubator/simlock/issues/1220))
 - **Supersedes:** nothing. Narrows [ADR 0025](0025-simlock-ships-android-profiles-and-a-model-pairs-only-with-images-that-fit.md)

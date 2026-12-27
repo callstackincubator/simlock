@@ -318,9 +318,10 @@ async function composeDaemon(
     options.processSupervisor ??
     new NodeProcessSupervisor({ platform: process.platform, processRunner });
   // why: ADR 0008 §6: the machine is read once, here. Bounded and never throwing, so a slow or
-  // missing `sw_vers` costs a fallback value, not the daemon.
+  // missing `sw_vers` or `sysctl` costs a fallback value, not the daemon.
   const hostInfo =
-    options.hostInfo ?? new NodeHostInfo({ platform: process.platform, processRunner });
+    options.hostInfo ??
+    new NodeHostInfo({ arch: process.arch, platform: process.platform, processRunner });
   const hostSystem = await hostInfo.read();
   const install = await installFor(
     filesystem,

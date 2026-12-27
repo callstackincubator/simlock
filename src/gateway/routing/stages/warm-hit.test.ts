@@ -163,6 +163,14 @@ describe("warm-hit", () => {
       host: hostFixture({ arch: "x64" }),
     };
     expect(warmHit.score(x86View, request)).toBe(1);
+    // why: I7 — an x86_64 host also runs a 32-bit x86 image, as its driver counts it.
+    const x86Only = {
+      ...view([device("d1", "36", playstore)], playstore, undefined, [
+        { abi: "x86", runtime: "36", tag: playstore },
+      ]),
+      host: hostFixture({ arch: "x64" }),
+    };
+    expect(warmHit.score(x86Only, request)).toBe(1);
   });
 
   it("reads the worker's default image tag for a request that requires avd, never for one that requires redroid", () => {

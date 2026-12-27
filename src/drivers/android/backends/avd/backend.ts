@@ -432,11 +432,11 @@ export class AvdBackend {
     ];
   }
 
-  // why: ADR 0078 §4 -- a setting no image meets is advice, never a refusal; only host-CPU images count, since the worker's default tag never picks another CPU's.
+  // why: ADR 0078 §4 -- a setting no image meets is advice, never a refusal; only images this machine can run count, since no lease takes another CPU's.
   async #defaultImageTagAdvisories(): Promise<readonly DriverAdvisory[]> {
     const tag = this.#services.defaultImageTag;
     if (tag === undefined) return [];
-    const hostImages = this.#systemImages.builtForHost(await this.#systemImages.installedImages());
+    const hostImages = this.#systemImages.runnable(await this.#systemImages.installedImages());
     if (hostImages.some((image) => image.tag === tag)) return [];
     const installed =
       [...new Set(hostImages.map((image) => image.tag))].sort().join(", ") || "none";

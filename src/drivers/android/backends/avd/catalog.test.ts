@@ -102,14 +102,14 @@ describe("Catalog", () => {
     const filesystem = await androidFilesystem({
       images: [
         ["34", "google_apis", "x86_64"],
-        ["35", "google_apis", "arm64-v8a"],
+        ["35", "google_apis", "x86"],
         ["35", "google_apis", "x86_64"],
       ],
     });
     const runner = new ScriptedProcessRunner([
       processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
     ]);
-    const part = createPart(filesystem, runner);
+    const part = createPart(filesystem, runner, { hostAbi: "x86_64" });
 
     // why: Strict: with no custom device profile there is no `customModels` key at all, not one
     // present as undefined.
@@ -117,7 +117,7 @@ describe("Catalog", () => {
       defaultRuntime: "35",
       images: [
         { abi: "x86_64", runtime: "34", tag: "google_apis" },
-        { abi: "arm64-v8a", runtime: "35", tag: "google_apis" },
+        { abi: "x86", runtime: "35", tag: "google_apis" },
         { abi: "x86_64", runtime: "35", tag: "google_apis" },
       ],
       modelAliases: libraryAliases({ "Pixel 5": ["pixel_5"] }),
@@ -159,7 +159,7 @@ describe("Catalog", () => {
     expect(atdBesidePlay.tagOnlyRuntimes?.["Pixel 9"]).toBeUndefined();
   });
 
-  it("pairs a model with an installed API level whose only image has a foreign ABI, when the image fits", async () => {
+  it("pairs no model with an API level whose only image is built for another CPU", async () => {
     const filesystem = await androidFilesystem({
       images: [
         ["33", "google_apis", "x86_64"],
@@ -175,9 +175,9 @@ describe("Catalog", () => {
 
     expect(catalog.models).toEqual([...libraryModels, "Pixel 5"]);
     expect(catalog.modelRuntimes).toEqual(
-      libraryRuntimes(["33", "35"], {
+      libraryRuntimes(["35"], {
         ...withoutNonPhoneImages,
-        "Pixel 5": ["33", "35"],
+        "Pixel 5": ["35"],
         "Pixel 8": ["35"],
         "Pixel 9": ["35"],
         "Pixel 9 Pro XL": ["35"],
@@ -409,11 +409,11 @@ describe("Catalog", () => {
     expect(runner.calls.filter((call) => call.command === binaries.avdmanager)).toHaveLength(1);
   });
 
-  it("lists every installed system image with its API level, tag, and ABI, a foreign-ABI image included", async () => {
+  it("lists each system image this machine can run with its API level, tag, and ABI, and neither an image for another CPU nor its level", async () => {
     const filesystem = await androidFilesystem({
       images: [
         ["35", "google_apis_playstore", "arm64-v8a"],
-        ["33", "default", "x86_64"],
+        ["36", "default", "x86_64"],
         ["35", "google_apis", "arm64-v8a"],
       ],
     });
@@ -425,11 +425,11 @@ describe("Catalog", () => {
     const catalog = await part.listCatalog();
 
     expect(catalog.images).toEqual([
-      { abi: "x86_64", runtime: "33", tag: "default" },
       { abi: "arm64-v8a", runtime: "35", tag: "google_apis" },
       { abi: "arm64-v8a", runtime: "35", tag: "google_apis_playstore" },
     ]);
-    expect(catalog.runtimes).toEqual(["33", "35"]);
+    expect(catalog.defaultRuntime).toBe("35");
+    expect(catalog.runtimes).toEqual(["35"]);
   });
 
   it("lists images by API level, then tag, then ABI, whatever order the disk returns them in", async () => {
@@ -440,7 +440,7 @@ describe("Catalog", () => {
         images: [
           ["9", "google_apis", "x86_64"],
           ["10", "default", "x86_64"],
-          ["10", "google_apis", "arm64-v8a"],
+          ["10", "google_apis", "x86"],
           ["10", "google_apis", "x86_64"],
         ],
       },
@@ -449,14 +449,14 @@ describe("Catalog", () => {
     const runner = new ScriptedProcessRunner([
       processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
     ]);
-    const part = createPart(filesystem, runner);
+    const part = createPart(filesystem, runner, { hostAbi: "x86_64" });
 
     const catalog = await part.listCatalog();
 
     expect(catalog.images).toEqual([
       { abi: "x86_64", runtime: "9", tag: "google_apis" },
       { abi: "x86_64", runtime: "10", tag: "default" },
-      { abi: "arm64-v8a", runtime: "10", tag: "google_apis" },
+      { abi: "x86", runtime: "10", tag: "google_apis" },
       { abi: "x86_64", runtime: "10", tag: "google_apis" },
     ]);
   });
@@ -561,13 +561,14 @@ describe("Catalog", () => {
       });
     });
 
-    it("with the worker's default tag counts only images of that tag built for the host CPU, and an explicit tag still takes another CPU's", async () => {
+    it("counts only images of a named tag that this machine can run, for the worker's default tag and an explicit one alike, and a refusal names the CPUs", async () => {
       const tag = "google_apis_playstore";
       const resolve = async (
         images: readonly (readonly [string, string, string])[],
         defaultTag: boolean,
+        hostAbi?: string,
       ) => {
-        const { part } = await taggedHarness(images);
+        const { part } = await taggedHarness(images, hostAbi);
         return part
           .resolveSpec({
             imageTag: tag,
@@ -578,26 +579,26 @@ describe("Catalog", () => {
           .catch((error: unknown) => error);
       };
 
-      expect(await resolve([["36", tag, "arm64-v8a"]], true)).toMatchObject({
-        imageTag: tag,
-        osVersion: "36",
-      });
-      expect(
-        await resolve(
-          [
-            ["35", tag, "arm64-v8a"],
-            ["36", tag, "x86_64"],
-          ],
-          true,
-        ),
-      ).toMatchObject({ imageTag: tag, osVersion: "35" });
-      const foreignOnly = await resolve([["36", tag, "x86_64"]], true);
-      expect(foreignOnly).toBeInstanceOf(AndroidImageTagMissingError);
-      expect(foreignOnly).toMatchObject({ downloadable: false });
-      expect(await resolve([["36", tag, "x86_64"]], false)).toMatchObject({
-        imageTag: tag,
-        osVersion: "36",
-      });
+      for (const defaultTag of [true, false]) {
+        expect(
+          await resolve(
+            [
+              ["35", tag, "arm64-v8a"],
+              ["36", tag, "x86_64"],
+            ],
+            defaultTag,
+          ),
+        ).toMatchObject({ imageTag: tag, osVersion: "35" });
+        const foreignOnly = await resolve([["36", tag, "x86_64"]], defaultTag);
+        expect(foreignOnly).toBeInstanceOf(AndroidImageTagMissingError);
+        expect(foreignOnly).toMatchObject({
+          downloadable: false,
+          message: `No ${tag} system image is installed for any Android API level: the installed ones are built for another CPU (x86_64), and this machine needs arm64-v8a ones`,
+        });
+        expect(await resolve([["27", tag, "x86"]], defaultTag, "x86_64")).toMatchObject({
+          osVersion: "27",
+        });
+      }
     });
 
     it("fails a tag installed for no API level, with no API level named, naming the tag and no API level", async () => {

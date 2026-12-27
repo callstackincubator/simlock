@@ -4,7 +4,8 @@ import { basename, dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { hostAbiFor, PublishedImages } from "../src/drivers/android/index.js";
+import { PublishedImages } from "../src/drivers/android/index.js";
+import { hostAbiFor } from "../src/shared/android-abi/index.js";
 import type { AndroidSdkPaths } from "../src/drivers/android/testing.js";
 import { SystemClock } from "../src/ports/clock/index.js";
 import { isMissingPathError, NodeFilesystem } from "../src/ports/filesystem/index.js";
