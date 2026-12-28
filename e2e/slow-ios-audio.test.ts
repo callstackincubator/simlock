@@ -37,17 +37,24 @@ async function simVolume(grant: LeaseGrant): Promise<string | undefined> {
   }
 }
 
+/** why: a 0 sent too early shows here for some 20 s before SpringBoard's own 60 replaces it (#2685), so one 0 proves nothing. */
+const SILENT_FOR_MS = 45_000;
+
 async function expectSilent(grant: LeaseGrant): Promise<void> {
   let last: string | undefined;
+  let silentSince: number | undefined;
   await waitFor(
     async () => {
       last = await simVolume(grant);
-      return last === "0";
+      if (last !== "0") silentSince = undefined;
+      else silentSince ??= Date.now();
+      return silentSince !== undefined && Date.now() - silentSince >= SILENT_FOR_MS;
     },
     {
       interval: 1_000,
-      label: () => `sim_volume was ${last ?? "unreadable"}`,
-      timeout: 120_000,
+      label: () =>
+        `sim_volume to stay 0 for ${String(SILENT_FOR_MS / 1_000)} s; it was ${last ?? "unreadable"}`,
+      timeout: 120_000 + SILENT_FOR_MS,
     },
   );
 }
@@ -106,7 +113,7 @@ describe.skipIf(process.platform !== "darwin")(
   { tags: ["slow", "ios"] },
   () => {
     it(
-      "a leased simulator on a worker with ios.simulator.audio false reads volume 0: first lease, a second lease, and after a recovery reboot",
+      "a leased simulator on a worker with ios.simulator.audio false stays at volume 0: first lease, a second lease, and after a recovery reboot",
       { timeout: 1_200_000 },
       async () => {
         await sweepStaleDeviceSets();

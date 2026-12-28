@@ -15,7 +15,7 @@ Fast tests (do not widen): `src/drivers/ios/index.test.ts`.
 6. Lease `--mode slim --except store --detach`; count `launchctl list` lines against step 5. Release.
 7. Refusals: `--except Store`, `--except nope`, `--except store --mode full`, `--platform android --except store`.
 8. `config set ios.simulator.audio false`, restart, lease, `$SL simctl spawn <udid> notifyutil -g
-   com.apple.springboard.volumestate` 10 s after the grant: iOS sets it too, 1 to 2 s after. Release, restore the key, restart.
+   com.apple.springboard.volumestate` 10 s after the grant. Release, restore the key, restart.
 9. In the installed package, `chmod a-x dist/vendor/simslim/simslim-darwin-*`. `$SL daemon restart`; `$SL doctor`;
    `$SL lease --platform ios --mode slim --needs widgets --detach` and its exit code; `$SL list --devices`;
    `$SL lease --platform ios --mode full --detach`. Release.
