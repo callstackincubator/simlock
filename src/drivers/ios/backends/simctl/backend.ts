@@ -304,6 +304,7 @@ export class SimctlBackend {
         open: (args, timeoutMs) =>
           runCommand(this.#processRunner, this.#clock, "open", args, timeoutMs),
       },
+      clock: options.clock,
       onSilenceFailed: options.onSilenceFailed,
       onWindowFailed: options.onWindowFailed,
     };

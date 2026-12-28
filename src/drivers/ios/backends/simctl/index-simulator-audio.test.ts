@@ -59,6 +59,7 @@ describe("iOS simulators simulator audio", () => {
   const slimData = { ...driverData, runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-18-5" };
 
   const silence = [
+    simctlArgs("spawn", udid, "notifyutil", "-g", volumeState),
     simctlArgs("spawn", udid, "notifyutil", "-s", volumeState, "0"),
     simctlArgs("spawn", udid, "notifyutil", "-p", volumeState),
   ];
@@ -96,14 +97,14 @@ describe("iOS simulators simulator audio", () => {
       name: "a volume command that fails",
       volume: { code: 1, stderr: "boom", stdout: "" },
       options: { mode: "full", purpose: "prepare" } as const,
-      expected: [renameCall, ...bootCalls, silence[0]],
+      expected: [renameCall, ...bootCalls, ...silence.slice(0, 2)],
       failure: "boom",
     },
     {
       name: "a volume command that times out",
       volume: "hangs" as const,
       options: { mode: "full", purpose: "prepare" } as const,
-      expected: [renameCall, ...bootCalls, silence[0]],
+      expected: [renameCall, ...bootCalls, ...silence.slice(0, 2)],
       failure: "timed out",
     },
   ])(
@@ -114,6 +115,11 @@ describe("iOS simulators simulator audio", () => {
         match: { args: silence[index]!, command: "xcrun" },
         ...(result === undefined ? {} : { result }),
       });
+      const publishedCall = silenceCall(0, {
+        code: 0,
+        stderr: "",
+        stdout: `${volumeState} 60\n`,
+      });
       const runner = new ScriptedProcessRunner([
         ...renameStep(c.options.purpose),
         { match: simctl("boot", udid) },
@@ -122,10 +128,10 @@ describe("iOS simulators simulator audio", () => {
         ...(c.audio === true
           ? []
           : c.volume === "hangs"
-            ? [{ ...silenceCall(0), hangs: true }]
+            ? [publishedCall, { ...silenceCall(1), hangs: true }]
             : c.volume !== undefined
-              ? [silenceCall(0, c.volume)]
-              : [silenceCall(0), silenceCall(1)]),
+              ? [publishedCall, silenceCall(1, c.volume)]
+              : [publishedCall, silenceCall(1), silenceCall(2)]),
       ]);
       scopedRunners.push(runner);
       const clock = new FakeClock();

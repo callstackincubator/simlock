@@ -31,7 +31,7 @@ Fast tests (do not widen): `src/drivers/ios/index.test.ts`.
   disabled; one boot in the log; no folder left. With `--needs widgets` those two are not disabled and `com.apple.searchd` is.
 - Step 6: Mode slim with the except list; more services than step 5.
 - Step 7: Each refused with the code `reference/cli.mdx` gives.
-- Step 8: Volume state `0`; no "Could not silence" warning.
+- Step 8: Volume state `0` both times; no "Could not silence" warning.
 - Step 9: The daemon starts; `doctor` prints `simslim-unavailable` and that it may not be executed; the slim lease is
   refused `MODE_UNAVAILABLE`, exit 12, naming simslim and `simlock doctor`, and no device was made; the full lease is granted `full`.
 - Step 10: No simslim line in `doctor`; the lease is granted `slim`.
