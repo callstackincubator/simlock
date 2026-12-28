@@ -109,6 +109,20 @@ describe("loadConfig modes (ADR 0005)", () => {
     }
   });
 
+  it("a worker's lease.admission is read and checked as gateway.admission is: an argv list and a timeout that defaults to 5000", async () => {
+    const admission = (written: unknown) => load({ lease: { admission: written } });
+
+    expect((await admission({ command: ["bun", "/etc/simlock/rank.ts"] })).lease.admission).toEqual(
+      {
+        command: ["bun", "/etc/simlock/rank.ts"],
+        timeoutMs: 5_000,
+      },
+    );
+    expect((await load({})).lease.admission).toEqual({ timeoutMs: 5_000 });
+    await expect(admission({ command: [] })).rejects.toThrow("lease.admission.command");
+    await expect(admission({ timeoutMs: 60_001 })).rejects.toThrow("lease.admission.timeoutMs");
+  });
+
   it.each([
     ["file worker", { contents: { mode: "worker" } }],
     ["file gateway", { contents: { mode: "gateway" } }],

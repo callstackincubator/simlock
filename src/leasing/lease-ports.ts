@@ -48,6 +48,7 @@ export interface QueueControl {
   cancelPending(
     requesterId: string,
     platform?: Platform,
+    ownerId?: string,
   ): Promise<"cancelled" | "not-found" | "not-cancellable">;
   pendingRequestOwner(requesterId: string, platform?: Platform): string | undefined;
   waitingRequests(): readonly WaitingRequest[];

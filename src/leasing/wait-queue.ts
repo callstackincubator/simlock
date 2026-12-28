@@ -49,9 +49,11 @@ export interface LeaseRequestOptions {
   readonly fleetRequestId?: string;
   readonly onAdmitted?: (requestId: string, replayed: boolean) => void;
   /**
-   * why: ADR 0097: the caller's refusal of any request that is not a replay of a stored one. It runs inside the decision lock, after the replay check and before anything is stored, so a record evicted between the caller's own look and admission cannot start a new lease.
+   * why: ADR 0097 and ADR 0129: the caller's refusal (local leases denied, or the admission command's answer) of any request that is not a replay of a stored one. It runs inside the decision lock, after the replay check and before anything is stored, so a record evicted between the caller's own look and admission cannot start a new lease.
    */
   readonly refuseNew?: () => Error;
+  /** why: ADR 0129: the priority the worker's admission command answered; a higher one waits ahead, and none is 0. */
+  readonly priority?: number;
   /** why: the caller's chance to reword a failure before the book stores it, so a replay under the same idempotency key reads what the first answer read; a rewrite must be idempotent. */
   readonly rewriteFailure?: (error: unknown) => void;
 }
@@ -149,8 +151,8 @@ export interface WaitQueueOptions {
   readonly onTimeout?: (waiter: Waiter) => void;
   readonly onDepthChange?: ((depth: number, line: QueueLine) => void) | undefined;
   /**
-   * why: ADR 0074 §2: a gateway serves a higher priority first, equal priorities in arrival order.
-   * Unset (a worker's queue), every waiter has priority 0 and the line stays in arrival order.
+   * why: ADR 0074 §2 and ADR 0129: a gateway and a worker serve a higher priority first, equal priorities in arrival order.
+   * Unset, every waiter has priority 0 and the line stays in arrival order.
    */
   readonly priorityOf?: ((waiter: Waiter) => number) | undefined;
 }
@@ -199,8 +201,12 @@ export class WaitQueue {
     );
   }
 
+  /** why: serving order: a higher priority first (ADR 0074 §2, ADR 0129), equal priorities in the order admitted. */
   pending(): readonly Waiter[] {
-    return [...this.#pendingWaiters];
+    const admitted = [...this.#pendingWaiters];
+    const { priorityOf } = this.options;
+    if (priorityOf === undefined) return admitted;
+    return admitted.toSorted((first, second) => priorityOf(second) - priorityOf(first));
   }
 
   hasPendingRequester(requesterId: string): boolean {

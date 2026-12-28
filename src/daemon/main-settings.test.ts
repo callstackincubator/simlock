@@ -411,6 +411,8 @@ describe("settings.get on a gateway", () => {
     );
     for (const absent of [
       "idle.shutdownAfterMs",
+      "lease.admission.command",
+      "lease.admission.timeoutMs",
       "gateway.token",
       "gateway.headers",
       "gateway.localLeases",
@@ -701,6 +703,7 @@ describe("settings.set on a worker", () => {
     const { configPath, daemon, filesystem, patch } = await worker({
       capabilities: { "agent-device": { command: "/opt/ad" } },
       gateway: { admission: { command: ["/opt/admit"] } },
+      lease: { admission: { command: ["/opt/rank"] } },
       update: { verify: true },
     });
     const untouched = await filesystem.readFile(configPath);
@@ -725,6 +728,13 @@ describe("settings.set on a worker", () => {
         why: program,
         parent: "gateway.admission",
         file: ["/opt/admit"],
+        other: ["/opt/other"],
+      },
+      {
+        key: "lease.admission.command",
+        why: program,
+        parent: "lease.admission",
+        file: ["/opt/rank"],
         other: ["/opt/other"],
       },
     ];

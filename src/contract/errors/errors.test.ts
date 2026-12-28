@@ -111,10 +111,10 @@ describe("SimlockError", () => {
 
   it("a caller refused by the admission policy sees the reason or the cause in the message, HTTP 403 for a refusal and 503 for no decision, CLI exit 16 for both", () => {
     expect(admissionDeniedError("budget used").message).toBe(
-      "The gateway's admission policy refused this request: budget used",
+      "The admission policy refused this request: budget used",
     );
     expect(admissionFailedError("exited 1").message).toBe(
-      "The gateway's admission policy could not decide on this request (exited 1)",
+      "The admission policy could not decide on this request (exited 1)",
     );
     expect([TABLE.ADMISSION_DENIED, TABLE.ADMISSION_FAILED]).toEqual([
       { cliExitCode: 16, code: "ADMISSION_DENIED", httpStatus: 403, kind: "domain" },

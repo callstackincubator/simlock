@@ -17,7 +17,6 @@ import {
   type GrantingPlanKind,
 } from "./acquisition-waiter.js";
 import { emitLeaseRefusal } from "./lease-refusal.js";
-import { lineOf } from "./wait-queue.js";
 
 export type WaiterOutcomesOptions = Pick<
   LeaseAcquisitionCoordinatorOptions,
@@ -127,13 +126,7 @@ export class WaiterOutcomes {
     if (this.options.queue.enqueue(waiter, reason) && !alreadyQueued) {
       this.options.eventBus.emit(
         "lease.queued",
-        {
-          queuePosition:
-            lineOf(waiter.request) === "physical"
-              ? this.options.queue.physicalDepth
-              : this.options.queue.depth,
-          requestId: waiter.id,
-        },
+        { queuePosition: this.options.queue.positionOf(waiter), requestId: waiter.id },
         "lease-acquisition-coordinator",
       );
     }

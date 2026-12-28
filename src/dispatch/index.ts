@@ -16,4 +16,10 @@ export {
 export { CredentialEvents } from "./credential-events.js";
 export { securityFindings } from "./security-findings.js";
 export { OwnerRoutedFactBus, type OwnerRoutedFacts } from "./owner-routed-facts.js";
+export {
+  askAdmission,
+  withoutCallerIdentity,
+  type AdmissionDecision,
+  type AdmissionOptions,
+} from "./admission.js";
 export { runUpdateCall, type UpdateControl } from "./update-control.js";
