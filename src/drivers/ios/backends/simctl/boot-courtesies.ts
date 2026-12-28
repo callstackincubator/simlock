@@ -87,6 +87,7 @@ async function silenceSimulator(after: AfterBoot, udid: string, deviceId: string
 async function volumeUnpublished(after: AfterBoot, udid: string): Promise<string | undefined> {
   const { clock, commands } = after;
   const deadline = clock.now() + VOLUME_PUBLISH_TIMEOUT_MS;
+  let failed = "";
   for (let left = VOLUME_PUBLISH_TIMEOUT_MS; left > 0; left = deadline - clock.now()) {
     let state = "";
     const failure = await failureDetail(async () => {
@@ -97,13 +98,14 @@ async function volumeUnpublished(after: AfterBoot, udid: string): Promise<string
       if (outcome.kind === "finished") state = outcome.result.stdout;
       return outcome;
     });
-    if (failure !== undefined) return failure.text;
-    if (/\s[1-9]\d*\s*$/.test(state)) return undefined;
+    if (failure === undefined && /\s[1-9]\d*\s*$/.test(state)) return undefined;
+    // why: one read can fail on a busy Mac, and a 0 sent at once would be overwritten.
+    failed = failure === undefined ? "" : ` (last read: ${failure.text.trim()})`;
     await new Promise<void>((resolve) => {
       clock.setTimer(VOLUME_POLL_MS, resolve);
     });
   }
-  return `volume not published within ${String(VOLUME_PUBLISH_TIMEOUT_MS / 1_000)} s of the boot; the simulator may play sound`;
+  return `volume not published within ${String(VOLUME_PUBLISH_TIMEOUT_MS / 1_000)} s of the boot; the simulator may play sound${failed}`;
 }
 
 /** why: `ios.simulator.headless: false`; a window is a courtesy to the operator, not a lease condition. */

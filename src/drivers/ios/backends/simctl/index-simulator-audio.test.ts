@@ -184,14 +184,10 @@ describe("iOS simulators simulator audio", () => {
    */
   class SimulatorVolume extends ScriptedProcessRunner {
     readonly #clock: FakeClock;
-    readonly #read: ProcessResult | undefined;
+    #failedReads: number;
     readonly #writes: { readonly at: number; readonly value: string }[] = [];
 
-    constructor(
-      clock: FakeClock,
-      publishAfterMs: number | undefined,
-      read: ProcessResult | undefined,
-    ) {
+    constructor(clock: FakeClock, publishAfterMs: number | undefined, failedReads: number) {
       super([
         { match: simctl("rename", udid, driverData.name) },
         { match: simctl("boot", udid) },
@@ -206,12 +202,12 @@ describe("iOS simulators simulator audio", () => {
         { match: simctl("listapps", udid) },
       ]);
       this.#clock = clock;
-      this.#read = read;
+      this.#failedReads = failedReads;
     }
 
     /** why: the state once every write has landed, SpringBoard's included. */
     finalState(): string {
-      return [...this.#writes].sort((left, right) => left.at - right.at).at(-1)?.value ?? "0";
+      return [...this.#writes].sort((left, right) => left.at - right.at).at(-1)?.value ?? "unset";
     }
 
     override spawn(
@@ -231,7 +227,11 @@ describe("iOS simulators simulator audio", () => {
             .filter((write) => write.at <= now)
             .sort((left, right) => left.at - right.at)
             .at(-1)?.value ?? "0";
-        result = this.#read ?? { code: 0, stderr: "", stdout: `${key ?? ""} ${state}\n` };
+        this.#failedReads -= 1;
+        result =
+          this.#failedReads >= 0
+            ? { code: 1, stderr: "boom\n", stdout: "" }
+            : { code: 0, stderr: "", stdout: `${key ?? ""} ${state}\n` };
       } else if (flag === "-s" && value !== undefined) {
         this.#writes.push({ at: this.#clock.now(), value });
       }
@@ -260,16 +260,27 @@ describe("iOS simulators simulator audio", () => {
       failures: [{ deviceId: udid, detail: expect.stringContaining("not published") }],
     },
     {
-      name: "the volume read fails",
+      name: "a busy simulator publishes its volume 29 s after bootstatus",
+      publishAfterMs: 29_000,
+      failures: [],
+    },
+    {
+      name: "the first volume read fails",
       publishAfterMs: 2_500,
-      read: { code: 1, stderr: "boom", stdout: "" },
-      failures: [{ deviceId: udid, detail: "boom" }],
+      failedReads: 1,
+      failures: [],
+    },
+    {
+      name: "every volume read fails",
+      publishAfterMs: 2_500,
+      failedReads: Number.POSITIVE_INFINITY,
+      failures: [{ deviceId: udid, detail: expect.stringMatching(/not published.*boom/) }],
     },
   ])(
     "sets a simulator's volume to 0 after the simulator publishes its own, and reports when it does not, when ios.simulator.audio is false: $name",
     async (c) => {
       const clock = new FakeClock();
-      const runner = new SimulatorVolume(clock, c.publishAfterMs, c.read);
+      const runner = new SimulatorVolume(clock, c.publishAfterMs, c.failedReads ?? 0);
       scopedRunners.push(runner);
       const failures: SilenceFailedFact[] = [];
       const driver = await iosDriverOver({
@@ -297,11 +308,8 @@ describe("iOS simulators simulator audio", () => {
       await expect(ready).resolves.toMatchObject({ address: udid });
 
       expect(failures).toEqual(c.failures);
-      if (c.read === undefined) {
-        expect(runner.finalState(), "the volume once the simulator has published its own").toBe(
-          "0",
-        );
-      }
+      expect(runner.finalState(), "the volume once the simulator has published its own").toBe("0");
+      expect(runner.calls.at(-1)?.args).toEqual(silence[2]);
     },
   );
 });
