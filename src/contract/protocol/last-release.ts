@@ -14,7 +14,7 @@ export type LastRelease =
   | { readonly closed: string };
 
 export const LAST_RELEASE: LastRelease = {
-  version: "0.12.0",
-  oldest: "0.12.0",
-  protocol: { min: 130, max: 130 },
+  version: "0.13.0",
+  oldest: "0.13.0",
+  protocol: { min: 143, max: 143 },
 };
