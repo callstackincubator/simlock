@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.13.0](https://github.com/callstackincubator/simlock/compare/v0.12.0...v0.13.0) (2026-12-28)
 
 Slim iOS simulators are now made by [simslim](https://github.com/MobAI-App/simslim) 0.19.0, which comes with Simlock. With the default settings it turns off the same services as Simlock 0.12.0. Three things differ:
 
@@ -13,6 +13,147 @@ The slim settings have new names: `ios.slim.categories`, the categories to turn 
 You can [go back](https://incubator.callstack.com/simlock/docs/worker/daemon#go-back-to-an-older-version) to Simlock 0.12.0 and keep your devices, leases, saved baselines, enrolled phones and HTTP tokens. Simlock 0.11.0 and older cannot read the worker's `state.db`.
 
 The `device.slimmed` event no longer has `labelCount`, `signature` and `unknownLabels`, and now has `simslimVersion`. Events stored before the update keep their old fields.
+
+### What's Changed
+
+- chore(agents): route T3 delivery and verify user journeys, docs and integrated features by @V3RON in https://github.com/callstackincubator/simlock/pull/2646
+- chore(agents): a delivery moves between providers, and each specialist is told its exact verdicts by @V3RON in https://github.com/callstackincubator/simlock/pull/2676
+- fix(usage): a request refused at admission counts as a request by @V3RON in https://github.com/callstackincubator/simlock/pull/2644
+- fix(seed-settle): a settled Android seed answers a call naming no image tag at once (#2606) by @V3RON in https://github.com/callstackincubator/simlock/pull/2641
+- fix(ios-driver): the catalog lists an iOS version once when two runtimes of it are installed by @V3RON in https://github.com/callstackincubator/simlock/pull/2656
+- fix(stream): a viewer that leaves before the picture starts is refused STREAM_UNAVAILABLE by @V3RON in https://github.com/callstackincubator/simlock/pull/2663
+- chore(agents): add antigravity routing profile by @V3RON in https://github.com/callstackincubator/simlock/pull/2677
+- chore(agents): accept Antigravity <model>-<thought_level> executedModel by @V3RON in https://github.com/callstackincubator/simlock/pull/2680
+- chore(agents): route antigravity economy and advanced tiers to Pi Apex by @V3RON in https://github.com/callstackincubator/simlock/pull/2682
+- chore(agents): review lenses have no output word cap, three skill descriptions name intents, and the slow-lane poll prints status by @V3RON in https://github.com/callstackincubator/simlock/pull/2683
+- chore(agents): a tier routes to a family of models, and a machine switches provider in a local file by @V3RON in https://github.com/callstackincubator/simlock/pull/2684
+- docs(events): the website no longer lists device initiators and EVENTS.md lists them all by @V3RON in https://github.com/callstackincubator/simlock/pull/2691
+- chore(agents): shorten routine T3 deliveries and capture worker handoffs by @V3RON in https://github.com/callstackincubator/simlock/pull/2692
+- chore(agents): a pending attempt retires whatever its State hash, and a fenced JSON reply is read by @V3RON in https://github.com/callstackincubator/simlock/pull/2696
+- chore(agents): verify delivery handoffs and recover work across provider changes by @V3RON in https://github.com/callstackincubator/simlock/pull/2698
+- fix(instructions): the agent instructions tell an agent to name its simulator, never booted (#2542) by @V3RON in https://github.com/callstackincubator/simlock/pull/2699
+- docs(node-client): the reference names every client call (#2535) by @V3RON in https://github.com/callstackincubator/simlock/pull/2707
+- chore(agents): simplify specification reviews and trim workflow tests by @V3RON in https://github.com/callstackincubator/simlock/pull/2720
+- chore(agents): audits probe by risk, workers keep their context, and a delivery step reads GitHub once by @V3RON in https://github.com/callstackincubator/simlock/pull/2729
+- test: the suites take half the time, and keep one test per promise by @V3RON in https://github.com/callstackincubator/simlock/pull/2730
+- chore(agents): a strict area needs a test only where losing the path does harm by @V3RON in https://github.com/callstackincubator/simlock/pull/2732
+- chore(agents): focus repeat checks on fixes and advance ready feature stacks by @V3RON in https://github.com/callstackincubator/simlock/pull/2741
+- fix(cli): daemon stop, status, install and uninstall report a connect failure that is not an absent daemon by @V3RON in https://github.com/callstackincubator/simlock/pull/2744
+- fix(cli): daemon restart and config set say the daemon closed the connection when it dropped it by @V3RON in https://github.com/callstackincubator/simlock/pull/2747
+- fix(console): a watched Screens tile stays until Stop watching and says why its lease ended by @V3RON in https://github.com/callstackincubator/simlock/pull/2745
+- chore(agents): a change to the website's documentation pages takes no review by @V3RON in https://github.com/callstackincubator/simlock/pull/2751
+- test(release): the config limits brief lowers the request retention before the deleted retention by @V3RON in https://github.com/callstackincubator/simlock/pull/2755
+- docs: the deleted-device retention has a floor, and a lease whose agent-device session is lost can be released by @V3RON in https://github.com/callstackincubator/simlock/pull/2757
+- fix(client): simlock/admin exports the types of every input and answer its client takes by @V3RON in https://github.com/callstackincubator/simlock/pull/2754
+- fix(cli): events --since reads local history only when no daemon is running by @V3RON in https://github.com/callstackincubator/simlock/pull/2752
+- fix(console): the Usage page shows the declined and probes counts simlock stats prints by @V3RON in https://github.com/callstackincubator/simlock/pull/2756
+- fix(android): an API 26 seed or baseline save survives adb exiting 255 when the emulator powers off by @V3RON in https://github.com/callstackincubator/simlock/pull/2753
+- docs(adr): 0132, a renamed setting is carried over by a registered migration by @V3RON in https://github.com/callstackincubator/simlock/pull/2716
+- feat(config): registered migrations carry old setting names over, and a settings change writes the new ones with a backup by @V3RON in https://github.com/callstackincubator/simlock/pull/2721
+- feat(daemon): rewrite config.json with the new setting names once the daemon runs by @V3RON in https://github.com/callstackincubator/simlock/pull/2743
+- fix(usage): a gateway request a worker granted counts as one of its requests by @V3RON in https://github.com/callstackincubator/simlock/pull/2748
+- fix(agent-device): a command lets go of its request once it has answered by @V3RON in https://github.com/callstackincubator/simlock/pull/2760
+- test(daemon): a call that has ended leaves no memory behind, for every route by @V3RON in https://github.com/callstackincubator/simlock/pull/2761
+- fix(lease-files): an upload still in its disk checks when its lease ends is stopped at once (#2759) by @V3RON in https://github.com/callstackincubator/simlock/pull/2766
+- test(daemon): each virtual-tag worker is tested on its own daemon and time limit (#2413) by @V3RON in https://github.com/callstackincubator/simlock/pull/2765
+- fix(gateway): a worker's RUNTIME_MISSING install command through a gateway names the gateway and the worker by @V3RON in https://github.com/callstackincubator/simlock/pull/2632
+- fix(doctor): one full stop where a message joins its advice (#2537) by @V3RON in https://github.com/callstackincubator/simlock/pull/2622
+- fix(ios): simctl refuses verbs that reach every booted or another agent's simulator by @V3RON in https://github.com/callstackincubator/simlock/pull/2668
+- fix(gateway): a ready device is a warm hit only on the backend the lease requires (#2599) by @V3RON in https://github.com/callstackincubator/simlock/pull/2769
+- fix(cli): worker update --detach through --gateway follows with --gateway worker list by @V3RON in https://github.com/callstackincubator/simlock/pull/2659
+- fix(cli): follow-up advice repeats the --gateway, --local or --url the command ran with by @V3RON in https://github.com/callstackincubator/simlock/pull/2772
+- fix(docs): the monitoring page's stats sample counts a wait for every request that ended by @V3RON in https://github.com/callstackincubator/simlock/pull/2665
+- fix(cli): --gateway daemon stop, restart and status answer not running when no gateway exists by @V3RON in https://github.com/callstackincubator/simlock/pull/2617
+- fix(doctor): a missing iOS warm-pool target below 16.0 names Xcode, not component install by @V3RON in https://github.com/callstackincubator/simlock/pull/2648
+- fix(driver-api): under downloads.policy never a refusal names no install command by @V3RON in https://github.com/callstackincubator/simlock/pull/2647
+- docs(security): a security policy and a security model page say what each credential reaches by @V3RON in https://github.com/callstackincubator/simlock/pull/2783
+- fix(nuke): recover from iOS device-set leftovers by @V3RON in https://github.com/callstackincubator/simlock/pull/2675
+- build(deps): the production tree has no high advisory and CI fails on a new one by @V3RON in https://github.com/callstackincubator/simlock/pull/2784
+- docs(adr): 0134, a macOS worker may start at boot as its own user; 0138, a signed launcher starts the installed Node by @artus9033 in https://github.com/callstackincubator/simlock/pull/2734
+- fix(http): revoking a token closes its streams and sockets by @V3RON in https://github.com/callstackincubator/simlock/pull/2793
+- feat(service): a macOS worker can start at boot, before anyone logs in by @artus9033 in https://github.com/callstackincubator/simlock/pull/2737
+- feat(ios): an iPhone CoreDevice cannot serve streams over USB by @V3RON in https://github.com/callstackincubator/simlock/pull/2763
+- fix(gateway): relayed answers keep an allowlist of headers, and /v1 answers carry nosniff and a sandbox CSP by @V3RON in https://github.com/callstackincubator/simlock/pull/2797
+- fix(ios): a refused iPhone stream names no other connected phone by @V3RON in https://github.com/callstackincubator/simlock/pull/2799
+- fix(android): a ready emulator's erasable mark is synced to the guest's disk before the grant by @V3RON in https://github.com/callstackincubator/simlock/pull/2791
+- build(deps): pnpm 12.10.1, which fixes a critical path traversal by @V3RON in https://github.com/callstackincubator/simlock/pull/2804
+- test(e2e): the fleet-window lane builds an old release with this branch's pnpm by @V3RON in https://github.com/callstackincubator/simlock/pull/2805
+- feat(cli): daemon status and doctor say when the macOS service runs an older Node by @V3RON in https://github.com/callstackincubator/simlock/pull/2800
+- feat(daemon): a command run through device.exec ends with its lease by @V3RON in https://github.com/callstackincubator/simlock/pull/2803
+- feat(service): the package holds simlock-daemon, a signed launcher that starts the installed Node by @V3RON in https://github.com/callstackincubator/simlock/pull/2802
+- feat(daemon): making or revoking a token and handing a lease over each leave an event by @V3RON in https://github.com/callstackincubator/simlock/pull/2807
+- fix(android): a baseline save waits for Android to write a setting or app state changed just before it by @V3RON in https://github.com/callstackincubator/simlock/pull/2795
+- feat(doctor): doctor warns about unsafe settings and tokens, and works on a gateway by @V3RON in https://github.com/callstackincubator/simlock/pull/2808
+- feat(cli): a command takes its token from a file with --token-file, or from stdin with --token - by @V3RON in https://github.com/callstackincubator/simlock/pull/2809
+- fix(http): a large upload answered early resumes through a gateway by @V3RON in https://github.com/callstackincubator/simlock/pull/2811
+- fix(updater): a daemon stopped after a raced restart stays stopped by @V3RON in https://github.com/callstackincubator/simlock/pull/2812
+- fix(lease-files): an upload's bytes leave the worker's memory once they are on disk by @V3RON in https://github.com/callstackincubator/simlock/pull/2813
+- feat(service): a macOS service starts through simlock-daemon and records its Node (#2787) by @V3RON in https://github.com/callstackincubator/simlock/pull/2806
+- fix(updater): an update finishes when the daemon is stopped during its install by @V3RON in https://github.com/callstackincubator/simlock/pull/2826
+- feat(daemon): a worker says whether it is connected to its gateway (#2821) by @V3RON in https://github.com/callstackincubator/simlock/pull/2833
+- fix(cli): daemon restart returns when the new daemon runs and its helper has ended by @V3RON in https://github.com/callstackincubator/simlock/pull/2832
+- feat(cli): setup takes a worker from nothing to ready, asked or by flags (#2822) by @V3RON in https://github.com/callstackincubator/simlock/pull/2835
+- docs(adr): 0041 a failed change puts the previous service back (#2822) by @V3RON in https://github.com/callstackincubator/simlock/pull/2837
+- feat(components): an install checks the disk against what the component really needs by @V3RON in https://github.com/callstackincubator/simlock/pull/2834
+- docs(adr): 0141, a command run for a remote caller is boxed in to its lease by @V3RON in https://github.com/callstackincubator/simlock/pull/2814
+- docs(adr): 0146, the HTTP listener has limits and an open address is a warning; 0147, an update installs only a release it has checked by @V3RON in https://github.com/callstackincubator/simlock/pull/2818
+- docs(adr): 0144, a new token expires after 90 days unless asked not to; 0145, a sign-in proxy gives a role only to people the settings name by @V3RON in https://github.com/callstackincubator/simlock/pull/2817
+- docs(adr): 0142, a worker and its gateway prove who they are with keys on every connect by @V3RON in https://github.com/callstackincubator/simlock/pull/2815
+- docs(adr): 0143, a gateway records every lease it grants by @V3RON in https://github.com/callstackincubator/simlock/pull/2816
+- docs(worker): the boot service guide names only the FileVault unlocks seen to work by @V3RON in https://github.com/callstackincubator/simlock/pull/2847
+- docs(worker): the login service guide points a FileVault Mac at the boot service by @artus9033 in https://github.com/callstackincubator/simlock/pull/2735
+- feat(doctor): doctor says when a boot worker is set to show devices in a window (#2792) by @V3RON in https://github.com/callstackincubator/simlock/pull/2857
+- feat(cli): setup joins a worker to a gateway and checks the connection (#2823) by @V3RON in https://github.com/callstackincubator/simlock/pull/2849
+- feat(release): hold a release that has update.auto and no update.verify by @V3RON in https://github.com/callstackincubator/simlock/pull/2906
+- fix(baselines): a baseline save ends its lease when asked for, so waiting for another save cannot lose its device by @V3RON in https://github.com/callstackincubator/simlock/pull/2810
+- fix(android): adb refusals see the command behind a wait-for prefix by @V3RON in https://github.com/callstackincubator/simlock/pull/2920
+- feat(cli): setup sets up a gateway, alone or with this machine as its worker (#2824) by @V3RON in https://github.com/callstackincubator/simlock/pull/2913
+- feat(cli): simlock setup opens with the Fleet animation (#2831) by @V3RON in https://github.com/callstackincubator/simlock/pull/2912
+- feat(cli): npx simlock installs Simlock and opens setup (#2825) by @V3RON in https://github.com/callstackincubator/simlock/pull/2923
+- docs(adr): 0131 every backend of a platform is one module behind one contract, phones included by @V3RON in https://github.com/callstackincubator/simlock/pull/2701
+- feat(drivers): the backend contract and one platform driver, with Android on it (#2708) by @V3RON in https://github.com/callstackincubator/simlock/pull/2717
+- feat(ios): every device names its backend, and iOS runs on the platform driver by @V3RON in https://github.com/callstackincubator/simlock/pull/2758
+- refactor(android): each backend is a module in its own folder, phones included by @V3RON in https://github.com/callstackincubator/simlock/pull/2794
+- refactor(ios): each backend is a module in its own folder, iPhones included (#2713) by @V3RON in https://github.com/callstackincubator/simlock/pull/2796
+- docs(drivers): one guide adds a backend, and no code outside its folder names one (#2715) by @V3RON in https://github.com/callstackincubator/simlock/pull/2798
+- docs(adr): 0133, simslim slims the iOS simulators and ships inside Simlock by @V3RON in https://github.com/callstackincubator/simlock/pull/2722
+- feat(vendor): the package ships simslim 0.18.0 with on --no-boot for Apple silicon and Intel by @V3RON in https://github.com/callstackincubator/simlock/pull/2738
+- feat(ios): the slim settings have simslim's names, and an update carries the old ones over by @V3RON in https://github.com/callstackincubator/simlock/pull/2909
+- feat(ios): simslim does the slimming, and a worker without it refuses slim leases by @V3RON in https://github.com/callstackincubator/simlock/pull/2910
+- feat(vendor): the package ships simslim's own 0.19.0 release, with no patch (#2727) by @V3RON in https://github.com/callstackincubator/simlock/pull/2922
+- feat(cli): component list --available shows what a worker can install and the sizes (#2829) by @V3RON in https://github.com/callstackincubator/simlock/pull/2914
+- feat(cli): simlock setup installs iOS and Android versions (#2830) by @V3RON in https://github.com/callstackincubator/simlock/pull/2928
+- docs(adr): propose 0125, a daemon may update itself and a gateway rolls its fleet by @V3RON in https://github.com/callstackincubator/simlock/pull/2432
+- feat(daemon): a lone worker updates itself when idle, in its window (update.auto) by @V3RON in https://github.com/callstackincubator/simlock/pull/2482
+- feat(gateway): a gateway rolls its fleet, canary first by @V3RON in https://github.com/callstackincubator/simlock/pull/2487
+- feat(gateway): a gateway and its worker on one Mac update together by @V3RON in https://github.com/callstackincubator/simlock/pull/2488
+- feat(update): update status, pause, resume and now; the console and alerts show automatic updates by @V3RON in https://github.com/callstackincubator/simlock/pull/2505
+- feat(updater): an update and a rollback run no install script (#2888) by @V3RON in https://github.com/callstackincubator/simlock/pull/2930
+- feat(update): an older version is installed only with --allow-downgrade, and by a gateway only if the worker allows it (#2889) by @V3RON in https://github.com/callstackincubator/simlock/pull/2931
+- feat(update): an update to a release that cannot read this daemon's databases is refused at once (#2890) by @V3RON in https://github.com/callstackincubator/simlock/pull/2933
+- feat(updater): an update is downloaded aside before anything is switched, with the user's own npm settings (#2892) by @V3RON in https://github.com/callstackincubator/simlock/pull/2935
+- feat(doctor): doctor warns when the daemon's Node lacks security fixes, and a weekly check says when the list is old (#2891) by @V3RON in https://github.com/callstackincubator/simlock/pull/2934
+- feat(update): an update installs only a release that Simlock's own workflow built (#2893) by @V3RON in https://github.com/callstackincubator/simlock/pull/2936
+- fix(setup): setup keeps a working join token when the link to its own gateway has just died (#2921) by @V3RON in https://github.com/callstackincubator/simlock/pull/2937
+- fix(history): the hourly prune lets the event loop run between small steps (#2917) by @V3RON in https://github.com/callstackincubator/simlock/pull/2938
+- fix(cli): a stop ends setup in bounded time when the worker never answers by @V3RON in https://github.com/callstackincubator/simlock/pull/2939
+- feat(ui): the Baselines page shows each baseline's version, mode and note by @V3RON in https://github.com/callstackincubator/simlock/pull/2943
+- fix(cli): setup --as says how far it got when it is stopped at a daemon that never answers (#2940) by @V3RON in https://github.com/callstackincubator/simlock/pull/2942
+- docs(daemon): going back to an older version says what to do with a newer state.db by @V3RON in https://github.com/callstackincubator/simlock/pull/2941
+- test(release): scenarios for setup's dead links, automatic updates and the history prune by @V3RON in https://github.com/callstackincubator/simlock/pull/2944
+- fix(uplink): a stopped worker's process ends within 2 s when its open gateway link is dead (#2945) by @V3RON in https://github.com/callstackincubator/simlock/pull/2946
+- fix(drivers): one slow read of the process table no longer fails a lease (#2925) by @V3RON in https://github.com/callstackincubator/simlock/pull/2950
+- fix(events): an unread event stream or a long since range no longer fills the daemon's memory (#1409) by @V3RON in https://github.com/callstackincubator/simlock/pull/2952
+- fix(android): a lease never takes a system image built for another CPU (#2916) by @V3RON in https://github.com/callstackincubator/simlock/pull/2949
+- fix(state): a worker can go back to 0.12.0 with its devices, leases, baselines and tokens by @V3RON in https://github.com/callstackincubator/simlock/pull/2957
+- test(release): scenarios for another CPU's Android image, a long event history and a stalled reader by @V3RON in https://github.com/callstackincubator/simlock/pull/2956
+- fix(ios): a simulator on a worker with ios.simulator.audio false stays silent (#2685) by @V3RON in https://github.com/callstackincubator/simlock/pull/2958
+
+### New Contributors
+
+- @artus9033 made their first contribution in https://github.com/callstackincubator/simlock/pull/2734
+
+**Full Changelog**: https://github.com/callstackincubator/simlock/compare/v0.12.0...v0.13.0
 
 ## [0.12.0](https://github.com/callstackincubator/simlock/compare/v0.11.0...v0.12.0) (2026-12-17)
 
