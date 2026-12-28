@@ -5,6 +5,7 @@ Asks <url> every 200 ms. Prints the slowest answer while nothing was pruned, the
 old events went and for 60 s after, and how many are left. Ends then, or after 70 minutes.
 """
 
+import json
 import sqlite3
 import sys
 import time
@@ -29,12 +30,18 @@ def ask():
 
 
 database = sqlite3.connect(path, timeout=10, isolation_level=None)
-envelope = database.execute("SELECT envelope FROM events LIMIT 1").fetchone()[0]
+sample = json.loads(database.execute("SELECT envelope FROM events LIMIT 1").fetchone()[0])
+
+
+def seeded(n):
+    # why: a reader answers with the envelope and pages by its id, so each needs its own.
+    event_id = f"evt_seeded-{n}"
+    envelope = json.dumps({**sample, "id": event_id, "timestamp": OLD + n, "seq": n})
+    return (event_id, OLD + n, n, len(envelope.encode()), envelope)
+
+
 for first in range(0, count, 1000):
-    rows = [
-        (f"seeded-{n}", OLD + n, n, len(envelope), envelope)
-        for n in range(first, min(first + 1000, count))
-    ]
+    rows = [seeded(n) for n in range(first, min(first + 1000, count))]
     database.execute("BEGIN IMMEDIATE")
     database.executemany(INSERT, rows)
     database.execute("COMMIT")

@@ -7,7 +7,7 @@ Fast tests (do not widen): `src/drivers/ios/index.test.ts`.
 
 1. `$SL lease --platform ios --detach --ttl 10m --label rc-ios`. Note the UDID (A) and the time to grant.
 2. `$SL simctl spawn <A> defaults write com.simlock.e2e marker m1`, then read it back.
-3. `$SL simctl list devices` and a bare `xcrun simctl list devices`; `$SL list` and `$SL status`.
+3. `$SL simctl list devices` and a bare `xcrun simctl list devices`; `$SL list --leases` and `$SL status`.
 4. Release. Poll `$SL simctl list devices` for 60 s. Lease again (B) and read the marker on B. Release.
 5. `$SL lease --platform ios --mode slim --detach`; `$SL simctl spawn <udid> launchctl print-disabled system`;
    `$SL events --since 5m`. Release, then `ls -d /private/var/tmp/com.apple.CoreSimulator.SimDevice.<udid>` once it is gone.
@@ -15,7 +15,7 @@ Fast tests (do not widen): `src/drivers/ios/index.test.ts`.
 6. Lease `--mode slim --except store --detach`; count `launchctl list` lines against step 5. Release.
 7. Refusals: `--except Store`, `--except nope`, `--except store --mode full`, `--platform android --except store`.
 8. `config set ios.simulator.audio false`, restart, lease, `$SL simctl spawn <udid> notifyutil -g
-   com.apple.springboard.volumestate`. Release, restore the key, restart.
+   com.apple.springboard.volumestate` 10 s after the grant: iOS sets it too, 1 to 2 s after. Release, restore the key, restart.
 9. In the installed package, `chmod a-x dist/vendor/simslim/simslim-darwin-*`. `$SL daemon restart`; `$SL doctor`;
    `$SL lease --platform ios --mode slim --needs widgets --detach` and its exit code; `$SL list --devices`;
    `$SL lease --platform ios --mode full --detach`. Release.
@@ -25,7 +25,7 @@ Fast tests (do not widen): `src/drivers/ios/index.test.ts`.
 
 - Step 1: A booted simulator on the newest installed runtime.
 - Step 2: `m1`.
-- Step 3: A is in `$SL simctl list`, not in the bare list; `list` and `status` show the label.
+- Step 3: A is in `$SL simctl list`, not in the bare list; `list --leases` and `status` show the label.
 - Step 4: A is gone within 60 s; B is not A and has no marker; B's grant is not slower than A's.
 - Step 5: Mode slim; a `device.slimmed` event with `simslimVersion`; `com.apple.linkd` and `com.apple.chronod` listed as
   disabled; one boot in the log; no folder left. With `--needs widgets` those two are not disabled and `com.apple.searchd` is.

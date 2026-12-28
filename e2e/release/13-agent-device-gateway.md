@@ -19,7 +19,7 @@ Fast tests (do not widen): `src/agent-device/gateway-front-restart.test.ts`.
 
 - Step 1: Both open.
 - Step 2: No "duplicate request id" and no error.
-- Step 3: Recovers on the same lease.
+- Step 3: Recovers on the same lease. The iOS session may answer `SESSION_NOT_FOUND` until `open com.apple.Preferences` is run again, as the guide says.
 - Step 4: Both leases end.
 - Step 5: No lease on either side.
 

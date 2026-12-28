@@ -5,7 +5,7 @@ Fast tests (do not widen): `ui/src/screens/leases/leases.test.tsx`.
 
 ## Setup
 
-1. `$SL token create --role operator --label rc-console`. Open `http://127.0.0.1:4721/` and sign in.
+1. `$SL config set capabilities.stream.enabled true`, restart. `$SL token create --role operator --label rc-console`. Open `http://127.0.0.1:4721/` and sign in.
 2. Save a baseline with a note: lease iOS, `$SL baseline save rc-console --lease <id> --note "signed in as demo"`.
 
 ## Steps
@@ -29,4 +29,4 @@ Fast tests (do not widen): `ui/src/screens/leases/leases.test.tsx`.
 
 - A field the CLI shows and the console does not, a stream that outlives its lease, or a console error.
 
-Remove `rc-console`, revoke the token.
+Remove `rc-console`, revoke the token, turn the stream off and restart.
